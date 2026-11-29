@@ -72,6 +72,11 @@ config="${mod_id}.sable.mixins.json"
 [[mixins]]
 config="${mod_id}.sodium.mixins.json"
 
+# Eternal Starlight weather integration for dimblend:rotating starlight bands: gated by
+# StarlightMixinPlugin (ClassLoader.getResource) so dimblend still boots cleanly if ES is absent.
+[[mixins]]
+config="${mod_id}.starlight.mixins.json"
+
 # The [[accessTransformers]] block allows you to declare where your AT file is.
 # If this block is omitted, a fallback attempt will be made to load an AT from META-INF/accesstransformer.cfg
 #[[accessTransformers]]

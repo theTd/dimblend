@@ -32,7 +32,7 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
  * <ul>
  *   <li>只有 {@code single_end}（本地连接数恰好 1）的端点才能当锚点；</li>
  *   <li>两端必须分属<b>两个不同的、且直接挂接</b>（车钩）的子层级；</li>
- *   <li>两端世界距离 ≤ 16 格；</li>
+ *   <li>两端世界距离 ≤ 24 格；</li>
  *   <li>任一端点已经有一条连接就拒绝（不静默顶替）；</li>
  *   <li>同一端点再点一次或潜行右键 = 取消选择；</li>
  *   <li><b>已连接的端点，右键直接断开</b>（不关心此刻在不在连接模式里）；</li>

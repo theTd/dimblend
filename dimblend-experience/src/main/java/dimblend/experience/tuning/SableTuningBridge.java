@@ -34,7 +34,7 @@ final class SableTuningBridge {
                     DRAGON_CHASE_SPEED_FLOOR_ENABLED, DRAGON_CHASE_GENERATION_SPEED_STEP, DRAGON_CHASE_HEALTH_MULTIPLIER,
                     DRAGON_CHASE_LOSE_DISTANCE, DRAGON_CHASE_MIN_SPEED_GROWTH_DISTANCE, DRAGON_CHASE_MIN_SPEED_CAP,
                     DRAGON_CHASE_FIREBALL_DAMAGE_THRESHOLD, DRAGON_CHASE_DAMAGE_CAP_PERCENT,
-                    DRAGON_CHASE_KEEP_AWAY_DISTANCE ->
+                    DRAGON_CHASE_KEEP_AWAY_DISTANCE, DRAGON_CHASE_REVEAL_END_REGION ->
                     throw new IllegalArgumentException("Not a sable tuning option: " + option);
         };
     }
@@ -65,7 +65,7 @@ final class SableTuningBridge {
                     DRAGON_CHASE_SPEED_FLOOR_ENABLED, DRAGON_CHASE_GENERATION_SPEED_STEP, DRAGON_CHASE_HEALTH_MULTIPLIER,
                     DRAGON_CHASE_LOSE_DISTANCE, DRAGON_CHASE_MIN_SPEED_GROWTH_DISTANCE, DRAGON_CHASE_MIN_SPEED_CAP,
                     DRAGON_CHASE_FIREBALL_DAMAGE_THRESHOLD, DRAGON_CHASE_DAMAGE_CAP_PERCENT,
-                    DRAGON_CHASE_KEEP_AWAY_DISTANCE ->
+                    DRAGON_CHASE_KEEP_AWAY_DISTANCE, DRAGON_CHASE_REVEAL_END_REGION ->
                     throw new IllegalArgumentException("Not a sable tuning option: " + option);
         }
         SableServerConfig.SPEC.save();

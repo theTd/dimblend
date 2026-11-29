@@ -17,6 +17,8 @@ uniform vec2 RiftExtent;
 uniform vec4 RiftOpen;
 uniform vec4 RiftFx;
 uniform vec4 RiftTint;
+// D1 reverse-side mask: (strength, hardClip, 0, 0). Zero for every membrane / dome draw.
+uniform vec4 RiftMask;
 
 in vec2 vBlock;
 
@@ -71,6 +73,20 @@ void main() {
     vec2 pixel = floor(vBlock * 16.0 + 0.5) * 0.0625;
     vec2 n = pixel / max(RiftExtent, vec2(0.001));
     float radius = length(n);
+
+    // Reverse-side static mask (D1). BandRiftRenderer draws one flat unit-ellipse quad per open
+    // aperture, from the +X side of the wall only, with RiftMask = (strength, hardClip, 0, 0):
+    // a fixed red vignette laid *inside* the doorway, strongest in the middle and gone at the rim.
+    // It is not a world-space surface effect - it is an overlay on the already-rendered picture -
+    // so it returns before any of the tear / starfield work below runs.
+    if (RiftMask.x > 0.001) {
+        float maskFade = 1.0 - smoothstep(0.62, 1.02, radius);
+        if (RiftMask.y > 0.5 && maskFade <= 0.004) {
+            discard;
+        }
+        fragColor = vec4(0.85, 0.07, 0.05, RiftMask.x * maskFade) * ColorModulator;
+        return;
+    }
 
     // Seamless Cartesian fBM (no atan -pi/+pi seam) animated in real seconds.
     float wobble = fbm2(n * 2.8 + vec2(seed * 3.1, -seconds * 0.55));

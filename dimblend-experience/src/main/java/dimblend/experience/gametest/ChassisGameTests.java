@@ -103,7 +103,8 @@ public final class ChassisGameTests {
         });
     }
 
-    @GameTest(template = "empty", templateNamespace = "dimblend_chassis", timeoutTicks = 450)
+    @GameTest(template = "empty", templateNamespace = "dimblend_chassis",
+            batch = "chassis_both_blueprints", timeoutTicks = 450)
     public static void bothBlueprintsAssembleAndStayForceLoaded(GameTestHelper helper) {
         ServerLevel level = rotating(helper);
         BlockPos power = new BlockPos(192, 65, 0);
@@ -172,7 +173,8 @@ public final class ChassisGameTests {
         });
     }
 
-    @GameTest(template = "empty", templateNamespace = "dimblend_chassis", timeoutTicks = 100)
+    @GameTest(template = "empty", templateNamespace = "dimblend_chassis",
+            batch = "chassis_placement_selection", timeoutTicks = 100)
     public static void placementRefundAndSelectionSpawnsImmediately(GameTestHelper helper) {
         ServerLevel level = rotating(helper);
         BlockPos center = new BlockPos(384, 65, 0);
@@ -226,6 +228,8 @@ public final class ChassisGameTests {
                 new dimblend.experience.chassis.ChassisChoicePayload(replacement, "power"));
         helper.assertTrue(level.getBlockState(center).isAir(), "the controller is consumed by the chosen preset");
         helper.assertTrue(ChassisConstruction.reserved(level, center), "the chosen preset starts building at once");
+        // Discard the queued build so later batches in dimblend:rotating do not observe a leaked car.
+        ChassisConstruction.discard(level, center);
         helper.succeed();
     }
 

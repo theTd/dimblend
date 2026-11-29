@@ -3,6 +3,7 @@ package dimblend.client.bandrift;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
@@ -85,6 +86,74 @@ class BandRiftSpringTest {
         assertTrue(train.latched(), "a 20 m/s train starts tearing 38 blocks out");
         run(train, 30.0, 20.0, 1.0);
         assertTrue(train.openFactor() > 0.9);
+    }
+
+    @Test
+    void sableProfileDoublesEveryDistanceAndNothingElse() {
+        // A train crosses a boundary at 40-100 blocks/s, so its window has to be roughly twice
+        // the player's or the doorway would already be shut by the time it arrives.
+        assertEquals(88.0, BandRiftSpring.SABLE.farDistance(), 1.0E-9);
+        assertEquals(32.0, BandRiftSpring.SABLE.openNearBase(), 1.0E-9);
+        assertEquals(44.0, BandRiftSpring.SABLE.approachLeadMax(), 1.0E-9);
+        assertEquals(2.0, BandRiftSpring.SABLE.farDistance() / BandRiftSpring.PLAYER.farDistance(), 1.0E-9);
+        assertEquals(2.0, BandRiftSpring.SABLE.openNearBase() / BandRiftSpring.PLAYER.openNearBase(), 1.0E-9);
+        // Aperture size is the other axis: the player gets a peephole, the train the real doorway.
+        assertEquals(0.5, BandRiftSpring.PLAYER.apertureScale(), 1.0E-9);
+        assertEquals(1.0, BandRiftSpring.SABLE.apertureScale(), 1.0E-9);
+        // 32 + 44 = 76 < 88: even the fastest lead keeps 12 blocks of closed curtain.
+        assertEquals(76.0, BandRiftSpring.openNear(BandRiftSpring.SABLE, 500.0), 1.0E-9);
+        assertTrue(BandRiftSpring.openNear(BandRiftSpring.SABLE, 500.0)
+                < BandRiftSpring.SABLE.farDistance());
+        // The pre-D2 constants are the player's, so every older call site and test is unchanged.
+        assertEquals(BandRiftSpring.PLAYER.farDistance(), BandRiftSpring.FAR_DISTANCE, 1.0E-9);
+        assertEquals(BandRiftSpring.PLAYER.openNearBase(), BandRiftSpring.OPEN_NEAR_BASE, 1.0E-9);
+        assertEquals(BandRiftSpring.PLAYER.approachLeadMax(), BandRiftSpring.APPROACH_LEAD_MAX, 1.0E-9);
+    }
+
+    @Test
+    void theTrainOpensWhereThePlayerWouldStillSeeAClosedCurtain() {
+        // 60 blocks out is past the player's 44-block curtain but well inside the train's 88.
+        BandRiftSpring player = new BandRiftSpring();
+        run(player, 60.0, 0.0, 3.0);
+        assertTrue(player.openFactor() < 0.01, "player closed at 60: " + player.openFactor());
+
+        BandRiftSpring sable = new BandRiftSpring(BandRiftSpring.SABLE);
+        run(sable, 60.0, 0.0, 3.0);
+        double expected = BandRiftSpring.PREVIEW_TARGET * BandRiftSpring.smoothstep(
+                BandRiftSpring.SABLE.farDistance(), BandRiftSpring.SABLE.openNearBase(), 60.0);
+        assertEquals(expected, sable.openFactor(), 0.01);
+        assertTrue(sable.openFactor() > 0.1, "the train sees an open curtain here");
+        assertFalse(sable.latched(), "still the preview band");
+    }
+
+    @Test
+    void eachTriggerLatchesOnItsOwnCurve() {
+        // Same distance, same approach: the player's lead is capped at 22 (38-block threshold),
+        // the train's reaches 44 (76-block threshold).
+        BandRiftSpring player = new BandRiftSpring();
+        player.advance(70.0, 30.0, STEP);
+        assertFalse(player.latched(), "70 blocks is far outside the player's latched band");
+
+        BandRiftSpring sable = new BandRiftSpring(BandRiftSpring.SABLE);
+        sable.advance(70.0, 30.0, STEP);
+        assertTrue(sable.latched(), "70 < 32 + 40.5, so the train is already tearing");
+        run(sable, 70.0, 30.0, 1.5);
+        assertTrue(sable.openFactor() > 0.9);
+    }
+
+    @Test
+    void profileRejectsACurveWhoseLeadSwallowsTheClosedBand() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new BandRiftSpring.Profile("bad", 40.0, 16.0, 24.0, 1.0),
+                "farDistance must stay above openNearBase + approachLeadMax");
+        assertThrows(IllegalArgumentException.class,
+                () -> new BandRiftSpring.Profile("bad", 44.0, 16.0, 28.0, 1.0));
+    }
+
+    @Test
+    void defaultSpringIsThePlayerTrigger() {
+        assertEquals(BandRiftSpring.PLAYER, new BandRiftSpring().profile());
+        assertEquals(BandRiftSpring.PLAYER, new BandRiftSpring(null).profile(), "null is the player");
     }
 
     @Test

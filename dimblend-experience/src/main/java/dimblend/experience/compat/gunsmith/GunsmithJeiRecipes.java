@@ -17,7 +17,7 @@ import net.minecraft.world.item.Items;
  * <ul>
  *   <li>剔除全部 {@code IAttachment}/{@code AttachmentItem} 铁砧修复配方（配件不可修）；</li>
  *   <li>将全部枪械的右侧维修材料替换为对应枪型满修所需数量的 {@code create:precision_mechanism}
- *       （手枪 1、冲锋枪 2、霰弹枪 1、步枪 3、狙击枪 4、机枪 3、重武器 1）。</li>
+ *       （手枪 1、冲锋枪 2、霰弹枪 2、步枪 3、狙击枪 4、机枪 3、重武器 1）。</li>
  * </ul>
  *
  * <p>JEI 槽位展示单组堆叠数量时应传 {@code List.of(new ItemStack(item, count))}

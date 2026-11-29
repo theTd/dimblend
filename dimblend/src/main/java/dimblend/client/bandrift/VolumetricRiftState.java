@@ -14,6 +14,20 @@ import java.util.Locale;
  * the shell to the last bit — a divergent copy would show as a seam between real and mirage
  * geometry.</p>
  *
+ * <p><b>Packed channels (D2).</b> The Sodium chunk program only ever receives these six vectors,
+ * and the mixin that feeds them is fixed configuration, so the second aperture has to travel
+ * inside channels that were either always zero or free:</p>
+ * <ul>
+ *   <li>{@code u_RiftPlane = (normalX, secCenterY, secCenterZ, planeW)} — {@code y/z} were always
+ *       {@code 0} (the normal is axis-aligned), so every shader now multiplies
+ *       {@code u_RiftPlane.x} explicitly instead of dotting {@code xyz};</li>
+ *   <li>{@code u_RiftCenter = (secOpen, centerY, centerZ, open)} — {@code x} was unused;</li>
+ *   <li>{@code u_RiftRadii = (secScale, radiusY, radiusZ, glitch)} — {@code x} was unused.</li>
+ * </ul>
+ * {@code secScale} is stored <em>relative</em> to the primary aperture's scale (the radii channels
+ * already carry the primary hole), so the shader rebuilds the second ellipse as
+ * {@code radii.yz * u_RiftRadii.x}.</p>
+ *
  * <p>Arrays are exposed read-only for the uniform writers; nothing outside this class mutates
  * them, and no accessor allocates (uniform upload is per region, per pass).</p>
  */
@@ -39,6 +53,8 @@ public final class VolumetricRiftState {
     private static double open;
     private static double glitch;
     private static double farLaneDistance = Double.POSITIVE_INFINITY;
+    /** The frame's shell, kept for {@link #reveals} (block entity culling runs after the passes). */
+    private static VolumetricRiftMath.Params params = null;
 
     private static int farDraws;
     private static int farDrawsThisFrame;
@@ -51,49 +67,52 @@ public final class VolumetricRiftState {
     /**
      * Publishes this frame's shell.
      *
-     * @param params     camera-relative shell from {@link VolumetricRiftMath#volume}
+     * @param shell      camera-relative shell from {@link VolumetricRiftMath#volume} (both holes)
      * @param glowRed    far-lane glow colour
      * @param nearLaneId lane name of the band the camera is in
      * @param farLaneId  lane name of the band across the seam
+     * @param openFactor combined opening (the stronger of the two triggers)
      */
     public static void activate(
-            VolumetricRiftMath.Params params,
+            VolumetricRiftMath.Params shell,
             float glowRed, float glowGreen, float glowBlue,
             int seamSlabX, String nearLaneId, String farLaneId,
             double seamDistance, double openFactor, double glitchDensity,
             double seconds) {
         active = true;
+        params = shell;
         slabX = seamSlabX;
         nearLane = nearLaneId == null ? "" : nearLaneId;
         farLane = farLaneId == null ? "" : farLaneId;
         distance = seamDistance;
         open = openFactor;
         glitch = glitchDensity;
-        PLANE[0] = params.normalX();
-        PLANE[1] = params.normalY();
-        PLANE[2] = params.normalZ();
-        PLANE[3] = params.planeW();
-        CENTER[0] = params.centerX();
-        CENTER[1] = params.centerY();
-        CENTER[2] = params.centerZ();
-        CENTER[3] = params.open();
-        RADII[0] = params.radiusX();
-        RADII[1] = params.radiusY();
-        RADII[2] = params.radiusZ();
-        RADII[3] = params.glitch();
+        PLANE[0] = shell.normalX();
+        PLANE[1] = shell.secCenterY();
+        PLANE[2] = shell.secCenterZ();
+        PLANE[3] = shell.planeW();
+        CENTER[0] = shell.secOpen();
+        CENTER[1] = shell.centerY();
+        CENTER[2] = shell.centerZ();
+        CENTER[3] = shell.open();
+        RADII[0] = shell.secScale();
+        RADII[1] = shell.radiusY();
+        RADII[2] = shell.radiusZ();
+        RADII[3] = shell.glitch();
         STYLE[0] = glowRed;
         STYLE[1] = glowGreen;
         STYLE[2] = glowBlue;
         STYLE[3] = (float) seconds;
-        CAM[0] = params.camX();
-        CAM[1] = params.camY();
-        CAM[2] = params.camZ();
-        CAM[3] = params.rimWidth();
+        CAM[0] = shell.camX();
+        CAM[1] = shell.camY();
+        CAM[2] = shell.camZ();
+        CAM[3] = shell.rimWidth();
     }
 
     /** No active seam (or S2 not usable this frame): every mask is off. */
     public static void deactivate() {
         active = false;
+        params = null;
         mode = VolumetricRiftMath.MODE_OFF;
         lightOverride = 0;
         slabX = Integer.MIN_VALUE;
@@ -102,6 +121,7 @@ public final class VolumetricRiftState {
         distance = 0.0;
         open = 0.0;
         glitch = 0.0;
+        CENTER[0] = 0.0F;
         CENTER[3] = 0.0F;
     }
 
@@ -141,12 +161,37 @@ public final class VolumetricRiftState {
         return distance;
     }
 
+    /** Combined opening of both triggers; what the far pass and the reverse mask gate on. */
     public static double open() {
         return open;
     }
 
     public static double glitch() {
         return glitch;
+    }
+
+    /** Primary (player) hole opening, camera-relative radius scaling excluded. */
+    public static float primaryOpen() {
+        return CENTER[3];
+    }
+
+    /** Secondary (Sable) hole opening. */
+    public static float secondaryOpen() {
+        return CENTER[0];
+    }
+
+    /** Secondary hole's radius scale relative to the primary hole. */
+    public static float secondaryScale() {
+        return RADII[0];
+    }
+
+    /** World X of the mask plane this frame, or {@code NaN} when there is no shell. */
+    public static double cloakPlaneX() {
+        if (!active || slabX == Integer.MIN_VALUE) {
+            return Double.NaN;
+        }
+        // planeW is |cloakX - cameraX| and normalX says which way the camera looks at the wall.
+        return CAM[0] + PLANE[0] * PLANE[3];
     }
 
     public static float[] plane() {
@@ -172,6 +217,24 @@ public final class VolumetricRiftState {
 
     public static float[] cam() {
         return CAM;
+    }
+
+    /**
+     * Whether a whole block at world {@code (x,y,z)} is revealed by this frame's aperture, i.e.
+     * whether its block entity (the gateway starfield) may be drawn.
+     *
+     * <p>Used by {@code WarpGateMembraneRenderer#shouldRender}: outside the hole the gate cube is
+     * coplanar with the mirage tableau, so drawing it there would win the {@code LEQUAL} depth test
+     * and paint starfield over the landscape — the "closed seam leaks starfield" bug.</p>
+     */
+    public static boolean reveals(double cameraX, double cameraY, double cameraZ,
+                                  double x, double y, double z) {
+        VolumetricRiftMath.Params shell = params;
+        if (!active || shell == null) {
+            return false;
+        }
+        return VolumetricRiftMath.reveals(shell,
+                (float) (x - cameraX), (float) (y - cameraY), (float) (z - cameraZ));
     }
 
     /** Called once before the far frame's first pass; resets the per-frame draw counter. */
@@ -216,11 +279,13 @@ public final class VolumetricRiftState {
     /** One-line uniform dump for {@code /dimblendrift diag}. */
     public static String describe() {
         return String.format(Locale.ROOT,
-                "rift=%s mode=%d slabX=%s near=%s far=%s dist=%.1f open=%.3f glitch=%.3f "
-                        + "plane=%.2f,%.2f,%.2f w=%.2f radii=%.2f,%.2f,%.2f",
+                "rift=%s mode=%d slabX=%s near=%s far=%s dist=%.1f "
+                        + "open=%.3f (player=%.3f sable=%.3f x%.2f) glitch=%.3f "
+                        + "plane=%.2f,%.2f,%.2f w=%.3f radii=%.2f,%.2f",
                 active ? "active" : "idle", mode,
                 slabX == Integer.MIN_VALUE ? "?" : Integer.toString(slabX),
-                nearLane, farLane, distance, open, glitch,
-                PLANE[0], PLANE[1], PLANE[2], PLANE[3], RADII[0], RADII[1], RADII[2]);
+                nearLane, farLane, distance, open,
+                CENTER[3], CENTER[0], RADII[0], glitch,
+                PLANE[0], PLANE[1], PLANE[2], PLANE[3], RADII[1], RADII[2]);
     }
 }

@@ -32,7 +32,7 @@ class GunsmithMathTest {
     void mechanismsForAllSevenGunTypes() {
         assertEquals(1, GunsmithMath.mechanismsForFullRepair("pistol"));
         assertEquals(2, GunsmithMath.mechanismsForFullRepair("smg"));
-        assertEquals(1, GunsmithMath.mechanismsForFullRepair("shotgun"));
+        assertEquals(2, GunsmithMath.mechanismsForFullRepair("shotgun"));
         assertEquals(3, GunsmithMath.mechanismsForFullRepair("rifle"));
         assertEquals(4, GunsmithMath.mechanismsForFullRepair("sniper"));
         assertEquals(3, GunsmithMath.mechanismsForFullRepair("mg"));
@@ -49,7 +49,7 @@ class GunsmithMathTest {
     void repairPerMechanismUsesCeilDivision() {
         assertEquals(800, GunsmithMath.repairPerMechanism(800, "pistol"));
         assertEquals(600, GunsmithMath.repairPerMechanism(1200, "smg"));
-        assertEquals(750, GunsmithMath.repairPerMechanism(750, "shotgun"));
+        assertEquals(375, GunsmithMath.repairPerMechanism(750, "shotgun"));
         // 1000 / 3 必须向上取整为 334，确保 3 件修满 1000 不差 1 点
         assertEquals(334, GunsmithMath.repairPerMechanism(1000, "rifle"));
         assertEquals(150, GunsmithMath.repairPerMechanism(600, "sniper"));

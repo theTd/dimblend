@@ -22,14 +22,14 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 /**
  * N6 分液池下界蒸发的运行时覆盖（{@link ItemDrainNetherEvaporation} + mixin；纯函数单测见
- * {@code ItemDrainNetherEvaporationTest}）：下界群系水按 50 mB/s 扣、排空即止；主世界群系
+ * {@code ItemDrainNetherEvaporationTest}）：下界群系水按默认 1 mB/s 扣、排空即止；主世界群系
  * 不扣；下界群系岩浆不扣。群系用 {@link GameTestBiomes#overwrite} 改写测试点周围 3x3 区块
  * （{@code BiomeManager} 取样会跨 quart，只改单区块会读回混合结果），用例收尾在 finally
  * 里恢复原群系，避免污染同世界后续用例。
  *
- * <p>节拍：每 10 tick 一拍、默认每拍 25 mB；105 tick 内落 10–11 拍，故断言扣量是 25 的
- * 整数倍且不为 0，不钉具体拍数。模板复用 {@code item_drain_refill} 空平台。
- * 仅 Create 在场时注册（ModList 守卫，见 {@code DimBlend}）。</p>
+ * <p>节拍：每 10 tick 一拍、默认 1 mB/s（每两拍扣 1 mB，余数跨拍累加）；105 tick 内落
+ * 10–11 拍，对应扣量 4–6 mB（理论 5 mB，留 1 拍相位余量）。模板复用 {@code item_drain_refill}
+ * 空平台。仅 Create 在场时注册（ModList 守卫，见 {@code DimBlend}）。</p>
  */
 @GameTestHolder("dimblend_experience")
 @PrefixGameTestTemplate(false)
@@ -38,7 +38,7 @@ public final class ItemDrainNetherEvaporationGameTests {
     private static final String TEMPLATE = "item_drain_refill";
     private static final String NAMESPACE = "dimblend_experience";
     private static final BlockPos DRAIN = new BlockPos(1, 1, 1);
-    /** 105 tick：默认速率下落 10–11 拍（每拍 25 mB），留出对齐余量。 */
+    /** 105 tick：默认 1 mB/s 下落 10–11 拍（每两拍 1 mB，合计 5 mB），留出对齐余量。 */
     private static final int WAIT_TICKS = 105;
 
     private ItemDrainNetherEvaporationGameTests() {
@@ -53,10 +53,9 @@ public final class ItemDrainNetherEvaporationGameTests {
                 try {
                     int stored = storedMb(helper);
                     int drained = 1000 - stored;
-                    helper.assertTrue(drained >= 25,
-                            "nether water must evaporate at least one 25 mb beat, drained " + drained);
-                    helper.assertTrue(drained % 25 == 0,
-                            "evaporation must drain whole 25 mb beats at default 50 mb/s, drained " + drained);
+                    helper.assertTrue(drained >= 4 && drained <= 6,
+                            "nether water must evaporate ~5 mb in " + WAIT_TICKS
+                                    + " ticks at default 1 mb/s, drained " + drained);
                     helper.assertTrue(stored > 0,
                             "1000 mb must not be fully drained within " + WAIT_TICKS + " ticks, stored " + stored);
                     helper.succeed();
@@ -108,8 +107,8 @@ public final class ItemDrainNetherEvaporationGameTests {
     public static void evaporationEmptiesPoolWithoutGoingNegative(GameTestHelper helper) {
         withBiome(helper, Biomes.NETHER_WASTES, () -> {
             placeDrain(helper);
-            // 100 mB < 4 拍 * 25 mB：排空后余量清零，不能因"欠账"继续扣/报负
-            fill(helper, new FluidStack(Fluids.WATER, 100), 100);
+            // 3 mB < 105 tick 默认 1 mB/s 蒸发量（~5 mB）：排空后余量清零，不能因"欠账"继续扣/报负
+            fill(helper, new FluidStack(Fluids.WATER, 3), 3);
             helper.runAfterDelay(WAIT_TICKS, () -> {
                 try {
                     helper.assertTrue(storedMb(helper) == 0,

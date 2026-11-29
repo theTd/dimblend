@@ -258,7 +258,11 @@ public final class CarPlans {
             solid.add(redstone);
             solid.add(lamp);
         }
-        int topDy = kind == CarKind.BRAKE ? 2 : 0;
+        // The brake car's lamp (dy 2) is the highest block. The crystal car draws one deck layer
+        // (dy 0), but its soul-campfire pedestals stand one cell above that deck (dy 1) and are
+        // written after assembly, so the plotted box must cover them or the plot would grow after
+        // the mass was computed (the same rule as the nest's reward layer).
+        int topDy = kind == CarKind.BRAKE ? 2 : 1;
         return new Plan(kind, (FLAT_LENGTH - 1) / 2, (WIDTH - 1) / 2, topDy,
                 List.copyOf(solid), List.copyOf(ore), null, bogey, couplers(solid),
                 List.copyOf(ends), redstone, lamp);

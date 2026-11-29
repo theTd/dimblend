@@ -5,19 +5,20 @@ package dimblend.client.bandrift;
  * ({@code sodium:blocks/block_layer_opaque} after our injection, and
  * {@code dimblend:mirage_terrain}) and by the unit tests.
  *
- * <p><b>What it decides.</b> The seam at {@code slabX = k * bandSize} carries two complete,
- * symmetric universes: A = real west of the plane plus band-A mirage east of it, B = the mirror
- * image. Two questions are answered per fragment:</p>
+ * <p><b>What it decides.</b> The seam at {@code slabX = k * bandSize} carries a one-block wall
+ * (the {@code warp_gate} column: {@code biomesoplenty:null_block} with gateway cells for the vault
+ * cross-section) plus two complete, symmetric universes: A = real west of the plane plus band-A
+ * mirage east of it, B = the mirror image. Two questions are answered per fragment:</p>
  * <ol>
- *   <li>{@link #eval} 鈥?did the camera-to-fragment ray pass <em>through the aperture on the
- *       stationary seam plane</em> {@code X = slabX}? A fragment reached through the aperture
- *       belongs to the <em>other</em> universe and is drawn by the second pass; a fragment
- *       reached without crossing it belongs to the near universe. This is a ray/plane
- *       intersection inside a fixed {@code (Y,Z)} ellipse, <b>not</b> a point-inside-shape test:
- *       a point far behind the plane must stay "other", otherwise the far band would be clipped
- *       into a fish bowl. And because the aperture lives on the world-locked plane, walking
- *       toward the seam never drags the glowing opening forward with the camera.</li>
- *   <li>{@link #keeps} 鈥?the four exclusive pass masks:
+ *   <li>{@link #eval} — did the camera-to-fragment ray pass <em>through the aperture on the
+ *       stationary <b>cloak plane</b></em>? A fragment reached through the aperture belongs to the
+ *       <em>other</em> universe and is drawn by the second pass; a fragment reached without
+ *       crossing it belongs to the near universe. This is a ray/plane intersection inside a fixed
+ *       {@code (Y,Z)} ellipse, <b>not</b> a point-inside-shape test: a point far behind the plane
+ *       must stay "other", otherwise the far band would be clipped into a fish bowl. And because
+ *       the aperture lives on the world-locked plane, walking toward the seam never drags the
+ *       glowing opening forward with the camera.</li>
+ *   <li>{@link #keeps} — the four exclusive pass masks:
  *       <ul>
  *         <li>{@code mode 1} real near side, {@code mode 3} near-universe mirage on the far side;</li>
  *         <li>{@code mode 2} real far side through the aperture, {@code mode 4} far-universe mirage
@@ -27,6 +28,33 @@ package dimblend.client.bandrift;
  *       Every {@code (nearSide, other)} pair is kept by exactly one mode, so the four passes
  *       partition space with no overlap and no gaps.</li>
  * </ol>
+ *
+ * <p><b>The cloak plane.</b> D1 puts a one-block physical wall back at {@code [slabX, slabX + 1]},
+ * so the mask plane can no longer sit on the wall's near face: a fragment exactly on it would z-fight
+ * with the wall (and with the mirage tableau, which is a mirror about that same face). The plane is
+ * therefore pushed {@link #CLOAK_OFFSET} blocks <em>towards the camera</em> — {@code slabX - 0.04}
+ * from the west, {@code slabX + 1.04} from the east — which keeps the whole wall column strictly on
+ * the far side of the test, so:
+ * <ul>
+ *   <li>outside the aperture the wall is discarded by the near pass and the near band's mirage
+ *       paints its place (a seamless landscape, "the wall is hidden");</li>
+ *   <li>inside the aperture the wall / gateway column survives in the far pass and the block
+ *       entity renderer sees the doorway.</li>
+ * </ul>
+ * The 0.04 offset is far below the 7.5-block section-centre margin, so the flat section rule
+ * ({@link #nearSideSection}) is unaffected.</p>
+ *
+ * <p><b>Two apertures.</b> D2 gives the player and every force-loaded Sable sub-level their own
+ * spring (see {@code BandRiftSpring.Profile}): the player's hole is half size, the train's is the
+ * full vault cross-section. Both are evaluated against the same world-locked hit point and the
+ * same fracture noise, then unioned ({@code hit = a || b}, rim = the nearer edge), so a standing
+ * player and an approaching train never starve each other and the two holes share one tattered
+ * vocabulary.</p>
+ *
+ * <p><b>No surface glow on the wall.</b> Pre-D1 the "cut surface" rim lit every fragment just
+ * behind the plane; with a flat wall 0.04 blocks behind it, that painted the whole wall in the far
+ * lane's colour (the reported red wash). The rim is now the <b>silhouette only</b>: a thin band on
+ * the torn edge, width derived from {@link #RIM_WIDTH}, nothing on the revealed surface itself.</p>
  *
  * <p>All coordinates are camera-relative block positions (the same space the Sodium vertex
  * shader passes as {@code v_WorldRel}). The math is written in {@code float} with the same
@@ -43,15 +71,17 @@ public final class VolumetricRiftMath {
     /** Mirage pass 2: the far universe projected onto the near side. Unused since 07. */
     public static final int MODE_FAR_MIRAGE = 4;
 
-    /** Below this open factor the aperture does not exist at all (no second pass, no far sky). */
+    /** Below this open factor an aperture does not exist at all (no hole, no far-projected geometry). */
     public static final float CLOSED_OPEN = 0.002F;
     /**
-     * {@code u_RiftRadii.x}. The aperture no longer has any depth: every fragment is resolved on
-     * the world-locked seam plane, so the X radius only has to stay a finite positive number for
-     * the uniform layout (and for any old shader that still reads {@code .x}).
+     * How far the mask plane sits in front of the wall's camera-facing face, in blocks. Kept well
+     * below a block: big enough to kill the z-fight against the wall and the mirrored tableau, far
+     * too small to see as a step.
      */
-    public static final float MIN_RADIUS = 0.05F;
-    /** Default distance over which the cut-surface glow decays inside the shell, in blocks. */
+    public static final float CLOAK_OFFSET = 0.04F;
+    /** Thickness of the restored {@code warp_gate} wall column, in blocks. */
+    public static final float WALL_THICKNESS = 1.0F;
+    /** Default width of the silhouette rim, in blocks (the GLSL turns it into a normalised width). */
     public static final float RIM_WIDTH = 0.45F;
     /** {@code solidScale} ramps in over this range of {@code openFactor} (mirror of the GLSL). */
     public static final float SOLID_EDGE_LOW = 0.20F;
@@ -70,20 +100,47 @@ public final class VolumetricRiftMath {
     public static final float SHELL_LOCK_RADIUS = 16.0F;
     /** From this distance on the rift aperture is centred on the camera itself. */
     public static final float SHELL_FREE_RADIUS = 28.0F;
+    /** {@code openFactor} below which a gateway block entity is never worth drawing. */
+    public static final float REVEAL_MIN_OPEN = 0.35F;
 
     private VolumetricRiftMath() {
     }
 
-    /** One frame's aperture: plane, camera-relative centre, radii and the world-locked noise seed. */
-    public record Params(
-            float normalX, float normalY, float normalZ, float planeW,
-            float centerX, float centerY, float centerZ, float open,
-            float radiusX, float radiusY, float radiusZ, float glitch,
-            float seconds, float camX, float camY, float camZ, float rimWidth) {
+    /**
+     * One trigger's hole: where it is centred (world {@code Y,Z}, turned camera-relative on the
+     * plane), whether it is open, and how big it is relative to the vault cross-section.
+     */
+    public record Aperture(double centerY, double centerZ, double open, double scale) {
+        /** A hole that never opens (the "no second trigger" case). */
+        public static final Aperture NONE = new Aperture(0.0, 0.0, 0.0, 1.0);
+    }
 
-        /** True when this frame has no shell at all. */
+    /**
+     * One frame's two apertures: plane, primary hole, secondary hole and the world-locked
+     * noise seed.
+     *
+     * <p>The six uniform vectors this is published as are packed, because Sodium's chunk program
+     * only ever receives the six {@code u_Rift*} uniforms (the mixin that writes them is fixed
+     * configuration): {@code u_RiftPlane = (normalX, secCenterY, secCenterZ, planeW)},
+     * {@code u_RiftCenter = (secOpen, centerY, centerZ, open)},
+     * {@code u_RiftRadii = (secScale, radiusY, radiusZ, glitch)}. The plane normal is always
+     * axis-aligned {@code ±X}, so the shader multiplies by {@code u_RiftPlane.x} explicitly instead
+     * of dotting with {@code xyz}.</p>
+     */
+    public record Params(
+            float normalX, float planeW,
+            float centerY, float centerZ, float open, float radiusY, float radiusZ,
+            float secCenterY, float secCenterZ, float secOpen, float secScale,
+            float glitch, float seconds, float camX, float camY, float camZ, float rimWidth) {
+
+        /** True when this frame has no hole at all. */
         public boolean closed() {
-            return this.open <= CLOSED_OPEN;
+            return this.open <= CLOSED_OPEN && this.secOpen <= CLOSED_OPEN;
+        }
+
+        /** The stronger of the two holes: what the far pass and the red mask gate on. */
+        public float openCombined() {
+            return Math.max(this.open, this.secOpen);
         }
     }
 
@@ -93,15 +150,63 @@ public final class VolumetricRiftMath {
     }
 
     /**
-     * Builds the frame's shell from world-space inputs.
+     * World X of the mask plane for a camera at {@code cameraX}: the camera-facing face of the wall
+     * column, pushed {@link #CLOAK_OFFSET} blocks towards the camera.
      *
-     * @param slabX       seam block X ({@code k * bandSize})
-     * @param centerWorldY vault centre Y in world space
-     * @param centerWorldZ vault centre Z in world space
-     * @param open        spring opening in {@code [0,1]}
-     * @param radiusY     cross-section half height (blocks), already including the bulge margin
-     * @param radiusZ     cross-section half width (blocks), already including the bulge margin
-     * @param glitch      random hole density in {@code [0,0.35]}
+     * @param slabX the wall column ({@code k * bandSize}); the wall occupies {@code [slabX, slabX + 1]}
+     */
+    public static double cloakPlaneX(int slabX, double cameraX) {
+        boolean west = cameraX <= slabX + 0.5;
+        double offset = 0.04D;
+        return west
+                ? (double) slabX - offset
+                : (double) slabX + (double) WALL_THICKNESS + offset;
+    }
+
+    /**
+     * Builds the frame's shell from world-space inputs, full form: primary (player) aperture,
+     * secondary (Sable) aperture, and the camera-facing wall face.
+     *
+     * @param slabX      wall column X ({@code k * bandSize}); the wall is {@code [slabX, slabX+1]}
+     * @param cloakX     mask plane X, i.e. {@link #cloakPlaneX}
+     * @param primary    the player's hole (its {@code scale} shrinks the canonical radii)
+     * @param secondary  the train's hole, or {@link Aperture#NONE}
+     * @param radiusY    cross-section half height (blocks), already including the bulge margin
+     * @param radiusZ    cross-section half width (blocks), already including the bulge margin
+     * @param glitch     random hole density in {@code [0,0.35]}
+     */
+    public static Params volume(
+            int slabX, double cloakX,
+            double cameraX, double cameraY, double cameraZ,
+            Aperture primary, Aperture secondary,
+            double radiusY, double radiusZ, double glitch,
+            double seconds, double rimWidth) {
+        double direction = cameraX < cloakX ? 1.0 : -1.0;
+        // Absolute distance, not the signed product: the product is -0.0 when the camera stands
+        // exactly on the plane, and a negative zero in a uniform is a needless special case.
+        double planeDistance = Math.abs(cloakX - cameraX);
+        Aperture main = primary == null ? Aperture.NONE : primary;
+        Aperture extra = secondary == null ? Aperture.NONE : secondary;
+        double primaryScale = Math.max(1.0E-3, main.scale());
+        double secScale = Math.max(1.0E-3, extra.scale() / primaryScale);
+        return new Params(
+                (float) direction, (float) planeDistance,
+                (float) (main.centerY() - cameraY), (float) (main.centerZ() - cameraZ),
+                (float) Math.max(0.0, Math.min(1.0, main.open())),
+                (float) Math.max(1.0E-3, radiusY * primaryScale),
+                (float) Math.max(1.0E-3, radiusZ * primaryScale),
+                (float) (extra.centerY() - cameraY), (float) (extra.centerZ() - cameraZ),
+                (float) Math.max(0.0, Math.min(1.0, extra.open())),
+                (float) Math.max(1.0E-3, Math.min(8.0, secScale)),
+                (float) Math.max(0.0, glitch),
+                (float) seconds,
+                modulo64(cameraX), modulo64(cameraY), modulo64(cameraZ),
+                (float) Math.max(0.05, rimWidth));
+    }
+
+    /**
+     * Single-trigger form kept for the pre-D2 call sites and tests: the mask plane sits on the
+     * seam itself, the aperture is full size and there is no second hole.
      */
     public static Params volume(
             int slabX,
@@ -109,28 +214,9 @@ public final class VolumetricRiftMath {
             double centerWorldY, double centerWorldZ,
             double open, double radiusY, double radiusZ, double glitch,
             double seconds, double rimWidth) {
-        double direction = cameraX < slabX ? 1.0 : -1.0;
-        // Absolute distance, not the signed product: the product is -0.0 when the camera stands
-        // exactly on the plane, and a negative zero in a uniform is a needless special case.
-        double planeDistance = Math.abs(slabX - cameraX);
-        float planeW = (float) planeDistance;
-        // The X radius is a constant, never derived from planeDistance or open: the aperture is
-        // resolved on the world-locked plane itself, so the glowing front face stays exactly at
-        // X = slabX while the player walks the last fifteen blocks toward it. Deriving it from the
-        // distance (radiusX = open^2 * 14, clamped to planeDistance - 1) used to slide the whole
-        // opening forward at the speed of the player.
-        float radiusX = MIN_RADIUS;
-        return new Params(
-                (float) direction, 0.0F, 0.0F, planeW,
-                (float) (slabX - cameraX), (float) (centerWorldY - cameraY), (float) (centerWorldZ - cameraZ),
-                (float) open,
-                radiusX,
-                (float) Math.max(1.0E-3, radiusY),
-                (float) Math.max(1.0E-3, radiusZ),
-                (float) Math.max(0.0, glitch),
-                (float) seconds,
-                modulo64(cameraX), modulo64(cameraY), modulo64(cameraZ),
-                (float) Math.max(0.05, rimWidth));
+        return volume(slabX, slabX, cameraX, cameraY, cameraZ,
+                new Aperture(centerWorldY, centerWorldZ, open, 1.0), Aperture.NONE,
+                radiusY, radiusZ, glitch, seconds, rimWidth);
     }
 
     /** {@code world % 64} in {@code [0,64)}: keeps the pixel grid world-locked as the camera moves. */
@@ -156,18 +242,19 @@ public final class VolumetricRiftMath {
         };
     }
 
-    /** True when the fragment is on the camera's side of the seam plane. */
+    /** True when the fragment is on the camera's side of the mask plane. */
     public static boolean nearSide(Params p, float x, float y, float z) {
-        return x * p.normalX() + y * p.normalY() + z * p.normalZ() < p.planeW();
+        // The plane normal is always ±X; y/z carry the secondary aperture centre (see Params).
+        return p.normalX() * x < p.planeW();
     }
 
     /**
      * Pass-side test anchored on the fragment's chunk section instead of its own interpolated
      * position.
      *
-     * <p><b>Why.</b> A real chunk section whose west face is coplanar with the seam plane has
-     * every vertex on {@code dot(v_WorldRel, normal) == planeW}. Perspective-correct interpolation
-     * of a perspective-divided varying is only accurate to a few ULP, so that wall flips between
+     * <p><b>Why.</b> A real chunk section whose camera-facing face is coplanar with the mask plane
+     * has every vertex on {@code normalX * x == planeW}. Perspective-correct interpolation of a
+     * perspective-divided varying is only accurate to a few ULP, so that wall flips between
      * "near" and "far" per pixel and ~half of it leaks into the wrong pass. The section centre is
      * a {@code flat} varying: constant per primitive, exact, and 8 blocks off the plane for a
      * chunk-aligned seam, so the side is read from the section whenever the section is far enough
@@ -179,8 +266,7 @@ public final class VolumetricRiftMath {
      */
     public static boolean nearSideSection(Params p, float x, float y, float z,
                                           float secCenterX, float secCenterY, float secCenterZ) {
-        float secDiff = secCenterX * p.normalX() + secCenterY * p.normalY() + secCenterZ * p.normalZ()
-                - p.planeW();
+        float secDiff = p.normalX() * secCenterX - p.planeW();
         if (Math.abs(secDiff) >= SECTION_CENTER_MARGIN) {
             return secDiff < 0.0F;
         }
@@ -211,14 +297,56 @@ public final class VolumetricRiftMath {
     }
 
     /**
+     * One aperture against one already-resolved hit point: {@code (hit, edgeMetric)}.
+     *
+     * <p>{@code edgeMetric} is 1.0 for a miss so that {@code min()} over both apertures picks the
+     * hitting one, and the smaller value (i.e. the nearer torn edge) when both hit.</p>
+     */
+    public static float[] holeFor(float hitY, float hitZ, float hitWx, float hitWy, float hitWz,
+                                  float wobble, float open, float glitch, float seconds,
+                                  float centerY, float centerZ, float radiusY, float radiusZ) {
+        if (open <= CLOSED_OPEN) {
+            return MISS_EDGE;
+        }
+        float deltaY = (hitY - centerY) / radiusY;
+        float deltaZ = (hitZ - centerZ) / radiusZ;
+        float radial = (float) Math.sqrt(deltaY * deltaY + deltaZ * deltaZ);
+        if (radial >= APERTURE_LIMIT) {
+            return MISS_EDGE;
+        }
+        float solidScale = smoothstep(SOLID_EDGE_LOW, SOLID_EDGE_HIGH, open);
+        float solidEdge = solidScale * (0.74F + 0.38F * wobble);
+        if (radial < solidEdge) {
+            return new float[]{1.0F, Math.abs(radial - solidEdge)};
+        }
+        float fringe = holeFringe(solidScale, solidEdge);
+        if (radial < fringe && glitch > 0.001F) {
+            float cellX = floor(hitWx * 12.0F);
+            float cellY = floor(hitWy * 12.0F);
+            float cellZ = floor(hitWz * 12.0F);
+            float tick = floor(seconds * 10.0F);
+            float cellHash = hash(
+                    cellX + tick * 7.13F,
+                    cellY + tick * 3.71F,
+                    cellZ + tick * 11.17F);
+            if (cellHash < glitch) {
+                return new float[]{1.0F, 0.055F};
+            }
+        }
+        return MISS_EDGE;
+    }
+
+    /** {@code (hit, edgeMetric)} for a miss: edgeMetric 1.0 lets {@code min()} pick the hit. */
+    private static final float[] MISS_EDGE = {0.0F, 1.0F};
+
+    /**
      * Evaluates the aperture for one camera-relative fragment position: the mirror of
-     * {@code dimblendEvalRift}. The ray is intersected with the stationary seam plane and the
-     * intersection point is normalised inside a fixed {@code (Y,Z)} ellipse, so the opening is
-     * pinned in world space instead of being dragged along with the camera.
+     * {@code dimblendEvalRift}. The ray is intersected with the stationary mask plane and the
+     * intersection point is normalised inside the two fixed {@code (Y,Z)} ellipses, so the opening
+     * is pinned in world space instead of being dragged along with the camera.
      */
     public static Rim eval(Params p, float x, float y, float z) {
-        float open = p.open();
-        if (open <= CLOSED_OPEN) {
+        if (p.open <= CLOSED_OPEN && p.secOpen <= CLOSED_OPEN) {
             return Rim.MISS;
         }
         float distance = (float) Math.sqrt(x * x + y * y + z * z);
@@ -227,12 +355,12 @@ public final class VolumetricRiftMath {
         float dirY = y * invDistance;
         float dirZ = z * invDistance;
 
-        float denom = dirX * p.normalX() + dirY * p.normalY() + dirZ * p.normalZ();
+        float denom = dirX * p.normalX;
         if (denom <= 1.0E-4F) {
             // The ray runs parallel to the plane (or backwards out of it): no aperture crossing.
             return Rim.MISS;
         }
-        float tPlane = p.planeW() / denom;
+        float tPlane = p.planeW / denom;
         if (tPlane < 0.0F || distance < tPlane) {
             // The plane is behind the camera, or this fragment sits in front of the opening.
             return Rim.MISS;
@@ -240,76 +368,61 @@ public final class VolumetricRiftMath {
         float hitX = dirX * tPlane;
         float hitY = dirY * tPlane;
         float hitZ = dirZ * tPlane;
-        float radiusY = Math.max(p.radiusY(), 1.0E-3F);
-        float radiusZ = Math.max(p.radiusZ(), 1.0E-3F);
-        float deltaY = (hitY - p.centerY()) / radiusY;
-        float deltaZ = (hitZ - p.centerZ()) / radiusZ;
-        float radial = (float) Math.sqrt(deltaY * deltaY + deltaZ * deltaZ);
-        if (radial >= APERTURE_LIMIT) {
+        float radiusY = Math.max(p.radiusY, 1.0E-3F);
+        float radiusZ = Math.max(p.radiusZ, 1.0E-3F);
+        // Two-octave world-locked voxel fBM on a 1/8-block grid: the opening is a stable hole
+        // punched through the world at the mask plane, so its tattered edge never swims with the
+        // camera. Both apertures share the same hit point and the same noise field.
+        float hitVx = voxel8(hitX + p.camX);
+        float hitVy = voxel8(hitY + p.camY);
+        float hitVz = voxel8(hitZ + p.camZ);
+        float wobble = edgeWobble(hitVx, hitVy, hitVz, p.seconds);
+        float glitch = clamp(p.glitch, 0.0F, 0.35F);
+        float[] primary = holeFor(hitY, hitZ, hitVx, hitVy, hitVz, wobble, p.open, glitch, p.seconds,
+                p.centerY, p.centerZ, radiusY, radiusZ);
+        float secRadiusY = Math.max(1.0E-3F, radiusY * p.secScale);
+        float secRadiusZ = Math.max(1.0E-3F, radiusZ * p.secScale);
+        float[] secondary = holeFor(hitY, hitZ, hitVx, hitVy, hitVz, wobble, p.secOpen, glitch, p.seconds,
+                p.secCenterY, p.secCenterZ, secRadiusY, secRadiusZ);
+        if (primary[0] < 0.5F && secondary[0] < 0.5F) {
             return Rim.MISS;
         }
-        // Two-octave world-locked voxel fBM on a 1/8-block grid: the opening is a stable hole
-        // punched through the world at X = slabX, so its tattered edge never swims with the camera.
-        float hitVx = voxel8(hitX + p.camX());
-        float hitVy = voxel8(hitY + p.camY());
-        float hitVz = voxel8(hitZ + p.camZ());
-        float wobble = edgeWobble(hitVx, hitVy, hitVz, p.seconds());
-        float solidScale = smoothstep(SOLID_EDGE_LOW, SOLID_EDGE_HIGH, open);
-        float solidEdge = solidScale * (0.74F + 0.38F * wobble);
-        float glitch = clamp(p.glitch(), 0.0F, 0.35F);
-        boolean hole = false;
-        float border = 1.0F;
-        float fringe = holeFringe(solidScale, solidEdge);
-        if (radial < fringe && glitch > 0.001F) {
-            float cellX = floor(hitVx * 12.0F);
-            float cellY = floor(hitVy * 12.0F);
-            float cellZ = floor(hitVz * 12.0F);
-            float tick = floor(p.seconds() * 10.0F);
-            float cellHash = hash(
-                    cellX + tick * 7.13F,
-                    cellY + tick * 3.71F,
-                    cellZ + tick * 11.17F);
-            hole = cellHash < glitch;
-            if (hole) {
-                // Subtle lane-tinted rim on tattered fracture cells without white QR blowout.
-                border = 0.055F;
-            }
-        }
+        float edgeMetric = Math.min(primary[1], secondary[1]);
+        float silhouette = 1.0F - smoothstep(0.0F, silhouetteWidth(p.rimWidth), edgeMetric);
+        // World-locked 1/16-block pinpricks: the fracture rim twinkles instead of glowing flat.
         float spark = hash(
                 floor(hitVx * 16.0F),
                 floor(hitVy * 16.0F),
-                floor(hitVz * 16.0F) + floor(p.seconds() * 7.0F)) >= 0.985F ? 1.0F : 0.0F;
-        boolean hit = false;
-        float edgeMetric = 1.0F;
-        if (radial < solidEdge) {
-            hit = true;
-            edgeMetric = Math.abs(radial - solidEdge);
-        } else if (hole) {
-            hit = true;
-            edgeMetric = border;
+                floor(hitVz * 16.0F) + floor(p.seconds * 7.0F)) >= 0.985F ? 1.0F : 0.0F;
+        float rim = silhouette + spark * silhouette * 0.35F;
+        return new Rim(true, Math.min(1.0F, rim));
+    }
+
+    /**
+     * True when a whole block cell must be drawn by its block entity because the aperture reveals
+     * it. The camera-relative cell centre is put through exactly the same test the fragment mask
+     * runs, so the gateway starfield can never appear outside the hole (outside, its cube is
+     * coplanar with the mirage tableau and would win the {@code LEQUAL} depth test).
+     */
+    public static boolean reveals(Params p, float x, float y, float z) {
+        if (p.openCombined() < REVEAL_MIN_OPEN) {
+            return false;
         }
-        if (!hit) {
-            return Rim.MISS;
-        }
-        // Surf rim: a near-side wall or the real terrain that the aperture cuts through.
-        // Silhouette rim: the punched hole edge right on the stationary plane.
-        float surface = 1.0F - smoothstep(0.0F, Math.max(p.rimWidth(), 0.05F), distance - tPlane);
-        float silhouette = 1.0F - smoothstep(0.0F, 0.09F, edgeMetric);
-        float rim = Math.max(surface * 0.85F, silhouette);
-        // World-locked 1/16-block pinpricks: the fracture rim twinkles instead of glowing flat.
-        float rimSpark = spark * (silhouette + surface * 0.35F);
-        return new Rim(true, Math.min(1.0F, rim + rimSpark * 0.35F));
+        return eval(p, x, y, z).hit();
     }
 
     /**
      * Radius (in normalised {@code (Y,Z)} aperture units) inside which fracture cells may be
      * punched. Tied to the solid edge so the crack fringe stays a thin tatter on the aperture rim:
-     * the offset is {@code 0.14 * max(solidScale, 0.25)}, i.e. at most 0.049 of the radius, against
-     * the old flat {@code solidEdge + 0.22} which scattered holes over half the opening the moment
-     * the first crack appeared.
+     * the offset is {@code 0.14 * max(solidScale, 0.25)}, i.e. at most 0.049 of the radius.
      */
     public static float holeFringe(float solidScale, float solidEdge) {
         return Math.min(1.0F, solidEdge + 0.14F * Math.max(solidScale, 0.25F));
+    }
+
+    /** Normalised half-width of the silhouette rim, derived from the block width uniform. */
+    public static float silhouetteWidth(float rimWidth) {
+        return clamp(rimWidth * 0.20F, 0.02F, 0.30F);
     }
 
     /**

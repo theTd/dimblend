@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * 跨 Sable 子层级线缆几何（{@link CrossSableWireGeometry}）单元测试：
- * 2px 见方截面、CCA 下垂曲线、环心居中、端点贴合，以及"跨子层级"判据。
+ * 2px 见方截面、纯直线中心线、小灯位姿补偿、环心居中、端点贴合，以及"跨子层级"判据。
  */
 class CrossSableWireGeometryTest {
 
@@ -33,7 +33,7 @@ class CrossSableWireGeometryTest {
     // ---------------------------------------------------------------- 曲线
 
     @Test
-    void centerlineMatchesCcaCurveAndEndpoints() {
+    void centerlineIsAPureStraightLineBetweenEndpoints() {
         float x = 4.0F;
         float y = 2.0F;
         float z = -3.0F;
@@ -43,27 +43,50 @@ class CrossSableWireGeometryTest {
 
         assertEquals((CrossSableWireGeometry.SEGMENTS + 1) * 3, points.length);
 
-        // P[0] = (0,0,0)；P[24] = (x,y,z)（两端下垂为 0）
+        // P[0] = (0,0,0)；P[24] = (x,y,z)
         assertPointEquals(0.0F, 0.0F, 0.0F, points, 0);
         assertPointEquals(x, y, z, points, CrossSableWireGeometry.SEGMENTS);
 
-        // 任意分段：fx = x·part、fz = z·part，fy 走 CCA 的抛物线 + hang
+        // 任意分段：三个分量都是纯线性插值，没有 hang 也没有 catenary
         for (int index = 0; index <= CrossSableWireGeometry.SEGMENTS; index++) {
             float part = (float) index / (float) CrossSableWireGeometry.SEGMENTS;
-            float expectedY = (y > 0.0F
-                    ? y * part * part
-                    : y - y * (1.0F - part) * (1.0F - part))
-                    + CrossSableWireGeometry.hang(part, dis, maxLength);
-            assertPointEquals(x * part, expectedY, z * part, points, index);
+            assertPointEquals(x * part, y * part, z * part, points, index);
         }
 
-        // y < 0 走另一支：y − y(1−part)²
+        // 中点必须严格落在两端连线的中点上（去掉垂度/高度差曲线的锁定断言）
+        int mid = CrossSableWireGeometry.SEGMENTS / 2;
+        assertEquals(y / 2.0F, points[mid * 3 + 1], EPS, "中点 Y = 两端 Y 的中点");
+
+        // 终点低于起点时同样直线（旧实现走 y − y(1−part)² 分支）
         float[] descending = CrossSableWireGeometry.centerline(1.0F, -2.0F, 0.0F, 4.0F, 16.0F);
-        int mid = 12;
+        for (int index = 0; index <= CrossSableWireGeometry.SEGMENTS; index++) {
+            float part = (float) index / (float) CrossSableWireGeometry.SEGMENTS;
+            assertPointEquals(part, -2.0F * part, 0.0F, descending, index);
+        }
+    }
+
+    @Test
+    void lightCompensationMatchesCcaInternalOffset() {
+        // CCA lights(...) 内部：fy = catenary(part, y) + hang(part, dis) + LIGHT_Y_OFFSET
         float part = 0.5F;
-        assertEquals(-2.0F - (-2.0F) * (1.0F - part) * (1.0F - part)
-                        + CrossSableWireGeometry.hang(part, 4.0F, 16.0F),
-                descending[mid * 3 + 1], EPS);
+        float y = 2.0F;
+        float dis = 8.0F;
+        float expectedCatenary = y * part * part;
+        assertEquals(expectedCatenary, CrossSableWireGeometry.catenary(part, y), EPS);
+
+        // 向下（y < 0）：y − y(1−part)²
+        assertEquals(-2.0F - (-2.0F) * 0.25F,
+                CrossSableWireGeometry.catenary(0.5F, -2.0F), EPS);
+
+        // 两端：catenary 归零
+        assertEquals(0.0F, CrossSableWireGeometry.catenary(0.0F, y), EPS);
+        assertEquals(y, CrossSableWireGeometry.catenary(1.0F, y), EPS);
+
+        float expected = expectedCatenary + CrossSableWireGeometry.hang(part, dis, 16.0F);
+        assertEquals(expected, CrossSableWireGeometry.lightYOffset(part, y, dis, 16.0F), EPS);
+
+        // 补偿量为 0 的情形：等高端点且 part 取端点（catenary 与 hang 都归零）
+        assertEquals(0.0F, CrossSableWireGeometry.lightYOffset(0.0F, 0.0F, dis, 16.0F), EPS);
     }
 
     @Test

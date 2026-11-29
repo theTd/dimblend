@@ -1,10 +1,12 @@
 package dimblend.client;
 
 import dimblend.DimBlendRegistries;
+import dimblend.band.BandTrainMath;
 import dimblend.worldgen.BandLayout;
-import java.util.OptionalDouble;
+import java.util.Optional;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.GameType;
@@ -21,12 +23,13 @@ import net.minecraft.world.level.GameType;
  * "前方到达：…" (random-drawn neighbors show 未知, except for creative players
  * who get the real next lane; names come from {@code BandLaneSync} pushes,
  * mapped by {@link BandLaneNames}); off the corridor the lines hide. Wherever
- * the player is, a vertical marker pins the train centroid x pushed by
- * the server (see {@link ClientBandTrain} and {@code dimblend.band.BandTrainLocator})
- * so the player can see where the train is; it is white normally and red while
- * {@link dimblend.api.BandTrainMarker} overrides the target with {@code alert}
- * (the dragon-chase nest); when the train is in another band
- * the marker clamps to the bar edge on the train's side. The position must come
+ * the player is, the two ends of the train pushed by the server (see
+ * {@link ClientBandTrain} and {@code dimblend.band.BandTrainLocator}) are drawn as
+ * 1px pixel glyphs over the bar — {@code >} at the head, {@code [} at the tail — so
+ * the player can see where the train is; they are white normally and collapse into
+ * one red vertical bar while {@link dimblend.api.BandTrainMarker} overrides the
+ * target with {@code alert} (the dragon-chase nest); when the train is in another
+ * band each glyph clamps to the bar edge on that end's side. The position must come
  * from the server — force-load tickets are server-only and Sable drops
  * sub-levels beyond its 320-block network tracking range — and the client keeps
  * the last received value, so the marker stays put instead of vanishing while
@@ -53,6 +56,22 @@ public final class BandProgressHud {
     private static final int TRAIN_MARKER_COLOR = 0xFFFFFFFF;
     /** 警戒白线（龙巢目标，{@link dimblend.api.BandTrainMarker.Marker#alert()}）：需求 §3.3 白线变红。 */
     private static final int ALERT_MARKER_COLOR = 0xFFFF3030;
+    /** 车头字形 {@code >}：3×5 位图，1 像素一列，与 5px 高的进度条同高。 */
+    private static final int[][] HEAD_GLYPH = {
+        {1, 0, 0},
+        {1, 1, 0},
+        {1, 1, 1},
+        {1, 1, 0},
+        {1, 0, 0},
+    };
+    /** 车尾字形 {@code [}：竖笔 + 上下两横。 */
+    private static final int[][] TAIL_GLYPH = {
+        {1, 1, 0},
+        {1, 0, 0},
+        {1, 0, 0},
+        {1, 0, 0},
+        {1, 1, 0},
+    };
     /**
      * 两行区域文字的显示半宽（|z| &lt; 16，轨道走廊）。与白线的列车走廊
      * {@link dimblend.band.BandTrainMath#TRAIN_HALF_WIDTH}（7）是两个独立口径：
@@ -127,25 +146,55 @@ public final class BandProgressHud {
     }
 
     /**
-     * 1px 竖杠，标出服务端下发的列车质心位置；火车不在玩家当前区段时
-     * 钉在指向火车那一侧的边缘，提示往回走的方向。警戒（龙巢）时画红。
+     * 列车两端各一个 1px 像素字形：车头画 {@code >}、车尾画 {@code [}（需求 A16）。列车不在玩家
+     * 当前区段时，各自钉在指向车头的更远那一侧边缘，提示往回走的方向。警戒（龙巢）时只画一条
+     * 红色的 1px 竖杠，两个列车字形都不画——龙巢不是列车，标两个端点会误导。
+     *
+     * <p>为什么是像素字形而不是文字：进度条只有 5px 高，{@code mc.font} 的 8px 行高会把字挤
+     * 到条外面；3×5 字形按位图逐像素 {@code fill} 出来，与条同高，也不受字体与 GUI scale 的
+     * 字形度量影响。字形宽 3px，因此左端被夹在 {@code [left+1, left+BAR_WIDTH-3]}，永远不越出
+     * 进度条的描边内框。</p>
      */
     private static void drawTrainMarker(GuiGraphics graphics, Minecraft mc, int left, int barTop,
             int bandSize, int region) {
-        OptionalDouble trainX = ClientBandTrain.centerX(mc.level);
-        if (trainX.isEmpty()) {
+        Optional<BandTrainMath.Selection> extent = ClientBandTrain.extent(mc.level);
+        if (extent.isEmpty()) {
             return;
         }
-        int color = ClientBandTrain.alert(mc.level) ? ALERT_MARKER_COLOR : TRAIN_MARKER_COLOR;
-        int trainBlockX = (int) Math.floor(trainX.getAsDouble());
-        int trainRegion = BandLayout.regionOfBlockX(trainBlockX, bandSize);
-        int markerX;
-        if (trainRegion == region) {
-            float trainProgress = Math.floorMod(trainBlockX, bandSize) / (float) bandSize;
-            markerX = left + 1 + Math.round(trainProgress * (BAR_WIDTH - 2));
-        } else {
-            markerX = trainRegion < region ? left : left + BAR_WIDTH - 1;
+        BandTrainMath.Selection both = extent.get();
+        if (ClientBandTrain.alert(mc.level)) {
+            // 警戒目标只有一个点：沿用旧版的 1px 红竖杠（条外上下各溢出 1px，便于在边缘也能看到）。
+            int markerX = markerColumn(both.headX(), left, bandSize, region, 1);
+            graphics.fill(markerX, barTop - 1, markerX + 1, barTop + BAR_HEIGHT + 1, ALERT_MARKER_COLOR);
+            return;
         }
-        graphics.fill(markerX, barTop - 1, markerX + 1, barTop + BAR_HEIGHT + 1, color);
+        drawGlyph(graphics, HEAD_GLYPH, markerColumn(both.headX(), left, bandSize, region, 3),
+                barTop, TRAIN_MARKER_COLOR);
+        drawGlyph(graphics, TAIL_GLYPH, markerColumn(both.tailX(), left, bandSize, region, 3),
+                barTop, TRAIN_MARKER_COLOR);
+    }
+
+    /** 世界 X → 字形最左侧像素列；字形以标记点为中心，并按字形宽度夹在条内。 */
+    private static int markerColumn(double worldX, int left, int bandSize, int region, int glyphWidth) {
+        int blockX = (int) Math.floor(worldX);
+        int trainRegion = BandLayout.regionOfBlockX(blockX, bandSize);
+        int column = BandTrainMath.markerColumn(blockX, trainRegion, region, bandSize, left, BAR_WIDTH);
+        if (glyphWidth <= 1) {
+            return column;
+        }
+        return Mth.clamp(column - (glyphWidth - 1) / 2, left + 1, left + BAR_WIDTH - glyphWidth - 1);
+    }
+
+    /** 把 3×5 位图逐像素画到条上；{@code x} 是字形最左侧像素列。 */
+    private static void drawGlyph(GuiGraphics graphics, int[][] pattern, int x, int barTop, int color) {
+        for (int row = 0; row < pattern.length; row++) {
+            for (int col = 0; col < pattern[row].length; col++) {
+                if (pattern[row][col] == 0) {
+                    continue;
+                }
+                int px = x + col;
+                graphics.fill(px, barTop + row, px + 1, barTop + row + 1, color);
+            }
+        }
     }
 }

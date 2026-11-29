@@ -70,6 +70,14 @@ public class TrainPressuredTubeBlock extends PipeBlock implements EntityBlock, I
 
     private static final Direction[] DIRECTIONS = Direction.values();
 
+    /**
+     * 混液自毁期间对"支架掉落物品"的抑制计数（{@link #destroyForMixedFluid} 成对自增/自减）。
+     *
+     * <p>只在服务端主线程的破坏栈里非零：{@code Level#destroyBlock(pos, false)} 的 {@code dropBlock=false}
+     * 只压住方块本体，而 {@link #onRemove} 里支架是<b>另一条</b>无条件掉落路径，必须单独压住。</p>
+     */
+    private static int bracketDropSuppression;
+
     public TrainPressuredTubeBlock(Properties properties) {
         super(0.25f, properties);
         BlockState state = stateDefinition.any();
@@ -219,11 +227,34 @@ public class TrainPressuredTubeBlock extends PipeBlock implements EntityBlock, I
                 }
             }
             if (!level.isClientSide) {
-                removeBracket(level, pos, true).ifPresent(stack -> Block.popResource(level, pos, stack));
+                Optional<ItemStack> bracket = removeBracket(level, pos, true);
+                if (bracketDropSuppression <= 0) {
+                    bracket.ifPresent(stack -> Block.popResource(level, pos, stack));
+                }
             }
             level.removeBlockEntity(pos);
         }
         super.onRemove(state, level, pos, newState, isMoving);
+    }
+
+    /**
+     * 混液自毁：破坏管道本体<b>与支架</b>，但两者都不掉落成物品。
+     *
+     * <p>{@code dropBlock=false} 只压住方块本体，支架掉落是 {@link #onRemove} 里的另一条路径
+     * （{@code removeBracket(...).ifPresent(popResource)}），所以这里用 {@link #bracketDropSuppression}
+     * 成对开关把它一起压住：支架仍从方块实体上摘掉（不留孤儿），只是不变成物品——
+     * 否则"灌错流体"就成了免费拆支架的玩法。</p>
+     *
+     * <p>池的整链重置不在这里做：{@link #onRemove} 的 {@code markPending + removeLinksAt} 已经覆盖
+     * 本侧与跨车厢对侧的清池，本方法只负责"破坏 + 不掉落"。</p>
+     */
+    public static void destroyForMixedFluid(ServerLevel level, BlockPos pos) {
+        bracketDropSuppression++;
+        try {
+            level.destroyBlock(pos, false);
+        } finally {
+            bracketDropSuppression--;
+        }
     }
 
     // ------------------------------------------------------------------ 支架安装

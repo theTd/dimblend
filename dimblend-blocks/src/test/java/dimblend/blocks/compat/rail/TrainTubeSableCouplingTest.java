@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
+import java.util.ConcurrentModificationException;
+import java.util.Iterator;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
@@ -29,30 +31,36 @@ class TrainTubeSableCouplingTest {
 
     /**
      * 测试用 actor：{@code ids} 可以为 {@code null}（= 接口默认实现"我没有依赖"），
-     * 也可以让取依赖那一步直接抛 NPE（模拟上游 {@code AutomaticCouplerBlockEntity} 的 {@code List.of(null)}）。
+     * 也可以让取依赖那一步直接抛 {@code failure}（{@code null} = 不抛；模拟上游
+     * {@code AutomaticCouplerBlockEntity} 的 {@code List.of(null)} 及其它第三方实现抛出的
+     * {@code IllegalStateException} / {@code IllegalArgumentException}）。
      */
-    private record Actor(List<UUID> ids, boolean throwsOnAccess) {
+    private record Actor(List<UUID> ids, RuntimeException failure) {
 
         static Actor none() {
-            return new Actor(null, false);
+            return new Actor(null, null);
         }
 
         static Actor empty() {
-            return new Actor(List.of(), false);
+            return new Actor(List.of(), null);
         }
 
         static Actor broken() {
-            return new Actor(null, true);
+            return new Actor(null, new NullPointerException("List.of(null)"));
+        }
+
+        static Actor brokenWith(RuntimeException failure) {
+            return new Actor(null, failure);
         }
 
         /** 允许混入 {@code null} 元素（有的上游用可变集合登记依赖）。 */
         static Actor dependsOn(UUID... targets) {
-            return new Actor(Arrays.asList(targets), false);
+            return new Actor(Arrays.asList(targets), null);
         }
 
         List<UUID> deps() {
-            if (this.throwsOnAccess) {
-                throw new NullPointerException("List.of(null)");
+            if (this.failure != null) {
+                throw this.failure;
             }
             return this.ids;
         }
@@ -89,6 +97,26 @@ class TrainTubeSableCouplingTest {
         assertFalse(anyDependsOn(List.of(Actor.broken()), target));
     }
 
+    /**
+     * B2 的加固：任何 {@code RuntimeException}（不只 NPE）都必须就地兜住。
+     *
+     * <p>旧实现只 catch {@code NullPointerException}：一个抛 {@code IllegalStateException} 的第三方 actor
+     * 会让异常逃出 {@code onWrenched}，被 {@code ServerPacketListener#onPacketError} 静默吞掉，
+     * 玩家看到的就是"正确位置右键毫无反应"；同一段代码还在每 tick 复核路径上，会真的打崩服务器 tick。</p>
+     */
+    @Test
+    void anyRuntimeExceptionFromAActorIsContainedAndTheRestStillCounts() {
+        UUID target = uuid();
+        assertTrue(anyDependsOn(List.of(
+                Actor.brokenWith(new IllegalStateException("third-party actor went bad")),
+                Actor.brokenWith(new IllegalArgumentException("bad dependency table")),
+                Actor.brokenWith(new UnsupportedOperationException("immutable?")),
+                Actor.dependsOn(target)), target),
+                "非 NPE 的 RuntimeException 也必须只跳过该 actor，后面的直接挂接仍要判定为 true");
+        assertFalse(anyDependsOn(List.of(
+                Actor.brokenWith(new IllegalStateException("only broken actors"))), target));
+    }
+
     // ------------------------------------------------------------------ 退化输入
 
     @Test
@@ -105,6 +133,31 @@ class TrainTubeSableCouplingTest {
         assertTrue(anyDependsOn(List.of(Actor.dependsOn(null, uuid(), target)), target),
                 "依赖集合里的 null 元素要跳过，后面的命中项仍要生效");
         assertFalse(anyDependsOn(List.of(Actor.dependsOn(null, null)), target));
+    }
+
+    @Test
+    void brokenActorListIsContained() {
+        // 枚举器本身坏了（Iterable#iterator 就抛 / 迭代期间集合被并发修改）：只能判"没挂接"
+        Iterable<Actor> exploding = () -> new Iterator<>() {
+            @Override
+            public boolean hasNext() {
+                throw new ConcurrentModificationException("actor list mutated during iteration");
+            }
+
+            @Override
+            public Actor next() {
+                throw new IllegalStateException("unreachable");
+            }
+        };
+        assertFalse(anyDependsOn(exploding, uuid()));
+    }
+
+    @Test
+    void actorIteratingCollectivelyIsStillReadable() {
+        // 正向对照：同形状的"作者自己实现的 Iterable"（非 List）也必须能正常命中
+        UUID target = uuid();
+        Iterable<Actor> custom = () -> List.of(Actor.none(), Actor.dependsOn(target)).iterator();
+        assertTrue(anyDependsOn(custom, target));
     }
 
     @Test

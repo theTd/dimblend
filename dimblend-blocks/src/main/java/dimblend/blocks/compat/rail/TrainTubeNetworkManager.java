@@ -35,7 +35,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
  *   <li>整条分量（含跨车厢另一端）共用一个 <b>100 mB</b> 池；</li>
  *   <li><b>任何</b>拓扑变更（加/拆方块、建/断连接）都把受影响分量的池清空；</li>
  *   <li>端点资格 = 本地连接数恰好 1；跨车厢只允许端点对端点，且两端所在子层级必须直接挂接、
- *       世界距离 ≤ 16 格；</li>
+ *       世界距离 ≤ 24 格；</li>
  *   <li>所有方块读取都走 {@code getChunkSource().getChunkNow(...)}（{@code dimblend-dev} §8.28），
  *       绝不在 tick 路径上阻塞加载区块。</li>
  * </ul>
@@ -49,12 +49,20 @@ public final class TrainTubeNetworkManager {
     private static final int PENDING_BUDGET = 32;
 
     /**
-     * 每 tick 复核时的<b>断开</b>阈值，比建链阈值（{@code TrainTubeNetworkMath#MAX_LINK_DISTANCE} = 16）
-     * 宽 2 格：车钩物理抖动会让两端世界距离轻微变化，用同一个 16 会让已建连接反复掉线又重连。
+     * 每 tick 复核时的<b>断开</b>阈值，比建链阈值（{@code TrainTubeNetworkMath#MAX_LINK_DISTANCE} = 24）
+     * 宽 2 格：车钩物理抖动会让两端世界距离轻微变化，用同一个 24 会让已建连接反复掉线又重连。
      */
-    private static final double LINK_DROP_DISTANCE = 18.0;
+    private static final double LINK_DROP_DISTANCE = 26.0;
 
     private static final Map<ResourceKey<Level>, Set<BlockPos>> PENDING = new HashMap<>();
+
+    /**
+     * 液池<b>流体身份</b>变过、还没把新快照推给客户端的维度（见 {@link #flushPoolSync}）。
+     *
+     * <p>泵每 tick 都在改池里的 mB 量，但护目镜只显示流体类型：量变化绝不能触发发包。这里只在
+     * "空 ⇄ 非空"或"流体类型换了"时登记一次。</p>
+     */
+    private static final Set<ResourceKey<Level>> POOL_DIRTY = new HashSet<>();
 
     private static final Map<Long, Component> CACHE = new HashMap<>();
     private static long cacheGameTime = Long.MIN_VALUE;
@@ -81,6 +89,14 @@ public final class TrainTubeNetworkManager {
         }
         flushPending(level);
         validateLinks(level);
+        flushPoolSync(level);
+    }
+
+    /** 液池流体身份变过：本 tick 末把新快照推给该维度所有玩家（每次同步只推一次）。 */
+    private static void flushPoolSync(ServerLevel level) {
+        if (POOL_DIRTY.remove(level.dimension())) {
+            syncLinks(level);
+        }
     }
 
     /** 拓扑可能变了（连接位翻转、方块被拆）：记下来，等本 tick 末统一清池。 */
@@ -247,8 +263,10 @@ public final class TrainTubeNetworkManager {
             }
         }
         for (String key : stale) {
-            data.removePool(key);
-            invalidateCache();
+            if (data.removePool(key)) {
+                invalidateCache();
+                markPoolDirty(level);
+            }
         }
     }
 
@@ -276,7 +294,12 @@ public final class TrainTubeNetworkManager {
 
     public static void storePool(ServerLevel level, BlockPos pos, FluidStack stack) {
         Component component = trace(level, pos);
-        TrainTubeSavedData.get(level).putPool(component.key(), stack);
+        TrainTubeSavedData data = TrainTubeSavedData.get(level);
+        FluidStack previous = data.pool(component.key());
+        data.putPool(component.key(), stack);
+        if (fluidIdentityChanged(previous, stack)) {
+            markPoolDirty(level);
+        }
     }
 
     /** 清空 {@code pos} 所在分量的池（拓扑变更的统一动作）。 */
@@ -285,8 +308,31 @@ public final class TrainTubeNetworkManager {
             return;
         }
         Component component = trace(level, pos);
-        TrainTubeSavedData.get(level).putPool(component.key(), FluidStack.EMPTY);
+        TrainTubeSavedData data = TrainTubeSavedData.get(level);
+        FluidStack previous = data.pool(component.key());
+        data.putPool(component.key(), FluidStack.EMPTY);
         invalidateCache();
+        if (previous != null && !previous.isEmpty()) {
+            markPoolDirty(level);
+        }
+    }
+
+    private static void markPoolDirty(ServerLevel level) {
+        POOL_DIRTY.add(level.dimension());
+    }
+
+    /**
+     * 护目镜只看流体类型：量变化与组件差异都不该发包（泵每 tick 都在改量）。
+     *
+     * <p>"空 ⇄ 非空"也算身份变化——空管的护目镜行必须立刻消失，不能等到下一次拓扑变更。</p>
+     */
+    private static boolean fluidIdentityChanged(@Nullable FluidStack before, @Nullable FluidStack after) {
+        boolean beforeEmpty = before == null || before.isEmpty();
+        boolean afterEmpty = after == null || after.isEmpty();
+        if (beforeEmpty || afterEmpty) {
+            return beforeEmpty != afterEmpty;
+        }
+        return !FluidStack.isSameFluid(before, after);
     }
 
     // ------------------------------------------------------------------ 分量 BFS
@@ -388,9 +434,10 @@ public final class TrainTubeNetworkManager {
     // ------------------------------------------------------------------ 同步
 
     public static void syncLinks(ServerLevel level) {
-        // 每个玩家的快照都必须带上"他自己的挂起选择"，所以逐人构造，不再共用一份包
+        // 每个玩家的快照都必须带上"他自己的挂起选择"，所以逐人构造；液池条目与选择无关，只算一次
+        List<TrainTubeLinksPayload.PoolEntry> pools = poolEntries(level);
         for (ServerPlayer player : level.players()) {
-            PacketDistributor.sendToPlayer(player, payloadFor(level, player));
+            PacketDistributor.sendToPlayer(player, payloadFor(level, player, pools));
         }
     }
 
@@ -398,12 +445,44 @@ public final class TrainTubeNetworkManager {
         if (!(player.level() instanceof ServerLevel level)) {
             return;
         }
-        PacketDistributor.sendToPlayer(player, payloadFor(level, player));
+        PacketDistributor.sendToPlayer(player, payloadFor(level, player, poolEntries(level)));
     }
 
-    private static TrainTubeLinksPayload payloadFor(ServerLevel level, ServerPlayer player) {
-        return TrainTubeLinksPayload.of(level.dimension(), TrainTubeSavedData.get(level).links(),
+    private static TrainTubeLinksPayload payloadFor(ServerLevel level, ServerPlayer player,
+            List<TrainTubeLinksPayload.PoolEntry> pools) {
+        return TrainTubeLinksPayload.of(level.dimension(), TrainTubeSavedData.get(level).links(), pools,
                 TrainTubeLinkInteraction.selectionOf(player));
+    }
+
+    /**
+     * 把每个<b>非空</b>液池展开成"分量内每个节点一条"的护目镜快照。
+     *
+     * <p>池按规范锚点（分量内字典序最小的节点键）存档，而玩家戴护目镜看的可能是管道中段，
+     * 所以这里对每个池跑一次 {@link #trace}（本 tick 内已缓存，且只读已加载区块），
+     * 把 {@link Component#nodes()} 的每个节点都用同一份流体登记进去。客户端按节点键直接查表。</p>
+     *
+     * <p>只在拓扑/流体身份变化时调用（见 {@link #POOL_DIRTY}），泵每 tick 的量变化不会走到这里。</p>
+     */
+    private static List<TrainTubeLinksPayload.PoolEntry> poolEntries(ServerLevel level) {
+        TrainTubeSavedData data = TrainTubeSavedData.get(level);
+        List<TrainTubeLinksPayload.PoolEntry> entries = new ArrayList<>();
+        for (String key : data.poolKeys()) {
+            FluidStack stack = data.pool(key);
+            if (stack == null || stack.isEmpty()) {
+                continue;
+            }
+            BlockPos anchor = parseNodePos(key);
+            if (anchor == null) {
+                // 键坏了（理论上不会）：至少让它自己的节点能看到
+                entries.add(new TrainTubeLinksPayload.PoolEntry(key, stack));
+                continue;
+            }
+            Component component = trace(level, anchor);
+            for (Node node : component.nodes()) {
+                entries.add(new TrainTubeLinksPayload.PoolEntry(nodeKey(node.pos(), node.subLevel()), stack));
+            }
+        }
+        return entries;
     }
 
     // ------------------------------------------------------------------ 方块读取

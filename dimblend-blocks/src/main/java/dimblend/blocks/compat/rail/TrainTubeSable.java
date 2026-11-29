@@ -1,5 +1,6 @@
 package dimblend.blocks.compat.rail;
 
+import java.util.Iterator;
 import java.util.UUID;
 import java.util.function.Function;
 
@@ -99,11 +100,20 @@ public final class TrainTubeSable {
         }
         // target.getUniqueId() 在 SubLevel#setUniqueId 之前是 null（字段初值 null，尽管接口标注 @NotNull）；
         // 交给纯函数统一按"没有目标"处理。
-        return TrainTubeSable.<BlockEntitySubLevelActor, SubLevel>dependenciesContainTarget(
-                plot.getBlockEntityActors(),
-                target.getUniqueId(),
-                BlockEntitySubLevelActor::sable$getConnectionDependencies,
-                SubLevel::getUniqueId);
+        try {
+            return TrainTubeSable.<BlockEntitySubLevelActor, SubLevel>dependenciesContainTarget(
+                    plot.getBlockEntityActors(),
+                    target.getUniqueId(),
+                    BlockEntitySubLevelActor::sable$getConnectionDependencies,
+                    SubLevel::getUniqueId);
+        } catch (RuntimeException brokenPlot) {
+            // 第二道闸：单个 actor 的异常已在纯函数里逐条吃掉，但 getBlockEntityActors() 返回的
+            // Iterable 在迭代期间被并发修改（例如另一条线程/物理钩子增删载具上的方块实体）会抛
+            // ConcurrentModificationException，那发生在 for-each 而不是某个 actor 内部。
+            // 这种"枚举器本身坏了"的情况只允许判"没挂接"，绝不允许把异常放出去——
+            // 每 tick 复核（TrainTubeNetworkManager#validateLinks）与扳手右键都在这一条上。
+            return false;
+        }
     }
 
     /**
@@ -114,6 +124,12 @@ public final class TrainTubeSable {
      * 既不用起 MC 引导，也不用造真子层级（{@code SubLevel} 抽象且构造要 {@code Level} 带 plot 容器）。</p>
      *
      * <p>容忍口径与 Sable 自己的 {@code SubLevelHelper} 一致，逐条见下面的注释。</p>
+     *
+     * <p><b>单个 actor 抛任何 {@code RuntimeException} 都只跳过它</b>：第三方 actor 的实现可能抛
+     * {@code IllegalStateException} / {@code IllegalArgumentException}（simurail 的
+     * {@code List.of(null)} 则是 NPE）。放出去就会沿着 {@code IWrenchable#onWrenched} →
+     * {@code PacketUtils} → {@code ServerPacketListener#onPacketError} 被静默吞掉，
+     * 玩家侧表现为"扳手右键毫无反馈"（B2 的现场），而每 tick 复核路径则会把服务器线程打崩。</p>
      */
     static <A, D> boolean dependenciesContainTarget(@Nullable Iterable<? extends A> actors, @Nullable UUID targetId,
             Function<? super A, ? extends Iterable<? extends D>> dependenciesOf,
@@ -121,13 +137,29 @@ public final class TrainTubeSable {
         if (targetId == null || actors == null) {
             return false;
         }
-        for (A actor : actors) {
+        Iterator<? extends A> iterator;
+        try {
+            iterator = actors.iterator();
+        } catch (RuntimeException brokenIterable) {
+            return false;
+        }
+        while (true) {
+            A actor;
+            try {
+                if (!iterator.hasNext()) {
+                    return false;
+                }
+                actor = iterator.next();
+            } catch (RuntimeException brokenIterable) {
+                // ② 枚举器本身坏了（典型：迭代期间集合被并发修改 → ConcurrentModificationException）。
+                // 这一层在 for-each 之外，逐 actor 的 catch 接不到，所以手动迭代单独兜一条。
+                return false;
+            }
             if (actor == null) {
                 continue;
             }
-            Iterable<? extends D> dependencies;
             try {
-                dependencies = dependenciesOf.apply(actor);
+                Iterable<? extends D> dependencies = dependenciesOf.apply(actor);
                 // 默认实现就是 return null（"我没有依赖"）：消防水枪/水带/各类 Create 兼容 actor、
                 // simurail 的 GangwayJoint 等都没覆写这个方法。Sable 的 SubLevelHelper 同样写
                 // `if (dependencies == null) continue;`，这里必须照抄，否则 for-each 当场 NPE。
@@ -142,15 +174,18 @@ public final class TrainTubeSable {
                         return true;
                     }
                 }
-            } catch (NullPointerException brokenActor) {
-                // 上游 AutomaticCouplerBlockEntity#sable$getConnectionDependencies 对"对端子层级已卸载/已删除"
+            } catch (RuntimeException brokenActor) {
+                // ① 上游 AutomaticCouplerBlockEntity#sable$getConnectionDependencies 对"对端子层级已卸载/已删除"
                 // 的伙伴无条件写 List.of(container.getSubLevel(partnerSubLevelID))，List.of(null) 立刻 NPE
                 // （dimblend-dev §8.42）。本模块不依赖 dimblend 核心的 AutomaticCouplerDependencyMixin，
                 // 所以只能就地在单个 actor 上兜住：一个坏 actor 不该让挂接判定失败，
                 // 更不该让每 tick 复核（TrainTubeNetworkManager#validateLinks）的服务器线程崩掉。
+                // ② 刻意放宽到 RuntimeException（2026-11-29）：任何第三方 actor 抛 IllegalStateException /
+                // IllegalArgumentException / CME 都会从 IWrenchable#onWrenched 冒到 PacketUtils，
+                // 被 ServerPacketListener#onPacketError 静默吞掉 —— 玩家看到的就是"扳手右键没反应"，
+                // 而下一 tick 的复核会真的把服务器 tick 打崩。作用域仍严格限制在单个 actor 内。
                 continue;
             }
         }
-        return false;
     }
 }

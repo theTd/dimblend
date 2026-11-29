@@ -99,12 +99,35 @@ public final class ChaseMath {
     public static final double FIREBALL_BACK = 12.0;
     public static final double FIREBALL_Y = 65.0;
 
-    /** §3.4: breath zone geometry on the track (about 40 blocks long, |z| <= 3, y 64-68). */
+    /** §3.4: breath trigger zone on the track (about 40 blocks long, |z| <= 3, y 64-68). */
     public static final double BREATH_BACK_FROM = 64.0;
     public static final double BREATH_BACK_TO = 24.0;
     public static final double BREATH_HALF_WIDTH = 3.0;
     public static final double BREATH_MIN_Y = 64.0;
     public static final double BREATH_MAX_Y = 68.0;
+
+    /**
+     * §3.4 breath particles: the car-sized trigger box above doubles as the brake latch and must
+     * never grow (it would catch neighbouring cars on the far side of the corridor), so the visible
+     * breath is a separate, much taller curtain across the tunnel. Nominal reach is
+     * {@code |z| <= 16, y = 64..96} (the brief's {@code z +-16, y +32}); it is then clamped to the
+     * carved cross-section so no particle ends up inside solid rock:
+     * {@code |z| <= 9} ({@code OakTrackCorridor.VAULT_RADIUS}) and {@code y <= 81}
+     * ({@code TRACK_Y + VAULT_APEX_DY}), row by row to the octagon ({@link #inBreathCurtain}).
+     */
+    public static final double BREATH_VISUAL_NOMINAL_HALF_WIDTH = 16.0D;
+    public static final double BREATH_VISUAL_NOMINAL_MIN_Y = 64.0D;
+    public static final double BREATH_VISUAL_NOMINAL_MAX_Y = 96.0D;
+    /** Clamped curtain reach: {@code OakTrackCorridor.VAULT_RADIUS}. Keep the two equal. */
+    public static final double BREATH_VISUAL_HALF_WIDTH = 9.0D;
+    /** Clamped curtain bottom: the carved opening starts at the track row (y = 64). */
+    public static final double BREATH_VISUAL_MIN_Y = 64.0D;
+    /** Clamped curtain top: {@code OakTrackCorridor.TRACK_Y + VAULT_APEX_DY} (y = 81). Keep equal. */
+    public static final double BREATH_VISUAL_MAX_Y = 81.0D;
+    /** Half thickness of the curtain slab along X (blocks): thin enough to read as a plane. */
+    public static final double BREATH_VISUAL_HALF_THICKNESS = 0.35D;
+    /** Curtain particles per tick per watching player (the trigger box no longer sprays any). */
+    public static final int BREATH_VISUAL_PARTICLES_PER_TICK = 14;
 
     /**
      * §3.4 minimum nest speed: {@code min(cap, 10 + (generation - 1) * step + 0.5 * floor(distance / growth))}.
@@ -240,6 +263,48 @@ public final class ChaseMath {
         double dx = x - centerX;
         double dz = z - centerZ;
         return dx * dx + dz * dz <= radius * radius;
+    }
+
+    /**
+     * Half width of the carved corridor at {@code dy} blocks above the track
+     * ({@code OakTrackCorridor.inVault}'s per-row table): 3, 5, 6, 7, 8, 8, then 9 for the wall
+     * rows, mirrored again towards the flat ceiling. {@code dy = -1} is the unopened floor row and
+     * {@code dy = 17} the carved ceiling row.
+     */
+    public static int breathCurtainHalfWidth(int dy) {
+        if (dy < -1 || dy > 17) {
+            return -1;
+        }
+        int shapeDy = dy + 1;
+        int apexFromFloor = 18;
+        int tier = Math.min(shapeDy, apexFromFloor - shapeDy);
+        return switch (tier) {
+            case 0 -> 3;
+            case 1 -> 5;
+            case 2 -> 6;
+            case 3 -> 7;
+            case 4, 5 -> 8;
+            default -> 9;
+        };
+    }
+
+    /**
+     * True when the block cell {@code (dz, dy)} — {@code dz} across the track and {@code dy} above
+     * it — is inside the carved vault, i.e. a breath curtain particle placed there will be seen
+     * rather than buried in rock.
+     *
+     * <p>Mirrors {@code dimblend.worldgen.OakTrackCorridor#inVault(int, int)} (the octagon of the
+     * carve): this module only imports {@code dimblend.api}, and a pure table here is the only way
+     * to unit-test the silhouette without a Minecraft classpath. {@code OakTrackCorridor}'s javadoc
+     * already warns that its tier table is copied into the band-rift membrane mesh; this curtain is
+     * a third copy, so if the octagon ever changes, all three must change together.
+     */
+    public static boolean inBreathCurtain(int dz, int dy) {
+        if (dy < 0) {
+            return false;
+        }
+        int halfWidth = breathCurtainHalfWidth(dy);
+        return halfWidth >= 0 && Math.abs(dz) <= halfWidth;
     }
 
     /**

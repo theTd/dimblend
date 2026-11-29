@@ -70,13 +70,43 @@ class TrainTubeNetworkMathTest {
     }
 
     @Test
-    void linkDistanceIsBoundedAtSixteenBlocks() {
-        assertEquals(16, TrainTubeNetworkMath.MAX_LINK_DISTANCE);
-        assertTrue(TrainTubeNetworkMath.withinLinkDistance(16, 0, 0));
-        assertFalse(TrainTubeNetworkMath.withinLinkDistance(16.001, 0, 0));
-        assertTrue(TrainTubeNetworkMath.withinLinkDistance(9, 12, 0), "9-12-15 直角三角形仍在 16 内");
-        assertFalse(TrainTubeNetworkMath.withinLinkDistance(10, 10, 10), "17.3 超限");
+    void linkDistanceIsBoundedAtTwentyFourBlocks() {
+        assertEquals(24, TrainTubeNetworkMath.MAX_LINK_DISTANCE);
+        assertTrue(TrainTubeNetworkMath.withinLinkDistance(24, 0, 0));
+        assertFalse(TrainTubeNetworkMath.withinLinkDistance(24.001, 0, 0));
+        assertTrue(TrainTubeNetworkMath.withinLinkDistance(9, 12, 0), "9-12-15 直角三角形仍在 24 内");
+        assertFalse(TrainTubeNetworkMath.withinLinkDistance(14, 14, 14), "24.24 超限");
         assertTrue(TrainTubeNetworkMath.withinLinkDistance(0, 0, 0));
+    }
+
+    /**
+     * 混液自毁的触发口径：池里有液 + 新液不同种。
+     *
+     * <p>这几条同时钉住"空管绝不自毁"（第一次通液必须是允许的）与"同种续灌绝不自毁"
+     * （泵每 tick 都在灌同一种液），防止后人把它改回静默换液或改成过敏感。</p>
+     */
+    @Test
+    void mixedFluidSelfDestructOnlyWhenPoolIsNotEmptyAndFluidDiffers() {
+        assertFalse(TrainTubeNetworkMath.shouldSelfDestruct(0, false), "空管灌任何液体都不能自毁");
+        assertFalse(TrainTubeNetworkMath.shouldSelfDestruct(0, true));
+        assertFalse(TrainTubeNetworkMath.shouldSelfDestruct(40, true), "同种续灌（含组件一致）不能自毁");
+        assertFalse(TrainTubeNetworkMath.shouldSelfDestruct(100, true), "满池续灌同上");
+        assertTrue(TrainTubeNetworkMath.shouldSelfDestruct(40, false), "池里有 40mB 又灌另一种流体 -> 自毁");
+        assertTrue(TrainTubeNetworkMath.shouldSelfDestruct(1, false), "只要池里还有 1mB 也算混液");
+        assertTrue(TrainTubeNetworkMath.shouldSelfDestruct(100, false));
+    }
+
+    @Test
+    void selfDestructDecisionIsIndependentOfSimulatedFill() {
+        // 同一组输入下 SIMULATE 仍必须报"能灌"（否则泵卡死），而 EXECUTE 的处置是自毁、不落池
+        int poolAmount = 40;
+        boolean sameFluid = false;
+        assertTrue(TrainTubeNetworkMath.simulateFill(poolAmount, sameFluid, 200) > 0,
+                "换液的 SIMULATE 必须给出正数，泵才不会卡死");
+        assertTrue(TrainTubeNetworkMath.shouldSelfDestruct(poolAmount, sameFluid));
+        // 空管则相反：SIMULATE 正数、不自毁
+        assertTrue(TrainTubeNetworkMath.simulateFill(0, false, 200) > 0);
+        assertFalse(TrainTubeNetworkMath.shouldSelfDestruct(0, false));
     }
 
     @Test

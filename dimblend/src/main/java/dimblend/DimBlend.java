@@ -154,6 +154,7 @@ public final class DimBlend {
     private static void onServerStopped(ServerStoppedEvent event) {
         BandTrainMarker.clear();
         MinimumSpeedState.clearAll();
+        dimblend.bandrift.ForceLoadedSableSync.reset();
     }
 
     /** Minimum-speed marks are keyed by dimension and stamped with that level's game time. */
@@ -196,10 +197,10 @@ public final class DimBlend {
     }
 
     private static void onRegisterPayloads(RegisterPayloadHandlersEvent event) {
-        // "3": M1 adds BandSeamInfoPayload + MirageChunkPayload (S2C) and MirageRequestPayload
-        // (C2S). Peers must agree on all three or NeoForge rejects the connection. "2" added the
-        // BandTrainPayload alert bit; "1" was the first band sync.
-        PayloadRegistrar registrar = event.registrar("3");
+        // "4": adds ForceLoadedSablePayload (D2 Sable doorway trigger) and widens BandTrainPayload
+        // to headX + tailX (A16). "3" added BandSeamInfoPayload + MirageChunkPayload +
+        // MirageRequestPayload; "2" added BandTrainPayload alert; "1" was the first band sync.
+        PayloadRegistrar registrar = event.registrar("4");
         TimeLockPayload.register(registrar);
         BandInfoPayload.register(registrar);
         BandLanePayload.register(registrar);
@@ -207,6 +208,7 @@ public final class DimBlend {
         MirageRequestPayload.register(registrar);
         MirageChunkPayload.register(registrar);
         BandSeamInfoPayload.register(registrar);
+        dimblend.bandrift.ForceLoadedSablePayload.register(registrar);
     }
 
     private static void onRegisterGameTests(RegisterGameTestsEvent event) {

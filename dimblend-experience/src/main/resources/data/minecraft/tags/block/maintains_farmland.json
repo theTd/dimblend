@@ -1,0 +1,16 @@
+{
+  "replace": false,
+  "values": [
+    "#minecraft:crops",
+    { "id": "kaleidoscope_chinesefood:eggplant_crop", "required": false },
+    { "id": "kaleidoscope_grilling:onion_crop", "required": false },
+    { "id": "kaleidoscope_grilling:sweet_potato_crop", "required": false },
+    { "id": "kaleidoscope_grilling:canola_crop", "required": false },
+    { "id": "kaleidoscope_grilling:houttuynia_crop", "required": false },
+    { "id": "kaleidoscope_end:ender_mint", "required": false },
+    { "id": "kaleidoscope_nether:soul_pepper", "required": false },
+    { "id": "kaleidoscope_nether:poisonous_fruit", "required": false },
+    { "id": "kaleidoscope_nether:warped_conny", "required": false },
+    { "id": "kaleidoscope_sculk:echo_crop", "required": false }
+  ]
+}

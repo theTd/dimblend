@@ -14,6 +14,7 @@ import dimblend.api.RegionLanes;
 import dimblend.api.RegionOverrides;
 import dimblend.dragonchase.DimBlendDragonChase;
 import dimblend.dragonchase.DragonChaseRegistries;
+import dimblend.dragonchase.block.DragonChaseBlocks;
 import dimblend.dragonchase.carriage.CarCrystalExplosion;
 import dimblend.dragonchase.carriage.CarRegistry;
 import dimblend.dragonchase.carriage.CarRules;
@@ -47,6 +48,7 @@ import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
@@ -369,11 +371,56 @@ public final class DragonChaseGameTests {
                 List<CarRegistry.Crystal> slots = crystalRecord.crystals;
                 helper.assertTrue(!slots.isEmpty(),
                         "the record tracks the crystals the assembler spawned, got " + slots.size());
+                // C3: the pedestal stands ON the deck, not in it. Each crystal's campfire must occupy
+                // dy 1 and the deck cell right under it (dy 0) must still be solid deck — neither air
+                // nor the campfire itself (the older layout sank the campfire into the deck cell).
+                // Coordinates: LevelPlot#getCenterBlock puts the plot anchor at Y = (min+max)/2
+                // (Sable LevelPlot.java:133-139), so the whole car's Y is re-anchored there instead of
+                // staying at the world-space DECK_Y; "y65/y66/y67" are the pre-assembly world values,
+                // and dy is the only honest coordinate inside the plot.
+                Block campfire = DragonChaseBlocks.OBSIDIAN_SOUL_CAMPFIRE.get();
+                Block deckBlock = CarBlocks.block(CarBlocks.SLAB);
                 for (CarRegistry.Crystal slot : slots) {
                     helper.assertTrue(slot.dy() == 2,
                             "a crystal sits two cells above the campfire base (y+2, one higher than the"
                                     + " original y+1), dy " + slot.dy());
+                    BlockPos campfirePos = CarMotion.plotPos(crystal, slot.dx(), 1, slot.dz());
+                    helper.assertTrue(level.getBlockState(campfirePos).is(campfire),
+                            "every crystal (dy " + slot.dy() + ") must stand on a campfire at dy 1, but "
+                                    + campfirePos + " holds " + level.getBlockState(campfirePos));
                 }
+
+                int campfireCells = 0;
+                for (CarPlans.Cell endCell : CarPlans.of(CarKind.CRYSTAL).endCells()) {
+                    helper.assertTrue(endCell.dy() == 0,
+                            "the crystal car's end-stone cells are deck cells (dy 0), dy " + endCell.dy());
+                    BlockPos deckPos = CarMotion.plotPos(crystal, endCell.dx(), 0, endCell.dz());
+                    BlockPos campfirePos = CarMotion.plotPos(crystal, endCell.dx(), 1, endCell.dz());
+                    helper.assertTrue(campfirePos.equals(deckPos.above()),
+                            "the dy 1 campfire cell must be exactly one above the dy 0 deck cell, "
+                                    + campfirePos + " vs " + deckPos);
+                    BlockState deckState = level.getBlockState(deckPos);
+                    helper.assertTrue(!deckState.isAir(),
+                            "the deck cell under a pedestal (dy 0) must not be air, " + deckPos);
+                    helper.assertTrue(!deckState.is(campfire),
+                            "a campfire must not be sunk into the deck cell (dy 0), " + deckPos);
+                    helper.assertTrue(deckState.is(deckBlock),
+                            "the deck cell under a pedestal (dy 0) must keep the deck material, "
+                                    + deckPos + " holds " + deckState);
+                    BlockState above = level.getBlockState(campfirePos);
+                    if (above.is(campfire)) {
+                        campfireCells++;
+                    } else {
+                        helper.assertTrue(above.isAir(),
+                                "the cell above a deck cell (dy 1) is neither a campfire nor air, "
+                                        + campfirePos + " holds " + above);
+                    }
+                }
+                helper.assertTrue(campfireCells >= 1,
+                        "the crystal car stands at least one pedestal, got " + campfireCells);
+                helper.assertTrue(campfireCells >= slots.size(),
+                        "every tracked crystal has its own campfire pedestal, crystals=" + slots.size()
+                                + " campfires=" + campfireCells);
                 helper.assertTrue(crystals.stream()
                                 .allMatch(carCrystal -> carCrystal.getTags().contains(
                                         CarCrystalExplosion.CRYSTAL_TAG)),

@@ -10,14 +10,20 @@ import javax.annotation.Nullable;
  *
  * <p>用户口径（2026-11-27）：跨 sable 连接的接线器之间的线缆粗细改为 <b>2 像素见方</b>
  * （同 {@code TrainTubeCableGeometry.HALF_WIDTH = 0.0625}），材质不变。Create: Addition
- * 原版线缆是两条 0.025 格宽的扁平 ribbon，本类改为绕 CCA 自己的下垂曲线生成
+ * 原版线缆是两条 0.025 格宽的扁平 ribbon，本类改为沿两端连线生成
  * <b>四边封闭的方形截面棱柱</b>：截面半宽 {@link #HALF_WIDTH}（1/16 格 = 1 像素），
- * 全宽 2/16 格 = 2 像素；四个角点共享给相邻线段，弯曲段不会出现裂缝。</p>
+ * 全宽 2/16 格 = 2 像素；四个角点共享给相邻线段，所以直线段之间没有裂缝。</p>
  *
- * <p><b>曲线与 CCA 完全一致</b>（{@code WireNodeRenderer#wireVert} / {@code #hang}）：
- * {@code P(part) = (x·part, (y>0 ? y·part² : y − y(1−part)²) + hang(part), z·part)}，
- * {@code hang(part) = sin(−part·π) · 0.5·dis / SMALL_CONNECTOR_MAX_LENGTH}。
- * 分段数也与 CCA 的 24 段一致，所以新棱柱与原线缆完全重合，只是把 ribbon 换成方柱。</p>
+ * <p><b>曲线是纯直线</b>（2026-11-29 用户口径：跨 Sable 接线器之间的线缆不要任何下垂）：
+ * {@code P(part) = (x·part, y·part, z·part)} —— 直接从起点线性插值到终点，
+ * 既没有 CCA 的 {@code hang} 抛物垂度，也没有两端不等高时的 {@code catenary} 先压后抬曲线。
+ * 分段数仍取 CCA 的 24 段，只是把 ribbon 换成方柱。</p>
+ *
+ * <p>节日（festive）线缆的小灯由 CCA 自己的 {@code WireNodeRenderer#lights} 摆放，
+ * 而 {@code lights} 内部<b>又算了一遍</b> {@code catenary + hang + LIGHT_Y_OFFSET}。
+ * 为了让灯贴在这条直线上，渲染侧用 {@link #lightYOffset} 算出 CCA 多加的高度，
+ * 调 {@code lights(...)} 前把位姿反向平移同样的值（见 {@code CrossSableWireRenderer}）。
+ * 这也是 {@link #hang} / {@link #catenary} 在本类仅存的用途。</p>
  */
 public final class CrossSableWireGeometry {
 
@@ -36,8 +42,12 @@ public final class CrossSableWireGeometry {
     private static final float EPSILON = 1.0E-6F;
 
     /**
-     * 下垂高度（与 {@code WireNodeRenderer#hang} 同式）：
+     * CCA 的下垂高度（与 {@code WireNodeRenderer#hang} 同式）：
      * {@code sin(−part·π) · 0.5·dis / maxLength}，中点最大、两端归零。
+     *
+     * <p><b>本类的中心线已不再使用它</b>（跨 Sable 线缆是纯直线）；保留仅供节日小灯补偿用：
+     * {@code WireNodeRenderer#lights} 内部会把这一段 {@code hang} 加到灯的 Y 上，
+     * 调用侧必须用 {@link #lightYOffset} 反向抵消。</p>
      *
      * @param maxLength 接线器最大长度；{@code <= 0} 时回落到 16（与 CCA 配置默认值一致）
      */
@@ -47,9 +57,37 @@ public final class CrossSableWireGeometry {
     }
 
     /**
+     * CCA 的高度差曲线（与 {@code WireNodeRenderer#lights} / {@code #wireVert} 同式）：
+     * {@code y > 0 ? y·part² : y − y(1−part)²} —— 终点高于起点时先平后陡，低于起点时先陡后平。
+     *
+     * <p><b>本类的中心线已不再使用它</b>（跨 Sable 线缆是纯直线）；保留仅供节日小灯补偿用。</p>
+     */
+    public static float catenary(float part, float y) {
+        return y > 0.0F
+                ? y * part * part
+                : y - y * (1.0F - part) * (1.0F - part);
+    }
+
+    /**
+     * CCA {@code WireNodeRenderer#lights} 内部额外加到灯 Y 上的总高度
+     * （{@code catenary(part, y) + hang(part, dis, maxLength)}；另有一个固定的
+     * {@code LIGHT_Y_OFFSET = −0.03} 是有意保留的"灯略低于线"观感，不在本函数内）。
+     *
+     * <p>把灯摆到直线上时，调 {@code lights(...)} 前 {@code translate(0, -lightYOffset(...), 0)}。</p>
+     *
+     * <p>注意 {@code part} 的口径：CCA 用 {@code (float) index / (float) count}，
+     * 与 {@code lights(...)} 的第 7/6 个形参一一对应，调用方必须传同一对值。</p>
+     */
+    public static float lightYOffset(float part, float y, float dis, float maxLength) {
+        return catenary(part, y) + hang(part, dis, maxLength);
+    }
+
+    /**
      * 中心线采样：{@code SEGMENTS + 1} 个点，扁平存 {@code [x0,y0,z0, x1,y1,z1, ...]}。
      *
-     * <p>{@code P[0] = (0,0,0)}、{@code P[SEGMENTS] = (x,y,z)}（垂度在两端为 0）。</p>
+     * <p><b>纯直线</b>：{@code P(part) = (x·part, y·part, z·part)}，
+     * {@code P[0] = (0,0,0)}、{@code P[SEGMENTS] = (x,y,z)}，中间没有任何垂度或高度差曲线。
+     * {@code dis} / {@code maxLength} 只为签名兼容保留（小灯补偿仍要用）。</p>
      */
     public static float[] centerline(float x, float y, float z, float dis, float maxLength) {
         float[] points = new float[(SEGMENTS + 1) * 3];
@@ -57,9 +95,7 @@ public final class CrossSableWireGeometry {
             float part = (float) i / (float) SEGMENTS;
             int base = i * 3;
             points[base] = x * part;
-            points[base + 1] = (y > 0.0F
-                    ? y * part * part
-                    : y - y * (1.0F - part) * (1.0F - part)) + hang(part, dis, maxLength);
+            points[base + 1] = y * part;
             points[base + 2] = z * part;
         }
         return points;

@@ -25,13 +25,15 @@ import org.joml.Matrix4f;
 
 /**
  * 跨 Sable 子层级接线器线缆的<b>加粗渲染</b>（客户端）：把 CCA 原版的扁平 ribbon 换成
- * 2 像素见方的四边封闭棱柱，材质 / 颜色 / 光照 / 弯曲线完全沿用 CCA 自己的实现。
+ * 2 像素见方的四边封闭棱柱，材质 / 颜色 / 光照沿用 CCA 自己的实现，但<b>线形改为纯直线</b>
+ * （无 {@code hang} 垂度、无高度差 {@code catenary} 曲线，见 {@link CrossSableWireGeometry}）。
  *
  * <p>判定：两端 {@code BlockPos} 各自用 {@code SableCompanion.INSTANCE.getContainingClient}
  * 解析出所属子层级 UUID（{@code dimblend-dev} §8.67 口径：走 {@code SableCompanion.INSTANCE}
- * 接口 API，而不是 {@code Sable.HELPER} 的字段类型）；只有"两个非空且不同的 UUID"
- * （{@link CrossSableWireGeometry#isCrossSubLevel}）才接管渲染。真实世界↔载具、
- * 同一载具内部、手持线缆连向真实世界玩家都返回 {@code false}，交给 CCA 原版细线。</p>
+ * 接口 API，而不是 {@code Sable.HELPER} 的字段类型）；只要两端的子层级 UUID 不同
+ * （{@link CrossSableWireGeometry#isCrossSubLevel}）就接管渲染——包括
+ * <b>载具 A ↔ 载具 B</b> 与 <b>载具 ↔ 真实世界</b> 两种情况。只有同一载具内部
+ * 与真实世界内部（两端都不在任何子层级）例外，交给 CCA 原版细线。</p>
  *
  * <p>为什么只改跨层级：用户 2026-11-27 的口径是"跨 sable 链接的接线器之间的线缆"；
  * 同一载具/真实世界里的普通细线保持原样。</p>
@@ -102,13 +104,20 @@ public final class CrossSableWireRenderer {
 
         if (type.isFestive()) {
             // 与 CCA wirePart 的 festive 分支一致：每段在曲线上摆一颗小灯。
-            stack.pushPose();
+            // 但 CCA 的 lights(...) 内部会把 catenary + hang 重新加到灯的 Y 上（javap 1.5.10 核实：
+            // lights 内 `f18 = catenary + hang(divf(index, count), dis) + LIGHT_Y_OFFSET`），
+            // 而我们的中心线已是纯直线，所以每颗灯调用前用位姿反向平移掉这两项，
+            // 只保留 CCA 自带的 LIGHT_Y_OFFSET（灯略低于线）观感。
             boolean main = x + y + z > 0.0F;
             for (int j = 0; j < segments; j++) {
+                float part = (float) (j + 1) / (float) segments;
+                float compensateY = CrossSableWireGeometry.lightYOffset(part, y, dis, maxLength);
+                stack.pushPose();
+                stack.translate(0.0F, -compensateY, 0.0F);
                 WireNodeRenderer.lights(vc, x, y, z, 0.025F, 0.025F, segments, j + 1,
                         0.0F, 0.0F, type, dis, tileEntityIn.getBlockState(), stack, 0, main);
+                stack.popPose();
             }
-            stack.popPose();
         }
         return true;
     }

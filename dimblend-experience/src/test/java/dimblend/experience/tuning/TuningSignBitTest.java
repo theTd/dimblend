@@ -8,13 +8,14 @@ import org.junit.jupiter.api.Test;
 
 class TuningSignBitTest {
     @Test
-    void snapshotProtocolIsThirtyThreeAfterAddingNestKeepAwayDistance() {
+    void snapshotProtocolIsThirtyFourAfterAddingTheRevealEndRegionSwitch() {
         // The snapshot carries one value per option, so the wire length changed when OBSERVER_BLAZE_RADIUS was
         // added (v28), when STATION_CARRIAGE_LIMIT was (v29), when the four radio knobs left for the
         // jukebox screen (v30), and when the eight Dragon Chase options arrived (v31); v32 only widened the
-        // identifier limit to 64, and v33 adds the ninth Dragon Chase option (nest keep-away distance): any
-        // client still speaking an older version would mis-decode the tail of the list and be rejected.
-        assertEquals("33", TuningNetwork.PROTOCOL_VERSION);
+        // identifier limit to 64, v33 added the ninth Dragon Chase option (nest keep-away distance) and v34
+        // adds the tenth (the HUD's random End-region reveal switch): any client still speaking an older
+        // version would mis-decode the tail of the list and be rejected.
+        assertEquals("34", TuningNetwork.PROTOCOL_VERSION);
         for (var option : TuningOption.values()) {
             assertTrue(option.id().length() <= TuningOption.MAX_ID_LENGTH, option.id());
         }
@@ -23,6 +24,8 @@ class TuningSignBitTest {
         assertTrue(TuningOption.STATION_CARRIAGE_LIMIT.ordinal() < Long.SIZE);
         assertTrue(TuningOption.DRAGON_CHASE_KEEP_AWAY_DISTANCE.ordinal() < Long.SIZE,
                 "the last Dragon Chase option still fits the availability mask");
+        assertTrue(TuningOption.DRAGON_CHASE_REVEAL_END_REGION.ordinal() < Long.SIZE,
+                "the newest Dragon Chase option still fits the availability mask");
     }
 
     @Test

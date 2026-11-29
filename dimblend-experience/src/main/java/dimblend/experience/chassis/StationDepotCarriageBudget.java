@@ -4,31 +4,47 @@ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.plot.LevelPlot;
 import dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder;
+import dimblend.DimBlendRegistries;
+import dimblend.worldgen.BandIndex;
+import dimblend.worldgen.RotatingChunkGenerator;
+import java.util.ArrayList;
+import java.util.List;
 import net.minecraft.core.SectionPos;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 
 /**
- * R6 gate: how many cars the save already holds.
+ * R6 gate: how many cars sit near the players right now.
  *
- * <p><b>What the requirement asks.</b> The depot hands out a free carriage only while the
- * save holds at most a set number of force-loaded Sable structures that contain
- * chassis-frame blocks; past that it is skipped. The number is the panel's
- * {@code station_carriage_limit} (3-11, default 6).
+ * <p><b>What the requirement asks.</b> The depot hands out a free carriage only while the save
+ * holds at most a set number of force-loaded Sable structures that contain chassis-frame blocks;
+ * past that it is skipped. The number is the panel's {@code station_carriage_limit} (3-11,
+ * default 6).
  *
- * <p><b>Why the counting is a pure decision plus a level-backed walk.</b> The interesting
- * part — "is this structure a car, and does the count still fit" — is arithmetic nobody can
- * check in game, so it lives in {@link #admits} and {@link #holdsFrameBlock}, and the walk
- * over the world only feeds them. Tests pin the decision without a running server.
+ * <p><b>Why the count is limited to one band around players.</b> Counting the whole save meant the
+ * player's own parked train, a car left behind ten bands ago, and pre-placed cars at spawn all
+ * consumed the budget of a depot at the far end of the line — six cars parked behind the player
+ * could block every future depot. A band is the rotating dimension's natural unit
+ * ({@code band_size}, default 2048 blocks along X); "within one band of an online player" keeps
+ * the cars that are actually in play. Cars farther than that still exist and are still purged by
+ * the region purge when their terrain is deleted; they simply do not compete with a depot the
+ * player is standing at.
  *
- * <p><b>Why force-loaded, and why whole-save.</b> A car the player left somewhere unloaded
- * is not "available to connect" in any sense the player can see, and Sable keeps a
- * force-loaded car alive across chunk unloads — so the force-load ticket set is exactly the
- * set of cars that exist right now. The requirement says "存档内", so every level of the
- * save is counted, not only the rotating dimension.
+ * <p><b>Why the decision is a pure function plus a level-backed walk.</b> The interesting part —
+ * "is this structure a car, and is it near a player" — is arithmetic nobody can check in game, so
+ * it lives in {@link #admits}, {@link #holdsFrameBlock}, {@link #withinBand} and
+ * {@link #countWithinBand}, and the walk over the world only feeds them. Tests pin the decision
+ * without a running server.
+ *
+ * <p><b>Why force-loaded.</b> A car the player left somewhere unloaded is not "available to
+ * connect" in any sense the player can see, and Sable keeps a force-loaded car alive across chunk
+ * unloads — so the force-load ticket set is exactly the set of cars that exist right now.
+ * Spectators are skipped: they do not load chunks and must not hold a depot's budget open.
  */
 public final class StationDepotCarriageBudget {
     private StationDepotCarriageBudget() {
@@ -37,7 +53,7 @@ public final class StationDepotCarriageBudget {
     /**
      * Whether one more car may be handed out.
      *
-     * @param existing force-loaded frame-carrying structures already in the save
+     * @param existing force-loaded frame-carrying structures near the players
      * @param limit    the panel's limit
      */
     public static boolean admits(int existing, int limit) {
@@ -57,9 +73,8 @@ public final class StationDepotCarriageBudget {
      * <p><b>Matched by block id, not by orientation.</b> The carwash identity also looks at
      * {@code FACING} and {@code SLAB_TYPE}. Here it does not, and that is deliberate:
      * the creative copycat blocks exist only to build cars, so counting a structure that
-     * merely contains one errs toward counting it. Erring that way makes the gate open
-     * <b>sooner</b>, which is the safe direction — the requirement's purpose is a ceiling on
-     * free cars, and handing out one too few is recoverable while handing out too many is not.
+     * merely contains one errs toward counting it. Erring that way hands out one too few,
+     * which is recoverable; handing out one too many is not.
      *
      * <p>Matched on the registry id so no implementation class is imported across the module
      * boundary, the same rule {@code dimblend.carwash.chassis.ChassisBlocks} follows.
@@ -76,34 +91,94 @@ public final class StationDepotCarriageBudget {
         };
     }
 
-    /** Force-loaded Sable structures in {@code level} that carry at least one frame block. */
-    public static int countCars(ServerLevel level) {
-        var container = SubLevelContainer.getContainer(level);
-        if (container == null) {
+    /** Whether {@code carX} is at most one band (inclusive) from {@code playerX}. */
+    public static boolean withinBand(double carX, double playerX, int bandSize) {
+        if (bandSize <= 0) {
+            return false;
+        }
+        return Math.abs(carX - playerX) <= bandSize;
+    }
+
+    /**
+     * Counts cars whose X is within one band of at least one player X. A car near two players is
+     * counted once. Empty player list (or an unusable band size) counts nothing: with nobody in
+     * the level there is no "near the players" to speak of.
+     */
+    public static int countWithinBand(double[] carXs, double[] playerXs, int bandSize) {
+        if (carXs == null || playerXs == null || playerXs.length == 0 || bandSize <= 0) {
             return 0;
         }
+        int count = 0;
+        for (double carX : carXs) {
+            for (double playerX : playerXs) {
+                if (withinBand(carX, playerX, bandSize)) {
+                    count++;
+                    break;
+                }
+            }
+        }
+        return count;
+    }
+
+    /** Configured band width of the rotating level, or the default when it is not loaded. */
+    public static int bandSize(ServerLevel anyLevel) {
+        MinecraftServer server = anyLevel.getServer();
+        if (server != null) {
+            ServerLevel rotating = server.getLevel(DimBlendRegistries.ROTATING_LEVEL);
+            if (rotating != null
+                    && rotating.getChunkSource().getGenerator() instanceof RotatingChunkGenerator generator) {
+                return generator.bandSize();
+            }
+        }
+        return BandIndex.DEFAULT_BAND_SIZE;
+    }
+
+    /** Force-loaded frame-carrying structures within one band of any online player, all levels. */
+    public static int countCarsEverywhere(ServerLevel anyLevel) {
+        MinecraftServer server = anyLevel.getServer();
+        if (server == null) {
+            return 0;
+        }
+        int bandSize = bandSize(anyLevel);
         int cars = 0;
-        for (ServerSubLevel subLevel : container.collectForceLoadedSubLevels()) {
-            if (subLevel.isRemoved()) {
+        for (ServerLevel level : server.getAllLevels()) {
+            List<Double> playerXs = new ArrayList<>();
+            for (ServerPlayer player : level.players()) {
+                if (player.isSpectator()) {
+                    continue;
+                }
+                playerXs.add(player.getX());
+            }
+            if (playerXs.isEmpty()) {
                 continue;
             }
-            if (carriesFrame(subLevel)) {
-                cars++;
+            var container = SubLevelContainer.getContainer(level);
+            if (container == null) {
+                continue;
             }
+            List<Double> carXs = new ArrayList<>();
+            for (ServerSubLevel subLevel : container.collectForceLoadedSubLevels()) {
+                if (subLevel.isRemoved()) {
+                    continue;
+                }
+                if (carriesFrame(subLevel)) {
+                    carXs.add(subLevel.logicalPose().position().x());
+                }
+            }
+            if (carXs.isEmpty()) {
+                continue;
+            }
+            cars += countWithinBand(toDoubleArray(carXs), toDoubleArray(playerXs), bandSize);
         }
         return cars;
     }
 
-    /** Every level of the save, because the requirement counts the save rather than a dimension. */
-    public static int countCarsEverywhere(ServerLevel anyLevel) {
-        int cars = 0;
-        if (anyLevel.getServer() == null) {
-            return 0;
+    private static double[] toDoubleArray(List<Double> values) {
+        double[] array = new double[values.size()];
+        for (int i = 0; i < array.length; i++) {
+            array[i] = values.get(i);
         }
-        for (ServerLevel level : anyLevel.getServer().getAllLevels()) {
-            cars += countCars(level);
-        }
-        return cars;
+        return array;
     }
 
     /** Whether this structure holds a frame block, walking its plot the same way the voxelizer does. */

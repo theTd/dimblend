@@ -41,7 +41,7 @@ public final class ItemDrainNetherEvaporationSableGameTests {
     private static final BlockPos DRAIN = new BlockPos(1, 1, 1);
     /** 结构组装/位姿就位后再读写 plot 方块实体。 */
     private static final int SETTLE_TICKS = 5;
-    /** 105 tick：默认速率下落 10–11 拍（每拍 25 mB）。 */
+    /** 105 tick：默认 1 mB/s 下落 10–11 拍（每两拍 1 mB，合计 5 mB）。 */
     private static final int WAIT_TICKS = 105;
 
     private ItemDrainNetherEvaporationSableGameTests() {
@@ -80,10 +80,11 @@ public final class ItemDrainNetherEvaporationSableGameTests {
                     try {
                         int stored = handler.getFluidInTank(0).getAmount();
                         int drained = 1000 - stored;
-                        helper.assertTrue(drained >= 25,
-                                "sub-level water in a nether world biome must evaporate, drained " + drained);
-                        helper.assertTrue(drained % 25 == 0,
-                                "evaporation must drain whole 25 mb beats, drained " + drained);
+                        helper.assertTrue(drained >= 4 && drained <= 6,
+                                "sub-level water in a nether world biome must evaporate ~5 mb at default 1 mb/s, drained "
+                                        + drained);
+                        helper.assertTrue(stored > 0,
+                                "1000 mb must not be fully drained within " + WAIT_TICKS + " ticks, stored " + stored);
                         helper.succeed();
                     } finally {
                         GameTestBiomes.overwrite(level, world, previous);

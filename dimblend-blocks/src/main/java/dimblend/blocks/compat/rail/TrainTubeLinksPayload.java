@@ -7,6 +7,8 @@ import org.jetbrains.annotations.Nullable;
 
 import dimblend.blocks.DimBlendBlocks;
 import dimblend.blocks.compat.rail.client.ClientTrainTubeLinks;
+import dimblend.blocks.compat.rail.client.ClientTrainTubePools;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -15,24 +17,48 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.material.Fluid;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 /**
- * 跨车厢连接表的服务端 → 客户端同步包。
+ * 跨车厢连接表 + 各管道节点液池的服务端 → 客户端同步包。
  *
- * <p>只发"当前维度的全部连接 + 收件人自己的挂起选择"这一份快照（连接表最多几十条），客户端收到后整体替换，
- * 因此不需要增量协议，也不存在乱序问题。登录、换维度、建/断连接、选中/取消端点、切走扳手时各推一次。</p>
+ * <p>只发"当前维度的全部连接 + 全部非空液池 + 收件人自己的挂起选择"这一份快照（连接表最多几十条，
+ * 液池条目是分量内节点数），客户端收到后整体替换，因此不需要增量协议，也不存在乱序问题。登录、换维度、
+ * 建/断连接、选中/取消端点、切走扳手、液池<b>流体身份</b>变化时各推一次。</p>
+ *
+ * <p><b>液池为什么按"节点键"逐个发</b>：池的规范锚点是分量内字典序最小的节点，玩家戴护目镜看的可能是
+ * 管道中段。服务端在构造快照时把一个分量里的每个节点都用同一份流体登记进来（{@link PoolEntry}），
+ * 客户端按 {@link TrainTubeNetworkManager#nodeKey} 直接查表——不需要客户端重做 BFS。</p>
+ *
+ * <p><b>为什么发"流体类型"而不是完整 FluidStack</b>：护目镜只显示流体名，不显示量/容量，
+ * 组件（如纯度）也不进弹窗。因此条目只携带注册表流体 ID（{@code FluidStack#getFluid} 的键），
+ * 客户端按 {@code BuiltInRegistries.FLUID} 还原成 1 mB 的栈再取 hover name。这样泵每 tick 改变 mB
+ * 量时天然不会产生任何包（量不在载荷里）。</p>
  *
  * <p>维度键<b>放在载荷里</b>而不是让客户端在收包时读 {@code Minecraft#level}：这个包在 Netty 线程落地，
  * 读客户端字段既不是线程安全的，也可能在 {@code ClientLevel} 就位前拿到 {@code null}——那一份快照会被永久判成
  * "不是本维度"而整根线缆不画（旧实现正是这个坑）。</p>
  */
 public record TrainTubeLinksPayload(ResourceKey<Level> dimension, List<TrainTubeLink> links,
-        @Nullable TrainTubeSelection selection) implements CustomPacketPayload {
+        List<PoolEntry> pools, @Nullable TrainTubeSelection selection) implements CustomPacketPayload {
+
+    /**
+     * 一个管道节点的液池内容：{@code nodeKey} = 子层级 UUID + plot 坐标（{@link TrainTubeNetworkManager#nodeKey}），
+     * {@code fluid} 只按流体类型传输（见类注释）。
+     */
+    public record PoolEntry(String nodeKey, FluidStack fluid) {
+
+        public PoolEntry {
+            nodeKey = nodeKey == null ? "" : nodeKey;
+            fluid = fluid == null ? FluidStack.EMPTY : fluid.copy();
+        }
+    }
 
     public static final Type<TrainTubeLinksPayload> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath(DimBlendBlocks.MODID, "train_tube_links"));
@@ -42,11 +68,12 @@ public record TrainTubeLinksPayload(ResourceKey<Level> dimension, List<TrainTube
 
     public TrainTubeLinksPayload {
         links = links == null ? List.of() : List.copyOf(links);
+        pools = pools == null ? List.of() : List.copyOf(pools);
     }
 
     public static TrainTubeLinksPayload of(ResourceKey<Level> dimension, List<TrainTubeLink> links,
-            @Nullable TrainTubeSelection selection) {
-        return new TrainTubeLinksPayload(dimension, List.copyOf(links), selection);
+            List<PoolEntry> pools, @Nullable TrainTubeSelection selection) {
+        return new TrainTubeLinksPayload(dimension, List.copyOf(links), List.copyOf(pools), selection);
     }
 
     @Override
@@ -62,6 +89,14 @@ public record TrainTubeLinksPayload(ResourceKey<Level> dimension, List<TrainTube
             buffer.writeBlockPos(link.posA());
             buffer.writeUUID(link.subB());
             buffer.writeBlockPos(link.posB());
+        }
+        buffer.writeVarInt(payload.pools.size());
+        for (PoolEntry entry : payload.pools) {
+            buffer.writeUtf(entry.nodeKey());
+            buffer.writeBoolean(!entry.fluid().isEmpty());
+            if (!entry.fluid().isEmpty()) {
+                buffer.writeResourceLocation(BuiltInRegistries.FLUID.getKey(entry.fluid().getFluid()));
+            }
         }
         TrainTubeSelection selection = payload.selection;
         buffer.writeBoolean(selection != null);
@@ -80,17 +115,32 @@ public record TrainTubeLinksPayload(ResourceKey<Level> dimension, List<TrainTube
             links.add(new TrainTubeLink(buffer.readUUID(), buffer.readBlockPos(),
                     buffer.readUUID(), buffer.readBlockPos()));
         }
+        int poolCount = buffer.readVarInt();
+        List<PoolEntry> pools = new ArrayList<>(poolCount);
+        for (int index = 0; index < poolCount; index++) {
+            String nodeKey = buffer.readUtf();
+            FluidStack fluid = FluidStack.EMPTY;
+            if (buffer.readBoolean()) {
+                Fluid fluidType = BuiltInRegistries.FLUID.get(buffer.readResourceLocation());
+                if (fluidType != null) {
+                    fluid = new FluidStack(fluidType, 1);
+                }
+            }
+            pools.add(new PoolEntry(nodeKey, fluid));
+        }
         TrainTubeSelection selection = null;
         if (buffer.readBoolean()) {
             selection = new TrainTubeSelection(buffer.readUUID(), buffer.readBlockPos());
         }
-        return new TrainTubeLinksPayload(dimension, List.copyOf(links), selection);
+        return new TrainTubeLinksPayload(dimension, List.copyOf(links), List.copyOf(pools), selection);
     }
 
     private static void handle(TrainTubeLinksPayload payload, IPayloadContext context) {
         // 客户端状态只能在主线程改：渲染线程每帧都在读这份表
-        context.enqueueWork(() -> ClientTrainTubeLinks.accept(payload.dimension(), payload.links(),
-                payload.selection()));
+        context.enqueueWork(() -> {
+            ClientTrainTubeLinks.accept(payload.dimension(), payload.links(), payload.selection());
+            ClientTrainTubePools.accept(payload.dimension(), payload.pools());
+        });
     }
 
     // ------------------------------------------------------------------ 注册 / 推送时机

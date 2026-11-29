@@ -3,30 +3,43 @@ package dimblend.worldgen;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 
 /**
- * Pure band-seam logic: the region-boundary column rule that used to live inside
- * {@link RegionBoundaryWall}, separated from the blocks the wall used to write.
+ * Pure band-seam logic: the region-boundary column rule shared by worldgen and the runtime guards,
+ * separated from the blocks {@link RegionBoundaryWall} writes.
  *
- * <p>W2 removes the {@code biomesoplenty:null_block} partition from newly generated
- * chunks ({@link #isFramelessSeam()} defaults to {@code true}); the seam survives as
- * logic:</p>
+ * <p>D1 restores the one-block {@code biomesoplenty:null_block} partition (with {@code warp_gate}
+ * cells for the vault cross-section) on newly generated chunks: {@link #isFramelessSeam()} defaults
+ * to {@code false} again. The seam also survives as logic, so both modes share one source of truth:</p>
  * <ul>
  *   <li>{@link #ownsSeamColumn} — the column is the boundary between two bands whose
  *       {@link BandLayout#laneName} differs. Same-lane boundaries stay open corridors.</li>
- *   <li>{@link #overlappedSeamColumn} — runtime box test for the carved vault
- *       cross-section, used by the walking guard and the Sable crossing sweep.</li>
+ *   <li>{@link #overlappedSeamColumn} — runtime box test for the column, used by the walking
+ *       guard and the Sable crossing sweep.</li>
  *   <li>{@link #crossesSeamX} — one-block horizontal fluid step across the seam, used
  *       by {@code FlowingFluidSeamMixin} to stop water/lava pouring between bands.</li>
  *   <li>{@link #seamMaxDy} — the lower of the two lanes' carve ceilings, so a slice
  *       change can never leave a one-block ceiling step at the seam.</li>
  * </ul>
  *
- * <p>{@code framelessSeam == false} is the rollback path: {@link RegionBoundaryWall#place}
- * writes the legacy wall/gate again and {@link OakTrackCorridor} keeps its old skip of
- * boundary columns. The predicates are correct in both modes.</p>
+ * <h2>Why the wall is back (D1)</h2>
+ * <p>The frameless era removed the wall to make the seam read as one continuous landscape. The
+ * incident review found the cost: the degenerate-triangle and {@code Invalid face} storms came from
+ * a wall's edges participating in the projection, and without any wall the far side had to be
+ * faked with a moving cut surface — which produced the white face, the full red wash and the V-shaped
+ * crack. Restoring a real one-block column gives the client something stationary to classify against
+ * ({@code VolumetricRiftMath}'s cloak plane sits 0.04 blocks in front of its camera-facing face),
+ * and the vanilla end-gateway starfield fills the doorway behind it.</p>
+ *
+ * <p>{@code framelessSeam == true} remains as a switch (tests, legacy worlds, quick A/B): with it,
+ * {@link RegionBoundaryWall#place} writes nothing and {@link OakTrackCorridor} carves the boundary
+ * column's vault itself. Every predicate below is correct in both modes, so flipping the flag
+ * mid-session never changes where a seam <em>is</em>, only whether a wall is written there.</p>
  */
 public final class BandSeam {
-    /** {@code true} (default) = no null_block wall, seam enforced by logic only. */
-    private static volatile boolean framelessSeam = true;
+    /**
+     * {@code false} (default) = the {@code warp_gate} wall column is written.
+     * {@code true} = no null_block wall, seam enforced by logic only.
+     */
+    private static volatile boolean framelessSeam = false;
 
     private BandSeam() {
     }

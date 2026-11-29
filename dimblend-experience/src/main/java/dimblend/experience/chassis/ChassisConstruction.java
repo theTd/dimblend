@@ -123,6 +123,16 @@ public final class ChassisConstruction {
         level.getChunkSource().removeRegionTicket(BUILD_TICKET, new ChunkPos(build.center), TICKET_RADIUS, build.center);
     }
 
+    /** Drops an unfinished build without spawning blocks or items (used by GameTest cleanup). */
+    public static void discard(ServerLevel level, BlockPos center) {
+        var data = ChassisBuildData.get(level);
+        for (var build : List.copyOf(data.builds)) {
+            if (build.center.equals(center)) {
+                finish(level, data, build);
+            }
+        }
+    }
+
     public static void broadcast(ServerLevel level, String message) {
         Component text = Component.translatable("message.dimblend_experience.chassis." + message);
         level.getServer().getPlayerList().getPlayers().forEach(player -> player.displayClientMessage(text, true));
