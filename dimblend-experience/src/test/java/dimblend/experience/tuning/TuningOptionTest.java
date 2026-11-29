@@ -298,7 +298,7 @@ class TuningOptionTest {
     }
 
     @Test
-    void dragonChasePageMirrorsTheNineLockedValues() {
+    void dragonChasePageMirrorsTheTenLockedValues() {
         // requirements.md §3.1. Literal values on purpose: the experience test runtime has no
         // dimblend_dragonchase jar, only its compile-time api. The owning mod validates again in
         // DragonChaseTuning.Option, so these two lists must stay identical in default/range/step.
@@ -311,16 +311,17 @@ class TuningOptionTest {
                 TuningOption.DRAGON_CHASE_MIN_SPEED_CAP,
                 TuningOption.DRAGON_CHASE_FIREBALL_DAMAGE_THRESHOLD,
                 TuningOption.DRAGON_CHASE_DAMAGE_CAP_PERCENT,
-                TuningOption.DRAGON_CHASE_KEEP_AWAY_DISTANCE};
+                TuningOption.DRAGON_CHASE_KEEP_AWAY_DISTANCE,
+                TuningOption.DRAGON_CHASE_REVEAL_END_REGION};
         String[] ids = {"dragon_chase_speed_floor_enabled", "dragon_chase_generation_speed_step",
                 "dragon_chase_health_multiplier", "dragon_chase_lose_distance",
                 "dragon_chase_min_speed_growth_distance", "dragon_chase_min_speed_cap",
                 "dragon_chase_fireball_damage_threshold", "dragon_chase_damage_cap_percent",
-                "dragon_chase_keep_away_distance"};
-        double[] defaults = {1.0D, 1.0D, 1.0D, 512.0D, 1024.0D, 32.0D, 32.0D, 2.0D, 96.0D};
-        double[] minima = {0.0D, 0.0D, 0.2D, 256.0D, 256.0D, 16.0D, 4.0D, 0.5D, 32.0D};
-        double[] maxima = {1.0D, 8.0D, 5.0D, 1024.0D, 4096.0D, 64.0D, 64.0D, 10.0D, 256.0D};
-        double[] steps = {1.0D, 0.5D, 0.2D, 16.0D, 16.0D, 1.0D, 4.0D, 0.5D, 8.0D};
+                "dragon_chase_keep_away_distance", "dragon_chase_reveal_end_region"};
+        double[] defaults = {1.0D, 1.0D, 1.0D, 512.0D, 1024.0D, 32.0D, 32.0D, 2.0D, 96.0D, 1.0D};
+        double[] minima = {0.0D, 0.0D, 0.2D, 256.0D, 256.0D, 16.0D, 4.0D, 0.5D, 32.0D, 0.0D};
+        double[] maxima = {1.0D, 8.0D, 5.0D, 1024.0D, 4096.0D, 64.0D, 64.0D, 10.0D, 256.0D, 1.0D};
+        double[] steps = {1.0D, 0.5D, 0.2D, 16.0D, 16.0D, 1.0D, 4.0D, 0.5D, 8.0D, 1.0D};
         for (int i = 0; i < options.length; i++) {
             var option = options[i];
             assertEquals(ids[i], option.id(), ids[i]);
@@ -332,7 +333,7 @@ class TuningOptionTest {
             assertEquals(minima[i], option.minimum(), ids[i]);
             assertEquals(maxima[i], option.maximum(), ids[i]);
             assertEquals(steps[i], option.step(), ids[i]);
-            assertEquals(i == 0, option.isCheckbox(), ids[i]);
+            assertEquals(i == 0 || i == 9, option.isCheckbox(), ids[i]);
             assertTrue(option.isValid(defaults[i]), ids[i]);
             assertTrue(option.isValid(maxima[i]), ids[i]);
             assertTrue(option.isValid(minima[i]), ids[i]);

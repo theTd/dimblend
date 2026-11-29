@@ -5,7 +5,7 @@ import dimblend.api.BandTrainMarker;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.OptionalDouble;
+import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.server.level.ServerLevel;
@@ -17,7 +17,7 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
 /**
- * 服务端把区域进度条白线的参照位置（{@link BandTrainLocator} 的候选 + {@link BandTrainMath}
+ * 服务端把区域进度条列车标记的两端（{@link BandTrainLocator} 的候选 + {@link BandTrainMath}
  * 的筛选）推给旋转维度里的玩家，只在位置变化时下发。
  *
  * <p>为什么需要同步：见 {@link BandTrainLocator}——票据是服务端的，320 格网络跟踪又让客户端
@@ -27,12 +27,13 @@ import net.neoforged.neoforge.network.registration.NetworkRegistry;
  * <p>每 20 tick 扫一次（1 秒）：sable 的物理位置本身每 tick 在变，但 HUD 白线是 81px 的进度条
  * 映射，1 秒的粒度足够，且避免了每 tick 遍历本维度所有 force-loaded sublevel。候选表整维度
  * 只收一次，每个玩家再按自己的 320 格窗口选“最前一辆”——窗口是玩家相对的，同一个候选表对
- * 不同玩家会得出不同结果。</p>
+ * 不同玩家会得出不同结果。下发的是这列车的整链两端（{@code headX} 更远 / {@code tailX} 更近），
+ * HUD 才能同时画出车头与车尾两个像素字形。</p>
  *
  * <p>{@link BandTrainMarker#override()} 生效时改为整维度广播它给定的 x 与警戒位，完全绕过
- * {@link BandTrainLocator} 候选与 320 格窗口（需求 §3.3：白线指向龙巢并变红，龙巢在龙巢车厢
+ * {@link BandTrainLocator} 候选与 320 格窗口（需求 §3.3：标记指向龙巢并变红，龙巢在龙巢车厢
  * 里，不需要是“常加载车体”也不必在玩家 320 格内）。override 清空后下一次扫描回到常规逻辑；
- * 去重表存整条 payload（x + alert），所以清空或颜色翻转都会重发，而重复值不发。清空时若玩家
+ * 去重表存整条 payload（两端 + alert），所以清空或颜色翻转都会重发，而重复值不发。清空时若玩家
  * 320 格内恰好没有车，{@link #resolvePayload} 会用上一次的 x 补发一条 {@code alert = false}，
  * 否则客户端的红线永远留在屏幕上（龙巢消失的位置通常不是列车所在的位置）。</p>
  *
@@ -76,9 +77,9 @@ public final class BandTrainSync {
                 SENT.remove(player.getUUID());
                 continue;
             }
-            OptionalDouble located = marker == null
-                    ? BandTrainMath.selectFrontmostX(candidates, player.getX(), player.getZ())
-                    : OptionalDouble.empty();
+            Optional<BandTrainMath.Selection> located = marker == null
+                    ? BandTrainMath.selectFrontmost(candidates, player.getX(), player.getZ())
+                    : Optional.<BandTrainMath.Selection>empty();
             BandTrainPayload previous = SENT.get(player.getUUID());
             BandTrainPayload payload = resolvePayload(marker, located, previous);
             if (payload == null) {
@@ -116,16 +117,17 @@ public final class BandTrainSync {
     @javax.annotation.Nullable
     static BandTrainPayload resolvePayload(
             @javax.annotation.Nullable BandTrainMarker.Marker marker,
-            OptionalDouble located,
+            Optional<BandTrainMath.Selection> located,
             @javax.annotation.Nullable BandTrainPayload previous) {
         if (marker != null) {
-            return new BandTrainPayload(marker.centerX(), marker.alert());
+            return BandTrainPayload.at(marker.centerX(), marker.alert());
         }
         if (located != null && located.isPresent()) {
-            return new BandTrainPayload(located.getAsDouble(), false);
+            BandTrainMath.Selection selection = located.get();
+            return new BandTrainPayload(selection.headX(), selection.tailX(), false);
         }
         if (previous != null && previous.alert()) {
-            return new BandTrainPayload(previous.centerX(), false);
+            return BandTrainPayload.at(previous.headX(), false);
         }
         return null;
     }

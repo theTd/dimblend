@@ -51,6 +51,30 @@ class StationDepotCarriageBudgetTest {
         assertFalse(StationDepotCarriageBudget.holdsFrameBlock(null));
     }
 
+    /** A car is in play only while it is within one band (inclusive) of some player. */
+    @Test
+    void onlyCarsWithinOneBandOfAPlayerCount() {
+        int band = 2048;
+        assertTrue(StationDepotCarriageBudget.withinBand(1000.0D, 1000.0D, band));
+        assertTrue(StationDepotCarriageBudget.withinBand(1000.0D + band, 1000.0D, band));
+        assertTrue(StationDepotCarriageBudget.withinBand(1000.0D - band, 1000.0D, band));
+        assertFalse(StationDepotCarriageBudget.withinBand(1000.0D + band + 1.0D, 1000.0D, band));
+        assertFalse(StationDepotCarriageBudget.withinBand(1000.0D - band - 1.0D, 1000.0D, band));
+        assertFalse(StationDepotCarriageBudget.withinBand(0.0D, 1000.0D, 0));
+    }
+
+    @Test
+    void bandCountingDeduplicatesCarsNearTwoPlayers() {
+        double[] cars = {0.0D, 2000.0D, 9000.0D};
+        double[] players = {0.0D, 3000.0D};
+        // car 0 is near player 0 only; car 2000 is near both (0 -> 2000, 3000 -> 1000) but counts
+        // once; car 9000 is near neither.
+        assertEquals(2, StationDepotCarriageBudget.countWithinBand(cars, players, 2048));
+        assertEquals(0, StationDepotCarriageBudget.countWithinBand(cars, new double[0], 2048));
+        assertEquals(0, StationDepotCarriageBudget.countWithinBand(new double[0], players, 2048));
+        assertEquals(0, StationDepotCarriageBudget.countWithinBand(cars, players, 0));
+    }
+
     /** The panel option, its config and its documented range must not drift apart. */
     @Test
     void thePanelOptionMirrorsTheConfigAndItsRange() {

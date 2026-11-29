@@ -78,6 +78,24 @@ class SableRegionPurgeMathTest {
                 chainPoses, chainHolding, purgedNeighbor, noRemaining));
     }
 
+    /** Orphan criterion: the pose's terrain region is absent from disk. */
+    @Test
+    void poseRegionIsAnOrphanExactlyWhenItsTerrainFileIsGone() {
+        long present = RegionPurgePlanner.key(0, 0);
+        long gone = RegionPurgePlanner.key(4, -3);
+        LongOpenHashSet onDisk = LongOpenHashSet.of(present);
+
+        assertEquals(present, SableRegionPurgeMath.poseRegionKey(511.9D, 100.0D));
+        assertEquals(gone, SableRegionPurgeMath.poseRegionKey(2048.0D, -1200.0D));
+
+        assertFalse(SableRegionPurgeMath.isTerrainRegionGone(present, onDisk),
+                "terrain still on disk: the car can be reached, not an orphan");
+        assertTrue(SableRegionPurgeMath.isTerrainRegionGone(gone, onDisk),
+                "terrain file deleted: nobody can walk up to this car again");
+        assertTrue(SableRegionPurgeMath.isTerrainRegionGone(gone, new LongOpenHashSet()),
+                "an empty disk set marks every pose an orphan");
+    }
+
     @Test
     void isPointInExpandedBoxChecksMarginOnAllAxes() {
         assertTrue(SableRegionPurgeMath.isPointInExpandedBox(

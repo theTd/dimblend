@@ -16,7 +16,7 @@ import net.neoforged.neoforge.client.event.ModelEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
 /**
- * 列车加压管道的客户端接入点：支架渲染、跨车厢线缆渲染、"登出即清连接表"。
+ * 列车加压管道的客户端接入点：支架渲染、跨车厢线缆渲染、"登出即清连接表与液池快照"。
  *
  * <p>只在 {@code create && sable && dist.isClient()} 下由 {@link dimblend.blocks.DimBlendBlocks}
  * 调用；本类硬引用 {@code ClientSubLevel} 等客户端类型。</p>
@@ -34,6 +34,7 @@ public final class TrainTubeClient {
 
     private static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         ClientTrainTubeLinks.clear();
+        ClientTrainTubePools.clear();
     }
 
     /**

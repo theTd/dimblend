@@ -81,6 +81,8 @@
   "screen.dimblend_experience.tuning.dragon_chase_damage_cap_percent.description": "Default: 2.0%. Range: 0.5-10.0, step 0.5. The dragon can lose at most this share of its maximum health per second; damage beyond it is discarded.",
   "screen.dimblend_experience.tuning.dragon_chase_keep_away_distance": "Nest Minimum Keep-Away Distance",
   "screen.dimblend_experience.tuning.dragon_chase_keep_away_distance.description": "Minimum distance in blocks the nest car keeps ahead of the player train during a chase.",
+  "screen.dimblend_experience.tuning.dragon_chase_reveal_end_region": "Reveal Ahead End Region",
+  "screen.dimblend_experience.tuning.dragon_chase_reveal_end_region.description": "Default: on. When on, the HUD line names a randomly drawn End region ahead as End; when off, random End draws read Unknown while the fixed 32-33 End regions are still named.",
   "block.dndecor.andesite_frontlight": "Andesite Train Searchlight",
   "block.dndecor.brass_frontlight": "Brass Train Searchlight",
   "block.dndecor.copper_frontlight": "Copper Train Searchlight",

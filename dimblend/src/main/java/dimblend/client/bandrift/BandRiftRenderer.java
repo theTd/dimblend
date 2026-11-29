@@ -49,8 +49,9 @@ import org.slf4j.Logger;
  *
  * <h2>RIFT (default)</h2>
  * <p>S2 volumetric double universe. Each frame one seam is active: the nearest discovered seam
- * within {@link #seamActivationRadius()} blocks (render distance + 32, i.e. 224 blocks at RD 12)
- * whose near-side mirage has arrived. The frame is split into
+ * within {@link #seamActivationRadius()} blocks (render distance + 32, floored at
+ * {@link #SEAM_ACTIVATION_FLOOR} so the doubled Sable window always fits) whose near-side mirage
+ * has arrived. The frame is split into
  * four mutually exclusive mask quadrants (see {@link VolumetricRiftMath}):</p>
  * <ol>
  *   <li>{@code AFTER_SKY}: compute the aperture, publish the uniforms, set mode 1. The engine's own
@@ -61,14 +62,41 @@ import org.slf4j.Logger;
  *       mode 2. Mode returns to 0 so entities and block entities draw normally.</li>
  *   <li>{@code AFTER_BLOCK_ENTITIES}: mode 1 again, for the engine's translucent terrain pass.</li>
  *   <li>{@code AFTER_TRANSLUCENT_BLOCKS}: the same passes for the TRANSLUCENT layer only.</li>
+ *   <li>{@code AFTER_LEVEL}: the reverse-side red mask ({@link #renderReverseMask}) and then the
+ *       full-screen crossing glitch.</li>
  * </ol>
  * <p>Closed apertures ({@code open <= 0.002}) skip the whole far block: no far sky, no second
  * {@code renderLayer}. At 44..112 blocks the player then sees one seamless band on both sides of
  * the seam — no wall, no second band — for the cost of two fragment masks.</p>
- * <p>Because the aperture is pinned to the stationary seam plane, no near-side fragment can ever
+ * <p>Because the aperture is pinned to the stationary mask plane, no near-side fragment can ever
  * belong to the far universe, so the {@code MODE_FAR_MIRAGE} draws are gone (they used to cost two
  * extra VBO loops per frame for nothing). The opposite-side chunks are still prefetched by
  * {@link ClientMirageManager} so crossing the seam and looking back is instant.</p>
+ *
+ * <h2>D1: the wall is back, the mask plane is a cloak plane</h2>
+ * <p>The frameless era removed the one-block wall, and that wall's edges were what produced the
+ * floating-point spikes in the projection (1280x720, ~9800 degenerate triangles at 0.999…). D1
+ * restores {@code RegionBoundaryWall}'s {@code biomesoplenty:null_block} column with
+ * {@code warp_gate} cells for the vault cross-section, and hands the doorway back to
+ * {@code TheEndGatewayRenderer} (via {@code WarpGateMembraneRenderer}) so the opening is the
+ * vanilla end-gateway starfield. The rift is then a layer <em>on both faces of the wall</em>:
+ * the mask plane is pushed {@link VolumetricRiftMath#CLOAK_OFFSET} blocks towards the camera
+ * ({@link VolumetricRiftMath#cloakPlaneX}), so the whole wall stays strictly on the far side of
+ * the classification and the near pass hides it outside the aperture, while the gateway column
+ * survives inside it. The offset also keeps the plane off the mirage tableau, which is a mirror
+ * about the wall face and would otherwise z-fight the table surface at the same depth.</p>
+ * <p><b>No far sky over the wall.</b> The far sky quad writes no depth and is drawn <em>before</em>
+ * the second terrain pass inside {@link #renderFarBlock}, so the wall (1 block behind the cloak
+ * plane) is always painted on top of it; nothing else is needed to keep the sky off the wall.</p>
+ *
+ * <h2>D2: two independent triggers, two holes</h2>
+ * <p>The player's spring keeps its exact pre-D2 distances but its hole is half the vault
+ * cross-section, following the player's {@code Y}/{@code Z}; the Sable spring uses doubled
+ * distances and the full cross-section, centred on the merged bounding box of the force-loaded
+ * sub-levels ({@code dist/2} → {@code openNear}, see {@code BandRiftSpring.SABLE}). Both holes
+ * share the world-locked hit point and fracture noise, and are unioned per fragment. The stronger
+ * opening drives the far pass, the glitch density and the reverse mask, so neither trigger can
+ * starve the other.</p>
  *
  * <h2>MEMBRANE / LEGACY</h2>
  * <p>MEMBRANE is the Phase-1 artefact (one batched octagonal membrane per visible seam, plus the
@@ -76,9 +104,9 @@ import org.slf4j.Logger;
  * block-entity renderer. RIFT degrades to MEMBRANE automatically when Sodium is absent, the
  * shader injection missed, or the mirage/sky shaders failed to load.</p>
  *
- * <p>Nothing here depends on a {@code dimblend:warp_gate} block: W2 removed the wall, so seam
- * discovery is {@link ClientMirageManager}'s job (lane pair from the server, legacy block probe as
- * a fallback for old worlds).</p>
+ * <p>Seam discovery is {@link ClientMirageManager}'s job (lane pair from the server, legacy block
+ * probe as a fallback for old worlds); the restored {@code warp_gate} column is only what the
+ * aperture reveals, not what this class searches for.</p>
  */
 public final class BandRiftRenderer {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -90,10 +118,24 @@ public final class BandRiftRenderer {
     private static final float BULGE_BLOCKS = 1.15F;
     private static final double CAVITY_RADIUS = 56.0;
     private static final long START_NANOS = System.nanoTime();
+    /**
+     * Floor for {@link #seamActivationRadius()}: the Sable trigger closes at 88 blocks
+     * ({@code BandRiftSpring.SABLE.farDistance()}), so the seam has to stay "active" out to at
+     * least that distance +16 headroom even at a tiny render distance.
+     */
+    private static final double SEAM_ACTIVATION_FLOOR = 104.0;
+    /** Alpha of the reverse-side red mask at an aperture's centre. */
+    private static final float REVERSE_MASK_ALPHA = 0.55F;
 
     @Nullable
     private static ClientMirageManager.ActiveSeam seam;
-    private static final BandRiftSpring SPRING = new BandRiftSpring();
+    /** Player trigger: pre-D2 distances, half-size hole following the player. */
+    private static final BandRiftSpring SPRING = new BandRiftSpring(BandRiftSpring.PLAYER);
+    /** Sable trigger: doubled distances, full-vault hole on the force-loaded sub-levels. */
+    private static final BandRiftSpring SABLE_SPRING = new BandRiftSpring(BandRiftSpring.SABLE);
+    private static double playerOpen;
+    private static double sableOpen;
+    /** The stronger of the two holes; everything downstream gates on this. */
     private static double open;
     private static double solid;
     private static double glitch;
@@ -101,9 +143,19 @@ public final class BandRiftRenderer {
     private static boolean membraneChunkReady;
     private static boolean s2Active;
     private static double seamDistance;
+    /** World X of the mask plane this frame (in front of the camera-facing wall face). */
+    private static double cloakX;
+    /** Camera on the reverse side (+X of the wall centre), where the red mask is enabled. */
+    private static boolean reverseSide;
+
+    @Nullable
+    private static ClientForceLoadedSables.Box sableBox;
+    private static double lastSableCentreX = Double.NaN;
+    private static long lastSableId;
 
     private static VertexBuffer membraneMesh;
     private static VertexBuffer glitchQuad;
+    private static VertexBuffer maskQuad;
     private static int screenTexture = -1;
     private static int screenFramebuffer = -1;
     private static int screenWidth;
@@ -115,6 +167,7 @@ public final class BandRiftRenderer {
     private static Uniform riftOpen;
     private static Uniform riftFx;
     private static Uniform riftTint;
+    private static Uniform riftMask;
     private static Uniform glitchIntensity;
     private static Uniform glitchFlash;
 
@@ -148,9 +201,14 @@ public final class BandRiftRenderer {
      * visible half-space past the seam is covered instead of a fixed 176 blocks. At the old
      * constant the far band's {@code Y=128} stone wall popped in at 177..205 blocks once a
      * 12-chunk render distance (192+ blocks) could see it.
+     *
+     * <p>Floored at {@link #SEAM_ACTIVATION_FLOOR}: the Sable spring is closed past 88 blocks, so
+     * the seam must stay active out to that distance or the train's doorway would switch on
+     * without a mask (revealing the raw wall instead of tearing it).</p>
      */
     private static double seamActivationRadius() {
-        return MirageCapGeometry.seamActivationRadius(ClientMirageManager.rdChunks());
+        return Math.max(SEAM_ACTIVATION_FLOOR,
+                MirageCapGeometry.seamActivationRadius(ClientMirageManager.rdChunks()));
     }
 
     /** Game-bus listener: every frame stage of one frame is handled here. */
@@ -168,6 +226,7 @@ public final class BandRiftRenderer {
         } else if (stage == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
             renderTranslucentStage(event);
         } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
+            renderReverseMask(event);
             renderGlitch();
         }
     }
@@ -198,13 +257,14 @@ public final class BandRiftRenderer {
     public static List<String> statusLines() {
         ArrayList<String> lines = new ArrayList<>();
         lines.add(String.format(Locale.ROOT,
-                "mode=%s seam=%s dist=%.1f open=%.3f solid=%.2f glitch=%.3f s2=%s frameUs=%.1f avgUs=%.1f maxUs=%.1f",
+                "mode=%s seam=%s dist=%.1f open=%.3f (player=%.3f sable=%.3f) solid=%.2f glitch=%.3f s2=%s frameUs=%.1f avgUs=%.1f maxUs=%.1f",
                 BandRiftMode.current().id(),
                 seam == null ? "none" : Integer.toString(seam.slabX()),
-                seamDistance, open, solid, glitch, s2Active,
+                seamDistance, open, playerOpen, sableOpen, solid, glitch, s2Active,
                 lastStageNanos / 1000.0, averageMicros(), maxMicros()));
         lines.add(String.format(Locale.ROOT, "shaders=%s sodium=%s sable=%s burst=%.2f flash=%.2f",
                 BandRiftShaders.status(), SodiumRiftBridge.describe(), sableStatus(), lastBurst, lastFlash));
+        lines.add(sableTriggerLine());
         lines.add(BandFogTransition.statusLine());
         return lines;
     }
@@ -217,10 +277,11 @@ public final class BandRiftRenderer {
                 seam == null ? "none" : Integer.toString(seam.slabX())));
         lines.add(SodiumRiftBridge.describe());
         lines.add(VolumetricRiftState.describe());
-        lines.add(String.format(Locale.ROOT, "westLane=%s eastLane=%s dist=%.1f open=%.3f",
+        lines.add(String.format(Locale.ROOT, "westLane=%s eastLane=%s dist=%.1f open=%.3f cloakX=%.2f reverse=%s",
                 seam == null ? "?" : seam.westLane(),
                 seam == null ? "?" : seam.eastLane(),
-                seamDistance, open));
+                seamDistance, open, cloakX, reverseSide));
+        lines.add(sableTriggerLine());
         lines.add(ClientMirageManager.describe());
         lines.add(String.format(Locale.ROOT,
                 "farPassDraws=%d farFrameDraws=%d frameUs=%d shaders=%s bandLightUpdates=%d",
@@ -269,19 +330,30 @@ public final class BandRiftRenderer {
         }
         if (seam == null || seam.slabX() != nearest.slabX()) {
             SPRING.reset();
+            SABLE_SPRING.reset();
+            lastSableCentreX = Double.NaN;
         }
         seam = nearest;
         seamDistance = nearest.distance();
-        // The seam plane is exactly X = slabX (the +0.5 used to belong to the old null-block wall
-        // column). Crossing detection, shell distance and the aperture must all agree on it.
-        double plane = nearest.slabX();
+        // The restored wall column occupies X = slabX .. slabX + 1, so the mask plane is its
+        // camera-facing face pushed CLOAK_OFFSET towards the camera (VolumetricRiftMath#cloakPlaneX):
+        // the wall then stays strictly "far side" and is hidden by the near pass outside the hole.
+        // Crossing detection stays on the wall's west face, so the burst fires once per pass.
+        int slabX = nearest.slabX();
+        double plane = slabX;
+        cloakX = VolumetricRiftMath.cloakPlaneX(slabX, cameraX);
+        // Reverse side: the camera has already crossed and looks back (X+ of the wall centre).
+        // Only there does the red overlay make sense; it is independent of the west dimension.
+        reverseSide = cameraX > slabX + 0.5;
         double approach = approachSpeed(velocity, plane - cameraX);
         if (manualOpen >= 0.0) {
             SPRING.forceOpen(manualOpen);
-            open = manualOpen;
+            playerOpen = manualOpen;
         } else {
-            open = SPRING.advance(seamDistance, approach, dt);
+            playerOpen = SPRING.advance(seamDistance, approach, dt);
         }
+        sableOpen = advanceSableSpring(level, slabX, dt);
+        open = Math.max(playerOpen, sableOpen);
         if (SPRING.updateBurst(cameraX, plane, dt)) {
             playCrossing(level, nearest.slabX());
             LOGGER.info("[bandrift-burst] slabX={} speed={}", nearest.slabX(),
@@ -320,6 +392,8 @@ public final class BandRiftRenderer {
         float[] glow = glowForLane(farLane);
         double centerY = OakTrackCorridor.TRACK_Y
                 + BandRiftGeometry.centerYBlocks(OakTrackCorridor.VAULT_FLOOR_DY, OakTrackCorridor.VAULT_APEX_DY);
+        // Canonical full vault cross-section. The primary aperture shrinks it by its profile scale
+        // (0.5 for the player peephole), the secondary grows back to 1.0 for the train doorway.
         double radiusY = (BandRiftGeometry.halfHeightBlocks(OakTrackCorridor.VAULT_FLOOR_DY, OakTrackCorridor.VAULT_APEX_DY) + 1.5)
                 * BULGE_BLOCKS;
         double radiusZ = (BandRiftGeometry.halfWidthBlocks() + 1.5) * BULGE_BLOCKS;
@@ -328,14 +402,54 @@ public final class BandRiftRenderer {
         // it follows the camera instead of staying 40 blocks to the side of the player.
         VolumetricRiftMath.ShellCenter shellCenter = VolumetricRiftMath.shellCenter(
                 cameraPos.y, cameraPos.z, centerY, OakTrackCorridor.CORRIDOR_Z + 0.5);
-        VolumetricRiftMath.Params params = VolumetricRiftMath.volume(
-                nearest.slabX(), cameraX, cameraPos.y, cameraPos.z,
+        VolumetricRiftMath.Aperture primaryAperture = new VolumetricRiftMath.Aperture(
                 shellCenter.centerY(), shellCenter.centerZ(),
-                open, radiusY, radiusZ, glitch, seconds, VolumetricRiftMath.RIM_WIDTH);
+                playerOpen, BandRiftSpring.PLAYER.apertureScale());
+        VolumetricRiftMath.Aperture secondaryAperture = sableBox == null
+                ? VolumetricRiftMath.Aperture.NONE
+                : new VolumetricRiftMath.Aperture(
+                        sableBox.centerY(), sableBox.centerZ(),
+                        sableOpen, BandRiftSpring.SABLE.apertureScale());
+        VolumetricRiftMath.Params params = VolumetricRiftMath.volume(
+                nearest.slabX(), cloakX, cameraX, cameraPos.y, cameraPos.z,
+                primaryAperture, secondaryAperture,
+                radiusY, radiusZ, glitch, seconds, VolumetricRiftMath.RIM_WIDTH);
         VolumetricRiftState.activate(params, glow[0], glow[1], glow[2],
                 nearest.slabX(), nearLane, farLane, seamDistance, open, glitch, seconds);
         VolumetricRiftState.setMode(VolumetricRiftMath.MODE_NEAR_REAL);
         VolumetricRiftState.setFarLaneDistance(seamDistance);
+    }
+
+    /**
+     * Advances the Sable trigger for this frame and caches the box the secondary aperture rides.
+     *
+     * <p>Distance is the gap between the merged box and the wall column; approach speed is the
+     * box's own {@code X} motion projected onto the wall, measured by differencing the centre
+     * every frame (the payload is only a list of UUIDs, positions come from the client sub-levels,
+     * which Sable interpolates per frame — so this sees the train's motion, not the packet rate).
+     * With no force-loaded sub-level the spring is fed an infinite distance and closes.</p>
+     */
+    private static double advanceSableSpring(@Nullable ClientLevel level, int slabX, double dt) {
+        sableBox = ClientForceLoadedSables.nearest(level, slabX, BandRiftSpring.SABLE.farDistance());
+        if (sableBox == null) {
+            lastSableCentreX = Double.NaN;
+            lastSableId = 0L;
+            return SABLE_SPRING.advance(Double.POSITIVE_INFINITY, 0.0, dt);
+        }
+        double gap = sableBox.gapToWall(slabX);
+        double centreX = sableBox.centerX();
+        if (Double.isNaN(lastSableCentreX) || sableBox.id() != lastSableId) {
+            // A different sub-level (or the first frame it is visible): no velocity yet.
+            lastSableCentreX = centreX;
+            lastSableId = sableBox.id();
+            return SABLE_SPRING.advance(gap, 0.0, dt);
+        }
+        double instant = dt > 0.0 ? (centreX - lastSableCentreX) / dt : 0.0;
+        lastSableCentreX = centreX;
+        double speed = Double.isFinite(instant)
+                ? Mth.clamp(instant, -MAX_TRACK_SPEED, MAX_TRACK_SPEED) : 0.0;
+        double approach = approachSpeed(speed, slabX + 0.5 - centreX);
+        return SABLE_SPRING.advance(gap, approach, dt);
     }
 
     private static boolean sodiumShadersInjected() {
@@ -474,6 +588,122 @@ public final class BandRiftRenderer {
         return cameraX < slabX ? MirageChunkKey.WEST_BAND_INTO_EAST : MirageChunkKey.EAST_BAND_INTO_WEST;
     }
 
+    // ---- reverse-side mask ---------------------------------------------------------------------
+
+    /**
+     * The static red overlay on the far face of the restored wall, one flat unit-ellipse quad per
+     * open aperture.
+     *
+     * <p><b>What it replaces.</b> The removed {@code surfRim} term of the terrain mask used to tint
+     * every fragment sitting 0.04..1.04 blocks behind the plane. With a real wall column exactly
+     * there, that lit the <em>whole wall</em> in the far lane's colour — the reported full-face red
+     * wash. A world-space surface glow cannot be made selective, so the effect is now an overlay
+     * drawn after the level with its own quad, which is trivially clipped to the aperture.</p>
+     *
+     * <p><b>Why only from the reverse side.</b> Driving towards the seam you should see the wall
+     * dissolve into the other band; the red film belongs to the moment the camera has crossed and
+     * looks back through the doorway (X+ of the wall centre, i.e. against the travel direction).
+     * The overlay is a property of the aperture and the camera side only — it does not depend on
+     * which dimension the west band happens to be.</p>
+     *
+     * <p>The quad is unit-sized in {@code (Y,Z)} and stretched by the model-view matrix
+     * ({@code translate(0,dy,dz) * scale(1,ry,rz)}), so both apertures reuse one tiny VBO and one
+     * shader; {@code RiftExtent} is (1,1) and {@code RiftFx.w = 0} keeps the vertex stage flat
+     * (no dome push, which would bend the quad off the plane).</p>
+     */
+    private static void renderReverseMask(RenderLevelStageEvent event) {
+        if (!s2Active || seam == null || !reverseSide) {
+            return;
+        }
+        float primaryMask = (float) (REVERSE_MASK_ALPHA * BandRiftSpring.solidScale(playerOpen));
+        float secondaryMask = sableBox == null
+                ? 0.0F
+                : (float) (REVERSE_MASK_ALPHA * BandRiftSpring.solidScale(sableOpen));
+        if (primaryMask <= 0.002F && secondaryMask <= 0.002F) {
+            return;
+        }
+        ShaderInstance shader = BandRiftShaders.rift();
+        VertexBuffer quad = maskQuad();
+        if (shader == null || quad == null) {
+            return;
+        }
+        bindRiftUniforms(shader);
+        float[] center = VolumetricRiftState.center();
+        float[] radii = VolumetricRiftState.radii();
+        float[] secondaryCenter = VolumetricRiftState.plane();
+        // The quad lives in camera-relative space, so the mask plane's world X becomes an offset.
+        float planeX = (float) (cloakX - event.getCamera().getPosition().x);
+        Matrix4f projection = event.getProjectionMatrix();
+        long start = System.nanoTime();
+        try (BandRiftRenderState guard = new BandRiftRenderState()) {
+            guard.applyMembrane();
+            try {
+                set2(riftExtent, 1.0F, 1.0F);
+                set4(riftOpen, (float) open, (float) solid, (float) glitch, 1.0F);
+                set4(riftFx, 0.0F, 0.0F, 0.0F, 0.0F);
+                drawMaskQuad(quad, shader, event.getModelViewMatrix(), projection, planeX,
+                        primaryMask, center[1], center[2], radii[1], radii[2]);
+                if (secondaryMask > 0.002F) {
+                    float scale = Math.max(1.0E-3F, radii[0]);
+                    drawMaskQuad(quad, shader, event.getModelViewMatrix(), projection, planeX,
+                            secondaryMask, secondaryCenter[1], secondaryCenter[2],
+                            radii[1] * scale, radii[2] * scale);
+                }
+            } finally {
+                set4(riftMask, 0.0F, 0.0F, 0.0F, 0.0F);
+                shader.clear();
+            }
+        }
+        lastStageNanos = (int) (System.nanoTime() - start);
+        recordFrameMicros(lastStageNanos / 1000.0F);
+    }
+
+    private static void drawMaskQuad(VertexBuffer quad, ShaderInstance shader,
+                                     Matrix4f modelView, Matrix4f projection,
+                                     float centerX, float strength, float centerY, float centerZ,
+                                     float radiusY, float radiusZ) {
+        GATE_MATRIX.set(modelView)
+                .translate(centerX, centerY, centerZ)
+                .scale(1.0F, Math.max(1.0E-3F, radiusY), Math.max(1.0E-3F, radiusZ));
+        // hardClip = 1: the quad's alpha reaches zero at radius 1.02, so the outside is discarded
+        // instead of blended - one blended layer per aperture, not a square of transparent fill.
+        set4(riftMask, strength, 1.0F, 0.0F, 0.0F);
+        // drawWithShader only uploads uniforms and issues the draw; the VAO must already be bound.
+        quad.bind();
+        try {
+            quad.drawWithShader(GATE_MATRIX, projection, shader);
+        } finally {
+            VertexBuffer.unbind();
+        }
+    }
+
+    /** Unit ellipse quad in {@code (Y,Z)}: one unit radius, stretched by the model-view matrix. */
+    @Nullable
+    private static VertexBuffer maskQuad() {
+        if (maskQuad != null) {
+            return maskQuad;
+        }
+        BufferBuilder builder = Tesselator.getInstance().begin(
+                VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
+        builder.addVertex(0.0F, -1.0F, -1.0F).setUv(0.0F, 0.0F).setColor(255, 255, 255, 255);
+        builder.addVertex(0.0F, -1.0F, 1.0F).setUv(0.0F, 1.0F).setColor(255, 255, 255, 255);
+        builder.addVertex(0.0F, 1.0F, 1.0F).setUv(1.0F, 1.0F).setColor(255, 255, 255, 255);
+        builder.addVertex(0.0F, 1.0F, -1.0F).setUv(1.0F, 0.0F).setColor(255, 255, 255, 255);
+        MeshData data = builder.build();
+        if (data == null) {
+            return null;
+        }
+        VertexBuffer created = new VertexBuffer(VertexBuffer.Usage.STATIC);
+        created.bind();
+        try {
+            created.upload(data);
+        } finally {
+            VertexBuffer.unbind();
+        }
+        maskQuad = created;
+        return created;
+    }
+
     private static int nearLightmap() {
         int main = SodiumRiftBridge.mainLightmap();
         if (main > 0) {
@@ -559,6 +789,7 @@ public final class BandRiftRenderer {
         riftOpen = shader.getUniform("RiftOpen");
         riftFx = shader.getUniform("RiftFx");
         riftTint = shader.getUniform("RiftTint");
+        riftMask = shader.getUniform("RiftMask");
         if (riftExtent == null || riftOpen == null || riftFx == null || riftTint == null) {
             if (!loggedMissingUniforms) {
                 loggedMissingUniforms = true;
@@ -566,6 +797,11 @@ public final class BandRiftRenderer {
                                 + "the membrane will render with the JSON defaults",
                         riftExtent != null, riftOpen != null, riftFx != null, riftTint != null);
             }
+        }
+        // RiftMask is new in D1: an old compiled program (resource reload mid-frame) has no such
+        // uniform, and the reverse mask then simply does not draw instead of failing the pass.
+        if (riftMask == null) {
+            LOGGER.warn("[bandrift] band_rift has no RiftMask uniform; the reverse-side mask is disabled");
         }
     }
 
@@ -834,18 +1070,26 @@ public final class BandRiftRenderer {
     private static void clearSeam() {
         seam = null;
         seamDistance = 0.0;
+        playerOpen = 0.0;
+        sableOpen = 0.0;
         open = 0.0;
         solid = 0.0;
         glitch = 0.0;
         fade = 0.0;
         s2Active = false;
+        reverseSide = false;
+        sableBox = null;
         SPRING.resetOpening();
+        SABLE_SPRING.resetOpening();
         VolumetricRiftState.deactivate();
     }
 
     private static void resetTransient() {
         clearSeam();
         SPRING.reset();
+        SABLE_SPRING.reset();
+        lastSableCentreX = Double.NaN;
+        lastSableId = 0L;
     }
 
     private static void closeMeshes() {
@@ -856,6 +1100,10 @@ public final class BandRiftRenderer {
         if (glitchQuad != null) {
             glitchQuad.close();
             glitchQuad = null;
+        }
+        if (maskQuad != null) {
+            maskQuad.close();
+            maskQuad = null;
         }
         BandFarSkyRenderer.close();
         BandLightTexture.close();
@@ -882,6 +1130,8 @@ public final class BandRiftRenderer {
         sableRiding = false;
         sableBoxMinX = 0.0F;
         sableBoxMaxX = 0.0F;
+        // The synced force-loaded sub-level set belongs to the connection that just went away.
+        ClientForceLoadedSables.reset();
         java.util.Arrays.fill(FRAME_MICROS, 0.0F);
         frameCursor = 0;
     }
@@ -939,6 +1189,22 @@ public final class BandRiftRenderer {
         return String.format(Locale.ROOT, "riding x=%.1f..%.1f", sableBoxMinX, sableBoxMaxX);
     }
 
+    /**
+     * One line for the Sable <em>trigger</em> (not the ridden box): how many force-loaded sub-levels
+     * the client knows about and which one the secondary aperture is currently riding.
+     */
+    private static String sableTriggerLine() {
+        ClientForceLoadedSables.Box box = sableBox;
+        int slabX = seam == null ? 0 : seam.slabX();
+        return String.format(Locale.ROOT, "sableTrigger=%s spring=%.3f %s",
+                ClientForceLoadedSables.size(),
+                sableOpen,
+                box == null ? "no box in window"
+                        : String.format(Locale.ROOT, "box=%d x=%.1f..%.1f yz=%.1f,%.1f gap=%.1f",
+                                box.id(), box.minX(), box.maxX(), box.centerY(), box.centerZ(),
+                                box.gapToWall(slabX)));
+    }
+
     private static void set1(@Nullable Uniform uniform, float value) {
         if (uniform != null) {
             uniform.set(value);
@@ -983,12 +1249,14 @@ public final class BandRiftRenderer {
         static boolean boxX(LocalPlayer player, float[] out) {
             dev.ryanhcode.sable.companion.SubLevelAccess subLevel =
                     dev.ryanhcode.sable.companion.SableCompanion.INSTANCE.getTrackingOrVehicleSubLevel(player);
-            if (subLevel == null) {
+            // The interface returns SubLevelAccess; only a real SubLevel knows its world box. Go
+            // through toMojang() (public AABB fields) rather than assuming minX()/maxX() accessors.
+            if (!(subLevel instanceof dev.ryanhcode.sable.sublevel.SubLevel level)) {
                 return false;
             }
-            dev.ryanhcode.sable.companion.math.BoundingBox3dc box = subLevel.boundingBox();
-            out[0] = (float) box.minX();
-            out[1] = (float) box.maxX();
+            net.minecraft.world.phys.AABB box = level.boundingBox().toMojang();
+            out[0] = (float) box.minX;
+            out[1] = (float) box.maxX;
             return true;
         }
     }

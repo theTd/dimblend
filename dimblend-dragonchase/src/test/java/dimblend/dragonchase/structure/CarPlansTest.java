@@ -109,7 +109,8 @@ class CarPlansTest {
         assertEquals(2, crystal.couplers().size());
         assertEquals(1, crystal.all(CarPlans.CellKind.BOGEY).size());
         assertNull(crystal.redstone());
-        assertEquals(0, crystal.topDy());
+        assertEquals(1, crystal.topDy(),
+                "the deck is one layer, but the soul-campfire pedestals stand at dy 1 and must be inside the plot");
         // The checkerboard rows never put two end cells next to each other along Z.
         for (CarPlans.Cell cell : crystal.endCells()) {
             long neighbours = crystal.endCells().stream()

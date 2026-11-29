@@ -1,0 +1,19 @@
+{
+  "required": false,
+  "package": "dimblend.mixin",
+  "plugin": "dimblend.mixin.starlight.StarlightMixinPlugin",
+  "compatibilityLevel": "JAVA_21",
+  "minVersion": "0.8",
+  "mixins": [
+    "starlight.ESCommonHandlerMixin",
+    "starlight.MeteorShowerWeatherMixin",
+    "starlight.ServerLevelPrecipitationMixin",
+    "starlight.WitnessWeatherTriggerMixin"
+  ],
+  "client": [
+    "starlight.ESClientHandlerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

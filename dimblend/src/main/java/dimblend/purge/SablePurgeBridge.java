@@ -13,18 +13,36 @@ import net.minecraft.world.level.chunk.storage.IOWorker;
 interface SablePurgeBridge {
 
     /**
-     * Releases force-load tickets on unmanned Sable chains outside the keep window once they remain
-     * continuously eligible for {@code idleTicks}.
+     * Releases force-load tickets on unmanned Sable chains once they remain continuously eligible
+     * for {@code idleTicks}. There is deliberately no keep-distance term: a car parked behind the
+     * keep window is exactly the abandoned corridor chassis this must unticket, and unticketing is
+     * reversible (it reloads from its holding chunk if a player comes back).
      *
      * @return number of chains whose force-load tickets were removed this scan
      */
     int releaseRemoteForceLoads(
             ServerLevel level,
-            int[] centers,
-            int keepChunks,
             long nowTick,
             long idleTicks,
             LongPredicate inPlotGrid);
+
+    /**
+     * Sweeps unloaded Sable sub-levels whose canonical {@code pose.position} lies in a terrain
+     * region whose {@code r.X.Z.mca} no longer exists on disk. Those are historical orphans left
+     * by purges that ran before the orphan entry existed; nothing else ever revisits them. The
+     * same protection rules as {@link #releaseRemoteForceLoads} apply (player safety box,
+     * force-load guard, plot grid, persistent chunk tickets), and deletion goes through the same
+     * holding-map/plot/tracking cleanup as {@link #purgeRegion}.
+     *
+     * @param terrainRegionsOnDisk terrain regions still on disk after this scan's deletions
+     * @return number of sub-levels removed
+     */
+    int purgeOrphans(
+            ServerLevel level,
+            LongSet terrainRegionsOnDisk,
+            LongPredicate inPlotGrid,
+            @Nullable IOWorker entityWorker,
+            @Nullable IOWorker poiWorker);
 
     /**
      * Removes unloaded Sable sub-levels whose canonical {@code pose.position} belongs to

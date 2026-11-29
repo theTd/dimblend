@@ -128,11 +128,22 @@ class VolumetricRiftMathTest {
     }
 
     @Test
-    void radiusXIsAConstantNotARecedingDepth() {
-        assertEquals(VolumetricRiftMath.MIN_RADIUS, aperture(4000.0, 1.0).radiusX(), 1.0E-6F);
-        assertEquals(VolumetricRiftMath.MIN_RADIUS, aperture(4000.0, 0.5).radiusX(), 1.0E-6F);
-        assertEquals(VolumetricRiftMath.MIN_RADIUS, aperture(SEAM - 0.5, 1.0).radiusX(), 1.0E-6F);
-        assertEquals(VolumetricRiftMath.MIN_RADIUS, aperture(SEAM, 1.0).radiusX(), 1.0E-6F);
+    void apertureRadiiAreAFixedSizeThatDoesNotGrowWithOpen() {
+        // The opening is a *mask threshold*, never a size change: the ellipse stays put and the
+        // solid edge inside it moves. If radii tracked `open`, the hole would breathe with the
+        // spring and the wall's visible window would be a different shape every frame.
+        for (double open : new double[]{0.0, 0.25, 0.5, 0.75, 1.0}) {
+            VolumetricRiftMath.Params params = aperture(4000.0, open);
+            assertEquals(60.0F, params.radiusY(), 1.0E-4F);
+            assertEquals(60.0F, params.radiusZ(), 1.0E-4F);
+        }
+        // The player profile halves the canonical vault cross-section, at every open value.
+        VolumetricRiftMath.Params half = VolumetricRiftMath.volume(
+                SEAM, SEAM, 4000.0, CAMERA_Y, CAMERA_Z,
+                new VolumetricRiftMath.Aperture(VAULT_Y, VAULT_Z, 1.0, BandRiftSpring.PLAYER.apertureScale()),
+                VolumetricRiftMath.Aperture.NONE, 60.0, 60.0, 0.0, 0.0, 0.45);
+        assertEquals(30.0F, half.radiusY(), 1.0E-4F);
+        assertEquals(30.0F, half.radiusZ(), 1.0E-4F);
     }
 
     @Test
@@ -195,17 +206,35 @@ class VolumetricRiftMathTest {
 
     // ---- rim -----------------------------------------------------------------------------------
 
+    /**
+     * The D1 correction: the old {@code surfRim} lit every fragment just behind the plane, which
+     * with a real one-block wall 0.04 blocks behind it painted the <em>whole wall</em> in the far
+     * lane's colour (the reported red wash). The rim is now the torn edge only, so the middle of
+     * the opening - where the wall / gateway actually is - must be unlit.
+     */
     @Test
-    void rimPeaksAtThePunchedEdgeAndDecaysWithDepth() {
+    void rimIsOnTheTornEdgeAndNotOnTheRevealedSurface() {
         VolumetricRiftMath.Params params = aperture(4000.0, 1.0);
-        // Straight ahead on the plane: full surf rim and no silhouette term in the middle.
         VolumetricRiftMath.Rim centre = VolumetricRiftMath.eval(params, 96.0F, 0.0F, 0.0F);
         assertTrue(centre.hit());
-        assertTrue(centre.rim() >= 0.8F, "the plane itself is the brightest place, was " + centre.rim());
+        assertTrue(centre.rim() <= 0.02F,
+                "the middle of the opening must stay unlit, was " + centre.rim());
 
-        // A fragment far past the plane: the surface rim has faded out by then.
+        float maxRim = 0.0F;
+        int lit = 0;
+        for (float r = 0.0F; r <= 72.0F; r += 0.25F) {
+            VolumetricRiftMath.Rim sample = VolumetricRiftMath.eval(params, 96.0F, r, 0.0F);
+            maxRim = Math.max(maxRim, sample.rim());
+            if (sample.hit() && sample.rim() > 0.5F) {
+                lit++;
+            }
+        }
+        assertTrue(maxRim >= 0.9F, "the torn edge must glow, was " + maxRim);
+        assertTrue(lit >= 2 && lit <= 140, "the glow is a band on the edge, not a disc, was " + lit);
+
+        // And depth no longer matters: a fragment far past the plane is dark.
         float farGlow = VolumetricRiftMath.eval(params, 500.0F, 0.0F, 0.0F).rim();
-        assertTrue(farGlow < 0.2F, "rim decays on the far band surface, was " + farGlow);
+        assertTrue(farGlow <= 0.02F, "no surface glow behind the plane any more, was " + farGlow);
     }
 
     @Test
@@ -266,7 +295,8 @@ class VolumetricRiftMathTest {
         assertTrue(west.planeW() >= 0.0F && east.planeW() >= 0.0F, "planeW is always in front");
         assertEquals(west.planeW(), east.planeW(), 1.0E-5F);
         assertEquals(-1.0F, east.normalX(), 1.0E-6F);
-        assertEquals(west.radiusX(), east.radiusX(), 1.0E-6F);
+        assertEquals(west.radiusY(), east.radiusY(), 1.0E-6F);
+        assertEquals(west.radiusZ(), east.radiusZ(), 1.0E-6F);
 
         // A point five blocks east of the camera is the far side on both sides of the crossing,
         // and the mirrored point must produce the mirrored mask value.
@@ -434,5 +464,116 @@ class VolumetricRiftMathTest {
         // At full open the extra reach keeps its old meaning: a thin fringe, not a new bubble.
         assertEquals(1.0F, VolumetricRiftMath.holeFringe(1.0F, 0.95F), 1.0E-6F);
         assertEquals(0.44F, VolumetricRiftMath.holeFringe(1.0F, 0.30F), 1.0E-6F);
+    }
+
+    // ---- D1: the cloak plane in front of the restored wall ---------------------------------------
+
+    @Test
+    void maskPlaneSitsJustInFrontOfTheWallsCameraFacingFace() {
+        assertEquals(0.04F, VolumetricRiftMath.CLOAK_OFFSET, 1.0E-6F);
+        assertEquals(1.0F, VolumetricRiftMath.WALL_THICKNESS, 1.0E-6F);
+        assertEquals(SEAM - 0.04, VolumetricRiftMath.cloakPlaneX(SEAM, SEAM - 50.0), 1.0E-9,
+                "west of the wall the plane is 0.04 in front of its west face");
+        assertEquals(SEAM + 1.04, VolumetricRiftMath.cloakPlaneX(SEAM, SEAM + 0.51), 1.0E-9,
+                "east of the wall the plane is 0.04 in front of its east face");
+        assertEquals(SEAM - 0.04, VolumetricRiftMath.cloakPlaneX(SEAM, SEAM + 0.5), 1.0E-9,
+                "the exact centre of the column still counts as the west side");
+        assertEquals(SEAM - 0.04, VolumetricRiftMath.cloakPlaneX(SEAM, SEAM - 0.5), 1.0E-9);
+    }
+
+    /**
+     * The whole point of the offset: with the plane 0.04 in front of the wall, every wall voxel is
+     * on the <em>far</em> side of the classification, so the near pass hides it outside the
+     * aperture and the far pass draws it inside. A plane on the face itself would leave the wall
+     * half near, half far, one ULP away from flipping per pixel.
+     */
+    @Test
+    void theWholeWallColumnStaysOnTheFarSideOfTheCloakPlane() {
+        double camera = 4050.0;
+        VolumetricRiftMath.Params params = VolumetricRiftMath.volume(
+                SEAM, VolumetricRiftMath.cloakPlaneX(SEAM, camera), camera, CAMERA_Y, CAMERA_Z,
+                new VolumetricRiftMath.Aperture(VAULT_Y, VAULT_Z, 1.0, 1.0),
+                VolumetricRiftMath.Aperture.NONE, 60.0, 60.0, 0.0, 0.0, 0.45);
+        assertEquals(45.96F, params.planeW(), 1.0E-4F, "distance is to the cloak plane, not the face");
+        float westFace = (float) (SEAM - camera);
+        assertFalse(VolumetricRiftMath.nearSide(params, westFace, 0.0F, 0.0F),
+                "the wall's west face is already past the plane");
+        assertFalse(VolumetricRiftMath.nearSide(params, westFace + 0.5F, 0.0F, 0.0F),
+                "so is its east face");
+        assertTrue(VolumetricRiftMath.nearSide(params, westFace - 0.5F, 0.0F, 0.0F),
+                "the block in front of the wall is still near universe");
+    }
+
+    // ---- D2: two independent apertures ----------------------------------------------------------
+
+    private static VolumetricRiftMath.Params dual(double playerOpen, double sableOpen) {
+        return VolumetricRiftMath.volume(
+                SEAM, SEAM, 4000.0, CAMERA_Y, CAMERA_Z,
+                new VolumetricRiftMath.Aperture(VAULT_Y, VAULT_Z, playerOpen, BandRiftSpring.PLAYER.apertureScale()),
+                new VolumetricRiftMath.Aperture(VAULT_Y, VAULT_Z, sableOpen, BandRiftSpring.SABLE.apertureScale()),
+                60.0, 60.0, 0.0, 0.0, 0.45);
+    }
+
+    @Test
+    void theSecondApertureIsTheFullVaultDoorwayAndTheFirstIsAHalfSizePeephole() {
+        VolumetricRiftMath.Params params = dual(1.0, 1.0);
+        assertEquals(30.0F, params.radiusY(), 1.0E-4F, "primary hole is half the cross-section");
+        assertEquals(2.0F, params.secScale(), 1.0E-4F,
+                "the secondary radii are the full 60 blocks, i.e. twice the primary's 30");
+
+        // 40 blocks off the centre: outside the 30-block primary hole, inside the 60-block doorway.
+        VolumetricRiftMath.Params playerOnly = dual(1.0, 0.0);
+        VolumetricRiftMath.Params sableOnly = dual(0.0, 1.0);
+        assertFalse(VolumetricRiftMath.eval(playerOnly, 96.0F, 40.0F, 0.0F).hit(),
+                "the player's hole must not reach the vault wall");
+        assertTrue(VolumetricRiftMath.eval(sableOnly, 96.0F, 40.0F, 0.0F).hit(),
+                "the train's doorway is the full cross-section");
+        assertTrue(VolumetricRiftMath.eval(params, 96.0F, 40.0F, 0.0F).hit(), "the union takes the larger hole");
+    }
+
+    @Test
+    void eitherHoleOpenIsEnoughAndNeitherOpensTheOther() {
+        assertTrue(dual(0.0, 0.0).closed(), "both shut is closed");
+        assertFalse(dual(1.0, 0.0).closed(), "the player alone opens the seam");
+        assertFalse(dual(0.0, 1.0).closed(), "the train alone opens the seam");
+        assertEquals(1.0F, dual(1.0, 0.0).openCombined(), 1.0E-6F);
+        // The ambient closed test must look at both holes, not just the primary one.
+        assertFalse(VolumetricRiftMath.eval(dual(0.001, 0.001), 96.0F, 0.0F, 0.0F).hit());
+    }
+
+    @Test
+    void theSecondApertureFollowsTheTrainsOwnCentre() {
+        VolumetricRiftMath.Params params = VolumetricRiftMath.volume(
+                SEAM, SEAM, 4000.0, CAMERA_Y, CAMERA_Z,
+                new VolumetricRiftMath.Aperture(VAULT_Y, VAULT_Z, 0.0, 0.5),
+                new VolumetricRiftMath.Aperture(VAULT_Y + 25.0, VAULT_Z - 25.0, 1.0, 1.0),
+                60.0, 60.0, 0.0, 0.0, 0.45);
+        assertTrue(VolumetricRiftMath.eval(params, 96.0F, 25.0F, -25.0F).hit(),
+                "the doorway opens where the train is, not where the vault is");
+        assertFalse(VolumetricRiftMath.eval(params, 96.0F, -40.0F, 40.0F).hit(),
+                "and it is still a bounded hole");
+    }
+
+    // ---- D1: gateway block-entity reveal --------------------------------------------------------
+
+    @Test
+    void gatewayCellsAreRevealedOnlyInsideTheHole() {
+        VolumetricRiftMath.Params params = dual(1.0, 1.0);
+        // Camera at 4000, plane on the seam: a wall cell at 4096.5 is 96.5 camera-relative.
+        assertTrue(VolumetricRiftMath.reveals(params, 96.5F, 0.0F, 0.0F));
+        assertFalse(VolumetricRiftMath.reveals(params, 96.5F, 80.0F, 80.0F),
+                "a cell outside the hole must not draw starfield over the mirage tableau");
+        assertFalse(VolumetricRiftMath.reveals(params, 20.0F, 0.0F, 0.0F),
+                "nothing in front of the wall is revealed");
+        assertFalse(VolumetricRiftMath.reveals(dual(0.2, 0.0), 96.5F, 0.0F, 0.0F),
+                "below the reveal threshold the doorway stays hidden");
+    }
+
+    @Test
+    void revealsAcceptsAnyOpenHoleAboveTheThreshold() {
+        assertEquals(0.35F, VolumetricRiftMath.REVEAL_MIN_OPEN, 1.0E-6F);
+        assertFalse(VolumetricRiftMath.reveals(dual(0.0, 0.0), 96.5F, 0.0F, 0.0F));
+        assertTrue(VolumetricRiftMath.reveals(dual(0.0, 0.9), 96.5F, 0.0F, 0.0F),
+                "the train's doorway reveals cells even when the player's peephole is shut");
     }
 }

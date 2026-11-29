@@ -12,6 +12,18 @@
     {
       "id": "kaleidoscope_world_liquor:chair",
       "required": false
+    },
+    {
+      "id": "twilightforest:magic_painting",
+      "required": false
+    },
+    {
+      "id": "eternal_starlight:painting",
+      "required": false
+    },
+    {
+      "id": "camerapture:picture_frame",
+      "required": false
     }
   ]
 }

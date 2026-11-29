@@ -360,8 +360,6 @@ public final class RegionPurgeController {
         if (this.sablePurge != null) {
             int unticketed = this.sablePurge.releaseRemoteForceLoads(
                     level,
-                    centers,
-                    keep,
                     now,
                     idleTicks,
                     key -> inSablePlotGrid(level, key));
@@ -403,9 +401,19 @@ public final class RegionPurgeController {
                 swept++;
             }
         }
+        int orphans = 0;
+        if (this.sablePurge != null) {
+            orphans = this.sablePurge.purgeOrphans(
+                    level,
+                    remainingTerrainRegions,
+                    key -> inSablePlotGrid(level, key),
+                    workerOf(stores, "entities"),
+                    workerOf(stores, "poi"));
+        }
         this.lastState = "active";
-        if (ready.length + swept > 0) {
-            LOGGER.info("dimblend purge: scan submitted {} region(s)", ready.length + swept);
+        if (ready.length + swept > 0 || orphans > 0) {
+            LOGGER.info("dimblend purge: scan submitted {} region(s), swept {} orphan Sable sub-level(s)",
+                    ready.length + swept, orphans);
         }
     }
 

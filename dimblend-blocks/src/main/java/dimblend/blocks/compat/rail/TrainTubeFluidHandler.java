@@ -12,7 +12,9 @@ import net.neoforged.neoforge.fluids.capability.IFluidHandler;
  * <ul>
  *   <li>同种流体（含全部 {@code DataComponents}）：只接受剩余空间，满了返回 0；</li>
  *   <li>不同流体：<b>SIMULATE 必须返回正数</b>（{@code min(100, 灌入量)}），否则 Create 的泵
- *       会认为"灌不进去"而卡死；<b>EXECUTE 先清空旧液再灌新液</b>。</li>
+ *       会认为"灌不进去"而卡死；<b>EXECUTE 则视为混液，破坏管道并清空预存流体</b>
+ *       （{@link TrainTubeNetworkMath#shouldSelfDestruct} + {@link TrainPressuredTubeBlock#destroyForMixedFluid}），
+ *       本批液不落池，返回 0。</li>
  * </ul>
  *
  * <p>抽取按池量截断；任何高压水泵（含跨车厢另一端的）都能抽同一份池。</p>
@@ -60,6 +62,12 @@ public class TrainTubeFluidHandler implements IFluidHandler {
         FluidStack current = pool();
         int poolAmount = current.getAmount();
         boolean sameFluid = !current.isEmpty() && FluidStack.isSameFluidSameComponents(current, resource);
+        if (action == FluidAction.EXECUTE && TrainTubeNetworkMath.shouldSelfDestruct(poolAmount, sameFluid)) {
+            // 混液：破坏管道（不掉方块、不掉支架），onRemove 负责 markPending + removeLinksAt
+            // 把两侧预存流体一起清空。这批液已被 Create 在 EXECUTE 前抽走，不落池、返回 0 更诚实。
+            TrainPressuredTubeBlock.destroyForMixedFluid(level, pos);
+            return 0;
+        }
         int simulated = TrainTubeNetworkMath.simulateFill(poolAmount, sameFluid, resource.getAmount());
         if (action == FluidAction.EXECUTE && simulated > 0) {
             int accepted = TrainTubeNetworkMath.acceptedAmount(poolAmount, sameFluid, resource.getAmount(), simulated);

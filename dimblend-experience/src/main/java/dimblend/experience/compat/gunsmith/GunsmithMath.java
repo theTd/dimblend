@@ -9,7 +9,7 @@ import java.util.Locale;
  * <ul>
  *   <li>经验等级 {@code 0..50}（0 = 新制造未修过的枪；每在铁砧实际消耗 1 个
  *       {@code create:precision_mechanism} 升 1 级，上限 50）。</li>
- *   <li>7 类枪型满修 100% 原耐久所需精密构件数：手枪 1、冲锋枪 2、霰弹枪 1、步枪 3、
+ *   <li>7 类枪型满修 100% 原耐久所需精密构件数：手枪 1、冲锋枪 2、霰弹枪 2、步枪 3、
  *       狙击枪 4、机枪 3、重武器 1；单件恢复量向上取整 {@code ceil(maxDamage / N)}。</li>
  *   <li>前置条件：原耐久必须未满（{@code currentDamage > 0}）；原耐久满时即便第二行蓝色条未满
  *       也禁止维修。满足前置条件后可单次灌注至双条 200%（原耐久 + 蓝色过度维修条各满），
@@ -52,7 +52,9 @@ public final class GunsmithMath {
      * {@code create:precision_mechanism} 数量。
      *
      * <p>对应整合包全部 7 种 {@code GunTabType}：
-     * pistol=1, smg=2, shotgun=1, rifle=3, sniper=4, mg=3, rpg=1；未知/空串保守返回 1。</p>
+     * pistol=1, smg=2, shotgun=<b>2</b>（2026-11-29 用户口径：霰弹枪维修花费改为 2 精密构件）,
+     * rifle=3, sniper=4, mg=3, rpg=1；未知/空串保守返回 1。
+     * 单件恢复量由 {@link #repairPerMechanism} 自动减半，铁砧数量与 JEI 显示都从这里推导。</p>
      */
     public static int mechanismsForFullRepair(String gunType) {
         if (gunType == null) {
@@ -61,7 +63,7 @@ public final class GunsmithMath {
         return switch (gunType.toLowerCase(Locale.ROOT)) {
             case "pistol" -> 1;
             case "smg" -> 2;
-            case "shotgun" -> 1;
+            case "shotgun" -> 2;
             case "rifle" -> 3;
             case "sniper" -> 4;
             case "mg" -> 3;

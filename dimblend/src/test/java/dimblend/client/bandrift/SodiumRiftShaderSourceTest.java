@@ -77,7 +77,7 @@ class SodiumRiftShaderSourceTest {
         assertNotNull(injected, "gl_Position inside main() is the fallback anchor");
         assertTrue(injected.contains("flat out vec3 v_SectionCenter;"));
         assertTrue(injected.contains("vec3 dimblendTrans = u_RegionOffset + _get_draw_translation(_draw_id);"));
-        assertTrue(injected.contains("v_SectionCenter = dimblendTrans + vec3(8.0); // dimblend:rift-mask v1"),
+        assertTrue(injected.contains("v_SectionCenter = dimblendTrans + vec3(8.0); // dimblend:rift-mask v2"),
                 "fallback must keep the same section-centre semantics");
         assertTrue(injected.indexOf("v_SectionCenter = dimblendTrans") < injected.indexOf("gl_Position"),
                 "the fallback assignment must precede gl_Position, not sit at the top of main()");
@@ -88,7 +88,12 @@ class SodiumRiftShaderSourceTest {
         String injected = SodiumRiftShaderSource.inject(false, FRAGMENT);
         assertNotNull(injected);
         assertTrue(injected.contains("flat in vec3 v_SectionCenter;"));
-        assertTrue(injected.contains("float dimblendSecDiff = dot(v_SectionCenter, u_RiftPlane.xyz) - u_RiftPlane.w;"));
+        assertTrue(injected.contains(
+                        "float dimblendSecDiff = v_SectionCenter.x * u_RiftPlane.x - u_RiftPlane.w;"),
+                "u_RiftPlane.yz carries the second aperture centre, so only .x may be used as a normal");
+        assertTrue(injected.contains(
+                        ": (v_WorldRel.x * u_RiftPlane.x < u_RiftPlane.w);"),
+                "the per-fragment fallback multiplies the nominal normal too, never dots it");
         assertTrue(injected.contains("abs(dimblendSecDiff) >= 7.5"),
                 "the same 7.5-block margin as VolumetricRiftMath.SECTION_CENTER_MARGIN");
         assertTrue(injected.contains("dimblendRiftKeeps(u_RiftMode, dimblendNear, dimblendRift.x > 0.5)"));
@@ -115,11 +120,69 @@ class SodiumRiftShaderSourceTest {
 
     /**
      * The rift block exists in four copies (two GLSL files, the Sodium string surgery and the Java
-     * mirror). {@code dimblendEvalRift} is the functional half, so it must stay token-identical —
-     * a divergence here shows up as the mirage terrain and the real chunks disagreeing on holes.
+     * mirror). The two GLSL functions are the functional half, so they must stay token-identical —
+     * a divergence here shows up as the mirage terrain and the real chunks disagreeing on holes,
+     * or the gateway doorway disagreeing with the mask that reveals it.
      */
     @Test
     void threeGlslCopiesShareOneEvalRift() throws IOException {
+        List<Path> copies = riftCopies();
+        String expectedEval = evalRift(Files.readString(copies.get(0)));
+        String expectedHole = holeRift(Files.readString(copies.get(0)));
+        for (Path copy : copies.subList(1, copies.size())) {
+            String text = Files.readString(copy);
+            assertEquals(expectedEval, evalRift(copy.toString(), text),
+                    copy.getFileName() + " diverged from mirage_terrain.fsh");
+            assertEquals(expectedHole, holeRift(copy.toString(), text),
+                    copy.getFileName() + " diverged from mirage_terrain.fsh in dimblendRiftHole");
+        }
+
+        // Every copy must carry the tightened crack fringe, now inside the shared hole function.
+        assertTrue(expectedHole.contains("float fringe = min(1.0, solidEdge + 0.14 * max(solidScale, 0.25));"),
+                "every copy must carry the tightened crack fringe");
+        assertTrue(expectedHole.contains("vec2 dimblendRiftHole(vec2 hitYZ, vec3 hitW, float wobble,"),
+                "the hole is one function reused by both apertures");
+
+        // The 07 fix: the aperture is resolved on the stationary mask plane, never on a 3D
+        // ellipsoid whose front face slides forward with the camera.
+        assertTrue(expectedEval.contains("float tPlane = u_RiftPlane.w / denom;"),
+                "the aperture must be found by a ray/plane crossing on the mask plane");
+        // D1: the plane normal is only ever ±X, and u_RiftPlane.yz now holds the second centre.
+        assertTrue(expectedEval.contains("float denom = dir.x * u_RiftPlane.x;"),
+                "the plane term must multiply the nominal normal, never dot with .xyz");
+        assertFalse(expectedEval.contains("u_RiftPlane.xyz"),
+                "dotting u_RiftPlane.xyz would read the second aperture centre as a normal");
+        // D2: both apertures are evaluated and unioned, and either one being open is enough.
+        assertTrue(expectedEval.contains(
+                        "if (u_RiftCenter.w <= 0.002 && u_RiftCenter.x <= 0.002) {"),
+                "the early-out must clear both holes, not just the primary one");
+        assertTrue(expectedEval.contains("vec2 primary = dimblendRiftHole("));
+        assertTrue(expectedEval.contains("vec2 secondary = dimblendRiftHole("));
+        assertTrue(expectedEval.contains("if (max(primary.x, secondary.x) < 0.5) {"));
+        // D1: silhouette only. A "just behind the plane" surface term tinted the whole wall.
+        assertFalse(expectedEval.contains("surfRim"), "the red-wash surface term must stay deleted");
+        assertTrue(expectedEval.contains("float silWidth = clamp(u_RiftCam.w * 0.20, 0.02, 0.30);"),
+                "the silhouette width rides the existing rim-width uniform");
+        assertFalse(expectedEval.contains("u_RiftRadii.xyz"),
+                "the aperture must never be a depth-carrying ellipsoid again");
+        assertFalse(expectedEval.contains("vec3 radii"),
+                "no 3D radii anywhere in the eval: the mask is a flat hole on the plane");
+    }
+
+    @Test
+    void javaMirrorMatchesTheShaderVocabulary() {
+        // The Java copy is what the tests and the block-entity reveal run; a rename on either side
+        // silently desynchronises the doorway from the hole it is supposed to sit in.
+        assertEquals(1.15F, VolumetricRiftMath.APERTURE_LIMIT, 1.0E-6F);
+        assertEquals(0.002F, VolumetricRiftMath.CLOSED_OPEN, 1.0E-6F);
+        assertEquals(0.20F, VolumetricRiftMath.SOLID_EDGE_LOW, 1.0E-6F);
+        assertEquals(0.95F, VolumetricRiftMath.SOLID_EDGE_HIGH, 1.0E-6F);
+        assertEquals(0.45F, VolumetricRiftMath.RIM_WIDTH, 1.0E-6F);
+        assertEquals(0.09F, VolumetricRiftMath.silhouetteWidth(VolumetricRiftMath.RIM_WIDTH), 1.0E-6F,
+                "0.45 * 0.20 = 0.09 normalised radii, the same band the GLSL derives");
+    }
+
+    private static List<Path> riftCopies() {
         Path base = projectDir();
         Path shaders = base.resolve("src/main/resources/assets/dimblend/shaders/core");
         List<Path> copies = new ArrayList<>(List.of(
@@ -129,21 +192,7 @@ class SodiumRiftShaderSourceTest {
         for (Path copy : copies) {
             Assumptions.assumeTrue(Files.isRegularFile(copy), "source tree not available: " + copy);
         }
-        String expected = evalRift(Files.readString(copies.get(0)));
-        for (Path copy : copies.subList(1, copies.size())) {
-            assertEquals(expected, evalRift(copy.toString(), Files.readString(copy)),
-                    copy.getFileName() + " diverged from mirage_terrain.fsh");
-        }
-        assertTrue(expected.contains("float fringe = min(1.0, solidEdge + 0.14 * max(solidScale, 0.25));"),
-                "every copy must carry the tightened crack fringe");
-        // The 07 fix: the aperture is resolved on the stationary seam plane, never on a 3D
-        // ellipsoid whose front face slides forward with the camera.
-        assertTrue(expected.contains("float tPlane = u_RiftPlane.w / denom;"),
-                "the aperture must be found by a ray/plane crossing on the seam plane");
-        assertFalse(expected.contains("u_RiftRadii.xyz"),
-                "the aperture must never be a depth-carrying ellipsoid again");
-        assertFalse(expected.contains("vec3 radii"),
-                "no 3D radii anywhere in the eval: the mask is a flat hole on the plane");
+        return copies;
     }
 
     private static Path projectDir() {
@@ -162,8 +211,28 @@ class SodiumRiftShaderSourceTest {
 
     /** Brace-matches {@code dimblendEvalRift} and strips per-line indentation. */
     private static String evalRift(String name, String text) {
-        int start = text.indexOf("vec2 dimblendEvalRift(vec3 p) {");
-        assertTrue(start >= 0, name + " has no dimblendEvalRift");
+        return function(name, text, "dimblendEvalRift(");
+    }
+
+    private static String holeRift(String text) {
+        return holeRift("text", text);
+    }
+
+    /** Brace-matches {@code dimblendRiftHole} and strips per-line indentation. */
+    private static String holeRift(String name, String text) {
+        return function(name, text, "dimblendRiftHole(");
+    }
+
+    /**
+     * Brace-matches one GLSL function starting at its definition site, so the four copies can be
+     * compared line by line after removing the Sodium injection's extra indentation.
+     */
+    private static String function(String name, String text, String anchor) {
+        int start = text.indexOf(anchor);
+        assertTrue(start >= 0, name + " has no " + anchor);
+        // Back up to the return type on the same line so the comparison starts at "vec2".
+        int lineStart = text.lastIndexOf('\n', start) + 1;
+        start = lineStart;
         int depth = 0;
         int end = -1;
         for (int i = text.indexOf('{', start); i < text.length(); i++) {
@@ -175,7 +244,7 @@ class SodiumRiftShaderSourceTest {
                 break;
             }
         }
-        assertTrue(end > start, name + " has an unterminated dimblendEvalRift");
+        assertTrue(end > start, name + " has an unterminated " + anchor);
         return text.substring(start, end + 1).lines().map(String::strip).collect(Collectors.joining("\n"));
     }
 }

@@ -14,11 +14,12 @@ in vec2 v_Ndc;
 
 out vec4 fragColor;
 
-// ---- dimblend:rift-mask v1 (shared block, do not edit one copy alone) ----------------------
+// ---- dimblend:rift-mask v2 (shared block, do not edit one copy alone) ----------------------
 uniform int u_RiftMode;
-uniform vec4 u_RiftPlane;   // xyz = near->far unit normal, w = (slabX - cameraX) * normal.x
-uniform vec4 u_RiftCenter;  // xyz = aperture centre, camera relative; w = openFactor
-uniform vec4 u_RiftRadii;   // x = fixed epsilon depth; yz = aperture radii; w = random hole density
+uniform vec4 u_RiftPlane;   // x = mask-plane normal.x (+-1); yz = SECOND aperture centre, camera
+                            //     relative; w = signed distance from the camera to the mask plane
+uniform vec4 u_RiftCenter;  // x = second aperture open; yz = primary centre; w = primary open
+uniform vec4 u_RiftRadii;   // x = second/primary radius scale; yz = primary radii; w = hole density
 uniform vec4 u_RiftStyle;   // xyz = far-lane glow colour; w = real seconds
 uniform vec4 u_RiftCam;     // xyz = mod(cameraPos, 64); w = rim width in blocks
 
@@ -54,15 +55,46 @@ float dimblendRiftWobble(vec3 hitW, float seconds) {
          + 0.32 * dimblendRiftNoise(hitW * 0.55 + vec3(0.0, seconds * 0.31, 0.0));
 }
 
-// (x = 1 when this fragment is reached through the portal, y = edge glow weight)
-vec2 dimblendEvalRift(vec3 p) {
-    float open = u_RiftCenter.w;
+// One aperture against the already-resolved hit point: (x = 1 inside, y = torn-edge metric).
+// Both apertures get the same hit point, the same fracture field and the same vocabulary, so the
+// player's half-size peephole and the train's full doorway read as two holes in one tear.
+vec2 dimblendRiftHole(vec2 hitYZ, vec3 hitW, float wobble, float open, float glitch,
+                      vec2 centre, vec2 radii, float seconds) {
     if (open <= 0.002) {
+        return vec2(0.0, 1.0);
+    }
+    float radial = length((hitYZ - centre) / radii);
+    if (radial >= 1.15) {
+        return vec2(0.0, 1.0);
+    }
+    float solidScale = smoothstep(0.20, 0.95, open);
+    float solidEdge = solidScale * (0.74 + 0.38 * wobble);
+    if (radial < solidEdge) {
+        return vec2(1.0, abs(radial - solidEdge));
+    }
+    float fringe = min(1.0, solidEdge + 0.14 * max(solidScale, 0.25));
+    if (radial < fringe && glitch > 0.001) {
+        vec3 cell = floor(hitW * 12.0);
+        float tick = floor(seconds * 10.0);
+        float cellHash = dimblendRiftHash(cell + vec3(tick * 7.13, tick * 3.71, tick * 11.17));
+        if (cellHash < glitch) {
+            return vec2(1.0, 0.055);
+        }
+    }
+    return vec2(0.0, 1.0);
+}
+
+// (x = 1 when this fragment is reached through the aperture, y = torn-edge glow weight)
+vec2 dimblendEvalRift(vec3 p) {
+    if (u_RiftCenter.w <= 0.002 && u_RiftCenter.x <= 0.002) {
         return vec2(0.0);
     }
     float distP = length(p);
     vec3 dir = p / max(distP, 1e-4);
-    float denom = dot(dir, u_RiftPlane.xyz);
+    // The mask plane is the one-block wall's camera-facing face pushed 0.04 blocks towards the
+    // camera, so its normal is only ever +-X: multiply it, never dot it. u_RiftPlane.yz therefore
+    // carries the second aperture's centre instead of a normal that is always zero.
+    float denom = dir.x * u_RiftPlane.x;
     if (denom <= 1e-4) {
         return vec2(0.0);
     }
@@ -71,49 +103,26 @@ vec2 dimblendEvalRift(vec3 p) {
         return vec2(0.0);
     }
     vec3 hitRel = dir * tPlane;
-    vec2 radiiYZ = max(u_RiftRadii.yz, vec2(1e-3));
-    vec2 deltaYZ = (hitRel.yz - u_RiftCenter.yz) / radiiYZ;
-    float radial = length(deltaYZ);
-    if (radial >= 1.15) {
-        return vec2(0.0);
-    }
-    // World-locked 1/8-block voxel point right on the stationary seam plane X = slabX.
+    vec2 radiiA = max(u_RiftRadii.yz, vec2(1e-3));
+    vec2 radiiB = radiiA * max(u_RiftRadii.x, 1e-3);
+    // World-locked 1/8-block voxel point right on the stationary mask plane.
     vec3 hitW = floor((hitRel + u_RiftCam.xyz) * 8.0) * 0.125;
     float wobble = dimblendRiftWobble(hitW, u_RiftStyle.w);
-    float solidScale = smoothstep(0.20, 0.95, open);
-    float solidEdge = solidScale * (0.74 + 0.38 * wobble);
     float glitch = clamp(u_RiftRadii.w, 0.0, 0.35);
-    bool hole = false;
-    float border = 1.0;
-    float fringe = min(1.0, solidEdge + 0.14 * max(solidScale, 0.25));
-    if (radial < fringe && glitch > 0.001) {
-        vec3 cell = floor(hitW * 12.0);
-        float tick = floor(u_RiftStyle.w * 10.0);
-        float cellHash = dimblendRiftHash(cell + vec3(tick * 7.13, tick * 3.71, tick * 11.17));
-        hole = cellHash < glitch;
-        if (hole) {
-            border = 0.055;
-        }
-    }
-    float spark = step(0.985, dimblendRiftHash(floor(hitW * 16.0) + vec3(0.0, 0.0, floor(u_RiftStyle.w * 7.0))));
-    bool hit = false;
-    float edgeMetric = 1.0;
-    if (radial < solidEdge) {
-        hit = true;
-        edgeMetric = abs(radial - solidEdge);
-    } else if (hole) {
-        hit = true;
-        edgeMetric = border;
-    }
-    if (!hit) {
+    vec2 primary = dimblendRiftHole(hitRel.yz, hitW, wobble, u_RiftCenter.w, glitch,
+                                    u_RiftCenter.yz, radiiA, u_RiftStyle.w);
+    vec2 secondary = dimblendRiftHole(hitRel.yz, hitW, wobble, u_RiftCenter.x, glitch,
+                                      u_RiftPlane.yz, radiiB, u_RiftStyle.w);
+    if (max(primary.x, secondary.x) < 0.5) {
         return vec2(0.0);
     }
-    float surfRim = 1.0 - smoothstep(0.0, max(u_RiftCam.w, 0.05), distP - tPlane);
-    float silRim = 1.0 - smoothstep(0.0, 0.09, edgeMetric);
-    float rim = max(surfRim * 0.85, silRim);
+    // Silhouette only. A "just behind the plane" surface term cannot be selective now that a real
+    // wall sits 0.04 blocks behind it (it tinted the whole wall), so the rim is the torn edge.
+    float silWidth = clamp(u_RiftCam.w * 0.20, 0.02, 0.30);
+    float silRim = 1.0 - smoothstep(0.0, silWidth, min(primary.y, secondary.y));
     // World-locked 1/16-block pinpricks: the fracture rim twinkles instead of glowing flat.
-    float rimSpark = spark * (silRim + surfRim * 0.35);
-    return vec2(1.0, min(1.0, rim + rimSpark * 0.35));
+    float spark = step(0.985, dimblendRiftHash(floor(hitW * 16.0) + vec3(0.0, 0.0, floor(u_RiftStyle.w * 7.0))));
+    return vec2(1.0, min(1.0, silRim + spark * silRim * 0.35));
 }
 
 bool dimblendRiftKeeps(int mode, bool nearSide, bool other) {
@@ -131,7 +140,7 @@ bool dimblendRiftKeeps(int mode, bool nearSide, bool other) {
     }
     return true;
 }
-// ---- end dimblend:rift-mask v1 -------------------------------------------------------------
+// ---- end dimblend:rift-mask v2 -------------------------------------------------------------
 
 void main() {
     vec4 farPoint = u_InvViewProj * vec4(v_Ndc, 1.0, 1.0);

@@ -3,9 +3,13 @@ package dimblend.blocks.compat.rail;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * 跨车厢线缆的纯数学：端点朝向偏移、下垂采样、世界→相机换算、亮度取样。
+ * 跨车厢线缆的纯数学：端点朝向偏移、直线采样、世界→相机换算、亮度取样。
  *
  * <p>抽成纯函数是为了让"线缆为什么画错位置"这类问题能被单测钉住（渲染链路本身跑不进 GameTest）。</p>
+ *
+ * <p><b>线缆是纯直线</b>（2026-11-29 用户口径）：两端之间只做 {@code lerp}，<b>没有</b>重力下垂。
+ * 早先按"世界距离 × 8%、上限 0.35"加过抛物线垂度，跨车厢时两根车体之间的线缆会明显往下坠、
+ * 与管道中轴错位；管道本身就是刚性直管，线缆跟着直连才是正确的视觉。</p>
  *
  * <p><b>为什么端点要从方块中心往对端推 {@link #ENDPOINT_OFFSET}</b>：端点在子层级 plot 里是一个整方块，
  * 但管道模型只有 4px（{@code TrainPressuredTubeBlock} 的 {@code super(0.25f, ...)}）半径，车厢壳体又把方块中心
@@ -26,14 +30,10 @@ public final class TrainTubeCableGeometry {
     /** 线缆截面半宽：2/16 格 → 0.0625。 */
     public static final double HALF_WIDTH = 0.0625;
 
-    /** 下垂折线分段数。 */
+    /** 直线折线分段数（只影响顶点数，不改形状）。 */
     public static final int SEGMENTS = 8;
 
-    /** 下垂高度 = 世界距离 × 该比例，再截到 {@link #MAX_SAG}。 */
-    public static final double SAG_RATIO = 0.08;
-    public static final double MAX_SAG = 0.35;
-
-    /** 超过这个距离的连接不画（正常世界距离 ≤ 16，这里只是防御）。 */
+    /** 超过这个距离的连接不画（跨车厢上限是 24 格，这里只是防御）。 */
     public static final double MAX_DRAW_DISTANCE = 64.0;
 
     private static final double EPSILON = 1.0E-9;
@@ -65,23 +65,16 @@ public final class TrainTubeCableGeometry {
         return blockCenter.add(0.0, 0.0, sign(delta.z) * ENDPOINT_OFFSET);
     }
 
-    /** 下垂高度：距离越远垂得越多，但有上限（16 格 → 0.21 格左右）。 */
-    public static double sag(double distance) {
-        return Math.min(MAX_SAG, Math.max(0.0, distance) * SAG_RATIO);
-    }
-
     /**
-     * 线缆折线的世界坐标采样：{@code points[0]} 是起点、{@code points[n]} 是终点（两端不下垂）。
-     *
-     * <p>下垂方向固定为世界 −Y（重力），不跟车体姿态走。</p>
+     * 线缆折线的世界坐标采样：{@code points[0]} 是起点、{@code points[n]} 是终点，
+     * 中间各点严格落在两端连线上（无下垂，两端高度不同时就是一条斜直线）。
      */
     public static Vec3[] cablePoints(Vec3 from, Vec3 to, int segments) {
         int count = Math.max(1, segments);
         Vec3[] points = new Vec3[count + 1];
-        double sag = sag(from.distanceTo(to));
         for (int index = 0; index <= count; index++) {
             double t = (double) index / (double) count;
-            points[index] = from.lerp(to, t).add(0.0, -sag * 4.0 * t * (1.0 - t), 0.0);
+            points[index] = from.lerp(to, t);
         }
         return points;
     }

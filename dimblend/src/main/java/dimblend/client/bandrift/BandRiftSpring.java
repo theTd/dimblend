@@ -4,19 +4,28 @@ package dimblend.client.bandrift;
  * Pure state and curve math behind the band-rift membrane. No Minecraft types, no
  * client initialisation: everything here runs in a plain unit test.
  *
- * <p>The membrane at a band boundary column opens on one distance-driven curve:</p>
+ * <p>The membrane at a band boundary column opens on one distance-driven curve, evaluated once per
+ * <b>trigger</b>:</p>
  * <ul>
- *   <li>{@code dist >= 44} — closed starfield curtain ({@code target = 0});</li>
- *   <li>{@code 44 > dist > openNear} — unstable random-holes preview
- *       ({@code target = 0.45 * smoothstep(44, openNear, dist)});</li>
+ *   <li>{@code dist >= profile.farDistance} — closed starfield curtain ({@code target = 0});</li>
+ *   <li>{@code farDistance > dist > openNear} — unstable random-holes preview
+ *       ({@code target = 0.45 * smoothstep(far, openNear, dist)});</li>
  *   <li>{@code dist <= openNear} — fully torn open ({@code target = 1}), latched until the
  *       distance exceeds {@code openNear + 4.5} (hysteresis, so a train hovering on the
  *       threshold does not strobe).</li>
  * </ul>
  *
- * <p>A fast train tears the membrane early: {@code openNear} grows with the closing speed by
- * {@link #APPROACH_LEAD_SECONDS} of travel (capped at {@link #APPROACH_LEAD_MAX}), so a
+ * <p>A fast approach tears the membrane early: {@code openNear} grows with the closing speed by
+ * {@link #APPROACH_LEAD_SECONDS} of travel (capped at {@code profile.approachLeadMax}), so a
  * 20 m/s train starts opening ~38 blocks out instead of ~16.</p>
+ *
+ * <h2>Two independent triggers</h2>
+ * <p>D2 asks for two separate holes, each with its own approach curve, so neither can starve the
+ * other: the <b>player</b> trigger ({@link #PLAYER}) keeps its pre-D2 numbers exactly (44 / 16 / 22)
+ * and only half the aperture size, and the <b>Sable</b> trigger ({@link #SABLE}) doubles every
+ * distance (88 / 32 / 44) for the full aperture size — a train crosses a band boundary at 40-100
+ * blocks per second, far outside a walking player's window. Both are plain {@link BandRiftSpring}
+ * instances, so latch, burst and preview state stay per trigger; the renderer takes the union.</p>
  *
  * <p>The opening itself is a <b>critically damped</b> second-order response, integrated with
  * the exact analytic step (not Euler): a stable, frame-rate independent ease-in whose
@@ -24,17 +33,38 @@ package dimblend.client.bandrift;
  * NaN clock or a time-travelling value cannot inject energy into the spring.</p>
  */
 public final class BandRiftSpring {
-    /** Distance where the membrane is fully closed. */
-    public static final double FAR_DISTANCE = 44.0;
-    /** Close-range tear threshold at zero closing speed. */
-    public static final double OPEN_NEAR_BASE = 16.0;
+    /**
+     * The distance curve of one trigger: where it is closed, where it latches fully open, how far
+     * ahead the closing-speed lead reaches, and what fraction of the vault cross-section its hole
+     * spans.
+     */
+    public record Profile(String id, double farDistance, double openNearBase,
+                          double approachLeadMax, double apertureScale) {
+        public Profile {
+            if (!(farDistance > openNearBase + approachLeadMax)) {
+                // Guarantees the latched-open band never swallows the closed curtain: at least the
+                // lead margin of pure "closed" stays between them.
+                throw new IllegalArgumentException(id + ": farDistance must exceed openNearBase + approachLeadMax");
+            }
+        }
+    }
+
+    /** Player trigger: the pre-D2 curve, half-size hole (a peephole where the player stands). */
+    public static final Profile PLAYER = new Profile("player", 44.0, 16.0, 22.0, 0.5);
+    /** Sable trigger: every distance doubled, full-size hole (the vault doorway). */
+    public static final Profile SABLE = new Profile("sable", 88.0, 32.0, 44.0, 1.0);
+
+    /** Distance where the player membrane is fully closed. */
+    public static final double FAR_DISTANCE = PLAYER.farDistance();
+    /** Close-range tear threshold at zero closing speed, player trigger. */
+    public static final double OPEN_NEAR_BASE = PLAYER.openNearBase();
     /** Seconds of closing travel used as the speed-based early-open lead. */
     public static final double APPROACH_LEAD_SECONDS = 1.35;
     /**
-     * Cap on the lead, in blocks. Kept at {@code 22} so {@code 16 + 22 = 38 < 44}: the fastest
-     * approach still reaches full open ~6 blocks before the closed curtain would begin.
+     * Cap on the lead, in blocks, player trigger. Kept at {@code 22} so {@code 16 + 22 = 38 < 44}:
+     * the fastest approach still reaches full open ~6 blocks before the closed curtain would begin.
      */
-    public static final double APPROACH_LEAD_MAX = 22.0;
+    public static final double APPROACH_LEAD_MAX = PLAYER.approachLeadMax();
     /** Latch release margin past the close-range threshold. */
     public static final double LATCH_RELEASE = 4.5;
     /** Peak opening of the mid-distance "unstable holes" preview state. */
@@ -73,6 +103,8 @@ public final class BandRiftSpring {
     /** Longest step the spring or a blend may take; longer frames are treated as this. */
     private static final double MAX_STEP_SECONDS = 0.25;
 
+    private final Profile profile;
+
     private double openFactor;
     private double velocity;
     private boolean latched;
@@ -83,13 +115,26 @@ public final class BandRiftSpring {
     private boolean hasCamera;
     private double lastCameraX;
 
+    public BandRiftSpring() {
+        this(PLAYER);
+    }
+
+    public BandRiftSpring(Profile profile) {
+        this.profile = profile == null ? PLAYER : profile;
+    }
+
+    public Profile profile() {
+        return this.profile;
+    }
+
     /** Opens the membrane toward its distance target for one frame; returns the new factor. */
     public double advance(double distanceBlocks, double approachSpeed, double dtSeconds) {
-        double distance = Double.isFinite(distanceBlocks) ? Math.max(0.0, distanceBlocks) : FAR_DISTANCE;
+        double distance = Double.isFinite(distanceBlocks)
+                ? Math.max(0.0, distanceBlocks) : this.profile.farDistance();
         double speed = Double.isFinite(approachSpeed) ? Math.max(0.0, approachSpeed) : 0.0;
-        double closeRange = openNear(speed);
+        double closeRange = openNear(this.profile, speed);
         updateLatch(distance, closeRange);
-        double goal = latched ? 1.0 : target(distance, closeRange, false);
+        double goal = latched ? 1.0 : target(this.profile, distance, closeRange, false);
         double dt = sanitizeDt(dtSeconds);
         if (dt <= 0.0) {
             return this.openFactor;
@@ -204,22 +249,33 @@ public final class BandRiftSpring {
         return this.burstArmed;
     }
 
-    /** Close-range threshold for a given closing speed. */
+    /** Close-range threshold of the player trigger for a given closing speed. */
     public static double openNear(double approachSpeed) {
-        double speed = Double.isFinite(approachSpeed) ? Math.max(0.0, approachSpeed) : 0.0;
-        return OPEN_NEAR_BASE + clamp(speed * APPROACH_LEAD_SECONDS, 0.0, APPROACH_LEAD_MAX);
+        return openNear(PLAYER, approachSpeed);
     }
 
-    /** Target opening for a distance, before the latch short-circuits it to 1. */
+    /** Close-range threshold for a given closing speed under {@code profile}. */
+    public static double openNear(Profile profile, double approachSpeed) {
+        double speed = Double.isFinite(approachSpeed) ? Math.max(0.0, approachSpeed) : 0.0;
+        return profile.openNearBase()
+                + clamp(speed * APPROACH_LEAD_SECONDS, 0.0, profile.approachLeadMax());
+    }
+
+    /** Target opening of the player trigger for a distance, before the latch short-circuits it. */
     public static double target(double distanceBlocks, double openNear, boolean latched) {
+        return target(PLAYER, distanceBlocks, openNear, latched);
+    }
+
+    /** Target opening for a distance under {@code profile}, before the latch short-circuits it. */
+    public static double target(Profile profile, double distanceBlocks, double openNear, boolean latched) {
         if (latched) {
             return 1.0;
         }
         double distance = Math.max(0.0, distanceBlocks);
-        if (distance >= FAR_DISTANCE) {
+        if (distance >= profile.farDistance()) {
             return 0.0;
         }
-        return PREVIEW_TARGET * smoothstep(FAR_DISTANCE, openNear, distance);
+        return PREVIEW_TARGET * smoothstep(profile.farDistance(), openNear, distance);
     }
 
     /** {@code smoothstep} that also accepts {@code edge0 > edge1} (descending ramp). */

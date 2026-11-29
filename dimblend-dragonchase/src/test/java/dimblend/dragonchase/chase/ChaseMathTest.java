@@ -219,6 +219,61 @@ class ChaseMathTest {
     }
 
     @Test
+    void breathTriggerBoxStaysCarSizedWhileTheCurtainGrows() {
+        // The latch box must keep braking only cars on the track (the 40 x 4 x 6 box of §3.4).
+        assertEquals(3.0D, ChaseMath.BREATH_HALF_WIDTH, 0.0D);
+        assertEquals(64.0D, ChaseMath.BREATH_MIN_Y, 0.0D);
+        assertEquals(68.0D, ChaseMath.BREATH_MAX_Y, 0.0D);
+        // The visual curtain is nominally z +-16, y 64..96, clamped to the carved cross-section.
+        assertEquals(16.0D, ChaseMath.BREATH_VISUAL_NOMINAL_HALF_WIDTH, 0.0D);
+        assertEquals(64.0D, ChaseMath.BREATH_VISUAL_NOMINAL_MIN_Y, 0.0D);
+        assertEquals(96.0D, ChaseMath.BREATH_VISUAL_NOMINAL_MAX_Y, 0.0D);
+        assertEquals(9.0D, ChaseMath.BREATH_VISUAL_HALF_WIDTH, 0.0D, "OakTrackCorridor.VAULT_RADIUS");
+        assertEquals(64.0D, ChaseMath.BREATH_VISUAL_MIN_Y, 0.0D);
+        assertEquals(81.0D, ChaseMath.BREATH_VISUAL_MAX_Y, 0.0D, "TRACK_Y + VAULT_APEX_DY");
+        assertTrue(ChaseMath.BREATH_VISUAL_MAX_Y > ChaseMath.BREATH_MAX_Y,
+                "the curtain is much taller than the latch box");
+        assertTrue(ChaseMath.BREATH_VISUAL_PARTICLES_PER_TICK > 0);
+        assertTrue(ChaseMath.BREATH_VISUAL_HALF_THICKNESS > 0.0D
+                && ChaseMath.BREATH_VISUAL_HALF_THICKNESS < 1.0D, "the curtain is thinner than a block");
+    }
+
+    @Test
+    void breathCurtainFollowsTheCarvedOctagon() {
+        // Per-row half width from the flat floor (dy -1) to the flat ceiling (dy 17):
+        // 3, 5, 6, 7, 8, 8, then 9 for the wall rows, mirrored again towards the ceiling.
+        int[] widths = {3, 5, 6, 7, 8, 8, 9, 9, 9, 9, 9, 9, 9, 8, 8, 7, 6, 5, 3};
+        for (int dy = -1; dy <= 17; dy++) {
+            assertEquals(widths[dy + 1], ChaseMath.breathCurtainHalfWidth(dy), "row dy " + dy);
+        }
+        assertEquals(-1, ChaseMath.breathCurtainHalfWidth(-2), "above the floor row is outside the octagon");
+        assertEquals(-1, ChaseMath.breathCurtainHalfWidth(18), "the ceiling row is the last carved row");
+
+        // Widest rows: all 19 cells across the tunnel.
+        assertTrue(ChaseMath.inBreathCurtain(9, 5));
+        assertTrue(ChaseMath.inBreathCurtain(-9, 10));
+        assertFalse(ChaseMath.inBreathCurtain(10, 5));
+        // Track row (dy 0) is 5 wide; the carved ceiling row (dy 17) only 3.
+        assertTrue(ChaseMath.inBreathCurtain(5, 0));
+        assertFalse(ChaseMath.inBreathCurtain(6, 0));
+        assertTrue(ChaseMath.inBreathCurtain(3, 17));
+        assertFalse(ChaseMath.inBreathCurtain(4, 17));
+        // The floor row is not carved open, and nothing beyond the ceiling row is.
+        assertFalse(ChaseMath.inBreathCurtain(0, -1));
+        assertFalse(ChaseMath.inBreathCurtain(0, 18));
+
+        // Sampling only ever accepts cells inside the clamped rectangle.
+        for (int dy = 0; dy <= 17; dy++) {
+            for (int dz = -12; dz <= 12; dz++) {
+                if (ChaseMath.inBreathCurtain(dz, dy)) {
+                    assertTrue(Math.abs(dz) <= ChaseMath.BREATH_VISUAL_HALF_WIDTH);
+                    assertTrue(ChaseMath.BREATH_VISUAL_MIN_Y + dy <= ChaseMath.BREATH_VISUAL_MAX_Y);
+                }
+            }
+        }
+    }
+
+    @Test
     void corridorIsPositiveSideAndSixteenBlocksWide() {
         assertTrue(ChaseMath.onCorridor(100.0D, 0.0D));
         assertTrue(ChaseMath.onCorridor(100.0D, -16.0D));

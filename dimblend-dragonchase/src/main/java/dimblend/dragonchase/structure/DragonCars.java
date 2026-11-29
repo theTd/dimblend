@@ -66,9 +66,10 @@ public final class DragonCars {
     }
 
     /**
-     * Builds a crystal car (§3.5: 13 long × 7 wide; 1-4 end crystals on random end-stone-brick
-     * cells at y+1), no force-load ticket, then gives it {@code initialVx} m/s along +X.
-     * Registers it with {@code DragonCarriages}.
+     * Builds a crystal car (§3.5: 13 long × 7 wide; 1-4 cry-obsidian soul campfires standing on
+     * random end-stone-brick cells at y+1, each with its end crystal one cell above at y+2), no
+     * force-load ticket, then gives it {@code initialVx} m/s along +X. Registers it with
+     * {@code DragonCarriages}.
      */
     @Nullable
     public static ServerSubLevel buildCrystalCar(ServerLevel level, int centerX, double initialVx) {

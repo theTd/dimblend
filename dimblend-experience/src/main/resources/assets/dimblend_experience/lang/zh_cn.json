@@ -81,6 +81,8 @@
 	"screen.dimblend_experience.tuning.dragon_chase_damage_cap_percent.description": "默认：2.0%。范围 0.5–10.0，步长 0.5；龙每秒最多掉这么多百分比的最大生命，超出的伤害作废。",
 	"screen.dimblend_experience.tuning.dragon_chase_keep_away_distance": "龙巢最低保持距离",
 	"screen.dimblend_experience.tuning.dragon_chase_keep_away_distance.description": "追逐期间龙巢车厢与玩家列车保持的最低距离（格）",
+	"screen.dimblend_experience.tuning.dragon_chase_reveal_end_region": "揭示前方的末地区域",
+	"screen.dimblend_experience.tuning.dragon_chase_reveal_end_region.description": "默认：开启。开启时 HUD 的「前方到达」把随机抽到的末地区域也报成「末地」；关闭后随机末地显示「未知」，固定 32–33 的末地区域仍照常报「末地」。",
 	"block.dndecor.andesite_frontlight": "安山列车探照灯",
 	"block.dndecor.brass_frontlight": "黄铜列车探照灯",
 	"block.dndecor.copper_frontlight": "铜列车探照灯",

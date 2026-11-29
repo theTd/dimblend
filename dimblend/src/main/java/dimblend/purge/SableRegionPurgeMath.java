@@ -41,6 +41,18 @@ public final class SableRegionPurgeMath {
     }
 
     /**
+     * True when the terrain region containing a sub-level's pose has no {@code r.X.Z.mca} left.
+     *
+     * <p>This is the orphan criterion: the region was deleted while the sub-level stayed in its
+     * holding chunk, so no player can ever stand next to it again without regenerating empty
+     * terrain. Protections (players, dragon-lair guard, persistent tickets, plot grid) are checked
+     * by the caller; this predicate answers only the disk question.
+     */
+    public static boolean isTerrainRegionGone(long poseRegionKey, LongSet terrainRegionsOnDisk) {
+        return !terrainRegionsOnDisk.contains(poseRegionKey);
+    }
+
+    /**
      * Atomically decides whether a coupled dependency chain should be deleted when purging
      * {@code targetRegionKey}. Under {@code pose_center}, the chain is purged iff at least one
      * member or its holding chunk belongs to {@code targetRegionKey} and every member's canonical

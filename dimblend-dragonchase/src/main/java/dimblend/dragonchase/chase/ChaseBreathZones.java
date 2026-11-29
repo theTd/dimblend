@@ -15,6 +15,15 @@ import net.minecraft.world.phys.AABB;
  * entity callbacks while it moves, so the only reliable crossing test is the sub-level's world box
  * against the zone each tick (the same reason {@code WarpGateSableCrossing} is a sweep).
  *
+ * <p><b>Two geometries, two jobs.</b> The brake latch keeps the original car-sized box
+ * ({@link ChaseMath#BREATH_HALF_WIDTH}, {@link ChaseMath#BREATH_MIN_Y}..{@link
+ * ChaseMath#BREATH_MAX_Y}), because widening it would brake neighbouring cars beside the corridor.
+ * The particles get their own geometry: a thin vertical curtain across the tunnel at the zone's
+ * leading edge ({@code minX}, the end the train reaches first, so the visible wall stands exactly
+ * where the latch fires), clamped row by row to the carved octagon
+ * ({@link ChaseMath#inBreathCurtain}) instead of the nominal {@code z +-16, y 64..96}, which would
+ * waste roughly two thirds of the cloud inside solid rock.
+ *
  * <p>Zones accumulate: every breath adds one, and each survives until its own car crosses it. The
  * first force-loaded sub-level whose box enters a zone latches the ender brake on its consist and
  * that zone disappears, whether or not the service is installed (the latch call returns false
@@ -25,9 +34,7 @@ import net.minecraft.world.phys.AABB;
  * out to 512 blocks instead of being culled at vanilla's 32-block particle range.
  */
 final class ChaseBreathZones {
-    /** Particles per tick per watching player: enough to read as a cloud, small enough to be free. */
-    private static final int PARTICLES_PER_TICK = 6;
-    /** Horizontal reach of the cloud's own particles (the client's far-particle limit is 512). */
+    /** Horizontal reach of the curtain's own particles (the client's far-particle limit is 512). */
     private static final double PARTICLE_RADIUS = 256.0D;
 
     static void tick(ServerLevel level, DragonChaseSavedData data, List<ChaseTrackScan.Car> all) {
@@ -37,14 +44,14 @@ final class ChaseBreathZones {
         Iterator<DragonChaseSavedData.BreathZone> iterator = data.breathZones.iterator();
         while (iterator.hasNext()) {
             DragonChaseSavedData.BreathZone breath = iterator.next();
-            AABB zone = new AABB(breath.minX(), ChaseMath.BREATH_MIN_Y, -ChaseMath.BREATH_HALF_WIDTH,
+            emitCurtain(level, breath.minX());
+            AABB trigger = new AABB(breath.minX(), ChaseMath.BREATH_MIN_Y, -ChaseMath.BREATH_HALF_WIDTH,
                     breath.maxX(), ChaseMath.BREATH_MAX_Y, ChaseMath.BREATH_HALF_WIDTH);
-            emit(level, zone);
             for (ChaseTrackScan.Car car : all) {
                 if (car.id().equals(data.nestId) || ChaseTrackScan.isIdleDepotCar(level, car.id())) {
                     continue;
                 }
-                if (!zone.intersects(car.box())) {
+                if (!trigger.intersects(car.box())) {
                     continue;
                 }
                 TrainBrakeService.get().latch(level, car.id());
@@ -61,22 +68,33 @@ final class ChaseBreathZones {
         data.setDirty();
     }
 
-    private static void emit(ServerLevel level, AABB zone) {
-        double centerX = (zone.minX + zone.maxX) * 0.5D;
-        double centerZ = (zone.minZ + zone.maxZ) * 0.5D;
-        double width = zone.maxX - zone.minX;
-        double height = zone.maxY - zone.minY;
-        double depth = zone.maxZ - zone.minZ;
+    /**
+     * One tick of the curtain at {@code planeX}: sample block cells of the carved cross-section
+     * (random {@code dz}/{@code dy} inside the octagon, rejected otherwise) and jitter inside the
+     * chosen cell, so coverage follows the tunnel silhouette instead of filling a rectangle whose
+     * corners sit in stone.
+     */
+    private static void emitCurtain(ServerLevel level, double planeX) {
         RandomSource random = level.random;
+        int dzSpan = (int) ChaseMath.BREATH_VISUAL_HALF_WIDTH; // cells -9..+9
+        int dySpan = (int) (ChaseMath.BREATH_VISUAL_MAX_Y - ChaseMath.BREATH_VISUAL_MIN_Y) + 1; // cells 0..17
         for (ServerPlayer player : level.players()) {
-            if (!ChaseMath.withinRadius(player.getX(), player.getZ(), centerX, centerZ, PARTICLE_RADIUS)) {
+            if (!ChaseMath.withinRadius(player.getX(), player.getZ(), planeX, 0.0D, PARTICLE_RADIUS)) {
                 continue;
             }
-            for (int i = 0; i < PARTICLES_PER_TICK; i++) {
-                double x = zone.minX + random.nextDouble() * width;
-                double y = zone.minY + random.nextDouble() * height;
-                double z = zone.minZ + random.nextDouble() * depth;
+            int emitted = 0;
+            for (int attempt = 0; attempt < ChaseMath.BREATH_VISUAL_PARTICLES_PER_TICK * 3
+                    && emitted < ChaseMath.BREATH_VISUAL_PARTICLES_PER_TICK; attempt++) {
+                int dz = random.nextInt(dzSpan * 2 + 1) - dzSpan;
+                int dy = random.nextInt(dySpan);
+                if (!ChaseMath.inBreathCurtain(dz, dy)) {
+                    continue;
+                }
+                double x = planeX + (random.nextDouble() * 2.0D - 1.0D) * ChaseMath.BREATH_VISUAL_HALF_THICKNESS;
+                double y = ChaseMath.BREATH_VISUAL_MIN_Y + dy + random.nextDouble();
+                double z = dz + random.nextDouble();
                 level.sendParticles(player, ParticleTypes.DRAGON_BREATH, true, x, y, z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
+                emitted++;
             }
         }
     }

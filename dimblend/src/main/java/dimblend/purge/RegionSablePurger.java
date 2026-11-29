@@ -45,6 +45,7 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -83,8 +84,16 @@ final class RegionSablePurger implements SablePurgeBridge {
     private static final double BOUNDING_BOX_MARGIN = 1.0D;
     private static final double PLAYER_SAFETY_MARGIN = 4.0D;
     private static final double TRACKING_PLAUSIBILITY_MARGIN = 32.0D;
+    /** Bound on Sable holding-region files opened per orphan sweep (each is a 32x32 chunk index). */
+    private static final int MAX_ORPHAN_REGION_FILES_PER_SCAN = 4;
+    /** Bound on sub-levels deleted by one orphan sweep; the rest wait for the next scan. */
+    private static final int MAX_ORPHAN_PURGES_PER_SCAN = 16;
+    /** Bound on live abandoned chains unticketed by one orphan sweep. */
+    private static final int MAX_ORPHAN_UNTICKETS_PER_SCAN = 4;
 
     private final SableForceLoadIdleTracker idleTracker = new SableForceLoadIdleTracker();
+    /** Rotates the bounded orphan-region scan so every storage region is eventually inspected. */
+    private int orphanRegionCursor;
 
     private record HoldingCandidateChunk(SubLevelHoldingChunk chunk, boolean inMemory) {
     }
@@ -100,8 +109,6 @@ final class RegionSablePurger implements SablePurgeBridge {
     @Override
     public int releaseRemoteForceLoads(
             ServerLevel level,
-            int[] centers,
-            int keepChunks,
             long nowTick,
             long idleTicks,
             LongPredicate inPlotGrid) {
@@ -117,9 +124,7 @@ final class RegionSablePurger implements SablePurgeBridge {
             return 0;
         }
 
-        Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets =
-                ((DistanceManagerAccessor) level.getChunkSource().chunkMap.getDistanceManager())
-                        .dimblend$getTickets();
+        Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets = vanillaTickets(level);
         Set<UUID> visitedIds = new HashSet<>();
         Map<UUID, Collection<ServerSubLevel>> chainsByRoot = new LinkedHashMap<>();
         List<UUID> eligibleRoots = new ArrayList<>();
@@ -130,7 +135,7 @@ final class RegionSablePurger implements SablePurgeBridge {
             }
             Collection<ServerSubLevel> chain = SubLevelHelper.getLoadingDependencyChain(start);
             UUID root = canonicalRoot(chain, visitedIds);
-            if (isChainEligibleForUnticket(level, chain, centers, keepChunks, inPlotGrid, vanillaTickets)) {
+            if (isChainEligibleForUnticket(level, chain, inPlotGrid, vanillaTickets, null)) {
                 chainsByRoot.put(root, chain);
                 eligibleRoots.add(root);
             }
@@ -206,12 +211,50 @@ final class RegionSablePurger implements SablePurgeBridge {
             } else {
                 // 没有要删的 sable，只剪掉了目标 region 的悬挂指针：照样落盘，并清空随之变空的 .slvls。
                 persistModifiedChunks(modifiedChunks, mapAcc, storage);
-                flushAndPruneEmptyFiles(storage, storageAcc, storageFolder, regionX, regionZ);
+                LongOpenHashSet targetRegions = new LongOpenHashSet();
+                targetRegions.add(RegionPurgePlanner.key(regionX, regionZ));
+                flushAndPruneEmptyFiles(storage, storageAcc, storageFolder, targetRegions);
             }
             return 0;
         }
 
+        Set<UUID> deletedUuids = deleteEntries(level, container, toDelete, entityWorker, poiWorker);
+        // 目标 region 的 .slvlr/.slvls 可能因为删掉了邻区 holding chunk 里的最后一条而变空。
+        pruneTargetEmptyFiles(storage, storageAcc, storageFolder, regionX, regionZ);
+        if (!deletedUuids.isEmpty()) {
+            NeoForge.EVENT_BUS.post(new SableSubLevelsPurgedEvent(level, regionX, regionZ, deletedUuids));
+        }
+        return deletedUuids.size();
+    }
+
+    /**
+     * Deletes the given holding entries through the one safe path: drop the holding-map/pointer
+     * entry, clear the plot occupancy bit and plot chunks, detarget tracking points, persist the
+     * modified holding chunks and prune files that became empty. Shared by {@link #purgeRegion}
+     * and {@link #purgeOrphans} so an orphan cannot take a shortcut around the cleanup.
+     */
+    private static Set<UUID> deleteEntries(
+            ServerLevel level,
+            ServerSubLevelContainer container,
+            Set<HoldingEntry> toDelete,
+            @Nullable IOWorker entityWorker,
+            @Nullable IOWorker poiWorker) {
         Set<UUID> deletedUuids = new LinkedHashSet<>();
+        if (toDelete.isEmpty()) {
+            return deletedUuids;
+        }
+        SubLevelHoldingChunkMap holdingMap = container.getHoldingChunkMap();
+        if (holdingMap == null) {
+            return deletedUuids;
+        }
+        ServerSubLevelContainerAccessor containerAcc = (ServerSubLevelContainerAccessor) container;
+        SubLevelHoldingChunkMapAccessor mapAcc = (SubLevelHoldingChunkMapAccessor) holdingMap;
+        SubLevelStorage storage = holdingMap.getStorage();
+        SubLevelStorageAccessor storageAcc = (SubLevelStorageAccessor) storage;
+        Path storageFolder = storage.getFolder();
+
+        Set<HoldingCandidateChunk> modifiedChunks = new LinkedHashSet<>();
+        LongOpenHashSet holdingRegions = new LongOpenHashSet();
         boolean occupancyDirty = false;
         boolean ticketsDirty = false;
         SubLevelTrackingPointSavedData tracking = SubLevelTrackingPointSavedData.getOrLoad(level);
@@ -219,6 +262,8 @@ final class RegionSablePurger implements SablePurgeBridge {
         for (HoldingEntry entry : toDelete) {
             UUID uuid = entry.uuid();
             deletedUuids.add(uuid);
+            ChunkPos holdingChunk = entry.chunk().getChunkPos();
+            holdingRegions.add(RegionPurgePlanner.key(holdingChunk.getRegionX(), holdingChunk.getRegionZ()));
 
             mapAcc.dimblend$getAllHoldingSubLevels().remove(uuid);
             ((SubLevelHoldingChunkAccessor) entry.chunk()).dimblend$getLoadedHoldingSubLevelsMap().remove(uuid);
@@ -249,13 +294,344 @@ final class RegionSablePurger implements SablePurgeBridge {
         if (ticketsDirty) {
             SubLevelTicketsSavedData.getOrLoad(level).setDirty();
         }
+        flushAndPruneEmptyFiles(storage, storageAcc, storageFolder, holdingRegions);
+        return deletedUuids;
+    }
 
-        flushAndPruneEmptyFiles(storage, storageAcc, storageFolder, regionX, regionZ);
-
-        if (!deletedUuids.isEmpty()) {
-            NeoForge.EVENT_BUS.post(new SableSubLevelsPurgedEvent(level, regionX, regionZ, deletedUuids));
+    /**
+     * Orphan sweep: sub-levels whose pose lies in a terrain region whose {@code r.X.Z.mca} is gone.
+     *
+     * <p>The ordinary {@link #purgeRegion} only runs for a region that is being deleted this scan,
+     * so sub-levels left behind by purges from before this sweep existed (their {@code .mca} is
+     * already gone, so they never enter the ready set) were unreachable. This pass finds them from
+     * the other side: live abandoned chains first (unticket them so they unload), then the holding
+     * map and, in a bounded rotation, the on-disk {@code .slvlr} files of holding regions whose
+     * terrain is gone. Selection is component-atomic and skips every protection the unticket pass
+     * honours, then deletes through {@link #deleteEntries}.
+     */
+    @Override
+    public int purgeOrphans(
+            ServerLevel level,
+            LongSet terrainRegionsOnDisk,
+            LongPredicate inPlotGrid,
+            @Nullable IOWorker entityWorker,
+            @Nullable IOWorker poiWorker) {
+        if (!(SubLevelContainer.getContainer(level) instanceof ServerSubLevelContainer container)) {
+            return 0;
         }
-        return deletedUuids.size();
+        SubLevelHoldingChunkMap holdingMap = container.getHoldingChunkMap();
+        if (holdingMap == null) {
+            return 0;
+        }
+        ServerSubLevelContainerAccessor containerAcc = (ServerSubLevelContainerAccessor) container;
+        SubLevelHoldingChunkMapAccessor mapAcc = (SubLevelHoldingChunkMapAccessor) holdingMap;
+        SubLevelStorage storage = holdingMap.getStorage();
+        SubLevelStorageAccessor storageAcc = (SubLevelStorageAccessor) storage;
+        Path storageFolder = storage.getFolder();
+        Map<UUID, SubLevelTicketInfo> allTickets = containerAcc.dimblend$getAllTickets();
+        Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets = vanillaTickets(level);
+
+        int unticketed = unticketOrphanChains(level, container, containerAcc, terrainRegionsOnDisk,
+                inPlotGrid, vanillaTickets);
+
+        Map<UUID, HoldingEntry> entriesByUuid = new LinkedHashMap<>();
+        for (SubLevelHoldingChunk chunk : mapAcc.dimblend$getLoadedHoldingChunks().values()) {
+            collectChunkEntries(chunk, true, storageAcc, storageFolder, allTickets, container,
+                    false, 0, 0, entriesByUuid);
+        }
+        collectDiskOrphanChunks(mapAcc, storage, storageAcc, storageFolder, allTickets, container,
+                terrainRegionsOnDisk, inPlotGrid, entriesByUuid);
+
+        Set<HoldingEntry> toDelete = selectOrphanEntries(level, entriesByUuid, container, allTickets,
+                terrainRegionsOnDisk, vanillaTickets, inPlotGrid, MAX_ORPHAN_PURGES_PER_SCAN);
+        if (toDelete.isEmpty()) {
+            return 0;
+        }
+
+        Map<Long, Set<UUID>> deletedByRegion = new LinkedHashMap<>();
+        for (HoldingEntry entry : toDelete) {
+            ChunkPos holdingChunk = entry.chunk().getChunkPos();
+            deletedByRegion.computeIfAbsent(
+                    RegionPurgePlanner.key(holdingChunk.getRegionX(), holdingChunk.getRegionZ()),
+                    ignored -> new LinkedHashSet<>()).add(entry.uuid());
+        }
+        Set<UUID> deleted = deleteEntries(level, container, toDelete, entityWorker, poiWorker);
+        if (!deleted.isEmpty()) {
+            for (Map.Entry<Long, Set<UUID>> region : deletedByRegion.entrySet()) {
+                region.getValue().retainAll(deleted);
+                if (!region.getValue().isEmpty()) {
+                    long key = region.getKey();
+                    NeoForge.EVENT_BUS.post(new SableSubLevelsPurgedEvent(
+                            level, RegionPurgePlanner.keyX(key), RegionPurgePlanner.keyZ(key), region.getValue()));
+                }
+            }
+            LOGGER.info("dimblend purge: swept {} orphan Sable sub-level(s) in deleted terrain ({} chain(s) unticketed)",
+                    deleted.size(), unticketed);
+        }
+        return deleted.size();
+    }
+
+    /** Untickets live chains whose entire pose already lies in deleted terrain (bounded per scan). */
+    private static int unticketOrphanChains(
+            ServerLevel level,
+            ServerSubLevelContainer container,
+            ServerSubLevelContainerAccessor containerAcc,
+            LongSet terrainRegionsOnDisk,
+            LongPredicate inPlotGrid,
+            Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets) {
+        Object2ObjectMap<ServerSubLevel, ObjectSet<SubLevelLoadingTicket<?>>> activeTickets =
+                containerAcc.dimblend$getActiveTickets();
+        if (activeTickets.isEmpty()) {
+            return 0;
+        }
+        Set<UUID> visited = new HashSet<>();
+        int unticketed = 0;
+        for (ServerSubLevel start : new ArrayList<>(activeTickets.keySet())) {
+            if (!visited.add(start.getUniqueId())) {
+                continue;
+            }
+            Collection<ServerSubLevel> chain = SubLevelHelper.getLoadingDependencyChain(start);
+            for (ServerSubLevel member : chain) {
+                visited.add(member.getUniqueId());
+            }
+            if (!isChainEligibleForUnticket(level, chain, inPlotGrid, vanillaTickets, terrainRegionsOnDisk)) {
+                continue;
+            }
+            boolean released = false;
+            for (ServerSubLevel subLevel : chain) {
+                ObjectSet<SubLevelLoadingTicket<?>> tickets = activeTickets.get(subLevel);
+                if (tickets != null && !tickets.isEmpty()) {
+                    for (SubLevelLoadingTicket<?> ticket : new ArrayList<>(tickets)) {
+                        released |= removeTicketUnchecked(container, subLevel, ticket);
+                    }
+                }
+                if (containerAcc.dimblend$getAllTickets().remove(subLevel.getUniqueId()) != null) {
+                    SubLevelTicketsSavedData.getOrLoad(level).setDirty();
+                    released = true;
+                }
+            }
+            if (released) {
+                unticketed++;
+                LOGGER.info("dimblend purge: unticketed abandoned Sable chain {} in deleted terrain ({} member(s))",
+                        start.getUniqueId(), chain.size());
+                if (unticketed >= MAX_ORPHAN_UNTICKETS_PER_SCAN) {
+                    break;
+                }
+            }
+        }
+        return unticketed;
+    }
+
+    /**
+     * Opens on-disk holding regions whose terrain is gone and collects their sub-levels. Bounded
+     * to {@link #MAX_ORPHAN_REGION_FILES_PER_SCAN} regions per scan with a rotating cursor so one
+     * region with surviving non-orphan entries cannot starve the others.
+     */
+    private void collectDiskOrphanChunks(
+            SubLevelHoldingChunkMapAccessor mapAcc,
+            SubLevelStorage storage,
+            SubLevelStorageAccessor storageAcc,
+            Path storageFolder,
+            Map<UUID, SubLevelTicketInfo> allTickets,
+            ServerSubLevelContainer container,
+            LongSet terrainRegionsOnDisk,
+            LongPredicate inPlotGrid,
+            Map<UUID, HoldingEntry> entriesByUuid) {
+        List<Path> regionFiles = new ArrayList<>();
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(
+                storageFolder, "r.*.*" + SubLevelRegionFile.FILE_EXTENSION)) {
+            for (Path path : stream) {
+                if (parseStorageRegionName(path.getFileName().toString()) != null) {
+                    regionFiles.add(path);
+                }
+            }
+        } catch (IOException e) {
+            LOGGER.warn("dimblend purge: failed listing Sable storage for the orphan sweep", e);
+            return;
+        }
+        if (regionFiles.isEmpty()) {
+            return;
+        }
+        regionFiles.sort(Comparator.comparing(path -> path.getFileName().toString()));
+        int size = regionFiles.size();
+        int start = Math.floorMod(this.orphanRegionCursor, size);
+        int examined = 0;
+        int scanned = 0;
+        for (int step = 0; step < size && scanned < MAX_ORPHAN_REGION_FILES_PER_SCAN; step++) {
+            int index = (start + step) % size;
+            examined = step + 1;
+            int[] region = parseStorageRegionName(regionFiles.get(index).getFileName().toString());
+            if (region == null) {
+                continue;
+            }
+            long regionKey = RegionPurgePlanner.key(region[0], region[1]);
+            if (terrainRegionsOnDisk.contains(regionKey) || inPlotGrid.test(regionKey)) {
+                continue;
+            }
+            scanned++;
+            for (int lx = 0; lx < SubLevelRegionFile.SIDE_LENGTH; lx++) {
+                for (int lz = 0; lz < SubLevelRegionFile.SIDE_LENGTH; lz++) {
+                    ChunkPos chunkPos = new ChunkPos(
+                            (region[0] << SubLevelRegionFile.LOG_SIDE_LENGTH) + lx,
+                            (region[1] << SubLevelRegionFile.LOG_SIDE_LENGTH) + lz);
+                    if (mapAcc.dimblend$getLoadedHoldingChunks().containsKey(chunkPos.toLong())) {
+                        continue;
+                    }
+                    SubLevelHoldingChunk chunk = storage.attemptLoadHoldingChunk(chunkPos);
+                    if (chunk == null || chunk.isEmpty()) {
+                        continue;
+                    }
+                    collectChunkEntries(chunk, false, storageAcc, storageFolder, allTickets, container,
+                            false, 0, 0, entriesByUuid);
+                }
+            }
+        }
+        this.orphanRegionCursor = (start + examined) % size;
+    }
+
+    /**
+     * Picks whole dependency components that are orphaned and unprotected, capped by
+     * {@code budget}. Component-atomic matches {@link #selectEntriesForPurge}: a car and its
+     * loading dependencies disappear together or not at all.
+     */
+    private static Set<HoldingEntry> selectOrphanEntries(
+            ServerLevel level,
+            Map<UUID, HoldingEntry> entriesByUuid,
+            ServerSubLevelContainer container,
+            Map<UUID, SubLevelTicketInfo> allTickets,
+            LongSet terrainRegionsOnDisk,
+            Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets,
+            LongPredicate inPlotGrid,
+            int budget) {
+        if (entriesByUuid.isEmpty() || budget <= 0) {
+            return Set.of();
+        }
+        Map<UUID, Set<UUID>> adjacency = new HashMap<>();
+        for (HoldingEntry entry : entriesByUuid.values()) {
+            UUID id = entry.uuid();
+            Set<UUID> neighbors = adjacency.computeIfAbsent(id, ignored -> new LinkedHashSet<>());
+            for (UUID dep : entry.data().dependencies()) {
+                neighbors.add(dep);
+                adjacency.computeIfAbsent(dep, ignored -> new LinkedHashSet<>()).add(id);
+            }
+        }
+
+        Set<UUID> visited = new HashSet<>();
+        Set<HoldingEntry> selected = new LinkedHashSet<>();
+        for (UUID start : entriesByUuid.keySet()) {
+            if (!visited.add(start)) {
+                continue;
+            }
+            List<HoldingEntry> component = new ArrayList<>();
+            boolean blocked = false;
+            boolean notOrphan = false;
+            ArrayDeque<UUID> queue = new ArrayDeque<>();
+            queue.add(start);
+            while (!queue.isEmpty()) {
+                UUID cur = queue.poll();
+                if (container.getSubLevel(cur) != null || allTickets.containsKey(cur)) {
+                    blocked = true;
+                }
+                HoldingEntry entry = entriesByUuid.get(cur);
+                if (entry != null) {
+                    component.add(entry);
+                    if (!isOrphanEntry(level, entry, terrainRegionsOnDisk, vanillaTickets, inPlotGrid)) {
+                        notOrphan = true;
+                    }
+                }
+                Set<UUID> neighbors = adjacency.get(cur);
+                if (neighbors != null) {
+                    for (UUID next : neighbors) {
+                        if (visited.add(next)) {
+                            queue.add(next);
+                        }
+                    }
+                }
+            }
+            if (blocked || notOrphan || component.isEmpty()) {
+                continue;
+            }
+            if (selected.size() + component.size() > budget) {
+                continue;
+            }
+            selected.addAll(component);
+            if (selected.size() >= budget) {
+                break;
+            }
+        }
+        return selected;
+    }
+
+    /** An unloaded holding entry whose pose region is gone and that no protection claims. */
+    private static boolean isOrphanEntry(
+            ServerLevel level,
+            HoldingEntry entry,
+            LongSet terrainRegionsOnDisk,
+            Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets,
+            LongPredicate inPlotGrid) {
+        Vector3dc posePos = entry.data().pose().position();
+        long poseKey = SableRegionPurgeMath.poseRegionKey(posePos.x(), posePos.z());
+        if (!SableRegionPurgeMath.isTerrainRegionGone(poseKey, terrainRegionsOnDisk)) {
+            return false;
+        }
+        if (NonCrewCarriages.isForceLoadProtected(level, entry.uuid())) {
+            return false;
+        }
+        if (inPlotGrid.test(poseKey)) {
+            return false;
+        }
+        BoundingBox3d expanded = new BoundingBox3d(entry.data().bounds()).expand(BOUNDING_BOX_MARGIN);
+        int minChunkX = Mth.floor(expanded.minX()) >> 4;
+        int maxChunkX = Mth.floor(expanded.maxX()) >> 4;
+        int minChunkZ = Mth.floor(expanded.minZ()) >> 4;
+        int maxChunkZ = Mth.floor(expanded.maxZ()) >> 4;
+        for (int cx = minChunkX; cx <= maxChunkX; cx++) {
+            for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
+                SortedArraySet<Ticket<?>> chunkTickets = vanillaTickets.get(ChunkPos.asLong(cx, cz));
+                if (chunkTickets != null) {
+                    for (Ticket<?> ticket : chunkTickets) {
+                        if (!isTransientOrSableChunkTicket(ticket.getType())) {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        BoundingBox3d playerSafetyBox = new BoundingBox3d(entry.data().bounds()).expand(PLAYER_SAFETY_MARGIN);
+        for (ServerPlayer player : level.players()) {
+            Vec3 center = player.getBoundingBox().getCenter();
+            if (playerSafetyBox.contains(center.x, center.y, center.z)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Parses {@code r.<regionX>.<regionZ>.slvlr}; null for any other file. */
+    @Nullable
+    private static int[] parseStorageRegionName(String name) {
+        String suffix = SubLevelRegionFile.FILE_EXTENSION;
+        if (!name.startsWith("r.") || !name.endsWith(suffix)) {
+            return null;
+        }
+        String body = name.substring(2, name.length() - suffix.length());
+        int dot = body.indexOf('.');
+        if (dot <= 0 || dot == body.length() - 1 || body.indexOf('.', dot + 1) >= 0) {
+            return null;
+        }
+        try {
+            return new int[]{
+                    Integer.parseInt(body.substring(0, dot)),
+                    Integer.parseInt(body.substring(dot + 1))
+            };
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets(ServerLevel level) {
+        return ((DistanceManagerAccessor) level.getChunkSource().chunkMap.getDistanceManager())
+                .dimblend$getTickets();
     }
 
     @Override
@@ -275,13 +651,31 @@ final class RegionSablePurger implements SablePurgeBridge {
         return min;
     }
 
+    /**
+     * Whether every member of a loading-dependency chain may lose its force-load tickets.
+     *
+     * <p>There is deliberately <b>no keep-distance term</b> here. The old check compared the pose
+     * and every covered chunk against the persisted player anchors, but those anchors are every
+     * spot a player has ever visited — the whole travelled corridor — so a car parked anywhere on
+     * the line was permanently "inside the keep window" and never unticketed, which in turn kept
+     * it force-loaded and counted against the depot carriage budget. Unticketing only unloads the
+     * car (it reloads from its holding chunk when a player returns); the irreversible deletion is
+     * the region purge's job, and that still uses the keep window.
+     *
+     * <p>Protections that stay: the owning mod's force-load guard (dragon-chase nest), Sable's plot
+     * grid, persistent (non-transient) chunk tickets, the player tracking check and the +-4 block
+     * player safety box.
+     *
+     * @param terrainRegionsToKeep when non-null, only sub-levels whose pose region is <em>gone</em>
+     *                             from this set are eligible (the orphan sweep); {@code null} is
+     *                             the ordinary "unmanned, anywhere" pass
+     */
     private static boolean isChainEligibleForUnticket(
             ServerLevel level,
             Collection<ServerSubLevel> chain,
-            int[] centers,
-            int keepChunks,
             LongPredicate inPlotGrid,
-            Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets) {
+            Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets,
+            @Nullable LongSet terrainRegionsToKeep) {
         for (ServerSubLevel subLevel : chain) {
             if (subLevel.isRemoved()) {
                 return false;
@@ -289,16 +683,15 @@ final class RegionSablePurger implements SablePurgeBridge {
             // A car whose owning mod says it must stay loaded (the chase's WAITING/ACTIVE nest) is
             // not "unmanned": unticketing it would unload the car, make the director abandon the
             // chase and burn that End region. WON nests answer false and stay purgeable.
-            if (NonCrewCarriages.isForceLoadProtected(level, subLevel.getUniqueId())) {
-                return false;
-            }
+            boolean forceLoadProtected = NonCrewCarriages.isForceLoadProtected(level, subLevel.getUniqueId());
             Vector3dc posePos = subLevel.logicalPose().position();
             int poseRx = SableRegionPurgeMath.regionCoordOfBlock(posePos.x());
             int poseRz = SableRegionPurgeMath.regionCoordOfBlock(posePos.z());
-            if (RegionPurgePlanner.nearestCenterDistance(poseRx, centers) <= keepChunks
-                    || inPlotGrid.test(RegionPurgePlanner.key(poseRx, poseRz))) {
+            long poseKey = RegionPurgePlanner.key(poseRx, poseRz);
+            if (terrainRegionsToKeep != null && terrainRegionsToKeep.contains(poseKey)) {
                 return false;
             }
+            boolean inPlotGridRegion = inPlotGrid.test(poseKey);
 
             BoundingBox3d expanded = new BoundingBox3d(subLevel.boundingBox()).expand(BOUNDING_BOX_MARGIN);
             int minChunkX = Mth.floor(expanded.minX()) >> 4;
@@ -306,21 +699,19 @@ final class RegionSablePurger implements SablePurgeBridge {
             int minChunkZ = Mth.floor(expanded.minZ()) >> 4;
             int maxChunkZ = Mth.floor(expanded.maxZ()) >> 4;
 
+            boolean persistentTicket = false;
             for (int cx = minChunkX; cx <= maxChunkX; cx++) {
                 int rx = RegionPurgePlanner.regionOfChunk(cx);
-                if (RegionPurgePlanner.nearestCenterDistance(rx, centers) <= keepChunks) {
-                    return false;
-                }
                 for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
                     int rz = RegionPurgePlanner.regionOfChunk(cz);
                     if (inPlotGrid.test(RegionPurgePlanner.key(rx, rz))) {
-                        return false;
+                        inPlotGridRegion = true;
                     }
                     SortedArraySet<Ticket<?>> chunkTickets = vanillaTickets.get(ChunkPos.asLong(cx, cz));
                     if (chunkTickets != null) {
                         for (Ticket<?> ticket : chunkTickets) {
                             if (!isTransientOrSableChunkTicket(ticket.getType())) {
-                                return false;
+                                persistentTicket = true;
                             }
                         }
                     }
@@ -329,6 +720,8 @@ final class RegionSablePurger implements SablePurgeBridge {
 
             var rawBox = subLevel.boundingBox();
             BoundingBox3d playerSafetyBox = new BoundingBox3d(rawBox).expand(PLAYER_SAFETY_MARGIN);
+            boolean playerNearby = false;
+            boolean playerTracking = false;
             for (ServerPlayer player : level.players()) {
                 Vec3 center = player.getBoundingBox().getCenter();
                 if (!player.isSpectator()
@@ -344,11 +737,16 @@ final class RegionSablePurger implements SablePurgeBridge {
                                 rawBox.maxY(),
                                 rawBox.maxZ(),
                                 TRACKING_PLAUSIBILITY_MARGIN)) {
-                    return false;
+                    playerTracking = true;
                 }
                 if (playerSafetyBox.contains(center.x, center.y, center.z)) {
-                    return false;
+                    playerNearby = true;
                 }
+            }
+
+            if (!SableUnticketRules.eligible(
+                    forceLoadProtected, inPlotGridRegion, persistentTicket, playerNearby, playerTracking)) {
+                return false;
             }
         }
         return true;
@@ -431,40 +829,68 @@ final class RegionSablePurger implements SablePurgeBridge {
             Set<HoldingCandidateChunk> modifiedChunks) {
         Map<UUID, HoldingEntry> entriesByUuid = new LinkedHashMap<>();
         for (HoldingCandidateChunk candidate : candidateChunks.values()) {
-            SubLevelHoldingChunk chunk = candidate.chunk();
-            ChunkPos chunkPos = chunk.getChunkPos();
-            for (HoldingSubLevel holding : chunk.getLoadedHoldingSubLevels()) {
-                SubLevelData data = holding.data();
-                entriesByUuid.putIfAbsent(
-                        data.uuid(),
-                        new HoldingEntry(data.uuid(), data, holding.pointer(), chunk, candidate.inMemory()));
-            }
-            boolean scrubbed = false;
-            for (SavedSubLevelPointer localPtr : new ArrayList<>(chunk.getSubLevelPointers())) {
-                SubLevelData data = readStoredSubLevelQuietly(storageAcc, storageFolder, chunkPos, localPtr);
-                if (data == null) {
-                    // 悬挂指针：目标 region 的子级已被搬走/清空后残留的 local 指针。只在目标 region 里剪掉，
-                    // 邻区（3x3 邻域只为依赖链而收集）留给它自己那一轮，避免越界改别人的落盘结果。
-                    if (chunkPos.getRegionX() == targetRegionX && chunkPos.getRegionZ() == targetRegionZ
-                            && chunk.getSubLevelPointers().remove(localPtr)) {
-                        scrubbed = true;
-                    }
-                    continue;
-                }
-                if (container.getSubLevel(data.uuid()) != null || allTickets.containsKey(data.uuid())) {
-                    continue;
-                }
-                GlobalSavedSubLevelPointer globalPtr =
-                        new GlobalSavedSubLevelPointer(chunkPos, localPtr.storageIndex(), localPtr.subLevelIndex());
-                entriesByUuid.putIfAbsent(
-                        data.uuid(),
-                        new HoldingEntry(data.uuid(), data, globalPtr, chunk, candidate.inMemory()));
-            }
+            boolean scrubbed = collectChunkEntries(candidate.chunk(), candidate.inMemory(), storageAcc,
+                    storageFolder, allTickets, container, true, targetRegionX, targetRegionZ, entriesByUuid);
             if (scrubbed) {
                 modifiedChunks.add(candidate);
             }
         }
         return entriesByUuid;
+    }
+
+    /**
+     * Adds one holding chunk's sub-levels to {@code entriesByUuid}. Loaded in-memory entries come
+     * from the chunk map; the rest are read from the storage file through
+     * {@link #readStoredSubLevelQuietly} (never through {@code attemptLoadSubLevel}, which would
+     * create an empty {@code .slvls} for a dangling pointer).
+     *
+     * @param scrubDangling whether a pointer with no readable data may be removed from the chunk;
+     *                      only the region this scan is purging may be modified, so neighbouring
+     *                      regions collected for dependency chains pass {@code false}
+     * @return true when a dangling pointer was removed (the caller must persist the chunk)
+     */
+    private static boolean collectChunkEntries(
+            SubLevelHoldingChunk chunk,
+            boolean inMemory,
+            SubLevelStorageAccessor storageAcc,
+            Path storageFolder,
+            Map<UUID, SubLevelTicketInfo> allTickets,
+            ServerSubLevelContainer container,
+            boolean scrubDangling,
+            int scrubRegionX,
+            int scrubRegionZ,
+            Map<UUID, HoldingEntry> entriesByUuid) {
+        ChunkPos chunkPos = chunk.getChunkPos();
+        for (HoldingSubLevel holding : chunk.getLoadedHoldingSubLevels()) {
+            SubLevelData data = holding.data();
+            entriesByUuid.putIfAbsent(
+                    data.uuid(),
+                    new HoldingEntry(data.uuid(), data, holding.pointer(), chunk, inMemory));
+        }
+        boolean scrubbed = false;
+        for (SavedSubLevelPointer localPtr : new ArrayList<>(chunk.getSubLevelPointers())) {
+            SubLevelData data = readStoredSubLevelQuietly(storageAcc, storageFolder, chunkPos, localPtr);
+            if (data == null) {
+                // 悬挂指针：目标 region 的子级已被搬走/清空后残留的 local 指针。只在目标 region 里剪掉，
+                // 邻区（3x3 邻域只为依赖链而收集）留给它自己那一轮，避免越界改别人的落盘结果。
+                if (scrubDangling
+                        && chunkPos.getRegionX() == scrubRegionX
+                        && chunkPos.getRegionZ() == scrubRegionZ
+                        && chunk.getSubLevelPointers().remove(localPtr)) {
+                    scrubbed = true;
+                }
+                continue;
+            }
+            if (container.getSubLevel(data.uuid()) != null || allTickets.containsKey(data.uuid())) {
+                continue;
+            }
+            GlobalSavedSubLevelPointer globalPtr =
+                    new GlobalSavedSubLevelPointer(chunkPos, localPtr.storageIndex(), localPtr.subLevelIndex());
+            entriesByUuid.putIfAbsent(
+                    data.uuid(),
+                    new HoldingEntry(data.uuid(), data, globalPtr, chunk, inMemory));
+        }
+        return scrubbed;
     }
 
     /**
@@ -699,8 +1125,7 @@ final class RegionSablePurger implements SablePurgeBridge {
             SubLevelStorage storage,
             SubLevelStorageAccessor storageAcc,
             Path storageFolder,
-            int targetRegionX,
-            int targetRegionZ) {
+            LongSet targetRegionKeys) {
         try {
             storage.flush();
         } catch (IOException e) {
@@ -728,7 +1153,12 @@ final class RegionSablePurger implements SablePurgeBridge {
             }
         }
 
-        pruneTargetEmptyFiles(storage, storageAcc, storageFolder, targetRegionX, targetRegionZ);
+        var targetIter = targetRegionKeys.iterator();
+        while (targetIter.hasNext()) {
+            long key = targetIter.nextLong();
+            pruneTargetEmptyFiles(storage, storageAcc, storageFolder,
+                    RegionPurgePlanner.keyX(key), RegionPurgePlanner.keyZ(key));
+        }
         for (long key : emptyRegionKeys) {
             pruneEmptyStorageFilesOnDisk(
                     storageFolder, ChunkPos.getX(key), ChunkPos.getZ(key), storageAcc);

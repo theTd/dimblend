@@ -37,7 +37,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 /**
- * W2: the wall went away, its truth table did not. Every seam predicate must agree with the
+ * The wall is back (D1), its truth table never changed. Every seam predicate must agree with the
  * pre-W2 boundary-column rule, and the two runtime predicates (fluid crossing, box overlap) must
  * be directional/geometric rather than "there is a wall block here".
  */
@@ -61,14 +61,19 @@ class BandSeamTest {
 
     @AfterEach
     void restoreDefault() {
-        BandSeam.setFramelessSeam(true);
+        BandSeam.setFramelessSeam(false);
     }
 
+    /**
+     * D1 flipped the default back: the one-block wall is what keeps the projection out of the
+     * degenerate-triangle case that produced the 0.999… float spikes and the white/red full-frame
+     * flicker, so {@code frameless} is an A/B switch only.
+     */
     @Test
-    void framelessIsTheDefaultAndRollbackIsSwitchable() {
-        assertTrue(BandSeam.isFramelessSeam(), "W2 ships frameless");
-        BandSeam.setFramelessSeam(false);
-        assertFalse(BandSeam.isFramelessSeam());
+    void walledIsTheDefaultAndFramelessIsSwitchable() {
+        assertFalse(BandSeam.isFramelessSeam(), "D1 ships the seam wall again");
+        BandSeam.setFramelessSeam(true);
+        assertTrue(BandSeam.isFramelessSeam());
     }
 
     @Test

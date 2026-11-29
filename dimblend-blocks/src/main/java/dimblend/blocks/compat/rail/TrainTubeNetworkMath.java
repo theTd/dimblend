@@ -9,7 +9,7 @@ package dimblend.blocks.compat.rail;
  *
  * <p>核心是<b>换液规则</b>：池里是 A、往里灌 B 时，{@code SIMULATE} 必须返回
  * {@code min(100, B.amount)}（&gt; 0，否则泵会认为灌不进去而卡死），{@code EXECUTE}
- * 则先清空再灌入。</p>
+ * 则判定为混液、<b>破坏管道并清空预存流体</b>（{@link #shouldSelfDestruct}）。</p>
  */
 public final class TrainTubeNetworkMath {
 
@@ -17,7 +17,7 @@ public final class TrainTubeNetworkMath {
     public static final int CAPACITY_MB = 100;
 
     /** 跨车厢锚点的最大世界距离（方块）。 */
-    public static final int MAX_LINK_DISTANCE = 16;
+    public static final int MAX_LINK_DISTANCE = 24;
 
     /** 端点的本地连接数必须恰好为 1 才能当锚点。 */
     public static final int ENDPOINT_LOCAL_CONNECTIONS = 1;
@@ -31,7 +31,8 @@ public final class TrainTubeNetworkMath {
             return Math.min(CAPACITY_MB, incomingAmount);
         }
         if (!sameFluid) {
-            // 换液：模拟阶段必须给出正数，否则泵会判定"灌不进去"
+            // 换液：模拟阶段必须给出正数，否则泵会判定"灌不进去"；真正的处置在 EXECUTE
+            // （TrainTubeFluidHandler 先问 shouldSelfDestruct，管道自毁，这批液不进池）
             return Math.min(CAPACITY_MB, incomingAmount);
         }
         return Math.max(0, Math.min(CAPACITY_MB - poolAmount, incomingAmount));
@@ -64,6 +65,23 @@ public final class TrainTubeNetworkMath {
             return 0;
         }
         return Math.min(poolAmount, wanted);
+    }
+
+    /**
+     * 混液自毁判定：池里<b>已有</b>液体、又来了另一种流体。
+     *
+     * <p><b>只在 {@code FluidAction.EXECUTE} 里问一次</b>：{@code SIMULATE} 唯一的职责是让泵看到"能灌进去"
+     * （{@link #simulateFill} 对换液恒返回正数），在模拟阶段破坏会把一次泵送变成静默抽空；而 Create 的
+     * {@code FluidNetwork} 在 EXECUTE 之前已经把源头液抽走，所以"这一批液没进池"与"压力液体流失"是同一件事。</p>
+     *
+     * <p>抽成纯函数是为了防止以后又被"顺手优化"回静默换液：这里没有任何 {@code FluidStack}，
+     * "是否同种（含 DataComponents）"由调用方算好传进来。</p>
+     *
+     * @param poolAmount 池里现有液量（0 = 空管）
+     * @param sameFluid  新液与池内液是否同种（含全部 {@code DataComponents}）
+     */
+    public static boolean shouldSelfDestruct(int poolAmount, boolean sameFluid) {
+        return poolAmount > 0 && !sameFluid;
     }
 
     /** 端点资格：本地连接数恰好 1 才可当跨车厢锚点。 */

@@ -224,20 +224,25 @@ public final class CarAssembler {
     /**
      * Spawns the crystal car's 1-4 end crystals and records them for the runtime rules.
      *
-     * <p><b>A crying-obsidian soul campfire under each one</b> ({@code DragonChaseBlocks}), written
-     * into the plot cell the deck slab occupied. It is the vanilla campfire model dressed in crying
-     * obsidian with a soul-ember bed and soul fire, seven sixteenths high, light 10; the car's own
-     * block has no fire damage so boarding players never burn. The plot's light engine is not fed by
-     * plot writes ({@link PlotRelight}), so it is relit once after all pedestals are placed.
+     * <p><b>A crying-obsidian soul campfire under each one</b> ({@code DragonChaseBlocks}), placed
+     * on top of the deck cell instead of recessed into it. It is the vanilla campfire model dressed
+     * in crying obsidian with a soul-ember bed and soul fire, seven sixteenths high, light 10; the
+     * car's own block has no fire damage so boarding players never burn. The deck cell under it
+     * keeps the deck material ({@code END_STONE_SLAB} → end stone bricks, written back here so a
+     * car built by the older "campfire in the deck cell" layout is repaired too). The plot's light
+     * engine is not fed by plot writes ({@link PlotRelight}), so it is relit once after all
+     * pedestals are placed.
      *
      * <p><b>No bottom plate</b> ({@code EndCrystal#setShowBottom(false)}) — the requirement draws
      * bare crystals on the deck.
      *
-     * <p><b>One cell higher than the campfire.</b> The crystal rides the cell two above the pedestal
-     * base (campfire still in the base cell), so its bottom edge clears the pedestal instead of
-     * clipping into it. The layout slot stores that height ({@code cell.dy() + 2}) and every reader
-     * of a slot — {@code CarTicker#glueCrystals}, {@code CrystalMountsSync}, {@code
-     * ClientCrystalMounts} — projects the slot, so they all follow without a second constant.
+     * <p><b>One cell above the campfire.</b> The campfire base sits at {@code cell.dy() + 1}
+     * (y 66) and the crystal rides the cell two above the deck ({@code cell.dy() + 2}, y 67), so
+     * its bottom edge clears the campfire's top face (y 66.4375) instead of clipping into it. The
+     * layout slot stores that height ({@code cell.dy() + 2}) and every reader of a slot —
+     * {@code CarTicker#glueCrystals}, {@code CrystalMountsSync}, {@code ClientCrystalMounts} — projects
+     * the slot, so they all follow without a second constant. {@code CarPlans} gives the crystal car
+     * {@code topDy = 1} so the pedestal layer is inside the plotted box.
      *
      * <p><b>Tagged, so an explosion can tell it from a player-placed crystal.</b> The persisted
      * {@link CarCrystalExplosion#CRYSTAL_TAG} tag survives a save, and {@code
@@ -266,7 +271,16 @@ public final class CarAssembler {
         for (int i = 0; i < count; i++) {
             CarPlans.Cell cell = ends.get(i);
             BlockPos base = plotPos(car, cell);
-            level.setBlock(base, DragonChaseBlocks.OBSIDIAN_SOUL_CAMPFIRE.get().defaultBlockState(),
+            // The pedestal stands ON the deck, not in it: the deck cell keeps its own deck
+            // material (a car built by the older layout had the campfire sunk into it, so the cell
+            // is rewritten and re-dressed here) and the campfire goes one cell above the deck.
+            BlockState deck = CarBlocks.stateFor(cell);
+            if (deck != null) {
+                level.setBlock(base, deck, Block.UPDATE_ALL);
+                CarBlocks.dress(level, base, cell);
+            }
+            BlockPos pedestal = base.above(1);
+            level.setBlock(pedestal, DragonChaseBlocks.OBSIDIAN_SOUL_CAMPFIRE.get().defaultBlockState(),
                     Block.UPDATE_ALL);
             BlockPos plotPos = base.above(2);
             Vec3 world = CarMotion.worldOf(car, plotPos);

@@ -19,6 +19,7 @@ import dimblend.blocks.compat.enderstorage.client.TrainEnderChestClient;
 import dimblend.blocks.fragile.FragileStones;
 import dimblend.blocks.gametest.CreativeCopycatHidingGameTest;
 import dimblend.blocks.gametest.TrainEnderChestGameTest;
+import dimblend.blocks.gametest.TrainPressuredTubeGameTest;
 import dimblend.blocks.gametest.WaterBucketLavaQuenchGameTest;
 import dimblend.blocks.treasure.ShellMarker;
 
@@ -126,6 +127,12 @@ public class DimBlendBlocks {
                 && ModList.get().isLoaded("create")
                 && ModList.get().isLoaded("sable")) {
             event.register(TrainEnderChestGameTest.class);
+        }
+        // 列车加压管道混液自毁 GameTest：类内硬引用 TrainTubes / Create 的支架类型 / Sable 类型，
+        // 与管道本体的注册门（create && sable）同口径，两者都在场（-PwithEnderStorage 之外的
+        // 常规 dev 运行已带 Create，Sable 需 -PwithEnderStorage 或整合包）时才登记。
+        if (ModList.get().isLoaded("create") && ModList.get().isLoaded("sable")) {
+            event.register(TrainPressuredTubeGameTest.class);
         }
     }
 

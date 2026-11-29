@@ -12,30 +12,38 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 
 /**
- * Legacy region partition wall + warp gate at band boundaries.
+ * Region partition wall + warp gate at band boundaries.
  *
- * <p><b>W2 status: new chunks are frameless.</b> With {@link BandSeam#isFramelessSeam()}
- * true (the default), {@link #place} returns before writing anything: the corridor is carved
- * straight through {@code X = slabX} by {@link OakTrackCorridor}, and the seam exists only as
- * the pure predicates in {@link BandSeam} (walking guard, Sable crossing, fluid barrier).
- * Setting {@link BandSeam#setFramelessSeam} to {@code false} restores the historical wall:
- * every different-lane boundary column gets a full-height wall of Biomes O' Plenty's null
- * block, with warp-gate blocks replacing the carved vault, the track and the roadbed. The
- * gate is a wall for unauthorized entities
+ * <p><b>D1 status: new chunks carry the wall again.</b> With
+ * {@link BandSeam#isFramelessSeam()} false (the default), every different-lane boundary column
+ * gets a full-height wall of Biomes O' Plenty's null block, with warp-gate blocks replacing the
+ * carved vault, the track and the roadbed. {@link OakTrackCorridor} skips its boundary-column
+ * carving while the wall is on, so the column the wall writes is the column the corridor leaves
+ * alone. The gate is a wall for unauthorized entities
  * ({@link dimblend.block.WarpGateBlock#getCollisionShape}) and air for Sable's world mesh /
- * Create carriages; {@link WarpGatePassageGuard} is only the clip/teleport safety net.
+ * Create carriages; {@link WarpGatePassageGuard} is only the clip/teleport safety net.</p>
+ *
+ * <p><b>Why.</b> The frameless version let the far side be faked with a moving cut surface, which
+ * is what produced the reported white face, the full red wash and the V-shaped crack (see the D1
+ * section of {@code docs/04-bandrift.md}): a cut surface tinted by a per-fragment "just behind the
+ * plane" glow cannot tell the wall from the band when there is no wall. One stationary column gives
+ * the client a fixed classifier — {@code VolumetricRiftMath}'s cloak plane sits 0.04 blocks in front
+ * of its camera-facing face — and the doorway is filled by the vanilla end-gateway starfield
+ * ({@code WarpGateBlockEntity extends TheEndGatewayBlockEntity}, drawn through
+ * {@code WarpGateMembraneRenderer}). Setting {@link BandSeam#setFramelessSeam} to {@code true}
+ * restores the W2 behaviour for tests and A/B.</p>
  *
  * <p>Boundaries whose adjacent regions share a lane name (see
  * {@link BandLayout#sameLaneAcrossBoundary}) get nothing in either mode — those stay open
  * corridors and skip {@link RegionBoundaryNoStructureZone}. Walled boundaries get that zone
- * on both sides so structures cannot grow into the wall.
+ * on both sides so structures cannot grow into the wall.</p>
  *
  * <p>The wall cube itself is BOP null_block (normal hardness, piston-normal). Survival
  * mining / explosions / vanilla pistons of <em>residual</em> wall cells from old saves are
  * still blocked by {@link RegionBoundaryWallProtector}; warp-gate cells already use
  * {@code strength(-1, 3600000)} and {@code PushReaction.BLOCK}. BOP End Corruption also
  * places this block as tree trunks in End bands — protection is column-scoped so those
- * trunks stay mineable.
+ * trunks stay mineable.</p>
  */
 public final class RegionBoundaryWall {
     public static final ResourceLocation WALL_ID =
@@ -46,8 +54,9 @@ public final class RegionBoundaryWall {
 
     public static void place(WorldGenLevel level, ChunkAccess chunk) {
         if (BandSeam.isFramelessSeam()) {
-            // W2: no wall, no warp gate. Old saves keep their residual blocks; nothing new
-            // is written, and OakTrackCorridor carves the corridor straight through the seam.
+            // W2 switch (off by default): no wall, no warp gate. Old saves keep their residual
+            // blocks; nothing new is written, and OakTrackCorridor carves the corridor straight
+            // through the seam.
             return;
         }
         ChunkGenerator generator = level.getLevel().getChunkSource().getGenerator();

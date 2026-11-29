@@ -54,6 +54,14 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             return isLoaded("tacz")
                     && classPresent("com.tacz.guns.client.model.BedrockAttachmentModel");
         }
+        // 长按换弹=检视：换弹键处理器与被改写的 HUD 都只在 tacz 1.1.8 里存在，
+        // 类资源不在就跳过（第三方 TACZ 分支改名时不至于启动即崩）。
+        if (mixinClassName.endsWith(".compat.tacz.TaczReloadKeyMixin")
+                || mixinClassName.endsWith(".compat.tacz.TaczGunHudInspectMixin")) {
+            return isLoaded("tacz")
+                    && classPresent("com.tacz.guns.client.input.ReloadKey")
+                    && classPresent("com.tacz.guns.client.gui.overlay.GunHudOverlay");
+        }
         if (mixinClassName.endsWith(".compat.toolbelt.ToolBeltConfigBackpackGuardMixin")) {
             return isLoaded("toolbelt")
                     && classPresent("dev.gigaherz.toolbelt.ConfigData");

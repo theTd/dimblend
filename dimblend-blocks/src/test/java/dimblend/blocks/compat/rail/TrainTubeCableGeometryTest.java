@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * 跨车厢线缆几何的自检：端点朝向偏移、下垂采样、世界→相机双精度差值、亮度合并。
+ * 跨车厢线缆几何的自检：端点朝向偏移、直线采样（无下垂）、世界→相机双精度差值、亮度合并。
  *
  * <p>这几条都是"渲染位置不对/线缆看不见"的直接成因，但渲染链路本身跑不进 GameTest，只能靠这里钉住。</p>
  */
@@ -57,15 +57,7 @@ class TrainTubeCableGeometryTest {
     }
 
     @Test
-    void sagGrowsWithDistanceAndIsCapped() {
-        assertEquals(0.0, TrainTubeCableGeometry.sag(0.0), EPSILON);
-        assertEquals(0.0, TrainTubeCableGeometry.sag(-3.0), EPSILON);
-        assertTrue(TrainTubeCableGeometry.sag(4.0) < TrainTubeCableGeometry.sag(8.0));
-        assertEquals(TrainTubeCableGeometry.MAX_SAG, TrainTubeCableGeometry.sag(1000.0), EPSILON);
-    }
-
-    @Test
-    void cablePointsKeepBothEndsAndDipOnlyInTheMiddle() {
+    void cablePointsKeepBothEndsAndRunStraightBetweenThem() {
         Vec3 from = new Vec3(0.0, 10.0, 0.0);
         Vec3 to = new Vec3(8.0, 10.0, 0.0);
         Vec3[] points = TrainTubeCableGeometry.cablePoints(from, to, 4);
@@ -76,10 +68,28 @@ class TrainTubeCableGeometryTest {
         assertEquals(to.x, points[4].x, EPSILON);
         assertEquals(to.y, points[4].y, EPSILON);
         assertEquals(to.z, points[4].z, EPSILON);
-        // 中点垂得最低，且低于两端；垂幅恰好等于 sag(8)（抛物线 4t(1-t) 在 t=0.5 处为 1）
-        assertTrue(points[2].y < points[0].y);
-        assertTrue(points[2].y < points[1].y);
-        assertEquals(10.0 - TrainTubeCableGeometry.sag(8.0), points[2].y, EPSILON);
+        // 纯直线：每个采样点都等于两端 lerp，中点不再往下垂
+        for (int index = 0; index <= 4; index++) {
+            Vec3 expected = from.lerp(to, index / 4.0);
+            assertEquals(expected.x, points[index].x, EPSILON);
+            assertEquals(expected.y, points[index].y, EPSILON, "线缆不允许有任何重力下垂");
+            assertEquals(expected.z, points[index].z, EPSILON);
+        }
+        assertEquals(10.0, points[2].y, EPSILON, "等高端点 -> 中点 Y 与两端相同");
+    }
+
+    /** 两端高度不同时是斜直线：中点 Y 必须恰好是两端 Y 的平均，不能有额外的抛物下坠。 */
+    @Test
+    void differentlyHighEndpointsGiveAStraightSlope() {
+        Vec3 from = new Vec3(0.0, 12.0, 0.0);
+        Vec3 to = new Vec3(10.0, 8.0, 3.0);
+        Vec3[] points = TrainTubeCableGeometry.cablePoints(from, to, 8);
+        assertEquals(9, points.length);
+        assertEquals(10.0, points[4].y, EPSILON);
+        assertEquals(from.lerp(to, 0.25).y, points[2].y, EPSILON);
+        // 首尾恰好是端点本身
+        assertEquals(from, points[0]);
+        assertEquals(to, points[8]);
     }
 
     /**
@@ -110,6 +120,8 @@ class TrainTubeCableGeometryTest {
         assertFalse(TrainTubeCableGeometry.isDrawable(0.0));
         assertTrue(TrainTubeCableGeometry.isDrawable(0.004));
         assertTrue(TrainTubeCableGeometry.isDrawable(16.0));
+        assertTrue(TrainTubeCableGeometry.isDrawable(TrainTubeNetworkMath.MAX_LINK_DISTANCE),
+                "24 格的跨车厢连接在允许范围内，必须能画");
         assertTrue(TrainTubeCableGeometry.isDrawable(TrainTubeCableGeometry.MAX_DRAW_DISTANCE));
         assertFalse(TrainTubeCableGeometry.isDrawable(TrainTubeCableGeometry.MAX_DRAW_DISTANCE + 1.0));
     }

@@ -10,6 +10,7 @@ import dimblend.DimBlendRegistries;
 import dimblend.api.MinimumSpeedState;
 import dimblend.api.WarpGateMotion;
 import dimblend.api.WarpGateParticles;
+import dimblend.bandrift.ForceLoadedSableSync;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -93,6 +94,11 @@ public final class WarpGateSableCrossing {
         if (level.dimension() != DimBlendRegistries.ROTATING_LEVEL) {
             return;
         }
+        // D2: broadcast the force-loaded sub-level ids to clients (<= one packet per 12 ticks,
+        // silent when nothing is force-loaded and unchanged). This is the module's existing Sable
+        // tick host, so the sync needs no event listener of its own; the call is idempotent per
+        // game time, and it warns once instead of throwing if its payload was never registered.
+        ForceLoadedSableSync.onLevelTick(level);
         Sweep.tick(level);
     }
 

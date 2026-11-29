@@ -33,7 +33,7 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
 /**
  * 跨车厢管道线缆的世界渲染：每帧按 {@link ClientTrainTubeLinks} 的连接表，
- * 把两个 Sable 子层级上的端点用一根带下垂的 2×2 px 方截面线缆连起来。
+ * 把两个 Sable 子层级上的端点用一根<b>笔直</b>的 2×2 px 方截面线缆连起来（无重力下垂）。
  *
  * <p>线缆本身即"已连接"的唯一视觉提示：两端<b>不再</b>画常驻线框。早先版本的青色高亮线框
  * （{@code 0x4FD6C6}、半边长 0.18）被用户实测反馈为"连接成功后一直亮着、看不出用意"，2026-11-27 删除；
