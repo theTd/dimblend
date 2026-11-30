@@ -11,8 +11,7 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * E7' 锁存状态补发（游戏总线）：锁存变化只广播给维度内玩家，进服/换维度的玩家
- * 可能错过，故在这两个时点向其补发当前维度的锁存状态（客户端粒子以之为准）。
+ * E7' 锁存状态补发（游戏总线）：锁存变化只广播给维度内玩家，进服、换维度或重生时向其补发当前维度的锁存状态（客户端粒子以之为准）。
  * 只触达原版类型，无第三方引用。
  */
 @EventBusSubscriber(modid = DimBlend.MODID)
@@ -27,6 +26,13 @@ public final class TrainDeadmanSync {
 
     @SubscribeEvent
     public static void onDimensionChanged(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            sendCurrent(player);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onRespawn(PlayerEvent.PlayerRespawnEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             sendCurrent(player);
         }

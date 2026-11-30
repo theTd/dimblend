@@ -166,6 +166,8 @@ dependencies {
 
 tasks.named('test', Test).configure {
     useJUnitPlatform()
+    // Lifecycle tests bootstrap Minecraft registries, which load the built-in language resources.
+    classpath += files(tasks.named('createMinecraftArtifacts').flatMap { it.resourcesArtifact })
 }
 
 // 判定表引用 Minecraft 的 BlockPos，MDG 只把它加到 main 的类路径上。

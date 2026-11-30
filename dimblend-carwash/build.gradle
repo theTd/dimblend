@@ -140,6 +140,8 @@ dependencies {
 
 tasks.named('test', Test).configure {
     useJUnitPlatform()
+    // Lifecycle tests bootstrap Minecraft registries, which load the built-in language resources.
+    classpath += files(tasks.named('createMinecraftArtifacts').flatMap { it.resourcesArtifact })
 }
 
 // 水桶 5x5x5 范围单测引用原版值类型 BlockPos：与其余子工程一致，测试类路径挂上 main 的编译类路径。

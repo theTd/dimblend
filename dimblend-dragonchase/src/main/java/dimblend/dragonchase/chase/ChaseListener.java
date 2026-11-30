@@ -2,8 +2,8 @@ package dimblend.dragonchase.chase;
 
 import dimblend.dragonchase.entity.ChaseDragonHandle;
 import dimblend.dragonchase.entity.ChaseDragonListener;
+import dimblend.dragonchase.entity.ChaseEntityTickets;
 import dimblend.dragonchase.structure.CarKind;
-import java.util.List;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
@@ -44,7 +44,7 @@ final class ChaseListener implements ChaseDragonListener {
         // §3.4: fireball and health-threshold breath share one dispatcher. A dragon that is busy
         // right now keeps its accumulator and its unfired thresholds; the director retries on every
         // tick, so nothing is swallowed.
-        if (data.nestId != null) {
+        if (data.nestId != null && data.unattendedSince == Long.MIN_VALUE) {
             ChaseDirector.tryDispatchDragonActions(data, dragon, data.nestCenterX, now);
         }
         // I27: Phase B starts at the first drop below 50% HP. The callback fires before
@@ -62,12 +62,13 @@ final class ChaseListener implements ChaseDragonListener {
         }
         DragonChaseSavedData data = DragonChaseSavedData.get(level);
         // §3.6: after the kill there is no keep-away and no forced End; the fireball branch is ACTIVE-only.
-        if (data.phase != DragonChaseSavedData.Phase.ACTIVE) {
+        if (data.phase != DragonChaseSavedData.Phase.ACTIVE || !dragon.uuid().equals(data.dragonId)
+                || data.unattendedSince != Long.MIN_VALUE) {
             return;
         }
 
-        List<ChaseTrackScan.Car> corridor = ChaseTrackScan.corridor(level, ChaseTrackScan.forceLoaded(level));
-        ChaseTrackScan.Car leader = ChaseDirector.leaderBehind(corridor, data.nestId, data.nestCenterX);
+        ChaseTrackScan.Car leader = ChaseDirector.leaderBehind(
+                ChaseDirector.targetConsist(level, data), data.nestId, data.nestCenterX);
         double leaderSpeed = leader == null ? 0.0D : leader.vx();
 
         // §3.4 decision car-spawn-speed: the dropped car starts about 5 m/s slower, never backwards.
@@ -86,7 +87,8 @@ final class ChaseListener implements ChaseDragonListener {
             return;
         }
         DragonChaseSavedData data = DragonChaseSavedData.get(level);
-        if (data.phase != DragonChaseSavedData.Phase.ACTIVE) {
+        if (data.phase != DragonChaseSavedData.Phase.ACTIVE || !dragon.uuid().equals(data.dragonId)
+                || data.unattendedSince != Long.MIN_VALUE) {
             return;
         }
         ChaseBreathZones.place(data, trackFrom.x, trackTo.x);
@@ -112,6 +114,7 @@ final class ChaseListener implements ChaseDragonListener {
             return;
         }
         DragonChaseSavedData data = DragonChaseSavedData.get(level);
+        ChaseEntityTickets.releaseChase(level, dragon.uuid());
         data.prologueDeparting = false;
         data.prologueDragonId = null;
         // §3.2 decision end-advancement: "Free the End" to players near the orbited car; never end/root.

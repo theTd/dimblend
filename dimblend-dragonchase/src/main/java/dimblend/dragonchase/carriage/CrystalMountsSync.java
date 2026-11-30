@@ -9,11 +9,16 @@ import dimblend.dragonchase.structure.CarKind;
 import dimblend.dragonchase.structure.CarMotion;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
+import net.minecraft.world.level.LevelAccessor;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
 
@@ -25,7 +30,7 @@ import org.jetbrains.annotations.Nullable;
  * crystal spawns, dies or a car appears. The comparison is a list equality over at most a handful of
  * entries, which is cheaper than packet construction by orders of magnitude.
  *
- * <p><b>Late joiners.</b> A player who logs in or changes dimension has no mount list, so the server
+ * <p><b>Late joiners.</b> The server synchronizes mounts on login, dimension change and respawn. It
  * pushes the current one to that player alone ({@link #sendTo}). A player entering a dimension that
  * is not the corridor gets an empty list, which drops whatever the client still held for the
  * dimension it left.
@@ -34,10 +39,36 @@ import org.jetbrains.annotations.Nullable;
  */
 public final class CrystalMountsSync {
 
-    /** The level the cached list belongs to; a new world is a new level object. */
-    @Nullable
-    private static ServerLevel cachedLevel;
-    private static List<CrystalMountsPayload.Entry> cached = List.of();
+    private static final Map<LevelAccessor, List<CrystalMountsPayload.Entry>> LAST_BROADCAST = new WeakHashMap<>();
+
+    static void onLevelUnload(LevelEvent.Unload event) {
+        LevelAccessor level = event.getLevel();
+        if (!level.isClientSide()) {
+            LAST_BROADCAST.remove(level);
+            if (level instanceof ServerLevel server && CarTicker.isCorridor(server)) {
+                PacketDistributor.sendToPlayersInDimension(server, new CrystalMountsPayload(List.of()));
+            }
+        }
+    }
+
+    static void onServerStopping(@Nullable ServerStoppingEvent event) {
+        if (event != null && event.getServer() != null) {
+            for (ServerLevel level : event.getServer().getAllLevels()) {
+                if (CarTicker.isCorridor(level)) {
+                    PacketDistributor.sendToPlayersInDimension(level, new CrystalMountsPayload(List.of()));
+                }
+            }
+        }
+        LAST_BROADCAST.clear();
+    }
+
+    static boolean updateBroadcast(LevelAccessor level, List<CrystalMountsPayload.Entry> current) {
+        if (current.equals(LAST_BROADCAST.get(level))) {
+            return false;
+        }
+        LAST_BROADCAST.put(level, current);
+        return true;
+    }
 
     /**
      * Broadcasts the mount list when it changed since the previous tick.
@@ -47,12 +78,9 @@ public final class CrystalMountsSync {
      */
     public static void tick(ServerLevel level, @Nullable ServerSubLevelContainer container, CarRegistry registry) {
         List<CrystalMountsPayload.Entry> current = collect(level, container, registry);
-        if (level == cachedLevel && current.equals(cached)) {
-            return;
+        if (updateBroadcast(level, current)) {
+            PacketDistributor.sendToPlayersInDimension(level, new CrystalMountsPayload(current));
         }
-        cachedLevel = level;
-        cached = current;
-        PacketDistributor.sendToPlayersInDimension(level, new CrystalMountsPayload(current));
     }
 
     /** Pushes the current mount list to one player, empty when that player is not in the corridor. */

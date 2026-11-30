@@ -57,8 +57,14 @@ public final class SpyglassServerSettings {
             }
         }
         Collections.sort(sorted);
+        List<? extends String> previous = DISABLED_SOURCES.get();
         DISABLED_SOURCES.set(sorted);
-        SPEC.save();
+        try {
+            SPEC.save();
+        } catch (RuntimeException failure) {
+            DISABLED_SOURCES.set(previous);
+            throw failure;
+        }
     }
 
     public static void onLoading(ModConfigEvent.Loading event) {
@@ -68,7 +74,7 @@ public final class SpyglassServerSettings {
     public static void onReloading(ModConfigEvent.Reloading event) {
         if (event.getConfig().getSpec() == SPEC) {
             // A hand-edited file is a source change too: the next poll must rebuild.
-            SpyglassServerService.invalidateAll();
+            SpyglassServerService.onSourceConfigReloaded();
         }
     }
 

@@ -1,7 +1,7 @@
 package dimblend.dragonchase.entity;
 
 import dimblend.dragonchase.DimBlendDragonChase;
-import dimblend.dragonchase.client.ClientCrystalMounts;
+import dimblend.dragonchase.DragonChaseClientReceivers;
 import io.netty.handler.codec.DecoderException;
 import java.util.ArrayList;
 import java.util.List;
@@ -9,8 +9,6 @@ import java.util.UUID;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
@@ -89,10 +87,6 @@ public record CrystalMountsPayload(List<Entry> entries) implements CustomPacketP
     }
 
     public static void handle(CrystalMountsPayload payload, IPayloadContext context) {
-        context.enqueueWork(() -> {
-            if (FMLEnvironment.dist == Dist.CLIENT) {
-                ClientCrystalMounts.accept(payload);
-            }
-        });
+        context.enqueueWork(() -> DragonChaseClientReceivers.receive(payload));
     }
 }

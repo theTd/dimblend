@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dimblend.dragonchase.music.ChaseMusicPhase;
+import dimblend.dragonchase.structure.CarKind;
 import java.util.List;
+import java.util.UUID;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
@@ -20,6 +22,47 @@ class DragonChaseSavedDataTest {
     private static CompoundTag save(DragonChaseSavedData data) {
         // The registries argument is unused by this SavedData; a tag round-trip needs no server.
         return data.save(new CompoundTag(), null);
+    }
+
+    @Test
+    void victorySnapshotAdvancesOnceAndCleansCombatWhenReadAfterRestart() {
+        DragonChaseSavedData active = new DragonChaseSavedData();
+        active.phase = DragonChaseSavedData.Phase.ACTIVE;
+        active.generation = 4;
+        active.targetCarId = UUID.randomUUID();
+        active.targetX = 10_100;
+        active.musicPhase = ChaseMusicPhase.PHASE_B;
+        active.pendingCarKind = CarKind.CRYSTAL;
+        active.breathZones.add(new DragonChaseSavedData.BreathZone(10_120, 10_160));
+        active.usedNestRegions.add(34);
+
+        assertTrue(ChaseSettlement.canSettle(true, active.settledGeneration));
+        DragonChaseSavedData restarted = DragonChaseSavedData.load(active.victorySnapshot(null));
+        assertFalse(ChaseSettlement.canSettle(restarted.phase == DragonChaseSavedData.Phase.ACTIVE,
+                restarted.settledGeneration));
+        assertEquals(4, restarted.settledGeneration);
+        assertEquals(5, restarted.generation);
+        assertEquals(DragonChaseSavedData.Phase.WON, restarted.phase);
+        assertEquals(active.targetCarId, restarted.targetCarId);
+        assertEquals(active.targetX, restarted.targetX);
+        assertTrue(restarted.usedNestRegions.contains(34));
+        assertEquals(ChaseMusicPhase.IDLE, restarted.musicPhase);
+        assertTrue(restarted.breathZones.isEmpty());
+        assertTrue(restarted.pendingCarKind == null);
+        assertEquals(DragonChaseSavedData.Phase.ACTIVE, active.phase);
+        assertEquals(4, active.generation);
+    }
+
+    @Test
+    void legacyWonSaveRemainsSettled() {
+        CompoundTag legacy = new CompoundTag();
+        legacy.putString("phase", "WON");
+        legacy.putInt("generation", 8);
+        DragonChaseSavedData loaded = DragonChaseSavedData.load(legacy);
+        assertEquals(7, loaded.settledGeneration);
+        assertEquals(8, loaded.generation);
+        assertFalse(ChaseSettlement.canSettle(loaded.phase == DragonChaseSavedData.Phase.ACTIVE,
+                loaded.settledGeneration));
     }
 
     @Test

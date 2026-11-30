@@ -13,6 +13,10 @@ package dimblend.experience.jump;
  */
 public final class MidAirJumpRules {
 
+    public static boolean blocksForFluid(boolean inWater, boolean inLava, boolean inOtherFluid, boolean swimming) {
+        return inWater || inLava || inOtherFluid || swimming;
+    }
+
     /**
      * 本 tick 是否重置「本次滞空已用」——落地、入流体、攀爬、乘骑、飞行、鞘翅都算重新起跳。
      */

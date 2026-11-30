@@ -71,9 +71,6 @@ public class DimBlendBlocks {
             dimblend.blocks.compat.create.funnel.DumpFunnels.register(modEventBus);
             if (FMLEnvironment.dist.isClient()) {
                 dimblend.blocks.compat.create.funnel.DumpFunnelClient.register(modEventBus);
-                // 思索插件：仅客户端登记归属标签，不注册场景
-                net.createmod.ponder.foundation.PonderIndex.addPlugin(
-                        new dimblend.blocks.compat.create.DimBlendBlocksPonderPlugin());
             }
 
             // 卸料仪表：Deployer 的自定义 PanelType + 面板物品（两张模组都在场才注册）

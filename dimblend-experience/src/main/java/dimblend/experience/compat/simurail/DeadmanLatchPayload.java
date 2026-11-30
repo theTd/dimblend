@@ -20,7 +20,7 @@ import java.util.UUID;
 
 /**
  * E7' 无人值守刹车锁存状态 S2C 同步：每维度发送完整的已锁存车厢 UUID 快照，
- * 供锁存粒子（portal，E6 参数）读取。维度内玩家收广播；进服/换维度由
+ * 供锁存粒子（portal，E6 参数）读取。维度内玩家收广播；进服、换维度和重生由
  * {@link TrainDeadmanSync} 补发当前状态。
  */
 public record DeadmanLatchPayload(ResourceKey<Level> dim, List<UUID> carriages) implements CustomPacketPayload {
@@ -49,13 +49,8 @@ public record DeadmanLatchPayload(ResourceKey<Level> dim, List<UUID> carriages) 
         PacketDistributor.sendToPlayersInDimension(level, new DeadmanLatchPayload(level.dimension(), List.copyOf(carriages)));
     }
 
-    /** 服务端：向单个玩家下发指定维度当前锁存状态（进服/换维度补发）。 */
+    /** 服务端：向单个玩家下发指定维度当前锁存状态（进服、换维度和重生时补发）。 */
     public static void sendTo(ServerPlayer player, ResourceKey<Level> dim, Collection<UUID> carriages) {
         PacketDistributor.sendToPlayer(player, new DeadmanLatchPayload(dim, List.copyOf(carriages)));
-    }
-
-    /** 客户端应用入口：仅由 S2C 处理器在客户端线程触达。 */
-    public static void applyOnClient(DeadmanLatchPayload payload) {
-        ClientDeadmanLatch.set(payload.dim(), payload.carriages());
     }
 }

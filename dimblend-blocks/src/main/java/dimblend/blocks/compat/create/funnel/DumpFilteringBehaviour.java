@@ -9,8 +9,11 @@ import com.simibubi.create.foundation.blockEntity.behaviour.ValueSettingsFormatt
 import com.simibubi.create.foundation.blockEntity.behaviour.ValueSettingsBehaviour.ValueSettings;
 import com.simibubi.create.foundation.blockEntity.behaviour.filtering.FilteringBehaviour;
 
+import dimblend.blocks.compat.BlockInteractionTarget;
+import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.BlockHitResult;
@@ -68,7 +71,17 @@ public class DumpFilteringBehaviour extends FilteringBehaviour {
     }
 
     @Override
+    public void onShortInteract(Player player, InteractionHand hand, Direction side, BlockHitResult hitResult) {
+        if (player.level().isClientSide || BlockInteractionTarget.canUse(player, this.blockEntity)) {
+            super.onShortInteract(player, hand, side, hitResult);
+        }
+    }
+
+    @Override
     public void setValueSettings(Player player, ValueSettings settings, boolean ctrlDown) {
+        if (!player.level().isClientSide && !BlockInteractionTarget.canUse(player, this.blockEntity)) {
+            return;
+        }
         int stacks = DumpFunnelRules.clampStacks(settings.value());
         if (stacks == getStacks() && !this.upTo) {
             return;

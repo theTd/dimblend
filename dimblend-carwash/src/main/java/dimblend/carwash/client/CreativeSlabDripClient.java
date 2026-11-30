@@ -14,6 +14,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 
@@ -55,8 +56,8 @@ public final class CreativeSlabDripClient {
     /** 当前跟踪表所属的客户端世界；换世界即整表作废。 */
     private static ClientLevel trackedLevel;
 
-    /** MOD 装配时由 {@link DimBlendCarwash} 在客户端分支调用：接上 BE 的洗净回调。 */
-    public static void init() {
+    /** 客户端装配时接上 BE 的洗净回调。 */
+    static void init() {
         ChassisGrimeBehaviour.setClientWashDripCallback(CreativeSlabDripClient::onWashDrip);
     }
 
@@ -82,10 +83,7 @@ public final class CreativeSlabDripClient {
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
         if (level == null) {
-            if (!ACTIVE_SLABS.isEmpty()) {
-                ACTIVE_SLABS.clear();
-            }
-            trackedLevel = null;
+            clear();
             return;
         }
         if (trackedLevel != level) {
@@ -157,10 +155,19 @@ public final class CreativeSlabDripClient {
     /** 客户端世界卸载：plot 坐标在新世界里没有意义，整表清空。 */
     @SubscribeEvent
     public static void onLevelUnload(LevelEvent.Unload event) {
-        if (event.getLevel() instanceof ClientLevel) {
-            ACTIVE_SLABS.clear();
-            trackedLevel = null;
+        if (trackedLevel != null && event.getLevel() == trackedLevel) {
+            clear();
         }
+    }
+
+    @SubscribeEvent
+    public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        clear();
+    }
+
+    private static void clear() {
+        ACTIVE_SLABS.clear();
+        trackedLevel = null;
     }
 
     private CreativeSlabDripClient() {

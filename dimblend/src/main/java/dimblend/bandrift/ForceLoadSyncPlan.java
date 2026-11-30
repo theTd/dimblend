@@ -15,7 +15,8 @@ import java.util.UUID;
  * <h2>Three rules, in order</h2>
  * <ol>
  *   <li><b>Nothing to say.</b> Empty set on both sides: no packet. An idle world must be silent —
- *       the set is empty whenever no train is moving or occupied, which is most of the time.</li>
+ *       the set is empty whenever no train is moving or occupied, which is most of the time.
+ *       A targeted baseline that differed from the last broadcast still needs reconciliation.</li>
  *   <li><b>Rate limit.</b> At most one packet per {@link #INTERVAL_TICKS} (12 ticks, in the
  *       required 10–20 band). A change that lands mid-interval is not lost: the comparison is
  *       against the last <em>sent</em> set, so the next eligible tick picks it up.</li>
@@ -23,15 +24,8 @@ import java.util.UUID;
  *       every {@link #HEARTBEAT_INTERVALS} intervals even when it does not.</li>
  * </ol>
  *
- * <p><b>Why the heartbeat.</b> A player who joins (or changes dimension) while a train is already
- * force-loaded starts with an empty client set. Nothing about the set will change for minutes, so a
- * change-only sync would leave that player's seam permanently closed to the train. The heartbeat is
- * 3 s at interval 12 — cheap (a handful of UUIDs) and it also repairs a dropped packet.</p>
- *
- * <p><b>Why a heartbeat and not a join hook.</b> A per-player "push the set to this player now"
- * would be the obvious alternative, but that needs a join/dimension event listener in the entry
- * class, which this change is not allowed to touch. The heartbeat costs one packet per player per
- * 3 s, which is a rounding error next to the chunk traffic it protects.</p>
+ * <p>Login, respawn and dimension changes receive their own immediate snapshots. The heartbeat
+ * remains a periodic refresh of the shared snapshot.</p>
  */
 public final class ForceLoadSyncPlan {
     /** Ticks between two sync packets: inside the required 10–20 band, low enough to lead a 100 m/s train. */
@@ -60,11 +54,16 @@ public final class ForceLoadSyncPlan {
      */
     public static boolean shouldSend(long nowTick, long lastSendTick, List<UUID> current, List<UUID> lastSent,
                                      int intervalTicks) {
+        return shouldSend(nowTick, lastSendTick, current, lastSent, intervalTicks, false);
+    }
+
+    static boolean shouldSend(long nowTick, long lastSendTick, List<UUID> current, List<UUID> lastSent,
+                              int intervalTicks, boolean baselineDiffers) {
         if (current == null || lastSent == null) {
             return false;
         }
         int interval = Math.max(1, intervalTicks);
-        if (current.isEmpty() && lastSent.isEmpty()) {
+        if (!baselineDiffers && current.isEmpty() && lastSent.isEmpty()) {
             // Silent idle world: nothing ever needs clearing.
             return false;
         }
@@ -79,7 +78,7 @@ public final class ForceLoadSyncPlan {
         if (elapsed < interval) {
             return false;
         }
-        if (!current.equals(lastSent)) {
+        if (baselineDiffers || !current.equals(lastSent)) {
             return true;
         }
         return elapsed >= (long) interval * HEARTBEAT_INTERVALS;

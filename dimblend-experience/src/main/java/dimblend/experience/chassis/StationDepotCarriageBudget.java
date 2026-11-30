@@ -7,8 +7,8 @@ import dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder;
 import dimblend.DimBlendRegistries;
 import dimblend.worldgen.BandIndex;
 import dimblend.worldgen.RotatingChunkGenerator;
-import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -110,11 +110,8 @@ public final class StationDepotCarriageBudget {
         }
         int count = 0;
         for (double carX : carXs) {
-            for (double playerX : playerXs) {
-                if (withinBand(carX, playerX, bandSize)) {
-                    count++;
-                    break;
-                }
+            if (nearPlayer(carX, playerXs, bandSize)) {
+                count++;
             }
         }
         return count;
@@ -133,52 +130,72 @@ public final class StationDepotCarriageBudget {
         return BandIndex.DEFAULT_BAND_SIZE;
     }
 
-    /** Force-loaded frame-carrying structures within one band of any online player, all levels. */
-    public static int countCarsEverywhere(ServerLevel anyLevel) {
-        MinecraftServer server = anyLevel.getServer();
-        if (server == null) {
-            return 0;
-        }
-        int bandSize = bandSize(anyLevel);
-        int cars = 0;
-        for (ServerLevel level : server.getAllLevels()) {
-            List<Double> playerXs = new ArrayList<>();
-            for (ServerPlayer player : level.players()) {
-                if (player.isSpectator()) {
-                    continue;
-                }
-                playerXs.add(player.getX());
-            }
-            if (playerXs.isEmpty()) {
+    /** Reserve at least half the global capacity for cars outside the requesting band. */
+    static boolean admits(int globalCars, int bandCars, int limit) {
+        return admits(globalCars, limit) && bandCars < limit / 2;
+    }
+
+    /** Spatial band along X, including repeated occurrences of the same generator delegate. */
+    static int spatialBand(double x, int bandSize) {
+        return (int) Math.floor(x / bandSize);
+    }
+
+    record Counts(int global, int band) {
+    }
+
+    static Counts countCars(ServerLevel siteLevel, BlockPos center,
+                            List<StationDepotAssemblyData.Site> pendingSites) {
+        int bandSize = bandSize(siteLevel);
+        int targetBand = spatialBand(center.getX(), bandSize);
+        int globalCars = 0;
+        int bandCars = 0;
+        for (ServerLevel level : siteLevel.getServer().getAllLevels()) {
+            double[] playerXs = level.players().stream()
+                    .filter(player -> player.isAlive() && !player.isSpectator())
+                    .mapToDouble(ServerPlayer::getX).toArray();
+            if (playerXs.length == 0) {
                 continue;
             }
             var container = SubLevelContainer.getContainer(level);
             if (container == null) {
                 continue;
             }
-            List<Double> carXs = new ArrayList<>();
             for (ServerSubLevel subLevel : container.collectForceLoadedSubLevels()) {
                 if (subLevel.isRemoved()) {
                     continue;
                 }
-                if (carriesFrame(subLevel)) {
-                    carXs.add(subLevel.logicalPose().position().x());
+                double x = subLevel.logicalPose().position().x();
+                if (nearPlayer(x, playerXs, bandSize) && carriesFrame(subLevel)) {
+                    globalCars++;
+                    if (level == siteLevel && spatialBand(x, bandSize) == targetBand) {
+                        bandCars++;
+                    }
                 }
             }
-            if (carXs.isEmpty()) {
-                continue;
+            if (level == siteLevel) {
+                for (StationDepotAssemblyData.Site pending : pendingSites) {
+                    int x = pending.center.getX();
+                    if (pending.built && !pending.assembled
+                            && pending.attempts < StationDepotAssemblyRule.MAX_ATTEMPTS
+                            && nearPlayer(x, playerXs, bandSize)) {
+                        globalCars++;
+                        if (spatialBand(x, bandSize) == targetBand) {
+                            bandCars++;
+                        }
+                    }
+                }
             }
-            cars += countWithinBand(toDoubleArray(carXs), toDoubleArray(playerXs), bandSize);
         }
-        return cars;
+        return new Counts(globalCars, bandCars);
     }
 
-    private static double[] toDoubleArray(List<Double> values) {
-        double[] array = new double[values.size()];
-        for (int i = 0; i < array.length; i++) {
-            array[i] = values.get(i);
+    private static boolean nearPlayer(double carX, double[] playerXs, int bandSize) {
+        for (double playerX : playerXs) {
+            if (withinBand(carX, playerX, bandSize)) {
+                return true;
+            }
         }
-        return array;
+        return false;
     }
 
     /** Whether this structure holds a frame block, walking its plot the same way the voxelizer does. */

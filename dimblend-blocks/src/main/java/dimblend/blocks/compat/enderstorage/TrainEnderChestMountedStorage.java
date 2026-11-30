@@ -34,13 +34,20 @@ import net.neoforged.neoforge.items.wrapper.InvWrapper;
  */
 public class TrainEnderChestMountedStorage extends MountedItemStorage {
 
-    public static final MapCodec<TrainEnderChestMountedStorage> CODEC = RecordCodecBuilder.mapCodec(inst -> inst.group(
-            Frequency.CODEC.fieldOf("chest_frequency").forGetter(TrainEnderChestMountedStorage::getFrequency),
-            Codec.INT.fieldOf("rotation").forGetter(TrainEnderChestMountedStorage::getRotation))
-            .apply(inst, TrainEnderChestMountedStorage::new));
+    record ChestData(Frequency frequency, int rotation) {
+        static final MapCodec<ChestData> CODEC = RecordCodecBuilder.mapCodec(inst -> inst.group(
+                Frequency.CODEC.fieldOf("chest_frequency").forGetter(ChestData::frequency),
+                Codec.INT.fieldOf("rotation").forGetter(ChestData::rotation))
+                .apply(inst, ChestData::new));
+    }
 
-    private final Frequency frequency;
-    private final int rotation;
+    public static final MapCodec<TrainEnderChestMountedStorage> CODEC =
+            ChestData.CODEC.xmap(TrainEnderChestMountedStorage::new, mounted -> mounted.data);
+
+    private final ChestData data;
+
+    @Nullable
+    private EnderStorageManager storageManager;
 
     @Nullable
     private IItemHandler itemHandler;
@@ -49,35 +56,40 @@ public class TrainEnderChestMountedStorage extends MountedItemStorage {
     private EnderItemStorage storage;
 
     public TrainEnderChestMountedStorage(Frequency frequency, int rotation) {
+        this(new ChestData(frequency, rotation));
+    }
+
+    private TrainEnderChestMountedStorage(ChestData data) {
         super(TrainEnderChestCreateCompat.TRAIN_ENDER_CHEST_MOUNTED_STORAGE.get());
-        this.frequency = frequency;
-        this.rotation = rotation;
+        this.data = data;
     }
 
     public Frequency getFrequency() {
-        return this.frequency;
+        return this.data.frequency();
     }
 
     public int getRotation() {
-        return this.rotation;
+        return this.data.rotation();
     }
 
     public IItemHandler getItemHandler() {
+        EnderItemStorage currentStorage = this.getStorage();
         if (this.itemHandler == null) {
-            this.itemHandler = new InvWrapper(this.getStorage());
+            this.itemHandler = new InvWrapper(currentStorage);
         }
         return this.itemHandler;
     }
 
     public EnderItemStorage getStorage() {
-        if (this.storage == null) {
+        EnderStorageManager currentManager = EnderStorageManager.instance(false);
+        if (this.storageManager != currentManager) {
             if (TrainEnderChests.ISOLATED_TRAIN_CHANNEL) {
-                this.storage = EnderStorageManager.instance(false)
-                        .getStorage(this.frequency, TrainEnderItemStorage.TYPE);
+                this.storage = currentManager.getStorage(getFrequency(), TrainEnderItemStorage.TYPE);
             } else {
-                this.storage = EnderStorageManager.instance(false)
-                        .getStorage(this.frequency, EnderItemStorage.TYPE);
+                this.storage = currentManager.getStorage(getFrequency(), EnderItemStorage.TYPE);
             }
+            this.storageManager = currentManager;
+            this.itemHandler = null;
         }
         return this.storage;
     }
@@ -93,8 +105,8 @@ public class TrainEnderChestMountedStorage extends MountedItemStorage {
                 player.connection.send(packet);
             }
         }
-        enderChest.rotation = Math.floorMod(this.rotation, 4);
-        enderChest.setFreq(this.frequency);
+        enderChest.rotation = Math.floorMod(getRotation(), 4);
+        enderChest.setFreq(getFrequency());
     }
 
     @Override

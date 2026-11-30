@@ -1,5 +1,6 @@
 package dimblend.dragonchase.client;
 
+import dimblend.dragonchase.DragonChaseClientReceivers;
 import dimblend.dragonchase.DragonChaseRegistries;
 import dimblend.dragonchase.client.music.ClientChaseMusicController;
 import net.minecraft.client.renderer.entity.DragonFireballRenderer;
@@ -10,6 +11,7 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.level.LevelEvent;
 
 /**
  * Client-only wiring: renderers for both entity types plus resetting the crystal-beam cache on
@@ -18,9 +20,18 @@ import net.neoforged.neoforge.common.NeoForge;
 public final class DragonChaseClient {
     public static void init(IEventBus modEventBus) {
         ClientChaseMusicController.init();
+        DragonChaseClientReceivers.install(new DragonChaseClientReceivers(
+                ClientCrystalBeams::accept, ClientCrystalMounts::accept,
+                payload -> ClientChaseMusicController.accept(payload.phase(), payload.track(), payload.crossfade())));
         modEventBus.addListener(DragonChaseClient::onRegisterRenderers);
         NeoForge.EVENT_BUS.addListener(ClientCrystalMounts::onClientTick);
         NeoForge.EVENT_BUS.addListener(ClientCrystalMounts::onRenderLevelStage);
+        NeoForge.EVENT_BUS.addListener((LevelEvent.Unload event) -> {
+            if (event.getLevel().isClientSide()) {
+                ClientCrystalBeams.reset();
+                ClientCrystalMounts.reset();
+            }
+        });
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
             ClientCrystalBeams.reset();
             ClientCrystalMounts.reset();

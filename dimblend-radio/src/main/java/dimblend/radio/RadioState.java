@@ -31,6 +31,10 @@ public final class RadioState {
         return Optional.ofNullable(STATES.get(new StationKey(dimension, pos.immutable())));
     }
 
+    public static void clear() {
+        STATES.clear();
+    }
+
     public static java.util.List<BlockPos> keys(String dimension) {
         java.util.List<BlockPos> out = new java.util.ArrayList<>();
         for (StationKey key : STATES.keySet()) {
@@ -71,9 +75,7 @@ public final class RadioState {
         if (prev != null && prev.station() == top && prev.playing()
                 && prev.trackHash() != null && !RadioControl.shouldAdvance(prev)) {
             // 同站：side 变化只跟量（updateSide 不动 nonce/不动钟），曲终才换
-            if (prev.side() != side) {
-                updateSide(level, pos);
-            }
+            updateSide(level, pos, key, prev, side);
             return;
         }
 
@@ -122,8 +124,12 @@ public final class RadioState {
         if (prev == null) {
             return;
         }
-        int side = RadioSignals.readSide(level, pos);
-        if (side == prev.side()) {
+        updateSide(level, pos, key, prev, RadioSignals.readSide(level, pos));
+    }
+
+    private static void updateSide(ServerLevel level, BlockPos pos, StationKey key, Entry prev, int side) {
+        int volume = effectiveVolume(level, pos, side);
+        if (side == prev.side() && volume == prev.volumePercent()) {
             return;
         }
         if (side <= 0) {
@@ -131,7 +137,7 @@ public final class RadioState {
         } else {
             // nonce 保持：客户端 stale 判据含 nonce，不变即不重建实例、不重解码
             STATES.put(key, new Entry(prev.station(), side, prev.trackHash(), prev.startMillis(), prev.nonce(), true,
-                    effectiveVolume(level, pos, side)));
+                    volume));
         }
         RadioEvents.changed(level, pos);
     }

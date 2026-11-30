@@ -24,7 +24,8 @@ interface SablePurgeBridge {
             ServerLevel level,
             long nowTick,
             long idleTicks,
-            LongPredicate inPlotGrid);
+            LongPredicate inPlotGrid,
+            PurgeAction action);
 
     /**
      * Sweeps unloaded Sable sub-levels whose canonical {@code pose.position} lies in a terrain
@@ -41,6 +42,8 @@ interface SablePurgeBridge {
             ServerLevel level,
             LongSet terrainRegionsOnDisk,
             LongPredicate inPlotGrid,
+            LongPredicate protectedRegion,
+            PurgeAction action,
             @Nullable IOWorker entityWorker,
             @Nullable IOWorker poiWorker);
 
@@ -56,8 +59,13 @@ interface SablePurgeBridge {
             int regionX,
             int regionZ,
             LongSet terrainRegionsRemaining,
+            LongPredicate protectedRegion,
+            PurgeAction action,
             @Nullable IOWorker entityWorker,
             @Nullable IOWorker poiWorker);
+
+    /** Whether a live Sable sub-level occupies the terrain region. */
+    boolean hasActiveSubLevel(ServerLevel level, int regionX, int regionZ);
 
     /** Clears continuous idle state on server stop, disable, or {@code /save-off}. */
     void clear();

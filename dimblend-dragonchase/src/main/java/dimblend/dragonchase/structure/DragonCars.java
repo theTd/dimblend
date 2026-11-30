@@ -49,6 +49,10 @@ public final class DragonCars {
         CarAssembler.ensureNestTicket(level, nest);
     }
 
+    public static void releaseNestTicket(ServerLevel level, ServerSubLevel nest) {
+        CarAssembler.releaseNestTicket(level, nest);
+    }
+
     /**
      * Builds a brake car (§3.5: 13 long × 7 wide; redstone block at bogie y+1, lamp at y+2,
      * powered once after assembly so the bogie brakes and the lamp lights), no force-load ticket,

@@ -18,9 +18,12 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.OptionalInt;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.LongPredicate;
 import javax.annotation.Nullable;
@@ -37,6 +40,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.event.entity.EntityTravelToDimensionEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -118,8 +122,8 @@ public final class RegionPurgeController {
     private final LongOpenHashSet inFlight = new LongOpenHashSet();
     /** Region key to the tick before which a failed delete is not retried. */
     private final Long2LongOpenHashMap retryAfter = new Long2LongOpenHashMap();
-    /** Bumped on server stop so completions from a previous server are ignored. */
-    private int epoch;
+    /** Bumped on stop/unload so scans from a previous level are ignored. */
+    private volatile int epoch;
     /** A scan's region-file listing runs off-thread; set until its finishScan lands. */
     private boolean scanInFlight;
     private int ticksUntilScan;
@@ -143,9 +147,10 @@ public final class RegionPurgeController {
     @SubscribeEvent
     public void onServerStarted(ServerStartedEvent event) {
         if (RegionPurgeConfig.ENABLED.get()) {
-            LOGGER.warn("dimblend purge is enabled: rotating-dimension region files more than {} chunks along X from every"
-                            + " known player position are deleted while the server runs ({} to disable)",
-                    effectiveKeepChunks(event.getServer()), RegionPurgeConfig.FILE_NAME);
+            LOGGER.warn("dimblend purge is enabled (dry-run={}), with a {} chunk keep window along X"
+                            + " around every protected position ({})",
+                    RegionPurgeConfig.PURGE_DRY_RUN.get(), effectiveKeepChunks(event.getServer()),
+                    RegionPurgeConfig.FILE_NAME);
         }
     }
 
@@ -177,6 +182,18 @@ public final class RegionPurgeController {
 
     @SubscribeEvent
     public void onServerStopping(ServerStoppingEvent event) {
+        this.reset();
+    }
+
+    @SubscribeEvent
+    public void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel level
+                && DimBlendRegistries.ROTATING_LEVEL.equals(level.dimension())) {
+            this.reset();
+        }
+    }
+
+    private void reset() {
         this.epoch++;
         this.planner.clear();
         if (this.sablePurge != null) {
@@ -198,7 +215,13 @@ public final class RegionPurgeController {
     @SubscribeEvent
     public void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
-            recordIfInRotating(player);
+            ServerLevel level = player.serverLevel();
+            ServerLevel rotating = level.getServer().getLevel(DimBlendRegistries.ROTATING_LEVEL);
+            if (level == rotating) {
+                recordIfInRotating(player);
+            } else if (rotating != null) {
+                RegionPurgeAnchors.get(rotating).refreshExisting(player.getUUID(), System.currentTimeMillis());
+            }
         }
     }
 
@@ -315,10 +338,10 @@ public final class RegionPurgeController {
     private void finishScan(MinecraftServer server, int submittedEpoch, ServerLevel level, List<Store> stores,
             Long2LongOpenHashMap largestFile, @Nullable Store failedStore, @Nullable IOException failure,
             long idleTicks, int limit, OptionalInt extraKeepChunkX, boolean allowFollowUpScan) {
-        this.scanInFlight = false;
-        if (submittedEpoch != this.epoch) {
+        if (submittedEpoch != this.epoch || server.getLevel(DimBlendRegistries.ROTATING_LEVEL) != level) {
             return;
         }
+        this.scanInFlight = false;
         if (failure != null) {
             LOGGER.warn("dimblend purge: cannot list {} regions", failedStore.name(), failure);
             this.lastState = "listing failed";
@@ -357,12 +380,18 @@ public final class RegionPurgeController {
         this.retryAfter.long2LongEntrySet().removeIf(
                 entry -> entry.getLongValue() <= now || !largestFile.containsKey(entry.getLongKey()));
         int keep = effectiveKeepChunks(server);
+        boolean dryRun = RegionPurgeConfig.PURGE_DRY_RUN.get();
+        PurgeAction action = new PurgeAction(dryRun, () -> submittedEpoch == this.epoch
+                && server.getLevel(DimBlendRegistries.ROTATING_LEVEL) == level
+                && RegionPurgeConfig.ENABLED.get() && RegionPurgeConfig.PURGE_DRY_RUN.get() == dryRun
+                && !level.noSave());
         if (this.sablePurge != null) {
             int unticketed = this.sablePurge.releaseRemoteForceLoads(
                     level,
                     now,
                     idleTicks,
-                    key -> inSablePlotGrid(level, key));
+                    key -> inSablePlotGrid(level, key),
+                    action);
             if (allowFollowUpScan && idleTicks == 0L && unticketed > 0) {
                 this.followUpScanTicks = FORCE_LOAD_FOLLOWUP_TICKS;
                 this.followUpKeepChunkX = extraKeepChunkX;
@@ -388,8 +417,11 @@ public final class RegionPurgeController {
                 idleTicks,
                 limit
         );
+        int matched = 0;
         for (long key : ready) {
-            this.purge(server, level, stores, key, false, remainingTerrainRegions);
+            if (this.purge(server, level, stores, key, false, remainingTerrainRegions, extraKeepChunkX, action)) {
+                matched++;
+            }
         }
         int swept = 0;
         for (long key : headerOnly) {
@@ -397,57 +429,99 @@ public final class RegionPurgeController {
                 break;
             }
             if (eligible.test(key)) {
-                this.purge(server, level, stores, key, true, remainingTerrainRegions);
+                if (this.purge(server, level, stores, key, true, remainingTerrainRegions, extraKeepChunkX, action)) {
+                    matched++;
+                }
                 swept++;
             }
         }
         int orphans = 0;
-        if (this.sablePurge != null) {
+        if (this.sablePurge != null && action.stillActive().getAsBoolean()) {
             orphans = this.sablePurge.purgeOrphans(
                     level,
                     remainingTerrainRegions,
                     key -> inSablePlotGrid(level, key),
+                    this.protectedRegions(level, extraKeepChunkX),
+                    action,
                     workerOf(stores, "entities"),
                     workerOf(stores, "poi"));
         }
-        this.lastState = "active";
-        if (ready.length + swept > 0 || orphans > 0) {
-            LOGGER.info("dimblend purge: scan submitted {} region(s), swept {} orphan Sable sub-level(s)",
-                    ready.length + swept, orphans);
+        this.lastState = dryRun ? "dry-run" : "active";
+        if (!dryRun && (matched > 0 || orphans > 0)) {
+            LOGGER.info("dimblend purge: processed {} region candidate(s), swept {} orphan Sable sub-level(s)",
+                    matched, orphans);
         }
     }
 
-    private void purge(
+    private boolean purge(
             MinecraftServer server,
             ServerLevel level,
             List<Store> stores,
             long key,
             boolean headerOnly,
-            LongSet remainingTerrainRegions) {
+            LongSet remainingTerrainRegions,
+            OptionalInt extraKeepChunkX,
+            PurgeAction action) {
+        if (!action.stillActive().getAsBoolean() || this.protectedRegions(level, extraKeepChunkX).test(key)) {
+            this.planner.forget(key);
+            return false;
+        }
         int regionX = RegionPurgePlanner.keyX(key);
         int regionZ = RegionPurgePlanner.keyZ(key);
-        remainingTerrainRegions.remove(key);
-        // Same tick as the busy check, before any IO task: nothing can load the region in between.
+        if (!action.permitsMutation(() -> LOGGER.info("[purge][dry-run] would delete region r.{}.{}",
+                regionX, regionZ))) {
+            if (action.dryRun()) {
+                remainingTerrainRegions.remove(key);
+                this.purgeSables(level, stores, regionX, regionZ, remainingTerrainRegions, extraKeepChunkX, action);
+            }
+            return action.dryRun();
+        }
         RegionMemoryPruner.Pruned pruned = RegionMemoryPruner.prune(level, regionX, regionZ);
-        int purgedSables = this.sablePurge != null
-                ? this.sablePurge.purgeRegion(
-                        level,
-                        regionX,
-                        regionZ,
-                        remainingTerrainRegions,
-                        workerOf(stores, "entities"),
-                        workerOf(stores, "poi"))
-                : 0;
         DimBlend.pregen().forgetRegion(regionX, regionZ);
         this.inFlight.add(key);
         int submittedEpoch = this.epoch;
         List<CompletableFuture<RegionFileDeleter.Result>> futures = new ArrayList<>(stores.size());
         for (Store store : stores) {
-            futures.add(RegionFileDeleter.delete(store.worker(), regionX, regionZ));
+            futures.add(RegionFileDeleter.delete(store.worker(), regionX, regionZ,
+                    () -> submittedEpoch == this.epoch && RegionPurgeConfig.ENABLED.get()
+                            && !RegionPurgeConfig.PURGE_DRY_RUN.get()));
         }
-        CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).whenComplete((ignored, error) ->
-                server.execute(() -> this.onDeleted(
-                        server, submittedEpoch, key, headerOnly, stores, futures, pruned, purgedSables)));
+        // The mailboxes serialize these deletes with pending writes. Keep the world still until
+        // they finish so players and Sables cannot enter after the final server-thread check.
+        CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).handle((ignored, error) -> null).join();
+        int purgedSables = 0;
+        try {
+            if (action.stillActive().getAsBoolean() && futures.stream().allMatch(future ->
+                    !future.isCompletedExceptionally()
+                            && future.join().outcome() == RegionFileDeleter.Outcome.DELETED)) {
+                remainingTerrainRegions.remove(key);
+                purgedSables = this.purgeSables(
+                        level, stores, regionX, regionZ, remainingTerrainRegions, extraKeepChunkX, action);
+            }
+        } finally {
+            this.onDeleted(server, submittedEpoch, key, headerOnly, stores, futures, pruned, purgedSables);
+        }
+        return true;
+    }
+
+    private int purgeSables(ServerLevel level, List<Store> stores, int regionX, int regionZ,
+            LongSet remainingTerrainRegions, OptionalInt extraKeepChunkX, PurgeAction action) {
+        return this.sablePurge == null ? 0 : this.sablePurge.purgeRegion(level, regionX, regionZ,
+                remainingTerrainRegions, this.protectedRegions(level, extraKeepChunkX), action,
+                workerOf(stores, "entities"), workerOf(stores, "poi"));
+    }
+
+    /** Fresh server-thread protection, reused only inside one synchronous action or holding sweep. */
+    private LongPredicate protectedRegions(ServerLevel level, OptionalInt extraKeepChunkX) {
+        int keep = effectiveKeepChunks(level.getServer());
+        int[] centers = keepCenters(level, extraKeepChunkX);
+        LongSet busy = busyRegions(level);
+        return key -> centers.length == 0 || busy.contains(key)
+                || RegionPurgePlanner.nearestCenterDistance(RegionPurgePlanner.keyX(key), centers) <= keep
+                || inSablePlotGrid(level, key)
+                || (this.sablePurge != null
+                        && this.sablePurge.hasActiveSubLevel(level, RegionPurgePlanner.keyX(key),
+                                RegionPurgePlanner.keyZ(key)));
     }
 
     private void onDeleted(
@@ -581,8 +655,20 @@ public final class RegionPurgeController {
     /** Refreshes live anchors of players inside, then returns every known anchor plus the extra one. */
     private static int[] keepCenters(ServerLevel level, OptionalInt extraKeepChunkX) {
         RegionPurgeAnchors anchors = RegionPurgeAnchors.get(level);
+        long now = System.currentTimeMillis();
         for (ServerPlayer player : level.players()) {
-            anchors.record(player.getUUID(), player.chunkPosition().x);
+            anchors.record(player.getUUID(), player.chunkPosition().x, now);
+        }
+        int expiryDays = RegionPurgeConfig.OFFLINE_ANCHOR_EXPIRY_DAYS.get();
+        if (expiryDays > 0) {
+            Set<UUID> online = new HashSet<>();
+            for (ServerPlayer player : level.getServer().getPlayerList().getPlayers()) {
+                online.add(player.getUUID());
+                if (player.serverLevel() != level) {
+                    anchors.refreshExisting(player.getUUID(), now);
+                }
+            }
+            anchors.expireOffline(expiryDays, now, online);
         }
         int[] known = anchors.chunkXs();
         if (extraKeepChunkX.isEmpty()) {

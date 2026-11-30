@@ -2,13 +2,7 @@ package dimblend.radio.client;
 
 import dimblend.radio.net.RadioTunePayloads;
 
-/**
- * The client's way into {@link RadioTuneScreen}.
- *
- * <p>Separate from the screen so {@code RadioNetwork} can register the payload handler without
- * naming a {@code Screen} subclass directly: a dedicated server must never load a client class,
- * and going through this thin holder keeps that boundary obvious.
- */
+/** The client's way into {@link RadioTuneScreen}. */
 public final class RadioTuneClient {
 
     /** S2C entry point: the server answered a request or an edit. */

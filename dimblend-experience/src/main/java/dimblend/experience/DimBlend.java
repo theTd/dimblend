@@ -117,8 +117,9 @@ public class DimBlend {
                 dimblend.experience.chassis.DepotCarQueryImpl.register();
             }
             dimblend.experience.compat.simurail.TrainLateralShakeScheduler.register();
-            dimblend.experience.compat.simurail.MinimumSpeedSync.register();
+            dimblend.experience.compat.simurail.TrainBrakeBroadcast.register();
         }
+        dimblend.experience.compat.simurail.MinimumSpeedSync.register();
         if (ModList.get().isLoaded("create") && ModList.get().isLoaded("simurail")) {
             dimblend.experience.compat.simurail.TractionDisplaySources.register(modEventBus);
         }

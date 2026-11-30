@@ -9,8 +9,8 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 /**
  * Registers the car behaviour events.
  *
- * <p>All of them are game-bus events (a server tick, three player actions, the player join/dimension
- * pushes and the cross-mod purge notification), so they are attached to {@code NeoForge.EVENT_BUS}
+ * <p>All of them are game-bus events (a server tick, three player actions, the player lifecycle pushes,
+ * level/server cleanup and the cross-mod purge notification), so they are attached to {@code NeoForge.EVENT_BUS}
  * here rather than through {@code @EventBusSubscriber}: one place names everything this package
  * listens to, which is what the module's main class refers to.
  *
@@ -33,6 +33,9 @@ public final class CarriageBootstrap {
         NeoForge.EVENT_BUS.addListener(CarCrystalExplosion::onExplosionStart);
         NeoForge.EVENT_BUS.addListener(CarriageBootstrap::onPlayerLoggedIn);
         NeoForge.EVENT_BUS.addListener(CarriageBootstrap::onPlayerChangedDimension);
+        NeoForge.EVENT_BUS.addListener(CarriageBootstrap::onPlayerRespawn);
+        NeoForge.EVENT_BUS.addListener(CrystalMountsSync::onLevelUnload);
+        NeoForge.EVENT_BUS.addListener(CrystalMountsSync::onServerStopping);
         CarPurgeListener.register();
         NonCrewCarriages.install(DragonCarriages::activeCarIds);
     }
@@ -47,8 +50,14 @@ public final class CarriageBootstrap {
         }
     }
 
-    /** Same for a dimension change: the client kept the old dimension's ids, and the new one's list. */
+    /** Replace the previous dimension's mount list. */
     private static void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            CrystalMountsSync.sendTo(player);
+        }
+    }
+
+    private static void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             CrystalMountsSync.sendTo(player);
         }

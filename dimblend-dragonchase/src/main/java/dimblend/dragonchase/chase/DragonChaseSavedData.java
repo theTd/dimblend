@@ -1,7 +1,11 @@
 package dimblend.dragonchase.chase;
 
+import dimblend.dragonchase.DimBlendDragonChase;
 import dimblend.dragonchase.music.ChaseMusicPhase;
 import dimblend.dragonchase.structure.CarKind;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -10,9 +14,13 @@ import java.util.UUID;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.level.storage.LevelResource;
 
 /**
  * The chase's whole memory: phase, the one prologue, the nest, the dragon, the live breath zones and
@@ -22,9 +30,8 @@ import net.minecraft.world.level.saveddata.SavedData;
  * <p>Config is not stored here: tuning values are read through {@code api.DragonChaseTuning} each
  * time they are needed, so a changed panel value takes effect without a world reload.
  *
- * <p>Everything is server-thread state. Four fields are deliberately transient:
- * {@code graceUntil} re-arms on every load, {@code markerSet} and {@code nestTicketEnsured} mirror
- * state the world owns, and the retry clocks only pace build attempts.
+ * <p>Everything is server-thread state. Grace and attendance timers re-arm on load, the marker
+ * and ticket flags mirror state the world owns, and the retry clocks only pace build attempts.
  */
 public final class DragonChaseSavedData extends SavedData {
     /** §3.2-§3.6: the chase state machine. There is one chase per level and only one per server. */
@@ -35,7 +42,7 @@ public final class DragonChaseSavedData extends SavedData {
         WAITING,
         /** The chase dragon is alive and the nest flees (§3.4). */
         ACTIVE,
-        /** The dragon is dead, rewards are placed, the speed floor and marker stay until the nest is gone (§3.6). */
+        /** The victory was checkpointed. The shared reward nest can remain until the gate. */
         WON
     }
 
@@ -68,6 +75,13 @@ public final class DragonChaseSavedData extends SavedData {
     public UUID nestId;
     /** The nest's placement X (region local 512); the live centre is read from the sub-level. */
     public int nestCenterX;
+    /** The initiating car anchors the chase to its coupled consist across ticks and reloads. */
+    public UUID targetCarId;
+    public double targetX = Double.NaN;
+    /** Generation claimed by this encounter, or zero before victory. */
+    int settledGeneration;
+    /** A missing target or crew starts a fresh timeout when the world loads. */
+    long unattendedSince = Long.MIN_VALUE;
 
     public UUID dragonId;
     /** §2.8: the health pool fixed at spawn, kept so a reload still reports what this chase rolled. */
@@ -160,6 +174,10 @@ public final class DragonChaseSavedData extends SavedData {
         this.nestRegion = 0;
         this.nestId = null;
         this.nestCenterX = 0;
+        this.targetCarId = null;
+        this.targetX = Double.NaN;
+        this.settledGeneration = 0;
+        this.unattendedSince = Long.MIN_VALUE;
         this.dragonId = null;
         this.maxHealth = 0.0F;
         this.nestDistance = 0.0D;
@@ -201,6 +219,54 @@ public final class DragonChaseSavedData extends SavedData {
         setDirty();
     }
 
+    /**
+     * Use the same synchronous writer for periodic saves and victory. NeoForge's default writer
+     * queues an asynchronous snapshot that could otherwise overwrite a newer victory checkpoint.
+     */
+    @Override
+    public void save(File file, HolderLookup.Provider registries) {
+        if (isDirty()) {
+            try {
+                writeSnapshot(file.toPath(), save(new CompoundTag(), registries));
+                setDirty(false);
+            } catch (IOException error) {
+                DimBlendDragonChase.LOGGER.error("Cannot save Dragon Chase data", error);
+            }
+        }
+    }
+
+    /** Commit the original generation and the WON state together before touching the reward plot. */
+    void checkpointVictory(ServerLevel level) throws IOException {
+        // ServerChunkCache uses the dimension path's data directory for DimensionDataStorage.
+        Path root = level.getServer().getWorldPath(LevelResource.ROOT);
+        Path file = DimensionType.getStorageFolder(level.dimension(), root).resolve("data").resolve(FILE_ID + ".dat");
+        writeSnapshot(file, victorySnapshot(level.registryAccess()));
+
+        this.phase = Phase.WON;
+        this.settledGeneration = this.generation;
+        this.generation = ChaseSettlement.nextGeneration(this.generation);
+        this.unattendedSince = Long.MIN_VALUE;
+        setDirty();
+    }
+
+    CompoundTag victorySnapshot(HolderLookup.Provider registries) {
+        CompoundTag snapshot = save(new CompoundTag(), registries);
+        snapshot.putString("phase", Phase.WON.name());
+        snapshot.putInt("settled_generation", this.generation);
+        snapshot.putInt("generation", ChaseSettlement.nextGeneration(this.generation));
+        snapshot.putString("music_phase", ChaseMusicPhase.IDLE.name());
+        snapshot.remove("pending_car");
+        snapshot.put("breath_zones", new ListTag());
+        return snapshot;
+    }
+
+    private static void writeSnapshot(Path file, CompoundTag snapshot) throws IOException {
+        CompoundTag envelope = new CompoundTag();
+        envelope.put("data", snapshot);
+        NbtUtils.addCurrentDataVersion(envelope);
+        ChaseSettlement.writeCheckpoint(file, pending -> NbtIo.writeCompressed(envelope, pending));
+    }
+
     @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         tag.putString("phase", this.phase.name());
@@ -223,6 +289,11 @@ public final class DragonChaseSavedData extends SavedData {
         }
         tag.putInt("nest_region", this.nestRegion);
         tag.putInt("nest_center_x", this.nestCenterX);
+        if (this.targetCarId != null) {
+            tag.putUUID("target_car", this.targetCarId);
+            tag.putDouble("target_x", this.targetX);
+        }
+        tag.putInt("settled_generation", this.settledGeneration);
         if (this.nestId != null) {
             tag.putUUID("nest_id", this.nestId);
         }
@@ -296,6 +367,12 @@ public final class DragonChaseSavedData extends SavedData {
         }
         data.nestRegion = tag.getInt("nest_region");
         data.nestCenterX = tag.getInt("nest_center_x");
+        if (tag.hasUUID("target_car")) {
+            data.targetCarId = tag.getUUID("target_car");
+            data.targetX = tag.getDouble("target_x");
+        }
+        data.settledGeneration = tag.contains("settled_generation") ? tag.getInt("settled_generation")
+                : data.phase == Phase.WON ? Math.max(1, data.generation - 1) : 0;
         if (tag.hasUUID("nest_id")) {
             data.nestId = tag.getUUID("nest_id");
         }

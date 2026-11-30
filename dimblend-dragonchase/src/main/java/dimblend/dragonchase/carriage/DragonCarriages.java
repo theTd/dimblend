@@ -99,6 +99,10 @@ public final class DragonCarriages {
         CarRegistry.get(level).retireCrystalHealing();
     }
 
+    public static void syncCrystalMounts(ServerLevel level) {
+        CrystalMountsSync.tick(level, SubLevelContainer.getContainer(level), CarRegistry.get(level));
+    }
+
     /**
      * Removes every tracked Dragon Chase car in {@code level} (loaded sub-levels via
      * {@link #removeNow}, unloaded records marked removed with cleared crystal slots) for

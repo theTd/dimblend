@@ -3,10 +3,14 @@ package dimblend.experience.compat.simurail;
 import com.crystaelix.simurail.content.bogey.PhysicsBogeyBlockEntity;
 import dev.ryanhcode.sable.Sable;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -28,7 +32,7 @@ import java.util.WeakHashMap;
  * 同速并排邻车误播为已知接受项（见 spec）。</p>
  *
  * <p>沿去重（F-2）：整车布线时多架同 tick 沿触发，每架各播一次全列即 N×M 叠加。
- * 同类型事件在 {@link #DEDUP_WINDOW_TICKS} 内、沿位置同半径内直接跳过——整列只播一次。</p>
+ * 同类型事件在 5 tick 内、沿位置同半径内直接跳过——整列只播一次。</p>
  *
  * <p>坐标写法（F-6）：服务端用 {@code projectOutOfSubLevel}（车钩同型先例），
  * 客户端行进声用子层级 {@code logicalPose().transformPosition}（粒子先例）；
@@ -49,18 +53,33 @@ public final class TrainBrakeBroadcast {
     private static final int BROADCAST_CAP = 48;
     /** 成员活跃窗（tick）：超窗未登记视为已卸载，不补播。 */
     private static final long STALE_TICKS = 40L;
-    /** 同类型沿去重窗（tick）。 */
-    private static final long DEDUP_WINDOW_TICKS = 5L;
-
     private record Member(Vec3 worldPos, double speed, long tick, ResourceKey<Level> dim) {
     }
 
     private static final Map<PhysicsBogeyBlockEntity, Member> MEMBERS =
             Collections.synchronizedMap(new WeakHashMap<>());
 
-    private static SoundEvent lastEvent;
-    private static long lastTick = -100L;
-    private static Vec3 lastPos;
+    private static final TrainBrakeEdgeDeduplicator EDGES = new TrainBrakeEdgeDeduplicator();
+
+    public static void register() {
+        NeoForge.EVENT_BUS.addListener(TrainBrakeBroadcast::onLevelUnload);
+        NeoForge.EVENT_BUS.addListener(TrainBrakeBroadcast::onServerStopping);
+    }
+
+    private static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel level) {
+            ResourceKey<Level> dimension = level.dimension();
+            synchronized (MEMBERS) {
+                MEMBERS.values().removeIf(member -> member.dim.equals(dimension));
+            }
+            EDGES.clearDimension(dimension);
+        }
+    }
+
+    private static void onServerStopping(ServerStoppingEvent event) {
+        MEMBERS.clear();
+        EDGES.clear();
+    }
 
     private TrainBrakeBroadcast() {
     }
@@ -72,9 +91,10 @@ public final class TrainBrakeBroadcast {
             return;
         }
         Vec3 world = Sable.HELPER.projectOutOfSubLevel(bogey.getLevel(), bogey.getBlockPos().getCenter());
-        MEMBERS.put(bogey, new Member(world, speed, nowTick, bogey.getLevel().dimension()));
+        ResourceKey<Level> dimension = bogey.getLevel().dimension();
+        MEMBERS.put(bogey, new Member(world, speed, nowTick, dimension));
         if ((nowTick & 63L) == 0L) {
-            prune(nowTick);
+            prune(dimension, nowTick);
         }
     }
 
@@ -89,17 +109,10 @@ public final class TrainBrakeBroadcast {
      */
     public static int broadcast(Level level, Vec3 edgeWorldPos, double edgeSpeed,
                                 SoundEvent event, float volume, float pitch, long nowTick) {
-        synchronized (TrainBrakeBroadcast.class) {
-            if (event.equals(lastEvent) && lastPos != null
-                    && nowTick - lastTick <= DEDUP_WINDOW_TICKS
-                    && lastPos.distanceToSqr(edgeWorldPos) <= BROADCAST_RADIUS_SQ) {
-                return 0;
-            }
-            lastEvent = event;
-            lastTick = nowTick;
-            lastPos = edgeWorldPos;
-        }
         ResourceKey<Level> dim = level.dimension();
+        if (!EDGES.shouldBroadcast(dim, edgeWorldPos, event, nowTick)) {
+            return 0;
+        }
         List<Member> targets = new ArrayList<>();
         synchronized (MEMBERS) {
             for (Map.Entry<PhysicsBogeyBlockEntity, Member> entry : MEMBERS.entrySet()) {
@@ -133,10 +146,11 @@ public final class TrainBrakeBroadcast {
         return plays;
     }
 
-    private static void prune(long nowTick) {
+    private static void prune(ResourceKey<Level> dimension, long nowTick) {
         synchronized (MEMBERS) {
             MEMBERS.entrySet().removeIf(entry ->
-                    entry.getKey().isRemoved() || nowTick - entry.getValue().tick > STALE_TICKS * 4L);
+                    entry.getKey().isRemoved() || (entry.getValue().dim.equals(dimension)
+                            && nowTick - entry.getValue().tick > STALE_TICKS * 4L));
         }
     }
 }

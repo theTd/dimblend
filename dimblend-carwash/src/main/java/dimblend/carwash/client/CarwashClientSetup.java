@@ -10,6 +10,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ModelEvent;
 import net.neoforged.neoforge.client.event.RegisterSpriteSourceTypesEvent;
 
@@ -21,6 +22,11 @@ import java.util.Map;
  */
 @EventBusSubscriber(modid = DimBlendCarwash.MODID, value = Dist.CLIENT, bus = EventBusSubscriber.Bus.MOD)
 public final class CarwashClientSetup {
+
+    @SubscribeEvent
+    public static void onClientSetup(FMLClientSetupEvent event) {
+        CreativeSlabDripClient.init();
+    }
 
     @SubscribeEvent
     public static void onRegisterSpriteSourceTypes(RegisterSpriteSourceTypesEvent event) {

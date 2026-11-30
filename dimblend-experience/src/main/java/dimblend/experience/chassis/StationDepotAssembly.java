@@ -49,6 +49,10 @@ public final class StationDepotAssembly {
     private StationDepotAssembly() {
     }
 
+    static void resetCursor() {
+        cursor = 0;
+    }
+
     /** Server-thread tick for the rotating dimension. */
     public static void tick(ServerLevel level) {
         if (!ChassisEvents.available()) {
@@ -288,40 +292,29 @@ public final class StationDepotAssembly {
                 site.assembled = true;
                 yield true;
             }
-            case BUILD -> {
-                if (StationDepotAssemblyData.carriesJunction(site.center)
-                        && !carriageBudgetAllows(level, data, site)) {
-                    yield false;
-                }
-                yield build(level, site);
-            }
-            case ASSEMBLE -> assemble(level, site);
+            case BUILD -> carriageBudgetAllows(level, data, site, data.sites) && build(level, site);
+            case ASSEMBLE -> carriageBudgetAllows(level, data, site, List.of()) && assemble(level, site);
         };
     }
 
     /**
-     * The R6 gate: a depot car is only handed out while the save holds fewer than
-     * {@code stationCarriageLimit} force-loaded frame-carrying Sable structures. Checked once,
-     * before the first block, so a site never stalls half-built when the budget closes on it.
-     *
-     * <p>The requirement counts the save, not the dimension, and counts this mod's own
-     * pre-placed cars too — so the x=32 power car and the car of an earlier depot are part of
-     * the number a new depot sees.
+     * Gate the spare depot cars. Pending builds reserve capacity before any new shell is placed.
+     * Assembly rechecks actual cars so a prior save or another arrival cannot overrun the limit.
      */
     private static boolean carriageBudgetAllows(ServerLevel level, StationDepotAssemblyData data,
-            StationDepotAssemblyData.Site site) {
-        if (!Config.isLoaded()) {
+            StationDepotAssemblyData.Site site, List<StationDepotAssemblyData.Site> pendingSites) {
+        if (!StationDepotAssemblyData.carriesJunction(site.center) || !Config.isLoaded()) {
             return true;
         }
         int limit = Config.STATION_CARRIAGE_LIMIT.get();
-        int existing = StationDepotCarriageBudget.countCarsEverywhere(level);
-        if (StationDepotCarriageBudget.admits(existing, limit)) {
+        var counts = StationDepotCarriageBudget.countCars(level, site.center, pendingSites);
+        if (StationDepotCarriageBudget.admits(counts.global(), counts.band(), limit)) {
             return true;
         }
         if (data.firstBudgetReport(site.center)) {
             DimBlend.LOGGER.info(
-                    "Station depot chassis at {} skipped: the save already holds {} force-loaded cars (limit {})",
-                    site.center, existing, limit);
+                    "Station depot chassis at {} waiting for a carriage slot (save {}/{}, band {}/{})",
+                    site.center, counts.global(), limit, counts.band(), limit / 2);
         }
         return false;
     }
@@ -509,6 +502,7 @@ public final class StationDepotAssembly {
         double radiusSq = (double) StationDepotAssemblyRule.TRIGGER_RADIUS
                 * (double) StationDepotAssemblyRule.TRIGGER_RADIUS;
         for (ServerPlayer player : level.players()) {
+            if (!player.isAlive() || player.isSpectator()) continue;
             Vec3 position = player.position();
             int playerX = player.getBlockX();
             int reach = StationDepotAssemblyRule.TRIGGER_RADIUS;
@@ -572,6 +566,7 @@ public final class StationDepotAssembly {
         Vec3 position = Vec3.atCenterOf(centre);
         double best = Double.MAX_VALUE;
         for (ServerPlayer player : level.players()) {
+            if (!player.isAlive() || player.isSpectator()) continue;
             best = Math.min(best, player.position().distanceToSqr(position));
         }
         return best;

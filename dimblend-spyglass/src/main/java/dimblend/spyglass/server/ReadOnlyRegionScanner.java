@@ -10,6 +10,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.Set;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.ChunkPos;
@@ -35,7 +36,7 @@ final class ReadOnlyRegionScanner {
     static RegionScanResult scan(RegionReadContext context, List<StructureCandidate> candidates) {
         RegionReadErrors errors = new RegionReadErrors();
         List<StructureCandidate> absent = new ArrayList<>();
-        List<StructureOutline> outlines = scanInto(context, candidates, absent, errors);
+        List<StructureOutline> outlines = scanInto(context, candidates, absent, errors, () -> false);
         return new RegionScanResult(outlines, absent, errors.snapshot());
     }
 
@@ -53,7 +54,8 @@ final class ReadOnlyRegionScanner {
             RegionReadContext context,
             List<StructureCandidate> candidates,
             List<StructureCandidate> absent,
-            RegionReadErrors errors) {
+            RegionReadErrors errors,
+            BooleanSupplier cancelled) {
         Map<Long, List<StructureCandidate>> byRegion = new LinkedHashMap<>();
         for (StructureCandidate candidate : candidates) {
             byRegion.computeIfAbsent(candidate.regionKey(), key -> new ArrayList<>()).add(candidate);
@@ -61,6 +63,9 @@ final class ReadOnlyRegionScanner {
 
         List<StructureOutline> outlines = new ArrayList<>();
         for (Map.Entry<Long, List<StructureCandidate>> regionEntry : byRegion.entrySet()) {
+            if (cancelled.getAsBoolean()) {
+                return List.of();
+            }
             int regionX = ChunkPos.getX(regionEntry.getKey());
             int regionZ = ChunkPos.getZ(regionEntry.getKey());
             Path regionPath = context.regionDirectory().resolve("r." + regionX + "." + regionZ + ".mca");
@@ -82,6 +87,9 @@ final class ReadOnlyRegionScanner {
                     byChunk.computeIfAbsent(candidate.chunkKey(), key -> new ArrayList<>()).add(candidate);
                 }
                 for (Map.Entry<Long, List<StructureCandidate>> chunkEntry : byChunk.entrySet()) {
+                    if (cancelled.getAsBoolean()) {
+                        return List.of();
+                    }
                     readChunk(
                             open,
                             context,

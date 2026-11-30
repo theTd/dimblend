@@ -1,5 +1,7 @@
 package dimblend.dragonchase.chase;
 
+import com.crystaelix.simurail.content.automatic_coupler.AutomaticCouplerBlockEntity;
+import dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
@@ -7,8 +9,11 @@ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import dimblend.api.DepotCarQuery;
 import dimblend.api.TrainBrakeService;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.AABB;
@@ -66,6 +71,43 @@ final class ChaseTrackScan {
         Vector3d center = sub.boundingBox().center(new Vector3d());
         AABB box = sub.boundingBox().toMojang();
         return new Car(sub, sub.getUniqueId(), center.x, center.y, center.z, box.maxX, speedX(sub), box);
+    }
+
+    /** Resolve the connected cars from the target, independent of other trains on the same track. */
+    static List<Car> consist(ServerSubLevel target) {
+        if (target == null) {
+            return List.of();
+        }
+        List<Car> cars = new ArrayList<>();
+        Set<UUID> seen = new HashSet<>();
+        ArrayDeque<ServerSubLevel> queue = new ArrayDeque<>();
+        seen.add(target.getUniqueId());
+        queue.add(target);
+        while (!queue.isEmpty()) {
+            ServerSubLevel car = queue.removeFirst();
+            cars.add(of(car));
+            for (BlockEntitySubLevelActor actor : car.getPlot().getBlockEntityActors()) {
+                if (!(actor instanceof AutomaticCouplerBlockEntity coupler)) {
+                    continue;
+                }
+                for (SubLevel partner : loadedPartners(coupler)) {
+                    if (partner instanceof ServerSubLevel server && !server.isRemoved()
+                            && seen.add(server.getUniqueId())) {
+                        queue.addLast(server);
+                    }
+                }
+            }
+        }
+        return cars;
+    }
+
+    private static Iterable<? extends SubLevel> loadedPartners(AutomaticCouplerBlockEntity coupler) {
+        try {
+            return coupler.sable$getConnectionDependencies();
+        } catch (NullPointerException unloadedPartner) {
+            // Some Simurail builds use List.of(resolvedPartner), which throws for an unloaded end.
+            return List.of();
+        }
     }
 
     /** The live sub-level with this id, or null when it has been removed or never loaded. */

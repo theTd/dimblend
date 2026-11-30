@@ -72,12 +72,17 @@ public final class TrainTubes {
         TrainTubeLinksPayload.register(modEventBus);
 
         NeoForge.EVENT_BUS.addListener(TrainTubeNetworkManager::onLevelTickPost);
+        NeoForge.EVENT_BUS.addListener(TrainTubeNetworkManager::onLevelUnload);
+        NeoForge.EVENT_BUS.addListener(TrainTubeNetworkManager::onServerStopping);
         NeoForge.EVENT_BUS.addListener(TrainTubeLinkInteraction::onLevelTickPost);
         NeoForge.EVENT_BUS.addListener(TrainTubeLinkInteraction::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(TrainTubePlacementGuard::onEntityPlace);
         NeoForge.EVENT_BUS.addListener(TrainTubePlacementGuard::onServerTickPost);
-        NeoForge.EVENT_BUS.addListener(TrainTubeLinksPayload::onPlayerLoggedIn);
-        NeoForge.EVENT_BUS.addListener(TrainTubeLinksPayload::onPlayerChangedDimension);
+        NeoForge.EVENT_BUS.addListener(TrainTubePlacementGuard::onLevelUnload);
+        NeoForge.EVENT_BUS.addListener(TrainTubePlacementGuard::onServerStopping);
+        NeoForge.EVENT_BUS.addListener(TrainTubeNetworkManager::onPlayerLoggedIn);
+        NeoForge.EVENT_BUS.addListener(TrainTubeNetworkManager::onPlayerRespawn);
+        NeoForge.EVENT_BUS.addListener(TrainTubeNetworkManager::onPlayerChangedDimension);
         NeoForge.EVENT_BUS.addListener(TrainTubes::onSneakRightClickBracket);
     }
 

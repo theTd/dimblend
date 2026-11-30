@@ -1,12 +1,14 @@
 package dimblend.api;
 
 import org.jetbrains.annotations.Nullable;
+import java.util.Set;
+import java.util.UUID;
 
 /**
  * Lets another mod take over the region progress bar's train marker (the "white line").
  *
- * <p>While an override is set, the server reports {@link Marker#centerX()} as the marker position
- * to every player in the rotating dimension instead of the locator's own pick, and the client
+ * <p>While an override applies to a player, the server reports {@link Marker#centerX()} as their
+ * marker position instead of the locator's own pick, and the client
  * draws it red when {@link Marker#alert()} is true. Clearing the override restores the normal
  * locator on the next sync.
  *
@@ -17,10 +19,43 @@ public final class BandTrainMarker {
     public record Marker(double centerX, boolean alert) {
     }
 
+    public record ScopedMarker(Marker marker, double minX, double maxX, @Nullable Set<UUID> participants) {
+        public ScopedMarker {
+            participants = participants == null ? null : Set.copyOf(participants);
+        }
+
+        public boolean appliesTo(UUID playerId, double playerX) {
+            if (participants != null && playerId != null && participants.contains(playerId)) {
+                return true;
+            }
+            return Double.isFinite(minX) && Double.isFinite(maxX) && playerX >= minX && playerX <= maxX;
+        }
+    }
+
     private static volatile Marker override;
+    private static volatile ScopedMarker scopedOverride;
 
     public static void setOverride(@Nullable Marker marker) {
         override = marker;
+        scopedOverride = null;
+    }
+
+    public static void setScopedOverride(@Nullable ScopedMarker scoped) {
+        scopedOverride = scoped;
+        if (scoped != null) {
+            override = null;
+        }
+    }
+
+    @Nullable
+    public static ScopedMarker scopedOverride() {
+        return scopedOverride;
+    }
+
+    @Nullable
+    public static Marker overrideFor(UUID playerId, double playerX) {
+        ScopedMarker scoped = scopedOverride;
+        return scoped == null ? override : scoped.appliesTo(playerId, playerX) ? scoped.marker() : null;
     }
 
     /**
@@ -30,6 +65,7 @@ public final class BandTrainMarker {
      */
     public static void clear() {
         override = null;
+        scopedOverride = null;
     }
 
     @Nullable

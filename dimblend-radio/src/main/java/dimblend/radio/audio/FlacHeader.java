@@ -1,4 +1,4 @@
-package dimblend.radio.client;
+package dimblend.radio.audio;
 
 import java.io.InputStream;
 import java.nio.file.Files;

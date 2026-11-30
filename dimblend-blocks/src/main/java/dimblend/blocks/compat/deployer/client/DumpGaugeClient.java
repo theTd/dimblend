@@ -1,7 +1,9 @@
 package dimblend.blocks.compat.deployer.client;
 
+import com.simibubi.create.content.logistics.factoryBoard.FactoryPanelBlock;
 import com.simibubi.create.content.logistics.packagerLink.LogisticallyLinkedClientHandler;
 
+import dev.engine_room.flywheel.lib.model.baked.PartialModel;
 import dimblend.blocks.compat.deployer.DumpPanelBehaviour;
 import net.createmod.catnip.gui.ScreenOpener;
 import net.neoforged.bus.api.IEventBus;
@@ -19,9 +21,20 @@ public final class DumpGaugeClient {
 
     public static void register(IEventBus modEventBus) {
         DumpGaugePartialModels.init();
+        DumpPanelBehaviour.installClientHooks(DumpGaugeClient::openScreen, DumpGaugeClient::tickPanel);
     }
 
-    public static void openScreen(DumpPanelBehaviour behaviour) {
+    public static PartialModel modelFor(FactoryPanelBlock.PanelState state, FactoryPanelBlock.PanelType type) {
+        DumpGaugePartialModels.init();
+        boolean active = state == FactoryPanelBlock.PanelState.ACTIVE;
+        if (type == FactoryPanelBlock.PanelType.PACKAGER) {
+            return active ? DumpGaugePartialModels.PANEL_RESTOCKER_WITH_BULB
+                    : DumpGaugePartialModels.PANEL_RESTOCKER;
+        }
+        return active ? DumpGaugePartialModels.PANEL_WITH_BULB : DumpGaugePartialModels.PANEL;
+    }
+
+    private static void openScreen(DumpPanelBehaviour behaviour) {
         ScreenOpener.open(new DumpPanelScreen(behaviour));
     }
 
@@ -33,7 +46,7 @@ public final class DumpGaugeClient {
      * （{@code FactoryPanelBehaviourMixin} 在 {@code isClientSide()} 处 cancel），
      * 所以改由 {@link DumpPanelBehaviour#tick} 的客户端分支显式调进来。</p>
      */
-    public static void tickPanel(DumpPanelBehaviour behaviour) {
+    private static void tickPanel(DumpPanelBehaviour behaviour) {
         LogisticallyLinkedClientHandler.tickPanel(behaviour);
     }
 }

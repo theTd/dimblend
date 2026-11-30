@@ -1,13 +1,19 @@
 package dimblend.radio.server;
 
+import dimblend.radio.RadioState;
 import dimblend.radio.RadioVolumeRule;
 import dimblend.radio.RadioVolumeSettings;
+import dimblend.radio.SubLevelProjection;
 import dimblend.radio.api.RadioTuning;
 import dimblend.radio.net.RadioTunePayloads;
+import java.util.UUID;
+import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.entity.JukeboxBlockEntity;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
@@ -29,69 +35,103 @@ public final class RadioTuneService {
     /** The permission level the old {@code dbx tune} panel required, kept unchanged. */
     public static final int REQUIRED_PERMISSION = 2;
 
-    /** Answers a {@link RadioTunePayloads.Request} by sending the snapshot that opens the screen. */
+    private static final double REACH_SQUARED = 16.0 * 16.0;
+    private static final RadioTuneSessions SESSIONS = new RadioTuneSessions();
+
     public static void open(ServerPlayer player, RadioTunePayloads.Request request) {
-        if (!(player.level() instanceof ServerLevel level)) {
-            return;
-        }
-        // The screen belongs to an empty-main-hand right-click (JukeboxTuneMixin); a client that
-        // asks while holding something is not asking about the thing it is holding.
-        if (!player.getMainHandItem().isEmpty()) {
+        ServerLevel level = player.serverLevel();
+        int now = level.getServer().getTickCount();
+        if (!SESSIONS.acceptRequest(player.getUUID(), now) || !player.getMainHandItem().isEmpty()) {
             return;
         }
         BlockPos pos = request.pos();
-        if (!level.isLoaded(pos) || !(level.getBlockEntity(pos) instanceof JukeboxBlockEntity jukebox)) {
-            send(player, request.pos(), "no_jukebox");
+        JukeboxBlockEntity jukebox = reachableJukebox(player, level, pos);
+        if (jukebox == null) {
+            send(player, pos, RadioVolumeRule.DYNAMIC, "no_jukebox");
             return;
         }
-        if (dimblend.radio.RadioState.get(level.dimension().location().toString(), pos).isEmpty()) {
-            send(player, request.pos(), "not_a_radio");
+        if (!isRadio(level, pos, jukebox)) {
+            send(player, pos, RadioVolumeRule.DYNAMIC, "not_a_radio");
             return;
         }
-        send(player, pos, "");
+        int volume = RadioVolumeSettings.get(jukebox);
+        SESSIONS.open(player.getUUID(), level.dimension(), pos, now, volume);
+        send(player, pos, volume, "");
     }
 
-    /**
-     * Applies one edit and answers with the new snapshot.
-     *
-     * <p>A value that arrives out of range is refused rather than clamped: the requirements fix a
-     * 0..150 range in steps of 10, and silently clamping would let a broken client look correct.
-     */
     public static void edit(ServerPlayer player, RadioTunePayloads.Edit edit) {
-        if (!(player.level() instanceof ServerLevel level)) {
+        ServerLevel level = player.serverLevel();
+        BlockPos pos = edit.pos();
+        boolean blockEdit = RadioTunePayloads.VOLUME_OPTION.equals(edit.option());
+        RadioTuneSessions.Session session = SESSIONS.get(player.getUUID(), level.dimension(), pos,
+                level.getServer().getTickCount());
+        int volume = session == null ? RadioVolumeRule.DYNAMIC : session.volume();
+        boolean operator = player.hasPermissions(REQUIRED_PERMISSION);
+        if (!mayEdit(operator, blockEdit, session != null)) {
+            send(player, pos, volume, operator ? "no_jukebox" : "no_permission");
             return;
         }
-        if (!player.hasPermissions(REQUIRED_PERMISSION)) {
-            send(player, edit.pos(), "no_permission");
+        if (!blockEdit) {
+            applyGlobal(player, edit, volume);
             return;
         }
-        if (!(level.getBlockEntity(edit.pos()) instanceof JukeboxBlockEntity jukebox)) {
-            send(player, edit.pos(), "no_jukebox");
-            return;
-        }
-        if (RadioTunePayloads.VOLUME_OPTION.equals(edit.option())) {
-            applyVolume(level, player, jukebox, edit);
-            return;
-        }
-        applyGlobal(player, level, edit);
-    }
-
-    private static void applyVolume(ServerLevel level, ServerPlayer player, JukeboxBlockEntity jukebox,
-            RadioTunePayloads.Edit edit) {
         double requested = edit.value();
         if (!Double.isFinite(requested) || requested < 0.0 || requested > RadioVolumeRule.MAX
                 || requested != Math.rint(requested) || !RadioVolumeRule.isOnGrid((int) requested)) {
-            send(player, edit.pos(), "invalid");
+            send(player, pos, volume, "invalid");
             return;
         }
-        RadioVolumeSettings.set(jukebox, (int) requested);
-        // The stored value changes what the radio should be playing right now, so the authoritative
-        // state has to be recomputed before anyone is told the new number.
-        RadioSync.onNeighborChanged(level, edit.pos());
-        send(player, edit.pos(), "saved");
+        JukeboxBlockEntity jukebox = reachableJukebox(player, level, pos);
+        if (jukebox == null || !isRadio(level, pos, jukebox)) {
+            send(player, pos, volume, jukebox == null ? "no_jukebox" : "not_a_radio");
+            return;
+        }
+        int updatedVolume = (int) requested;
+        RadioVolumeSettings.set(jukebox, updatedVolume);
+        SESSIONS.updateVolume(player.getUUID(), session, updatedVolume);
+        RadioSync.onNeighborChanged(level, pos);
+        send(player, pos, updatedVolume, "saved");
     }
 
-    private static void applyGlobal(ServerPlayer player, ServerLevel level, RadioTunePayloads.Edit edit) {
+    static boolean mayEdit(boolean operator, boolean blockEdit, boolean hasSession) {
+        return operator && (!blockEdit || hasSession);
+    }
+
+    static boolean canReach(boolean loaded, Vec3 eye, Supplier<Vec3> worldCenter) {
+        return loaded && eye.distanceToSqr(worldCenter.get()) <= REACH_SQUARED;
+    }
+
+    private static JukeboxBlockEntity reachableJukebox(ServerPlayer player, ServerLevel level, BlockPos pos) {
+        if (!canReach(level.isLoaded(pos), player.getEyePosition(),
+                () -> SubLevelProjection.worldCenter(level, pos))) {
+            return null;
+        }
+        // isLoaded alone can observe a ticket before the full chunk is available.
+        LevelChunk chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+        // A running radio already has a live block entity. Avoid unpacking pending block entities
+        // in response to a request that may still be rejected.
+        return chunk != null && chunk.getBlockEntities().get(pos) instanceof JukeboxBlockEntity jukebox
+                && !jukebox.isRemoved() ? jukebox : null;
+    }
+
+    private static boolean isRadio(ServerLevel level, BlockPos pos, JukeboxBlockEntity jukebox) {
+        return jukebox.getTheItem().isEmpty()
+                && RadioState.get(level.dimension().location().toString(), pos).isPresent();
+    }
+
+    static void closeSession(UUID player) {
+        SESSIONS.close(player);
+    }
+
+    static void removePlayer(UUID player) {
+        SESSIONS.remove(player);
+    }
+
+    static void reset() {
+        SESSIONS.clear();
+    }
+
+    private static void applyGlobal(ServerPlayer player, RadioTunePayloads.Edit edit, int volume) {
         double value = edit.value();
         boolean valid = switch (edit.option()) {
             case "radio_static" -> RadioTuning.validNoiseVolume(value);
@@ -101,7 +141,7 @@ public final class RadioTuneService {
             default -> false;
         };
         if (!valid) {
-            send(player, edit.pos(), "invalid");
+            send(player, edit.pos(), volume, "invalid");
             return;
         }
         try {
@@ -114,16 +154,14 @@ public final class RadioTuneService {
             }
         } catch (RuntimeException failure) {
             dimblend.radio.DimBlendRadio.LOGGER.error("Could not save radio option {}", edit.option(), failure);
-            send(player, edit.pos(), "save_failed");
+            send(player, edit.pos(), volume, "save_failed");
             return;
         }
-        send(player, edit.pos(), "saved");
+        send(player, edit.pos(), volume, "saved");
     }
 
     /** Sends the whole screen state, with {@code message} as a lang suffix ("" for none). */
-    public static void send(ServerPlayer player, BlockPos pos, String message) {
-        int volume = player.level() instanceof ServerLevel level ? RadioVolumeSettings.at(level, pos)
-                : RadioVolumeRule.DYNAMIC;
+    private static void send(ServerPlayer player, BlockPos pos, int volume, String message) {
         double[] globals = {
                 RadioTuning.receptionNoiseVolume(),
                 RadioTuning.endVoiceFrequency(),

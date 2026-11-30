@@ -1,6 +1,11 @@
 package dimblend.experience;
 
 import dimblend.experience.compat.sable.LavaMeltMath;
+import java.nio.file.Path;
+import java.util.function.Supplier;
+import net.neoforged.fml.config.IConfigSpec;
+import net.neoforged.fml.config.ModConfig;
+import net.neoforged.fml.config.ModConfigs;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 /**
@@ -442,6 +447,34 @@ public final class Config {
      */
     public static boolean isLoaded() {
         return SPEC.isLoaded();
+    }
+
+    /** The client overlay may only edit the synced, in-memory server config. */
+    public static IConfigSpec.ILoadedConfig remoteBacking() {
+        for (ModConfig config : ModConfigs.getConfigSet(ModConfig.Type.SERVER)) {
+            var backing = selectRemoteBacking(config.getSpec(), config::getLoadedConfig, config::getFullPath);
+            if (backing != null) {
+                return backing;
+            }
+        }
+        return null;
+    }
+
+    static <T> T selectRemoteBacking(IConfigSpec spec, Supplier<T> loadedConfig, Supplier<Path> fullPath) {
+        if (spec != SPEC) {
+            return null;
+        }
+        var loaded = loadedConfig.get();
+        return loaded != null && !hasBackingFile(fullPath) ? loaded : null;
+    }
+
+    private static boolean hasBackingFile(Supplier<Path> fullPath) {
+        try {
+            return fullPath.get() != null;
+        } catch (IllegalStateException ignored) {
+            // FML throws when the loaded config has no file path.
+            return false;
+        }
     }
 
     public static void save() {

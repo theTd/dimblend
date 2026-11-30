@@ -1,10 +1,12 @@
 package dimblend.dragonchase.chase;
 
-import dimblend.DimBlendRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.world.entity.MobSpawnType;
+import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.ServerLevelAccessor;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.entity.living.FinalizeSpawnEvent;
 
 /**
@@ -25,33 +27,52 @@ import net.neoforged.neoforge.event.entity.living.FinalizeSpawnEvent;
  * <p><b>Why a volatile snapshot instead of the saved data.</b> Chunk-generation spawns arrive with
  * a {@link WorldGenRegion} and run on worldgen worker threads, where {@code SavedData} access is
  * not thread-safe. The director publishes the nest position once per tick; this handler only reads
- * those two doubles.
+ * one snapshot containing the chase level and nest coordinates.
  */
 final class ChaseSpawnRule {
-    private static volatile boolean pauseActive;
-    private static volatile double nestX;
-    private static volatile double nestZ;
+    private static volatile Snapshot snapshot;
 
-    /** Called by the director every tick: {@code true} only while the phase is ACTIVE and a nest exists. */
-    static void publish(boolean active, double centerX, double centerZ) {
-        pauseActive = active;
-        nestX = centerX;
-        nestZ = centerZ;
+    record Snapshot(LevelAccessor level, double nestX, double nestZ) {
+    }
+
+    /** A null snapshot means the spawn pause is inactive. Only the corridor director publishes. */
+    static void publish(LevelAccessor level, double centerX, double centerZ) {
+        snapshot = new Snapshot(level, centerX, centerZ);
+    }
+
+    static Snapshot snapshot() {
+        return snapshot;
+    }
+
+    static void clear(LevelAccessor level) {
+        Snapshot current = snapshot();
+        if (current != null && current.level() == level) {
+            snapshot = null;
+        }
+    }
+
+    static void onLevelUnload(LevelEvent.Unload event) {
+        clear(event.getLevel());
+    }
+
+    static void onServerStopping(ServerStoppingEvent event) {
+        snapshot = null;
     }
 
     static void onFinalizeSpawn(FinalizeSpawnEvent event) {
-        if (!pauseActive) {
+        Snapshot current = snapshot();
+        if (current == null) {
             return;
         }
         MobSpawnType type = event.getSpawnType();
         if (type != MobSpawnType.NATURAL && type != MobSpawnType.CHUNK_GENERATION) {
             return;
         }
-        if (!ChaseMath.withinRadius(event.getX(), event.getZ(), nestX, nestZ, ChaseMath.SPAWN_PAUSE_RADIUS)) {
+        if (!ChaseMath.withinRadius(event.getX(), event.getZ(), current.nestX(), current.nestZ(), ChaseMath.SPAWN_PAUSE_RADIUS)) {
             return;
         }
         ServerLevel level = levelOf(event.getLevel());
-        if (level == null || !level.dimension().equals(DimBlendRegistries.ROTATING_LEVEL)) {
+        if (level == null || level != current.level()) {
             return;
         }
         event.setCanceled(true);

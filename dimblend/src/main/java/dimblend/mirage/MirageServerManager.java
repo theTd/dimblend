@@ -5,28 +5,34 @@ import dimblend.DimBlendRegistries;
 import dimblend.worldgen.BandLayout;
 import dimblend.worldgen.BandSeam;
 import dimblend.worldgen.RotatingChunkGenerator;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
-import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.registration.NetworkRegistry;
 import org.slf4j.Logger;
 
 /**
@@ -40,12 +46,8 @@ import org.slf4j.Logger;
  * view fills in from the seam outward instead of popping in after the last chunk of a giant
  * batch.</p>
  *
- * <p><b>Nothing is thrown away.</b> A new request never cancels an in-flight mini-batch: each
- * batch is committed to the cache the moment it is generated (even if the player has since
- * crossed the seam or moved along Z) and only then offered to the queue, which itself ignores
- * batches of a seam it no longer follows. Chunks already cached — or already being generated —
- * are filtered by {@link MirageSchedulerQueue}, so a 218-chunk cap costs 218 generations no
- * matter how many requests arrive while it streams.</p>
+ * <p>An in-flight mini-batch can populate the cache for its world while subsequent requests
+ * change. Delivery is limited to current streams that asked for its chunks.</p>
  *
  * <p><b>Priority.</b> The player's own side of the seam ({@code primary}) always beats the
  * opposite-side prefetch between mini-batches, so looking back across a seam never waits behind
@@ -63,6 +65,9 @@ public final class MirageServerManager {
     static final int MINI_BATCH_SIZE = 12;
     /** A whole mini-batch leaves in one tick (50 ms) once it is generated. */
     static final int MAX_SENDS_PER_TICK = 12;
+    static final int MULTIPLAYER_SEND_CAP = MAX_SENDS_PER_TICK / 2;
+    static final int REQUEST_BURST = 16;
+    private static final int REQUEST_REFILL_TICKS = 2;
     static final int MAX_DEPTH_X = MirageCapGeometry.MAX_DEPTH_X;
     static final int MAX_HALF_WIDTH_Z = MirageCapGeometry.MAX_HALF_WIDTH_Z;
     static final double MAX_SEAM_DISTANCE = 400.0;
@@ -77,26 +82,25 @@ public final class MirageServerManager {
 
     private volatile Thread worker;
 
-    private final Map<PlayerSideKey, PlayerQueue> queues = new ConcurrentHashMap<>();
-
-    /**
-     * Everything below is guarded by {@link #schedulerLock} except the cache, which has its own
-     * monitor. Lock order is always {@code schedulerLock -> cache}, never the other way round.
-     */
+    /** Shared stream, scheduler, and cache state is guarded by this lock. */
     private final Object schedulerLock = new Object();
+    private final Map<PlayerSideKey, PlayerStream> queues = new HashMap<>();
     private final MirageSchedulerQueue<PlayerSideKey> schedule =
             new MirageSchedulerQueue<>(MINI_BATCH_SIZE);
     private final Map<PlayerSideKey, PendingJob> pendingJobs = new HashMap<>();
-    /** Keys popped for generation but not yet cached: a second request must not duplicate them. */
-    private final Set<MirageChunkKey> inFlight = new HashSet<>();
-    /** Bumped by {@link #clearAll()}; an in-flight batch of an older epoch is discarded. */
-    private long epoch;
+    private final Map<UUID, Long> generations = new HashMap<>();
+    private long nextGeneration;
+    private final AtomicLong epoch = new AtomicLong();
 
-    /** Access-ordered LRU; every access and mutation is synchronized on this map. */
-    private final LinkedHashMap<Long, Map<MirageChunkKey, MirageChunkPayload>> cache =
+    /** Server-thread state. */
+    private final Map<UUID, RequestBudget> requestBudgets = new HashMap<>();
+    private final LinkedHashSet<UUID> sendOrder = new LinkedHashSet<>();
+
+    /** Access-ordered LRU within a world session. */
+    private final LinkedHashMap<CacheKey, LinkedHashMap<MirageChunkKey, MirageChunkPayload>> cache =
             new LinkedHashMap<>(8, 0.75f, true);
 
-    private MirageServerManager() {
+    MirageServerManager() {
     }
 
     public static MirageServerManager get() {
@@ -119,8 +123,11 @@ public final class MirageServerManager {
 
     /** Server thread. Validates the request, answers the lane pair, and queues generation. */
     public void onRequest(ServerPlayer player, MirageRequestPayload request) {
-        if (!(player.level() instanceof ServerLevel level)
-                || level.dimension() != DimBlendRegistries.ROTATING_LEVEL) {
+        ServerLevel level = player.serverLevel();
+        UUID playerId = player.getUUID();
+        if (!DimBlendRegistries.ROTATING_LEVEL.equals(level.dimension())
+                || level.getServer().getPlayerList().getPlayer(playerId) != player
+                || !allowRequest(playerId, level.getServer().getTickCount())) {
             return;
         }
         ChunkGenerator generator = level.getChunkSource().getGenerator();
@@ -133,6 +140,9 @@ public final class MirageServerManager {
         }
         int bandSize = rotating.bandSize();
         int slabX = request.slabX();
+        if (!withinSeamDistance(player.getX(), player.getBlockZ() >> 4, slabX, request.centerChunkZ())) {
+            return;
+        }
         if (!BandSeam.ownsSeamColumn(layout, bandSize, slabX)) {
             return;
         }
@@ -140,17 +150,12 @@ public final class MirageServerManager {
                 && request.side() != MirageChunkKey.EAST_BAND_INTO_WEST) {
             return;
         }
-        if (Math.abs(player.getX() - slabX) > MAX_SEAM_DISTANCE) {
-            return;
-        }
-        if (Math.abs(request.centerChunkZ() - (player.getBlockZ() >> 4)) > 32) {
-            // A client may not order generation half a world away; the rectangle is a view aid.
-            return;
-        }
         int seamRegion = Math.floorDiv(slabX, bandSize);
         String westLane = BandLayout.laneName(layout.delegate(seamRegion - 1));
         String eastLane = BandLayout.laneName(layout.delegate(seamRegion));
-        this.send(player, new BandSeamInfoPayload(slabX, westLane, eastLane));
+        DeliveryStamp stamp = stamp(playerId, level.dimension());
+        this.sendIfCurrent(player, stamp, slabX, request.centerChunkZ(),
+                new BandSeamInfoPayload(slabX, westLane, eastLane));
 
         int depthX = clamp(request.depthX(), 1, MAX_DEPTH_X);
         int halfWidthZ = clamp(request.halfWidthZ(), 0, MAX_HALF_WIDTH_Z);
@@ -160,45 +165,28 @@ public final class MirageServerManager {
             return;
         }
         long seamId = seamId(slabX, request.side());
-        Map<MirageChunkKey, MirageChunkPayload> hits = this.cached(seamId, targets);
-        List<MirageChunkKey> missing = new ArrayList<>(targets.size() - hits.size());
-        for (MirageChunkKey key : targets) {
-            if (!hits.containsKey(key)) {
-                missing.add(key);
-            }
-        }
-
-        UUID playerId = player.getUUID();
         PlayerSideKey channel = new PlayerSideKey(playerId, request.side());
-        PlayerQueue queue = this.queues.computeIfAbsent(channel, ignored -> new PlayerQueue());
-        // Same seam: keep whatever is already queued (the player moving 1 chunk in Z, or the cap
-        // growing, must not discard payloads that are already on their way).
-        queue.switchSeamIfNeeded(seamId);
-
         double eyeX = player.getX();
         double eyeZ = player.getZ();
-        if (!hits.isEmpty()) {
-            // Cached chunks are already encoded: hand them to the tick sender now, so the very
-            // next tick is covered instead of waiting for the worker to finish a mini-batch.
-            queue.enqueueBatch(seamId, orderNearToFar(hits.values(), eyeX, player.getY(), eyeZ));
-        }
         boolean primary = (eyeX < slabX && request.side() == MirageChunkKey.WEST_BAND_INTO_EAST)
                 || (eyeX >= slabX && request.side() == MirageChunkKey.EAST_BAND_INTO_WEST);
-        if (missing.isEmpty()) {
-            // The cap is complete: forget this channel's pending order but keep the queue.
-            synchronized (this.schedulerLock) {
+        synchronized (this.schedulerLock) {
+            Map<MirageChunkKey, MirageChunkPayload> hits = this.cached(new CacheKey(stamp.epoch(), seamId), targets);
+            List<MirageChunkKey> missing = targets.stream().filter(key -> !hits.containsKey(key)).toList();
+            PlayerQueue queue = this.queues.computeIfAbsent(channel,
+                    ignored -> new PlayerStream(stamp, new PlayerQueue())).queue();
+            queue.switchSeamIfNeeded(seamId);
+            queue.enqueueBatch(seamId, orderNearToFar(hits.values(), eyeX, player.getY(), eyeZ));
+            this.sendOrder.add(playerId);
+            if (missing.isEmpty()) {
                 this.schedule.remove(channel);
                 this.pendingJobs.remove(channel);
-                this.schedulerLock.notifyAll();
+                return;
             }
-            return;
-        }
-        List<MirageChunkKey> ordered = orderKeysForStreaming(
-                missing, slabX, request.side(), eyeX, eyeZ);
-        this.ensureWorkerStarted();
-        synchronized (this.schedulerLock) {
-            this.pendingJobs.put(channel, new PendingJob(seamId, level, rotating));
+            List<MirageChunkKey> ordered = orderKeysForStreaming(missing, slabX, request.side(), eyeX, eyeZ);
+            this.pendingJobs.put(channel, new PendingJob(stamp, seamId, level, rotating, Set.copyOf(missing)));
             this.schedule.submit(channel, seamId, primary, ordered);
+            this.ensureWorkerStarted();
             this.schedulerLock.notifyAll();
         }
     }
@@ -218,28 +206,36 @@ public final class MirageServerManager {
                     LOGGER.warn("mirage generation failed for {}: {}", work.channel(), failure.toString());
                     generated = List.of();
                 }
-                synchronized (this.schedulerLock) {
-                    this.inFlight.removeAll(work.keys());
-                    if (work.epoch() != this.epoch) {
-                        continue; // the server unloaded while this batch was generating
-                    }
-                    if (generated.isEmpty()) {
-                        continue;
-                    }
-                    // Commit before every other consideration: even a batch generated for a request
-                    // the player has already replaced is valid work and must not be thrown away.
-                    this.store(work.seamId(), generated);
-                }
-                PlayerQueue queue = this.queues.get(work.channel());
-                if (queue != null) {
-                    queue.enqueueBatch(work.seamId(), generated);
-                }
+                this.publishBatch(work, generated);
             }
         } finally {
             // Let a later request start a fresh thread instead of parking on a dead one.
             synchronized (this.schedulerLock) {
                 if (this.worker == Thread.currentThread()) {
                     this.worker = null;
+                }
+            }
+        }
+    }
+
+    private void publishBatch(Work work, List<MirageChunkPayload> generated) {
+        synchronized (this.schedulerLock) {
+            if (work.stamp().epoch() != this.epoch.get() || generated.isEmpty()) {
+                return;
+            }
+            this.store(new CacheKey(work.stamp().epoch(), work.seamId()), generated);
+            // Other players may have requested the same keys while this mini-batch was running.
+            // Each recipient uses its own stamp. A reconnect must issue a fresh cache lookup.
+            for (Map.Entry<PlayerSideKey, PendingJob> entry : this.pendingJobs.entrySet()) {
+                PendingJob job = entry.getValue();
+                if (job.seamId() == work.seamId() && job.level() == work.level() && isCurrent(job.stamp())
+                        && (!job.stamp().playerId().equals(work.stamp().playerId())
+                                || job.stamp().equals(work.stamp()))) {
+                    PlayerStream stream = this.queues.get(entry.getKey());
+                    if (stream != null && stream.stamp().equals(job.stamp())) {
+                        stream.queue().enqueueBatch(job.seamId(),
+                                generated.stream().filter(payload -> job.requested().contains(payload.key())).toList());
+                    }
                 }
             }
         }
@@ -273,98 +269,192 @@ public final class MirageServerManager {
                     this.pendingJobs.remove(batch.channel());
                     continue;
                 }
-                this.inFlight.addAll(batch.keys());
-                return new Work(batch.channel(), batch.seamId(), job.level(), job.rotating(),
-                        batch.keys(), this.epoch);
+                return new Work(batch.channel(), job.stamp(), batch.seamId(), job.level(), job.rotating(),
+                        batch.keys());
             }
         }
     }
 
-    /** Cache hit or already in flight: generating it again would be pure waste. */
+    /** Only one worker selects batches, so its previous batch is already published here. */
     private boolean alreadyDoneLocked(MirageChunkKey key) {
-        if (this.inFlight.contains(key)) {
-            return true;
-        }
-        synchronized (this.cache) {
-            Map<MirageChunkKey, MirageChunkPayload> group =
-                    this.cache.get(seamId(key.slabX(), key.side()));
-            return group != null && group.containsKey(key);
-        }
+        Map<MirageChunkKey, MirageChunkPayload> group =
+                this.cache.get(new CacheKey(this.epoch.get(), seamId(key.slabX(), key.side())));
+        return group != null && group.containsKey(key);
     }
 
-    /** Up to {@value #MAX_SENDS_PER_TICK} payloads per tick, round-robin over players/sides. */
+    /** Up to {@value #MAX_SENDS_PER_TICK} payloads per tick, round-robin over players. */
     @SubscribeEvent
     public void onServerTick(ServerTickEvent.Post event) {
-        if (this.queues.isEmpty()) {
+        if (this.sendOrder.isEmpty()) {
             return;
         }
         MinecraftServer server = event.getServer();
-        int budget = MAX_SENDS_PER_TICK;
-        for (Map.Entry<PlayerSideKey, PlayerQueue> entry : this.queues.entrySet()) {
-            if (budget <= 0) {
-                return;
-            }
-            PlayerQueue queue = entry.getValue();
-            MirageChunkPayload payload;
-            while (budget > 0 && (payload = queue.poll()) != null) {
-                ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey().playerId());
-                if (player == null) {
-                    queue.clear();
-                    break;
+        List<UUID> active = new ArrayList<>();
+        synchronized (this.schedulerLock) {
+            for (UUID playerId : this.sendOrder) {
+                if (hasQueued(playerId, MirageChunkKey.WEST_BAND_INTO_EAST)
+                        || hasQueued(playerId, MirageChunkKey.EAST_BAND_INTO_WEST)) {
+                    active.add(playerId);
                 }
-                this.send(player, payload);
-                budget--;
+            }
+        }
+        Map<UUID, Boolean> westFirst = new HashMap<>();
+        dispatchRoundRobin(this.sendOrder, active, playerId -> {
+            ServerPlayer player = server.getPlayerList().getPlayer(playerId);
+            if (player == null) {
+                invalidatePlayer(playerId);
+                return false;
+            }
+            boolean west = westFirst.getOrDefault(playerId, (server.getTickCount() & 1) == 0);
+            byte first = west ? MirageChunkKey.WEST_BAND_INTO_EAST : MirageChunkKey.EAST_BAND_INTO_WEST;
+            byte second = west ? MirageChunkKey.EAST_BAND_INTO_WEST : MirageChunkKey.WEST_BAND_INTO_EAST;
+            if (!sendNext(player, first) && !sendNext(player, second)) {
+                return false;
+            }
+            westFirst.put(playerId, !west);
+            return true;
+        });
+    }
+
+    static void dispatchRoundRobin(LinkedHashSet<UUID> order, List<UUID> active, Predicate<UUID> sendOne) {
+        int cap = active.size() == 1 ? MAX_SENDS_PER_TICK : MULTIPLAYER_SEND_CAP;
+        int remaining = MAX_SENDS_PER_TICK;
+        ArrayDeque<UUID> round = new ArrayDeque<>(active);
+        for (int i = 0; i < cap && remaining > 0 && !round.isEmpty(); i++) {
+            int size = round.size();
+            for (int j = 0; j < size && remaining > 0; j++) {
+                UUID playerId = round.removeFirst();
+                if (sendOne.test(playerId)) {
+                    remaining--;
+                    round.addLast(playerId);
+                    order.remove(playerId);
+                    order.add(playerId);
+                }
             }
         }
     }
 
+    private boolean hasQueued(UUID playerId, byte side) {
+        PlayerStream stream = this.queues.get(new PlayerSideKey(playerId, side));
+        return stream != null && stream.queue().queuedCount() > 0;
+    }
+
+    private boolean sendNext(ServerPlayer player, byte side) {
+        synchronized (this.schedulerLock) {
+            PlayerStream stream = this.queues.get(new PlayerSideKey(player.getUUID(), side));
+            if (stream == null) {
+                return false;
+            }
+            MirageChunkPayload payload;
+            while ((payload = stream.queue().poll()) != null) {
+                MirageChunkKey key = payload.key();
+                if (this.sendIfCurrent(player, stream.stamp(), key.slabX(), key.chunkZ(), payload)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
     @SubscribeEvent
-    public void onServerStopped(ServerStoppedEvent event) {
+    public void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        this.invalidatePlayer(event.getEntity().getUUID());
+    }
+
+    @SubscribeEvent
+    public void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+        this.invalidatePlayer(event.getEntity().getUUID());
+    }
+
+    @SubscribeEvent
+    public void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
+        this.invalidatePlayer(event.getEntity().getUUID());
+    }
+
+    void invalidatePlayer(UUID playerId) {
+        synchronized (this.schedulerLock) {
+            this.generations.remove(playerId);
+            for (byte side : new byte[] {MirageChunkKey.WEST_BAND_INTO_EAST, MirageChunkKey.EAST_BAND_INTO_WEST}) {
+                PlayerSideKey channel = new PlayerSideKey(playerId, side);
+                this.queues.remove(channel);
+                this.pendingJobs.remove(channel);
+                this.schedule.remove(channel);
+            }
+        }
+        this.sendOrder.remove(playerId);
+        this.requestBudgets.remove(playerId);
+    }
+
+    @SubscribeEvent
+    public void onServerStopping(ServerStoppingEvent event) {
         this.clearAll();
     }
 
     @SubscribeEvent
     public void onLevelUnload(LevelEvent.Unload event) {
         if (event.getLevel() instanceof ServerLevel level
-                && level.dimension() == DimBlendRegistries.ROTATING_LEVEL) {
+                && DimBlendRegistries.ROTATING_LEVEL.equals(level.dimension())) {
             this.clearAll();
         }
     }
 
-    private void clearAll() {
+    void clearAll() {
         synchronized (this.schedulerLock) {
             // A batch generated under the old epoch must not re-populate cleared state.
-            this.epoch++;
+            this.epoch.incrementAndGet();
+            this.generations.clear();
             this.schedule.clear();
             this.pendingJobs.clear();
-            this.inFlight.clear();
-            this.schedulerLock.notifyAll();
-        }
-        for (PlayerQueue queue : this.queues.values()) {
-            queue.clear();
-        }
-        this.queues.clear();
-        synchronized (this.cache) {
+            this.queues.clear();
             this.cache.clear();
         }
+        this.requestBudgets.clear();
+        this.sendOrder.clear();
     }
 
-    private void send(ServerPlayer player, MirageChunkPayload payload) {
-        player.connection.send(new ClientboundCustomPayloadPacket(payload));
+    DeliveryStamp stamp(UUID playerId, ResourceKey<Level> levelKey) {
+        synchronized (this.schedulerLock) {
+            long generation = this.generations.computeIfAbsent(playerId, ignored -> ++this.nextGeneration);
+            return new DeliveryStamp(playerId, generation, levelKey, this.epoch.get());
+        }
     }
 
-    private void send(ServerPlayer player, BandSeamInfoPayload payload) {
+    boolean isCurrent(DeliveryStamp stamp) {
+        synchronized (this.schedulerLock) {
+            Long generation = this.generations.get(stamp.playerId());
+            return generation != null && generation == stamp.generation() && stamp.epoch() == this.epoch.get();
+        }
+    }
+
+    boolean allowRequest(UUID playerId, int tick) {
+        RequestBudget budget = this.requestBudgets.computeIfAbsent(playerId, ignored -> new RequestBudget(tick));
+        return budget.consume(tick);
+    }
+
+    static boolean withinSeamDistance(double x, int chunkZ, int slabX, int targetChunkZ) {
+        return Math.abs(x - slabX) <= MAX_SEAM_DISTANCE && Math.abs((long) chunkZ - targetChunkZ) <= 32L;
+    }
+
+    private boolean sendIfCurrent(ServerPlayer player, DeliveryStamp stamp,
+            int slabX, int targetChunkZ, CustomPacketPayload payload) {
+        ServerLevel level = player.serverLevel();
+        if (level.getServer().getPlayerList().getPlayer(stamp.playerId()) != player
+                || !isCurrent(stamp)
+                || !DimBlendRegistries.ROTATING_LEVEL.equals(level.dimension())
+                || !level.dimension().equals(stamp.levelKey())
+                || !withinSeamDistance(player.getX(), player.getBlockZ() >> 4, slabX, targetChunkZ)
+                || !NetworkRegistry.hasChannel(player.connection, payload.type().id())) {
+            return false;
+        }
         player.connection.send(new ClientboundCustomPayloadPacket(payload));
+        return true;
     }
 
     private Map<MirageChunkKey, MirageChunkPayload> cached(
-            long seamId, List<MirageChunkKey> targets) {
+            CacheKey cacheKey, List<MirageChunkKey> targets) {
         Map<MirageChunkKey, MirageChunkPayload> out = new LinkedHashMap<>();
-        synchronized (this.cache) {
-            Map<MirageChunkKey, MirageChunkPayload> group = this.cache.get(seamId);
-            if (group == null) {
-                return out;
-            }
+        Map<MirageChunkKey, MirageChunkPayload> group = this.cache.get(cacheKey);
+        if (group != null) {
             for (MirageChunkKey key : targets) {
                 MirageChunkPayload payload = group.get(key);
                 if (payload != null) {
@@ -375,23 +465,17 @@ public final class MirageServerManager {
         return out;
     }
 
-    private void store(long seamId, List<MirageChunkPayload> payloads) {
-        synchronized (this.cache) {
-            Map<MirageChunkKey, MirageChunkPayload> group =
-                    this.cache.computeIfAbsent(seamId, ignored -> new LinkedHashMap<>());
-            for (MirageChunkPayload payload : payloads) {
-                group.put(payload.key(), payload);
-            }
-            while (group.size() > MAX_CHUNKS_PER_SEAM) {
-                Iterator<MirageChunkKey> eldest = group.keySet().iterator();
-                eldest.next();
-                eldest.remove();
-            }
-            while (this.cache.size() > MAX_CACHED_SEAMS) {
-                Iterator<Long> eldest = this.cache.keySet().iterator();
-                eldest.next();
-                eldest.remove();
-            }
+    private void store(CacheKey cacheKey, List<MirageChunkPayload> payloads) {
+        LinkedHashMap<MirageChunkKey, MirageChunkPayload> group =
+                this.cache.computeIfAbsent(cacheKey, ignored -> new LinkedHashMap<>());
+        for (MirageChunkPayload payload : payloads) {
+            group.put(payload.key(), payload);
+        }
+        while (group.size() > MAX_CHUNKS_PER_SEAM) {
+            group.pollFirstEntry();
+        }
+        while (this.cache.size() > MAX_CACHED_SEAMS) {
+            this.cache.pollFirstEntry();
         }
     }
 
@@ -500,7 +584,7 @@ public final class MirageServerManager {
     static final class PlayerQueue {
         private static final long NO_SEAM = Long.MIN_VALUE;
 
-        private final ConcurrentLinkedQueue<MirageChunkPayload> payloads = new ConcurrentLinkedQueue<>();
+        private final ArrayDeque<MirageChunkPayload> payloads = new ArrayDeque<>();
         private final Set<MirageChunkKey> queuedKeys = new HashSet<>();
         private long currentSeamId = NO_SEAM;
 
@@ -522,6 +606,9 @@ public final class MirageServerManager {
             for (MirageChunkPayload payload : batch) {
                 if (this.queuedKeys.add(payload.key())) {
                     this.payloads.add(payload);
+                    if (this.payloads.size() > MAX_CHUNKS_PER_SEAM) {
+                        this.poll();
+                    }
                     added = true;
                 }
             }
@@ -555,20 +642,50 @@ public final class MirageServerManager {
         }
     }
 
-    private record PlayerSideKey(UUID playerId, byte side) {
+    record PlayerSideKey(UUID playerId, byte side) {
+    }
+
+    record DeliveryStamp(UUID playerId, long generation, ResourceKey<Level> levelKey, long epoch) {
+    }
+
+    private record PlayerStream(DeliveryStamp stamp, PlayerQueue queue) {
+    }
+
+    private record CacheKey(long epoch, long seamId) {
+    }
+
+    private static final class RequestBudget {
+        private int lastTick;
+        private int credits = REQUEST_BURST * REQUEST_REFILL_TICKS;
+
+        RequestBudget(int tick) {
+            this.lastTick = tick;
+        }
+
+        boolean consume(int tick) {
+            long elapsed = Integer.toUnsignedLong(tick - this.lastTick);
+            this.lastTick = tick;
+            this.credits = (int) Math.min(REQUEST_BURST * REQUEST_REFILL_TICKS, this.credits + elapsed);
+            if (this.credits < REQUEST_REFILL_TICKS) {
+                return false;
+            }
+            this.credits -= REQUEST_REFILL_TICKS;
+            return true;
+        }
     }
 
     /** Everything the worker needs to generate a mini-batch; the level is the live server level. */
     private record Work(
             PlayerSideKey channel,
+            DeliveryStamp stamp,
             long seamId,
             ServerLevel level,
             RotatingChunkGenerator rotating,
-            List<MirageChunkKey> keys,
-            long epoch) {
+            List<MirageChunkKey> keys) {
     }
 
     /** Per-channel scheduling metadata, paired with the scheduler's key order. */
-    private record PendingJob(long seamId, ServerLevel level, RotatingChunkGenerator rotating) {
+    private record PendingJob(DeliveryStamp stamp, long seamId, ServerLevel level,
+            RotatingChunkGenerator rotating, Set<MirageChunkKey> requested) {
     }
 }

@@ -176,6 +176,7 @@
   "screen.dimblend_experience.perf.scope.server": "server",
   "screen.dimblend_experience.perf.scope.client": "this computer",
   "screen.dimblend_experience.perf.message.checking": "Checking…",
+  "screen.dimblend_experience.perf.message.rate_limited": "Wait two seconds between server checks.",
   "screen.dimblend_experience.perf.message.applying": "Applying the fix on the server…",
   "screen.dimblend_experience.perf.message.fixed": "Fix applied.",
   "screen.dimblend_experience.perf.message.fix_failed": "The fix failed; see the game log.",

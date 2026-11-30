@@ -8,10 +8,9 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.JukeboxBlockEntity;
 
 /**
- * 空盘判定 + 服务端曲终推进所需的曲库信息（服务端只管 hash 与时长，不读音频字节）。
+ * 空盘判定与服务端曲终推进。
  *
- * <p>服务端曲库 = 各客户端曲库的目录名并集的保守估计：实际只存“站台有哪些 hash”，
- * 由客户端上报（{@code radio_hello}）或运维约定保证一致；缺失 hash 的客户端自行跳过。</p>
+ * <p>曲终以服务端曲库里的时长为准，缺失 hash 的客户端自行跳过。</p>
  */
 public final class RadioControl {
     /** 空盘：BE 是唱片机且槽空。songPlayer 状态不看（radio 播时它恒 null）。 */

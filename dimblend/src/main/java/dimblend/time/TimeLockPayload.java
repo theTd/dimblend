@@ -1,7 +1,6 @@
 package dimblend.time;
 
-import dimblend.client.ClientDayTimeWrite;
-import dimblend.client.ClientTimeLock;
+import dimblend.network.CoreClientReceivers;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
@@ -38,13 +37,6 @@ public record TimeLockPayload(int modeId, long time) implements CustomPacketPayl
 
     private static void handle(TimeLockPayload payload, IPayloadContext context) {
         // PayloadRegistrar already wraps handlers onto the main thread.
-        TimeLockTarget.Mode[] modes = TimeLockTarget.Mode.values();
-        if (payload.modeId() < 0 || payload.modeId() >= modes.length) {
-            return;
-        }
-        TimeLockTarget.Mode mode = modes[payload.modeId()];
-        ClientTimeLock.apply(mode, payload.time());
-        mode.restoreDayTime(payload.time()).ifPresent(dayTime ->
-                ClientDayTimeWrite.restore(context.player().level(), dayTime));
+        CoreClientReceivers.TIME_LOCK.accept(payload, context);
     }
 }

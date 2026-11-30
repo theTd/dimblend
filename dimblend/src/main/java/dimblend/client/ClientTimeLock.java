@@ -37,6 +37,11 @@ public final class ClientTimeLock {
         ClientSkyTimeTrace.timeLockChanged(previous, target);
     }
 
+    public static synchronized void reset() {
+        target = TimeLockTarget.NONE;
+        twilightWander = twilightMid();
+    }
+
     public static TimeLockTarget target() {
         return target;
     }

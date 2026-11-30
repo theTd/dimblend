@@ -2,6 +2,8 @@ package dimblend.experience.nickname;
 
 import dimblend.experience.Config;
 import dimblend.experience.DimBlend;
+import java.util.Map;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -16,9 +18,10 @@ public final class NicknameSync {
 
     @SubscribeEvent
     public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
-        if (event.getEntity() instanceof ServerPlayer player && Config.NICKNAME.get()) {
-            PacketDistributor.sendToPlayer(player,
-                    new NicknameSyncPayload(NicknameStore.get(player.server).view()));
+        if (event.getEntity() instanceof ServerPlayer player) {
+            Map<ResourceLocation, String> nicknames =
+                    Config.NICKNAME.get() ? NicknameStore.get(player.server).view() : Map.of();
+            PacketDistributor.sendToPlayer(player, new NicknameSyncPayload(nicknames));
         }
     }
 

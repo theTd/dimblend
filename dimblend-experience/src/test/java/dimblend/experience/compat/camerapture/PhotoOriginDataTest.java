@@ -63,4 +63,27 @@ class PhotoOriginDataTest {
                 IllegalArgumentException.class,
                 () -> new PhotoOriginData.Origin(ROTATING, Double.NaN, 0.0, 0.0));
     }
+
+    @Test
+    void capacityEvictsOnlyTheOldestAndKeepsOtherPlayersPendingOrigins() {
+        PhotoOriginData.clearPending();
+        var origin = new PhotoOriginData.Origin(ROTATING, 1.0, 2.0, 3.0);
+        var updated = new PhotoOriginData.Origin(ROTATING, 4.0, 5.0, 6.0);
+        try {
+            for (int i = 0; i < 1024; i++) {
+                PhotoOriginData.record(new java.util.UUID(0, i), origin);
+            }
+            PhotoOriginData.record(new java.util.UUID(0, 0), updated);
+            PhotoOriginData.record(new java.util.UUID(1, 0), updated);
+            assertNull(PhotoOriginData.take(new java.util.UUID(0, 1)));
+            assertEquals(updated, PhotoOriginData.take(new java.util.UUID(0, 0)));
+            assertEquals(origin, PhotoOriginData.take(new java.util.UUID(0, 1023)));
+            assertEquals(updated, PhotoOriginData.take(new java.util.UUID(1, 0)));
+            assertNull(PhotoOriginData.take(new java.util.UUID(1, 0)));
+            PhotoOriginData.clearPending();
+            assertNull(PhotoOriginData.take(new java.util.UUID(0, 2)));
+        } finally {
+            PhotoOriginData.clearPending();
+        }
+    }
 }

@@ -10,10 +10,12 @@ import dimblend.radio.mixin.client.SoundEngineAccessor;
 import dimblend.radio.mixin.client.SoundManagerAccessor;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.core.BlockPos;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.event.TagsUpdatedEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -81,10 +83,6 @@ public final class RadioController {
     private static boolean helloSent;
     private static final Map<String, Boolean> MISSING_WARNED = new HashMap<>();
 
-    public static void onStateChanged() {
-        // 下一个客户端 tick 对账（S2C 在网络线程到达，这里只标记）
-    }
-
     /** A device/resource reload is an interruption, even if OpenAL had buffered the final seconds. */
     public static void onSoundReload() {
         RadioAcousticController.reset();
@@ -104,22 +102,30 @@ public final class RadioController {
     }
 
     @SubscribeEvent
+    public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        resetSession();
+    }
+
+    private static void resetSession() {
+        stopAll();
+        PLAYBACKS.clear();
+        REQUESTS.clear();
+        MISSING_WARNED.clear();
+        ClientRadioState.clear();
+        helloSent = false;
+    }
+
+    @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) {
-            stopAll();
-            PLAYBACKS.clear();
-            REQUESTS.clear();
-            // 退到标题/换服：离线期间的删除收不到，旧状态留着会在重进后重播已拆的电台；
-            // 进服时服务端补推全量（PlayerLoggedIn），这里清空不丢真实状态
-            ClientRadioState.clear();
-            // 退到标题/换服后重发 hello：否则服务端曲库时长永为 -1 兜底（180s），切歌时钟错乱
-            helloSent = false;
+            resetSession();
             return;
         }
-        if (!helloSent) {
+        ClientPacketListener connection = mc.getConnection();
+        if (!helloSent && connection != null) {
             helloSent = true;
-            sendHello();
+            sendHello(mc, connection);
         }
         // 只留当前维度：别的维度的删除广播收不到（见 ClientRadioState.retainDimension）
         ClientRadioState.retainDimension(mc.level.dimension().location().toString());
@@ -132,14 +138,23 @@ public final class RadioController {
                 RELEASING.stream().map(releasing -> releasing.instance).toList());
     }
 
-    private static void sendHello() {
+    private static void sendHello(Minecraft mc, ClientPacketListener connection) {
         Util.ioPool().execute(() -> {
             try {
                 RadioLibrary.scanNow();
                 var catalog = RadioLibrary.catalogView();
-                PacketDistributor.sendToServer(new RadioHelloPayload(catalog));
-                int tracks = catalog.values().stream().mapToInt(java.util.Map::size).sum();
-                DimBlendRadio.LOGGER.info("[radio] hello sent: {} stations, {} tracks", catalog.size(), tracks);
+                mc.execute(() -> {
+                    if (!helloSent || mc.getConnection() != connection) {
+                        return; // The scan belonged to a connection that has since closed.
+                    }
+                    try {
+                        PacketDistributor.sendToServer(new RadioHelloPayload(catalog));
+                        int tracks = catalog.values().stream().mapToInt(Map::size).sum();
+                        DimBlendRadio.LOGGER.info("[radio] hello sent: {} stations, {} tracks", catalog.size(), tracks);
+                    } catch (RuntimeException e) {
+                        DimBlendRadio.LOGGER.warn("[radio] hello failed", e);
+                    }
+                });
             } catch (Exception e) {
                 DimBlendRadio.LOGGER.warn("[radio] hello failed", e);
             }

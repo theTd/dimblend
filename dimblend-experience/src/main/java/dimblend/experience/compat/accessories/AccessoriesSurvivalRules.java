@@ -1,19 +1,11 @@
 package dimblend.experience.compat.accessories;
 
-import io.wispforest.owo.ui.layers.Layer;
-import java.util.function.Consumer;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.GameType;
 import org.jetbrains.annotations.Nullable;
 
-/**
- * Survival inventory keeps the Accessories button hidden and unclickable; creative/adventure/spectator
- * keep the stock behavior. Client types are isolated in a nested holder so the common-side packet
- * guard never resolves client classes on a dedicated server.
- */
+/** Shared survival-mode checks for accessory inventory restrictions. */
 public final class AccessoriesSurvivalRules {
 
     public static boolean isSurvivalMode(@Nullable GameType mode) {
@@ -37,36 +29,6 @@ public final class AccessoriesSurvivalRules {
             return isSurvivalMode(serverPlayer.gameMode.getGameModeForPlayer());
         }
         return !player.isCreative() && !player.isSpectator();
-    }
-
-    public static boolean isClientSurvival() {
-        return ClientAccess.isSurvival();
-    }
-
-    public static Consumer<Layer<?, ?>.Instance> wrapLayerInitializer(
-            Consumer<Layer<?, ?>.Instance> upstreamInitializer) {
-        return ClientAccess.wrapLayerInitializer(upstreamInitializer);
-    }
-
-    private static final class ClientAccess {
-
-        private static boolean isSurvival() {
-            Minecraft minecraft = Minecraft.getInstance();
-            return minecraft.gameMode != null && isSurvivalMode(minecraft.gameMode.getPlayerMode());
-        }
-
-        private static Consumer<Layer<?, ?>.Instance> wrapLayerInitializer(
-                Consumer<Layer<?, ?>.Instance> upstreamInitializer) {
-            return instance -> {
-                if (instance.screen instanceof InventoryScreen && isSurvival()) {
-                    return;
-                }
-                upstreamInitializer.accept(instance);
-            };
-        }
-
-        private ClientAccess() {
-        }
     }
 
     private AccessoriesSurvivalRules() {

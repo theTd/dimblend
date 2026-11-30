@@ -1,8 +1,19 @@
 package dimblend.experience.client;
 
 import dimblend.experience.DimBlend;
+import dimblend.experience.chassis.ChassisEvents;
+import dimblend.experience.chassis.ChassisNetwork;
+import dimblend.experience.chassis.ChassisSelection;
+import dimblend.experience.compat.create.TrainHornNetwork;
 import dimblend.experience.compat.simurail.ClientDeadmanLatch;
+import dimblend.experience.compat.simurail.ClientMinimumSpeedState;
+import dimblend.experience.compat.simurail.MinimumSpeedSync;
+import dimblend.experience.compat.simurail.TrainDeadmanNetwork;
 import dimblend.experience.exploration.ClientFarCurseTier;
+import dimblend.experience.exploration.ExplorationNetwork;
+import dimblend.experience.nickname.ClientNicknames;
+import dimblend.experience.nickname.NicknameNetwork;
+import dimblend.experience.tuning.TuningNetwork;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -20,7 +31,18 @@ public final class DimBlendClient {
 
     @SubscribeEvent
     public static void onClientSetup(FMLClientSetupEvent event) {
+        ChassisNetwork.SCREEN_RECEIVER.install(ChassisScreen::apply);
+        TuningNetwork.SNAPSHOT_RECEIVER.install(TuningClient::receive);
+        TuningNetwork.PERF_REPORT_RECEIVER.install(TuningClient::receivePerfReport);
+        TrainDeadmanNetwork.LATCH_RECEIVER.install(payload -> ClientDeadmanLatch.set(payload.dim(), payload.carriages()));
+        MinimumSpeedSync.ACTIVE_RECEIVER.install(ClientMinimumSpeedState::accept);
+        NicknameNetwork.SYNC_RECEIVER.install(payload -> ClientNicknames.replaceAll(payload.nicknames()));
+        ExplorationNetwork.TIER_RECEIVER.install(payload -> ClientFarCurseTier.set(payload.tier()));
+        if (ChassisEvents.available()) {
+            ChassisSelection.installClientTrackRule(ChassisClientTrackRule::matches);
+        }
         if (net.neoforged.fml.ModList.get().isLoaded("create")) {
+            TrainHornNetwork.HORN_RECEIVER.install(TrainHornClient::apply);
             // 思索条目按各自 mod 在场性逐条判断（simurail/create_connected/dndecor），
             // 所以这里只需要 Create 在场即可注册插件。
             event.enqueueWork(() -> net.createmod.ponder.foundation.PonderIndex.addPlugin(
@@ -65,13 +87,17 @@ public final class DimBlendClient {
         });
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(
                 (ClientPlayerNetworkEvent.LoggingOut logout) -> {
+                    TuningClient.onLogout();
                     ClientFarCurseTier.reset();
+                    ClientNicknames.reset();
                     ClientDeadmanLatch.reset();
                     if (net.neoforged.fml.ModList.get().isLoaded("tacz")) {
                         dimblend.experience.compat.tacz.TaczReloadInspectClient.resetAll();
                     }
-                    dimblend.experience.compat.simurail.ClientMinimumSpeedState.reset();
-                    TrainHornClient.reset();
+                    ClientMinimumSpeedState.reset();
+                    if (net.neoforged.fml.ModList.get().isLoaded("create")) {
+                        TrainHornClient.reset();
+                    }
                     dimblend.experience.compat.connected.LinkedTransmitterDiagnostics.reset();
                 }));
     }

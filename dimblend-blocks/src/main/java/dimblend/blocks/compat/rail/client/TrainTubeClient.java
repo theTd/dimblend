@@ -6,6 +6,7 @@ import com.simibubi.create.content.fluids.PipeAttachmentModel;
 import com.simibubi.create.foundation.model.ModelSwapper;
 
 import dimblend.blocks.DimBlendBlocks;
+import dimblend.blocks.compat.rail.TrainTubeClientBridge;
 import dimblend.blocks.compat.rail.TrainTubes;
 
 import net.minecraft.client.resources.model.BakedModel;
@@ -27,6 +28,10 @@ public final class TrainTubeClient {
     }
 
     public static void register(IEventBus modEventBus) {
+        TrainTubeClientBridge.install(payload -> {
+            ClientTrainTubeLinks.accept(payload.dimension(), payload.links(), payload.selection());
+            ClientTrainTubePools.accept(payload.dimension(), payload.pools());
+        }, ClientTrainTubePools::fluidFor);
         NeoForge.EVENT_BUS.addListener(TrainTubeCableRenderer::onRenderLevelStage);
         NeoForge.EVENT_BUS.addListener(TrainTubeClient::onLoggingOut);
         modEventBus.addListener(TrainTubeClient::onModifyBakingResult);

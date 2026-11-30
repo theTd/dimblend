@@ -1,5 +1,6 @@
 package dimblend.dragonchase.chase;
 
+import java.util.List;
 import net.minecraft.advancements.AdvancementHolder;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -27,14 +28,19 @@ final class ChaseAdvancements {
     /** Awards to every player of this level within {@code radius} blocks (horizontal) of the point. */
     static void grantWithin(ServerLevel level, double centerX, double centerZ, ResourceLocation advancement,
             String criterion) {
+        List<ServerPlayer> nearby = level.players().stream().filter(player -> ChaseMath.withinRadius(
+                player.getX(), player.getZ(), centerX, centerZ, ChaseMath.ADVANCEMENT_RADIUS)).toList();
+        grantTo(level, nearby, advancement, criterion);
+    }
+
+    static void grantTo(ServerLevel level, List<ServerPlayer> recipients, ResourceLocation advancement,
+            String criterion) {
         AdvancementHolder holder = level.getServer().getAdvancements().get(advancement);
         if (holder == null) {
             return;
         }
-        for (ServerPlayer player : level.players()) {
-            if (ChaseMath.withinRadius(player.getX(), player.getZ(), centerX, centerZ, ChaseMath.ADVANCEMENT_RADIUS)) {
-                player.getAdvancements().award(holder, criterion);
-            }
+        for (ServerPlayer player : recipients) {
+            player.getAdvancements().award(holder, criterion);
         }
     }
 

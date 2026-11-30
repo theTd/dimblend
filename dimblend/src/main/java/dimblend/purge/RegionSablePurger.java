@@ -1,12 +1,12 @@
 package dimblend.purge;
 
 import com.mojang.logging.LogUtils;
-import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.SubLevelHelper;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.ticket.SubLevelLoadingTicket;
 import dev.ryanhcode.sable.api.sublevel.ticket.SubLevelTicketInfo;
+import dev.ryanhcode.sable.companion.SableCompanion;
 import dev.ryanhcode.sable.companion.math.BoundingBox3d;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.storage.HoldingSubLevel;
@@ -83,7 +83,6 @@ final class RegionSablePurger implements SablePurgeBridge {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final double BOUNDING_BOX_MARGIN = 1.0D;
     private static final double PLAYER_SAFETY_MARGIN = 4.0D;
-    private static final double TRACKING_PLAUSIBILITY_MARGIN = 32.0D;
     /** Bound on Sable holding-region files opened per orphan sweep (each is a 32x32 chunk index). */
     private static final int MAX_ORPHAN_REGION_FILES_PER_SCAN = 4;
     /** Bound on sub-levels deleted by one orphan sweep; the rest wait for the next scan. */
@@ -111,7 +110,8 @@ final class RegionSablePurger implements SablePurgeBridge {
             ServerLevel level,
             long nowTick,
             long idleTicks,
-            LongPredicate inPlotGrid) {
+            LongPredicate inPlotGrid,
+            PurgeAction action) {
         if (!(SubLevelContainer.getContainer(level) instanceof ServerSubLevelContainer container)) {
             this.idleTracker.clear();
             return 0;
@@ -152,26 +152,35 @@ final class RegionSablePurger implements SablePurgeBridge {
             if (chain == null) {
                 continue;
             }
-            boolean released = false;
-            for (ServerSubLevel subLevel : chain) {
-                ObjectSet<SubLevelLoadingTicket<?>> tickets = activeTickets.get(subLevel);
-                if (tickets != null && !tickets.isEmpty()) {
-                    for (SubLevelLoadingTicket<?> ticket : new ArrayList<>(tickets)) {
-                        released |= removeTicketUnchecked(container, subLevel, ticket);
-                    }
-                }
-                if (containerAcc.dimblend$getAllTickets().remove(subLevel.getUniqueId()) != null) {
-                    SubLevelTicketsSavedData.getOrLoad(level).setDirty();
-                    released = true;
-                }
-            }
-            if (released) {
+            if (releaseChain(level, container, containerAcc, chain, inPlotGrid, null, action)) {
                 unticketedChains++;
-                LOGGER.info("dimblend purge: released force-load ticket(s) on unmanned Sable chain {} ({} member(s))",
-                        root, chain.size());
             }
         }
-        return unticketedChains;
+        return action.dryRun() ? 0 : unticketedChains;
+    }
+
+    @Override
+    public boolean hasActiveSubLevel(ServerLevel level, int regionX, int regionZ) {
+        ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+        if (container == null) {
+            return false;
+        }
+        long key = RegionPurgePlanner.key(regionX, regionZ);
+        for (ServerSubLevel sub : container.getAllSubLevels()) {
+            if (sub.isRemoved()) {
+                continue;
+            }
+            Vector3dc pose = sub.logicalPose().position();
+            var bounds = sub.boundingBox();
+            if (SableRegionPurgeMath.poseRegionKey(pose.x(), pose.z()) == key
+                    || (SableRegionPurgeMath.regionCoordOfBlock(bounds.minX()) <= regionX
+                            && SableRegionPurgeMath.regionCoordOfBlock(bounds.maxX()) >= regionX
+                            && SableRegionPurgeMath.regionCoordOfBlock(bounds.minZ()) <= regionZ
+                            && SableRegionPurgeMath.regionCoordOfBlock(bounds.maxZ()) >= regionZ)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
@@ -180,6 +189,8 @@ final class RegionSablePurger implements SablePurgeBridge {
             int regionX,
             int regionZ,
             LongSet terrainRegionsRemaining,
+            LongPredicate protectedRegion,
+            PurgeAction action,
             @Nullable IOWorker entityWorker,
             @Nullable IOWorker poiWorker) {
         if (!(SubLevelContainer.getContainer(level) instanceof ServerSubLevelContainer container)) {
@@ -200,11 +211,19 @@ final class RegionSablePurger implements SablePurgeBridge {
         Set<HoldingCandidateChunk> modifiedChunks = new LinkedHashSet<>();
         Map<UUID, HoldingEntry> entriesByUuid = collectEntries(
                 candidateChunks, storageAcc, storageFolder, containerAcc.dimblend$getAllTickets(),
-                container, regionX, regionZ, modifiedChunks);
+                container, regionX, regionZ, modifiedChunks, !action.dryRun() && action.stillActive().getAsBoolean());
 
         Set<HoldingEntry> toDelete = selectEntriesForPurge(
                 entriesByUuid, container, containerAcc.dimblend$getAllTickets(),
-                regionX, regionZ, terrainRegionsRemaining);
+                regionX, regionZ, terrainRegionsRemaining, protectedRegion);
+        if (!action.permitsMutation(() -> {
+            if (!toDelete.isEmpty()) {
+                LOGGER.info("[purge][dry-run] would delete {} Sable sub-level(s) for r.{}.{}",
+                        toDelete.size(), regionX, regionZ);
+            }
+        })) {
+            return 0;
+        }
         if (toDelete.isEmpty()) {
             if (modifiedChunks.isEmpty()) {
                 pruneTargetEmptyFiles(storage, storageAcc, storageFolder, regionX, regionZ);
@@ -314,6 +333,8 @@ final class RegionSablePurger implements SablePurgeBridge {
             ServerLevel level,
             LongSet terrainRegionsOnDisk,
             LongPredicate inPlotGrid,
+            LongPredicate protectedRegion,
+            PurgeAction action,
             @Nullable IOWorker entityWorker,
             @Nullable IOWorker poiWorker) {
         if (!(SubLevelContainer.getContainer(level) instanceof ServerSubLevelContainer container)) {
@@ -332,7 +353,7 @@ final class RegionSablePurger implements SablePurgeBridge {
         Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets = vanillaTickets(level);
 
         int unticketed = unticketOrphanChains(level, container, containerAcc, terrainRegionsOnDisk,
-                inPlotGrid, vanillaTickets);
+                inPlotGrid, vanillaTickets, action);
 
         Map<UUID, HoldingEntry> entriesByUuid = new LinkedHashMap<>();
         for (SubLevelHoldingChunk chunk : mapAcc.dimblend$getLoadedHoldingChunks().values()) {
@@ -343,8 +364,9 @@ final class RegionSablePurger implements SablePurgeBridge {
                 terrainRegionsOnDisk, inPlotGrid, entriesByUuid);
 
         Set<HoldingEntry> toDelete = selectOrphanEntries(level, entriesByUuid, container, allTickets,
-                terrainRegionsOnDisk, vanillaTickets, inPlotGrid, MAX_ORPHAN_PURGES_PER_SCAN);
-        if (toDelete.isEmpty()) {
+                terrainRegionsOnDisk, vanillaTickets, inPlotGrid, protectedRegion, MAX_ORPHAN_PURGES_PER_SCAN);
+        if (toDelete.isEmpty() || !action.permitsMutation(() ->
+                LOGGER.info("[purge][dry-run] would delete {} orphan Sable sub-level(s)", toDelete.size()))) {
             return 0;
         }
 
@@ -378,7 +400,8 @@ final class RegionSablePurger implements SablePurgeBridge {
             ServerSubLevelContainerAccessor containerAcc,
             LongSet terrainRegionsOnDisk,
             LongPredicate inPlotGrid,
-            Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets) {
+            Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets,
+            PurgeAction action) {
         Object2ObjectMap<ServerSubLevel, ObjectSet<SubLevelLoadingTicket<?>>> activeTickets =
                 containerAcc.dimblend$getActiveTickets();
         if (activeTickets.isEmpty()) {
@@ -397,29 +420,59 @@ final class RegionSablePurger implements SablePurgeBridge {
             if (!isChainEligibleForUnticket(level, chain, inPlotGrid, vanillaTickets, terrainRegionsOnDisk)) {
                 continue;
             }
-            boolean released = false;
-            for (ServerSubLevel subLevel : chain) {
-                ObjectSet<SubLevelLoadingTicket<?>> tickets = activeTickets.get(subLevel);
-                if (tickets != null && !tickets.isEmpty()) {
-                    for (SubLevelLoadingTicket<?> ticket : new ArrayList<>(tickets)) {
-                        released |= removeTicketUnchecked(container, subLevel, ticket);
-                    }
-                }
-                if (containerAcc.dimblend$getAllTickets().remove(subLevel.getUniqueId()) != null) {
-                    SubLevelTicketsSavedData.getOrLoad(level).setDirty();
-                    released = true;
-                }
-            }
-            if (released) {
+            if (releaseChain(level, container, containerAcc, chain, inPlotGrid, terrainRegionsOnDisk, action)) {
                 unticketed++;
-                LOGGER.info("dimblend purge: unticketed abandoned Sable chain {} in deleted terrain ({} member(s))",
-                        start.getUniqueId(), chain.size());
                 if (unticketed >= MAX_ORPHAN_UNTICKETS_PER_SCAN) {
                     break;
                 }
             }
         }
-        return unticketed;
+        return action.dryRun() ? 0 : unticketed;
+    }
+
+    /** Re-resolves the chain and its live protections immediately before removing any ticket. */
+    private static boolean releaseChain(ServerLevel level, ServerSubLevelContainer container,
+            ServerSubLevelContainerAccessor containerAcc, Collection<ServerSubLevel> expectedChain,
+            LongPredicate inPlotGrid, @Nullable LongSet terrainRegionsOnDisk, PurgeAction action) {
+        if (expectedChain.isEmpty() || !action.stillActive().getAsBoolean()) {
+            return false;
+        }
+        ServerSubLevel start = expectedChain.iterator().next();
+        Collection<ServerSubLevel> chain = SubLevelHelper.getLoadingDependencyChain(start);
+        if (!new HashSet<>(expectedChain).equals(new HashSet<>(chain))
+                || chain.stream().anyMatch(member -> container.getSubLevel(member.getUniqueId()) != member)
+                || !isChainEligibleForUnticket(level, chain, inPlotGrid, vanillaTickets(level), terrainRegionsOnDisk)) {
+            return false;
+        }
+        var activeTickets = containerAcc.dimblend$getActiveTickets();
+        var allTickets = containerAcc.dimblend$getAllTickets();
+        if (chain.stream().noneMatch(member ->
+                activeTickets.containsKey(member) || allTickets.containsKey(member.getUniqueId()))) {
+            return false;
+        }
+        UUID root = canonicalRoot(chain, new HashSet<>());
+        if (!action.permitsMutation(() -> LOGGER.info("[purge][dry-run] would unticket Sable chain {} ({} member(s))",
+                root, chain.size()))) {
+            return action.dryRun();
+        }
+        boolean released = false;
+        for (ServerSubLevel member : chain) {
+            ObjectSet<SubLevelLoadingTicket<?>> tickets = activeTickets.get(member);
+            if (tickets != null) {
+                for (SubLevelLoadingTicket<?> ticket : new ArrayList<>(tickets)) {
+                    released |= removeTicketUnchecked(container, member, ticket);
+                }
+            }
+            if (allTickets.remove(member.getUniqueId()) != null) {
+                SubLevelTicketsSavedData.getOrLoad(level).setDirty();
+                released = true;
+            }
+        }
+        if (released) {
+            LOGGER.info("dimblend purge: released force-load ticket(s) on unmanned Sable chain {} ({} member(s))",
+                    root, chain.size());
+        }
+        return released;
     }
 
     /**
@@ -502,6 +555,7 @@ final class RegionSablePurger implements SablePurgeBridge {
             LongSet terrainRegionsOnDisk,
             Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets,
             LongPredicate inPlotGrid,
+            LongPredicate protectedRegion,
             int budget) {
         if (entriesByUuid.isEmpty() || budget <= 0) {
             return Set.of();
@@ -535,7 +589,7 @@ final class RegionSablePurger implements SablePurgeBridge {
                 HoldingEntry entry = entriesByUuid.get(cur);
                 if (entry != null) {
                     component.add(entry);
-                    if (!isOrphanEntry(level, entry, terrainRegionsOnDisk, vanillaTickets, inPlotGrid)) {
+                    if (!isOrphanEntry(level, entry, terrainRegionsOnDisk, vanillaTickets, inPlotGrid, protectedRegion)) {
                         notOrphan = true;
                     }
                 }
@@ -568,10 +622,12 @@ final class RegionSablePurger implements SablePurgeBridge {
             HoldingEntry entry,
             LongSet terrainRegionsOnDisk,
             Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets,
-            LongPredicate inPlotGrid) {
+            LongPredicate inPlotGrid,
+            LongPredicate protectedRegion) {
         Vector3dc posePos = entry.data().pose().position();
         long poseKey = SableRegionPurgeMath.poseRegionKey(posePos.x(), posePos.z());
-        if (!SableRegionPurgeMath.isTerrainRegionGone(poseKey, terrainRegionsOnDisk)) {
+        if (!SableRegionPurgeMath.isTerrainRegionGone(poseKey, terrainRegionsOnDisk)
+                || protectedRegion.test(poseKey)) {
             return false;
         }
         if (NonCrewCarriages.isForceLoadProtected(level, entry.uuid())) {
@@ -637,6 +693,7 @@ final class RegionSablePurger implements SablePurgeBridge {
     @Override
     public void clear() {
         this.idleTracker.clear();
+        this.orphanRegionCursor = 0;
     }
 
     private static UUID canonicalRoot(Collection<ServerSubLevel> chain, Set<UUID> visitedIds) {
@@ -714,6 +771,9 @@ final class RegionSablePurger implements SablePurgeBridge {
                                 persistentTicket = true;
                             }
                         }
+                    } else if (level.getChunkSource().getChunkNow(cx, cz) != null) {
+                        // A still-loaded chunk without a ticket may be between unload stages.
+                        persistentTicket = true;
                     }
                 }
             }
@@ -724,19 +784,8 @@ final class RegionSablePurger implements SablePurgeBridge {
             boolean playerTracking = false;
             for (ServerPlayer player : level.players()) {
                 Vec3 center = player.getBoundingBox().getCenter();
-                if (!player.isSpectator()
-                        && Sable.HELPER.getTrackingSubLevel(player) == subLevel
-                        && SableRegionPurgeMath.isPointInExpandedBox(
-                                center.x,
-                                center.y,
-                                center.z,
-                                rawBox.minX(),
-                                rawBox.minY(),
-                                rawBox.minZ(),
-                                rawBox.maxX(),
-                                rawBox.maxY(),
-                                rawBox.maxZ(),
-                                TRACKING_PLAUSIBILITY_MARGIN)) {
+                if (player.serverLevel() == level && player.isAlive()
+                        && SableCompanion.INSTANCE.getTrackingOrVehicleSubLevel(player) == subLevel) {
                     playerTracking = true;
                 }
                 if (playerSafetyBox.contains(center.x, center.y, center.z)) {
@@ -826,11 +875,12 @@ final class RegionSablePurger implements SablePurgeBridge {
             ServerSubLevelContainer container,
             int targetRegionX,
             int targetRegionZ,
-            Set<HoldingCandidateChunk> modifiedChunks) {
+            Set<HoldingCandidateChunk> modifiedChunks,
+            boolean scrubDangling) {
         Map<UUID, HoldingEntry> entriesByUuid = new LinkedHashMap<>();
         for (HoldingCandidateChunk candidate : candidateChunks.values()) {
             boolean scrubbed = collectChunkEntries(candidate.chunk(), candidate.inMemory(), storageAcc,
-                    storageFolder, allTickets, container, true, targetRegionX, targetRegionZ, entriesByUuid);
+                    storageFolder, allTickets, container, scrubDangling, targetRegionX, targetRegionZ, entriesByUuid);
             if (scrubbed) {
                 modifiedChunks.add(candidate);
             }
@@ -966,7 +1016,8 @@ final class RegionSablePurger implements SablePurgeBridge {
             Map<UUID, SubLevelTicketInfo> allTickets,
             int targetRegionX,
             int targetRegionZ,
-            LongSet terrainRegionsRemaining) {
+            LongSet terrainRegionsRemaining,
+            LongPredicate protectedRegion) {
         if (entriesByUuid.isEmpty()) {
             return Set.of();
         }
@@ -1021,6 +1072,9 @@ final class RegionSablePurger implements SablePurgeBridge {
                 poseKeys.add(SableRegionPurgeMath.poseRegionKey(pos.x(), pos.z()));
                 ChunkPos hcPos = entry.chunk().getChunkPos();
                 holdingKeys.add(RegionPurgePlanner.key(hcPos.getRegionX(), hcPos.getRegionZ()));
+            }
+            if (poseKeys.longStream().anyMatch(protectedRegion)) {
+                continue;
             }
             if (SableRegionPurgeMath.shouldPurgePoseChain(
                     poseKeys, holdingKeys, targetRegionKey, terrainRegionsRemaining)) {

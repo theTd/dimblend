@@ -2,9 +2,7 @@ package dimblend.client;
 
 /**
  * Client-side holder for the band lane pushed by {@link dimblend.band.BandLaneSync}.
- * Callers must still gate on the current level being the rotating dimension —
- * the holder is not cleared on logout, so a stale value can outlive the level
- * it describes (same trade-off as {@link ClientBandProgress}).
+ * The lane is unknown until the current level receives its baseline.
  */
 public final class ClientBandLane {
     private static volatile String lane = "unknown";
@@ -16,6 +14,10 @@ public final class ClientBandLane {
     public static void apply(String lane, String nextLane) {
         ClientBandLane.lane = lane;
         ClientBandLane.nextLane = nextLane;
+    }
+
+    public static void reset() {
+        apply("unknown", "");
     }
 
     public static String lane() {

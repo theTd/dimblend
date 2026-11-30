@@ -135,6 +135,10 @@ public final class PerfChecklistScreen extends Screen {
             status = Component.translatable(TuningOption.PREFIX + "no_permission");
             return;
         }
+        if ("rate_limited".equals(report.message())) {
+            status = Component.translatable(KEY + "message.rate_limited");
+            return;
+        }
         serverResults = report.results();
         serverTimedOut = false;
         status = report.message().isEmpty() ? Component.empty() : Component.translatable(KEY + "message." + report.message());

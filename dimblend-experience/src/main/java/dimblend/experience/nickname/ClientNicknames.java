@@ -20,6 +20,10 @@ public final class ClientNicknames {
         nicknames = Map.copyOf(fromServer);
     }
 
+    public static void reset() {
+        nicknames = Map.of();
+    }
+
     /** 当前同步表里该物品 id 的昵称；没有则空串。供对话框预填。 */
     public static String get(ResourceLocation itemId) {
         String nickname = nicknames.get(itemId);

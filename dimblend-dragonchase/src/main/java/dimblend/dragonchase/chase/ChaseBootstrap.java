@@ -30,11 +30,17 @@ public final class ChaseBootstrap {
         NeoForge.EVENT_BUS.addListener(ChaseDirector::onLevelTick);
         // LOWEST: no later listener may re-enable a spawn this rule denied (§4).
         NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, ChaseSpawnRule::onFinalizeSpawn);
+        NeoForge.EVENT_BUS.addListener(ChaseSpawnRule::onLevelUnload);
+        NeoForge.EVENT_BUS.addListener(ChaseSpawnRule::onServerStopping);
+        NeoForge.EVENT_BUS.addListener(ChaseDirector::onLevelUnload);
+        NeoForge.EVENT_BUS.addListener(ChaseDirector::onServerStopping);
         NeoForge.EVENT_BUS.addListener(ChaseDirector::onServerStopped);
         // Chase BGM sync: a reconnect or a dimension change must start/stop the current track on
         // that player's client without waiting for the next phase transition.
         NeoForge.EVENT_BUS.addListener(ChaseDirector::onPlayerLoggedIn);
+        NeoForge.EVENT_BUS.addListener(ChaseDirector::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(ChaseDirector::onPlayerChangedDimension);
+        NeoForge.EVENT_BUS.addListener(ChaseDirector::onPlayerRespawn);
         NeoForge.EVENT_BUS.addListener(DragonChaseCommand::register);
         NonCrewCarriages.installUnticketGuard(ChaseDirector::isNestForceLoadProtected);
         // HUD 的随机末地揭示开关由本 mod 的 reveal_end_region 调参持有，面板改完下一 tick 就生效。

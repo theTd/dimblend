@@ -3,6 +3,8 @@ package dimblend.dragonchase.chase;
 import dimblend.api.TrainBrakeService;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -25,7 +27,7 @@ import net.minecraft.world.phys.AABB;
  * waste roughly two thirds of the cloud inside solid rock.
  *
  * <p>Zones accumulate: every breath adds one, and each survives until its own car crosses it. The
- * first force-loaded sub-level whose box enters a zone latches the ender brake on its consist and
+ * first target-consist car whose box enters a zone latches the ender brake on its consist and
  * that zone disappears, whether or not the service is installed (the latch call returns false
  * without an implementation; the requirement's outcome is "the zone is consumed"). The nest is
  * skipped: it flies ahead of the train and must never eat its own dragon's cloud.
@@ -37,17 +39,18 @@ final class ChaseBreathZones {
     /** Horizontal reach of the curtain's own particles (the client's far-particle limit is 512). */
     private static final double PARTICLE_RADIUS = 256.0D;
 
-    static void tick(ServerLevel level, DragonChaseSavedData data, List<ChaseTrackScan.Car> all) {
+    static void tick(ServerLevel level, DragonChaseSavedData data, List<ChaseTrackScan.Car> consist,
+            Set<UUID> participants) {
         if (data.breathZones.isEmpty()) {
             return;
         }
         Iterator<DragonChaseSavedData.BreathZone> iterator = data.breathZones.iterator();
         while (iterator.hasNext()) {
             DragonChaseSavedData.BreathZone breath = iterator.next();
-            emitCurtain(level, breath.minX());
+            emitCurtain(level, breath.minX(), participants);
             AABB trigger = new AABB(breath.minX(), ChaseMath.BREATH_MIN_Y, -ChaseMath.BREATH_HALF_WIDTH,
                     breath.maxX(), ChaseMath.BREATH_MAX_Y, ChaseMath.BREATH_HALF_WIDTH);
-            for (ChaseTrackScan.Car car : all) {
+            for (ChaseTrackScan.Car car : consist) {
                 if (car.id().equals(data.nestId) || ChaseTrackScan.isIdleDepotCar(level, car.id())) {
                     continue;
                 }
@@ -74,12 +77,13 @@ final class ChaseBreathZones {
      * chosen cell, so coverage follows the tunnel silhouette instead of filling a rectangle whose
      * corners sit in stone.
      */
-    private static void emitCurtain(ServerLevel level, double planeX) {
+    private static void emitCurtain(ServerLevel level, double planeX, Set<UUID> participants) {
         RandomSource random = level.random;
         int dzSpan = (int) ChaseMath.BREATH_VISUAL_HALF_WIDTH; // cells -9..+9
         int dySpan = (int) (ChaseMath.BREATH_VISUAL_MAX_Y - ChaseMath.BREATH_VISUAL_MIN_Y) + 1; // cells 0..17
         for (ServerPlayer player : level.players()) {
-            if (!ChaseMath.withinRadius(player.getX(), player.getZ(), planeX, 0.0D, PARTICLE_RADIUS)) {
+            if (!participants.contains(player.getUUID())
+                    || !ChaseMath.withinRadius(player.getX(), player.getZ(), planeX, 0.0D, PARTICLE_RADIUS)) {
                 continue;
             }
             int emitted = 0;

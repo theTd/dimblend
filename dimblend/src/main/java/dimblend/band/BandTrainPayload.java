@@ -1,6 +1,6 @@
 package dimblend.band;
 
-import dimblend.client.ClientBandTrain;
+import dimblend.network.CoreClientReceivers;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
@@ -15,7 +15,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
  * <p>参照位置必须在服务端算：force-load 票据只在 {@code ServerSubLevelContainer} 里，
  * 客户端接口（{@code SubLevelAccess}）没有任何票据信息；而且 sable 网络跟踪超过 320 格就把
  * 整个 sublevel 从客户端删掉。服务端只在“本维度存在有票据且 |z| ≤ 7 的 sable”且位置变化时
- * 下发，客户端缓存最近一次值（见 {@link ClientBandTrain}），因此玩家跑远后标记停在最后位置，
+ * 下发，客户端缓存最近一次值，因此玩家跑远后标记停在最后位置，
  * 不再整条消失（需求 #6）。</p>
  *
  * <p>{@code headX}/{@code tailX} 是整列挂接链的世界包围盒两端（见 {@link BandTrainMath#Candidate}），
@@ -36,6 +36,9 @@ public record BandTrainPayload(double headX, double tailX, boolean alert) implem
             ByteBufCodecs.BOOL, BandTrainPayload::alert,
             BandTrainPayload::new);
 
+    /** No marker in a fresh player or dimension snapshot. Uses the existing double fields. */
+    public static final BandTrainPayload EMPTY = at(Double.NaN, false);
+
     /** 只有一个点要标（警戒目标 / 清警戒时沿用的旧位置）。 */
     public static BandTrainPayload at(double x, boolean alert) {
         return new BandTrainPayload(x, x, alert);
@@ -52,7 +55,6 @@ public record BandTrainPayload(double headX, double tailX, boolean alert) implem
 
     private static void handle(BandTrainPayload payload, IPayloadContext context) {
         // PayloadRegistrar already wraps handlers onto the main thread.
-        // ClientBandTrain 只在客户端解析，专用服务端不会加载它（JVM 惰性解析）。
-        ClientBandTrain.apply(payload.headX(), payload.tailX(), payload.alert());
+        CoreClientReceivers.BAND_TRAIN.accept(payload, context);
     }
 }

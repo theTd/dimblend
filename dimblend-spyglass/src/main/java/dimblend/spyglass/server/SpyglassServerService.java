@@ -21,6 +21,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import javax.annotation.Nullable;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.Holder;
@@ -45,6 +46,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 /**
@@ -59,6 +61,8 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
  */
 @EventBusSubscriber(modid = DimBlendSpyglass.MODID)
 public final class SpyglassServerService {
+    // Prediction and region-file I/O share this budget across every player on the server.
+    static final int MAX_CONCURRENT_SCANS = 1;
     private static final int EXECUTOR_QUEUE_CAPACITY = 64;
     /**
      * How many chained batches one poll may start before the scan is left to the normal refresh
@@ -73,7 +77,7 @@ public final class SpyglassServerService {
      */
     private static final int MAX_CHAINED_BATCHES = 24;
 
-    private static Session current;
+    private static volatile Session current;
 
     private SpyglassServerService() {
     }
@@ -100,20 +104,31 @@ public final class SpyglassServerService {
 
     @SubscribeEvent
     public static void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
-        if (current != null && event.getEntity() instanceof ServerPlayer player
-                && player.server == current.server) {
-            PlayerState state = current.states.remove(player.getUUID());
-            if (state != null) {
-                state.stopScoping();
+        if (event.getEntity() instanceof ServerPlayer player) {
+            SpyglassSourceService.removeViewer(player.getUUID());
+            Session session = current;
+            if (session != null && player.server == session.server) {
+                PlayerState state = session.states.remove(player.getUUID());
+                if (state != null) {
+                    session.cancel(state);
+                }
             }
         }
     }
 
-    /**
-     * Forces every scoping player's next poll to rebuild the snapshot. Called by the source panel
-     * and by a config reload; it never interrupts a scan that is already running — that result is
-     * dropped by the sequence check when the new request finishes.
-     */
+    @SubscribeEvent
+    public static void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+        Session session = current;
+        if (session != null && event.getEntity() instanceof ServerPlayer player
+                && player.server == session.server) {
+            PlayerState state = session.states.get(player.getUUID());
+            if (state != null) {
+                session.cancel(state);
+            }
+        }
+    }
+
+    /** Discards old results and forces a rescan on the next poll. */
     public static void invalidateAll() {
         Session session = current;
         if (session != null) {
@@ -121,9 +136,33 @@ public final class SpyglassServerService {
         }
     }
 
+    static void onSourceConfigReloaded() {
+        Session session = current;
+        if (session != null) {
+            // Config reload can come from the file watcher.
+            session.server.executeIfPossible(() -> {
+                if (current == session && !session.closed) {
+                    SpyglassSourceService.catalogChanged(session.server, null);
+                }
+            });
+        }
+    }
+
+    @SubscribeEvent
+    public static void onServerStopping(ServerStoppingEvent event) {
+        closeSession(event.getServer());
+        SpyglassSourceService.reset();
+    }
+
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
-        if (current != null && current.server == event.getServer()) {
+        // A server crash can skip the orderly stopping event.
+        closeSession(event.getServer());
+        SpyglassSourceService.reset();
+    }
+
+    private static void closeSession(MinecraftServer server) {
+        if (current != null && current.server == server) {
             current.close();
             current = null;
         }
@@ -137,12 +176,14 @@ public final class SpyglassServerService {
         /** Seed-only replay for chunks with no saved start; carries its own bounded cache. */
         private final StructurePredictor predictor = new StructurePredictor();
         private volatile boolean closed;
+        private volatile long scanRevision;
+        private long predictorRevision;
 
         private Session(MinecraftServer server) {
             this.server = server;
             this.executor = new ThreadPoolExecutor(
-                    1,
-                    1,
+                    MAX_CONCURRENT_SCANS,
+                    MAX_CONCURRENT_SCANS,
                     0L,
                     TimeUnit.MILLISECONDS,
                     new ArrayBlockingQueue<>(EXECUTOR_QUEUE_CAPACITY),
@@ -161,14 +202,16 @@ public final class SpyglassServerService {
                 online.add(playerId);
                 PlayerState state = this.states.get(playerId);
                 if (!player.isScoping()) {
-                    if (state != null) {
-                        state.stopScoping();
+                    if (state != null && state.scoping) {
+                        cancel(state);
                     }
                     continue;
                 }
 
                 if (state == null) {
                     state = new PlayerState(playerId);
+                    PlayerState created = state;
+                    state.drain = () -> runOne(created);
                     this.states.put(playerId, state);
                 }
                 state.scoping = true;
@@ -213,7 +256,7 @@ public final class SpyglassServerService {
             while (iterator.hasNext()) {
                 Map.Entry<UUID, PlayerState> entry = iterator.next();
                 if (!online.contains(entry.getKey())) {
-                    entry.getValue().stopScoping();
+                    cancel(entry.getValue());
                     iterator.remove();
                 }
             }
@@ -333,86 +376,53 @@ public final class SpyglassServerService {
         }
 
         private void submit(PlayerState state, StructureScanRequest request) {
-            boolean start;
             synchronized (state.lock) {
                 state.latest = request;
-                start = !state.running;
-                if (start) {
-                    state.running = true;
-                    state.busy = true;
-                }
-            }
-            if (start) {
-                executeDrain(state);
+                ensureDrain(state);
             }
         }
 
         private void ensureDrain(PlayerState state) {
-            boolean start = false;
             synchronized (state.lock) {
-                if (!state.running && state.latest != null && state.scoping && !this.closed) {
-                    state.running = true;
-                    state.busy = true;
-                    start = true;
+                if (state.running || state.latest == null || !state.scoping || this.closed) {
+                    return;
                 }
-            }
-            if (start) {
-                executeDrain(state);
+                state.running = true;
+                state.busy = true;
+                try {
+                    this.executor.execute(state.drain);
+                } catch (RejectedExecutionException exception) {
+                    state.running = false;
+                    // The next poll retries the latest request when the bounded queue has room.
+                    state.busy = false;
+                }
             }
         }
 
-        private void executeDrain(PlayerState state) {
-            if (this.closed) {
-                synchronized (state.lock) {
-                    state.running = false;
-                    state.busy = false;
-                    state.latest = null;
-                }
-                return;
-            }
-            try {
-                this.executor.execute(() -> runOne(state));
-            } catch (RejectedExecutionException exception) {
-                synchronized (state.lock) {
-                    state.running = false;
-                    // The request stays as `latest`, so the next poll retries it and re-raises the
-                    // flag; do not leave the client spinning on a scan that is not queued.
-                    state.busy = false;
-                }
-                if (!this.closed) {
-                    warnLimited(
-                            "queue",
-                            "Spyglass structure scan queue is full; pending scans will be retried",
-                            new Object[0],
-                            null);
-                }
-            }
+        private boolean isCancelled(PlayerState state, StructureScanRequest request) {
+            return this.closed || !state.scoping || state.newestSequence != request.sequence();
         }
 
         /** Scan executor: candidate enumeration, read-only scans and snapshot limiting. */
         private void runOne(PlayerState state) {
-            boolean posted = false;
+            StructureScanRequest request;
+            synchronized (state.lock) {
+                request = state.latest;
+                state.latest = null;
+            }
+            SpyglassScanOutcome outcome = null;
             try {
-                StructureScanRequest request;
-                synchronized (state.lock) {
-                    request = state.latest;
-                    state.latest = null;
-                }
-                if (request == null || !state.scoping || this.closed) {
+                long revision = this.scanRevision;
+                if (request == null || isCancelled(state, request)) {
                     return;
                 }
-                try {
-                    SpyglassScanOutcome outcome = enumerateAndScan(request);
-                    if (!this.closed) {
-                        try {
-                            this.server.execute(() -> complete(state, request, outcome));
-                            posted = true;
-                        } catch (RejectedExecutionException ignored) {
-                        }
-                    }
-                } catch (RuntimeException exception) {
-                    // The request position/time were recorded when this scan was submitted; without
-                    // a failure stamp the next attempt would wait for the full refresh interval.
+                if (revision != this.predictorRevision) {
+                    this.predictor.clear();
+                    this.predictorRevision = revision;
+                }
+                outcome = enumerateAndScan(request, () -> isCancelled(state, request));
+            } catch (RuntimeException exception) {
+                if (request != null && !isCancelled(state, request)) {
                     state.failedNanos = System.nanoTime();
                     warnLimited(
                             "scan",
@@ -421,25 +431,27 @@ public final class SpyglassServerService {
                             exception);
                 }
             } finally {
-                boolean restart = false;
                 synchronized (state.lock) {
                     state.running = false;
-                    if (!this.closed && state.scoping && state.latest != null) {
-                        state.running = true;
-                        restart = true;
-                    } else if (!posted) {
-                        // Nothing is on its way to the server thread, so this lifecycle ends here:
-                        // no request, a failure, a rejected handoff, or the session closing.
+                    if (outcome == null || isCancelled(state, request) || !postResult(state, request, outcome)) {
                         state.busy = false;
                     }
-                }
-                if (restart) {
-                    executeDrain(state);
+                    ensureDrain(state);
                 }
             }
         }
 
-        private SpyglassScanOutcome enumerateAndScan(StructureScanRequest request) {
+        private boolean postResult(PlayerState state, StructureScanRequest request, SpyglassScanOutcome outcome) {
+            try {
+                this.server.execute(() -> complete(state, request, outcome));
+                return true;
+            } catch (RejectedExecutionException ignored) {
+                return false;
+            }
+        }
+
+        @Nullable
+        private SpyglassScanOutcome enumerateAndScan(StructureScanRequest request, BooleanSupplier cancelled) {
             long started = System.nanoTime();
             List<StructureCandidate> candidates = StructureCandidates.find(
                     request.targets(), request.bands());
@@ -454,12 +466,18 @@ public final class SpyglassServerService {
             List<StructureCandidate> absent = new ArrayList<>();
             // scanInto returns an immutable list; predicted outlines are appended, so take a copy.
             List<StructureOutline> outlines = new ArrayList<>(
-                    ReadOnlyRegionScanner.scanInto(request.region(), candidates, absent, errors));
+                    ReadOnlyRegionScanner.scanInto(request.region(), candidates, absent, errors, cancelled));
+            if (cancelled.getAsBoolean()) {
+                return null;
+            }
             long predictStarted = System.nanoTime();
             StructurePredictor.Prediction prediction = request.prediction() == null
                     ? StructurePredictor.Prediction.empty()
                     : this.predictor.predict(
-                            request.prediction(), absent, request.playerX(), request.playerZ());
+                            request.prediction(), absent, request.playerX(), request.playerZ(), cancelled);
+            if (cancelled.getAsBoolean()) {
+                return null;
+            }
             long predictNanos = System.nanoTime() - predictStarted;
             if (!prediction.outlines().isEmpty()) {
                 // Predicted outlines join the real ones here so the limiter and the distance ring treat
@@ -517,7 +535,6 @@ public final class SpyglassServerService {
         private void complete(
                 PlayerState state, StructureScanRequest request, SpyglassScanOutcome outcome) {
             if (this.closed || current != this) {
-                releaseBusy(state);
                 return;
             }
             PlayerState latestState = this.states.get(state.playerId);
@@ -528,7 +545,7 @@ public final class SpyglassServerService {
                     || player == null
                     || !player.isScoping()
                     || !player.level().dimension().location().equals(request.dimension().location())) {
-                releaseBusy(state);
+                releaseBusy(state, request.sequence());
                 return;
             }
             try {
@@ -560,7 +577,7 @@ public final class SpyglassServerService {
                         "Failed to send spyglass structure snapshot to {}",
                         new Object[] {request.playerId()},
                         exception);
-                releaseBusy(state);
+                releaseBusy(state, request.sequence());
                 return;
             }
             maybeContinue(state, request, outcome);
@@ -570,9 +587,9 @@ public final class SpyglassServerService {
          * Ends the busy flag unless a worker still owns this player's slot or a request is already
          * queued behind it (that one will report the flag itself).
          */
-        private void releaseBusy(PlayerState state) {
+        private void releaseBusy(PlayerState state, long sequence) {
             synchronized (state.lock) {
-                if (state.running || state.latest != null) {
+                if (state.newestSequence != sequence || state.running || state.latest != null) {
                     return;
                 }
                 state.busy = false;
@@ -614,7 +631,7 @@ public final class SpyglassServerService {
                 return;
             }
             if (decision != SpyglassBatchLifecycle.AfterBatch.CONTINUE_BATCH) {
-                releaseBusy(state);
+                releaseBusy(state, request.sequence());
                 return;
             }
             long sequence;
@@ -630,7 +647,7 @@ public final class SpyglassServerService {
                 }
             }
             if (decision != SpyglassBatchLifecycle.AfterBatch.CONTINUE_BATCH || player == null) {
-                releaseBusy(state);
+                releaseBusy(state, request.sequence());
                 return;
             }
             Vec3 position = player.position();
@@ -649,7 +666,7 @@ public final class SpyglassServerService {
                         "Failed to prepare spyglass continuation scan for {}",
                         new Object[] {state.playerId},
                         exception);
-                releaseBusy(state);
+                releaseBusy(state, sequence);
             }
         }
 
@@ -695,17 +712,37 @@ public final class SpyglassServerService {
 
         private void invalidateAll() {
             for (PlayerState state : this.states.values()) {
-                state.invalidate();
+                discardRequests(state, false);
             }
+            this.scanRevision++;
+        }
+
+        private void cancel(PlayerState state) {
+            discardRequests(state, true);
+        }
+
+        private void discardRequests(PlayerState state, boolean stopScoping) {
+            synchronized (state.lock) {
+                if (stopScoping) {
+                    state.scoping = false;
+                }
+                state.newestSequence++;
+                state.latest = null;
+                state.chainedBatches = 0;
+                state.busy = false;
+                if (this.executor.remove(state.drain)) {
+                    state.running = false;
+                }
+            }
+            state.invalidate();
         }
 
         private void close() {
             this.closed = true;
             for (PlayerState state : this.states.values()) {
-                state.stopScoping();
+                cancel(state);
             }
             this.states.clear();
-            this.predictor.clear();
             this.executor.shutdownNow();
         }
     }
@@ -715,12 +752,13 @@ public final class SpyglassServerService {
         private final Object lock = new Object();
         private volatile boolean scoping;
         private StructureScanRequest latest;
+        private Runnable drain;
         private boolean running;
         /** A scan lifecycle is in flight: worker, queued complete, or chained continuation. */
         private boolean busy;
         /** Chained continuations started since the last poll, capped by {@code MAX_CHAINED_BATCHES}. */
         private int chainedBatches;
-        private long newestSequence;
+        private volatile long newestSequence;
         private Vec3 requestPosition;
         private ResourceKey<Level> requestDimension;
         /** {@code RegionLanes.regionOfBlockX} of the last request, or null when unknown. */
@@ -735,26 +773,12 @@ public final class SpyglassServerService {
             this.playerId = playerId;
         }
 
-        /** Makes the next poll rebuild the snapshot; a scan that is already running is not touched. */
+        /** Makes the next poll rebuild the snapshot. */
         private void invalidate() {
             this.requestPosition = null;
             this.requestDimension = null;
             this.requestRegion = null;
             this.requestNanos = 0L;
-            this.failedNanos = 0L;
-        }
-
-        /** Forces the next scoping tick to build a fresh snapshot. */
-        private void stopScoping() {
-            this.scoping = false;
-            this.busy = false;
-            synchronized (this.lock) {
-                this.latest = null;
-                this.chainedBatches = 0;
-            }
-            this.requestPosition = null;
-            this.requestDimension = null;
-            this.requestRegion = null;
             this.failedNanos = 0L;
         }
     }

@@ -15,6 +15,9 @@ public class DimBlendBlocksMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (mixinClassName.endsWith(".compat.create.DumpPanelConfigurationMixin")) {
+            return isLoaded("create") && isLoaded("deployer");
+        }
         if (mixinClassName.endsWith(".compat.copycats.CopycatsObsidianHardnessMixin")
                 || mixinClassName.endsWith(".compat.copycats.CopycatsLoadRenderMixin")) {
             return isLoaded("copycats");

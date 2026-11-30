@@ -1,4 +1,6 @@
-package dimblend.experience.chassis;
+package dimblend.experience.client;
+
+import dimblend.experience.chassis.ChassisLaneRule;
 
 import com.simibubi.create.content.trains.track.TrackBlock;
 import com.simibubi.create.content.trains.track.TrackShape;
@@ -20,7 +22,7 @@ import net.minecraft.world.level.block.state.BlockState;
  * {@link ChassisLaneRule} 的轨道材质；跨 region、lane 未知或 band 大小未同步时返回 false
  * （不取消点击），让服务端决定。这样不会用过期 lane 去吞掉一个本应放行的放置。</p>
  *
- * <p>只在客户端 classpath 上加载；由 {@link ChassisSelection#applicable} 的 Dist.CLIENT 分支调用。
+ * <p>只在客户端 classpath 上加载；由客户端入口安装。
  * 服务端的 starter-depot 缺口判断依赖 generator 状态，客户端不复制；极端的缺口内人工放轨仍由
  * 服务端裁决，客户端只在 lane 匹配时取消。</p>
  */

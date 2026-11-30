@@ -201,4 +201,28 @@ class TrainDeadmanMathTest {
                 TrainDeadmanMath.nearestDistanceSq(consist.get(0).bogeys(), 0, 64, 0), 1.0E-9,
                 "奖励车厢不当距离锚点");
     }
+
+    @Test
+    void onlyTheUnattendedMovingConsistLatchesAcrossMultipleBands() {
+        var consists = TrainDeadmanMath.cluster(List.of(
+                carriage(1, List.of(2), 2048, 64, 0, 8),
+                carriage(2, List.of(1), 2070, 64, 0, 0),
+                carriage(5, List.of(6), 10240, 64, 0, 8),
+                carriage(6, List.of(5), 10262, 64, 0, 0),
+                carriage(9, List.of(), 18432, 64, 0, 0)));
+        var attendants = new java.util.ArrayList<TrainDeadmanMath.Position>();
+        if (TrainDeadmanMath.canAttend(true, false)) {
+            attendants.add(new TrainDeadmanMath.Position(2070, 64, 0));
+            attendants.add(new TrainDeadmanMath.Position(18432, 64, 0));
+        }
+        if (TrainDeadmanMath.canAttend(false, false) || TrainDeadmanMath.canAttend(true, true)) {
+            attendants.add(new TrainDeadmanMath.Position(10240, 64, 0));
+        }
+        assertEquals(Set.of(id(5), id(6)), TrainDeadmanMath.updateLatches(Set.of(), consists, Set.of(),
+                consist -> TrainDeadmanMath.isUnattended(consist.bogeys(), attendants, RADIUS_SQ)));
+
+        attendants.add(new TrainDeadmanMath.Position(10262, 64, 0));
+        assertEquals(Set.of(), TrainDeadmanMath.updateLatches(Set.of(), consists, Set.of(),
+                consist -> TrainDeadmanMath.isUnattended(consist.bogeys(), attendants, RADIUS_SQ)));
+    }
 }

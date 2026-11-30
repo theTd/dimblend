@@ -8,10 +8,13 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.levelgen.structure.Structure;
@@ -27,11 +30,15 @@ import net.neoforged.neoforge.network.PacketDistributor;
  * is still checked here.
  */
 public final class SpyglassSourceService {
+    private static final AtomicLong configRevision = new AtomicLong();
+    private static final Set<UUID> viewers = new LinkedHashSet<>();
+
     public static void open(ServerPlayer player) {
         if (!player.hasPermissions(2)) {
             sendCatalog(player, "no_permission");
             return;
         }
+        addViewer(player.getUUID());
         sendCatalog(player, "");
     }
 
@@ -73,8 +80,43 @@ public final class SpyglassSourceService {
                 "Spyglass sources changed: disabled={} by {}",
                 SpyglassServerSettings.disabledSources(),
                 player.getGameProfile().getName());
-        SpyglassServerService.invalidateAll();
+        catalogChanged(player.serverLevel().getServer(), player.getUUID());
         sendCatalog(player, "saved");
+    }
+
+    static void catalogChanged(MinecraftServer server, UUID editor) {
+        recordEdit();
+        SpyglassServerService.invalidateAll();
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (!player.getUUID().equals(editor) && isViewer(player.getUUID(), player.hasPermissions(2))) {
+                sendCatalog(player, "");
+            }
+        }
+    }
+
+    static long recordEdit() {
+        return configRevision.incrementAndGet();
+    }
+
+    static long revision() {
+        return configRevision.get();
+    }
+
+    static void addViewer(UUID player) {
+        viewers.add(player);
+    }
+
+    static boolean isViewer(UUID player, boolean operator) {
+        return operator && viewers.contains(player);
+    }
+
+    static void removeViewer(UUID player) {
+        viewers.remove(player);
+    }
+
+    static void reset() {
+        configRevision.set(0L);
+        viewers.clear();
     }
 
     /** The panel rows for this level, in the order the panel shows them. */

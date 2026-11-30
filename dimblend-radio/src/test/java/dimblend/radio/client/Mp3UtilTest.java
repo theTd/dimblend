@@ -1,5 +1,8 @@
 package dimblend.radio.client;
 
+import dimblend.radio.audio.TrackDuration;
+import java.nio.file.Path;
+
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 
@@ -20,13 +23,13 @@ class Mp3UtilTest {
 
     @Test
     void plainFileDurationMatchesFrameCount() throws Exception {
-        assertEquals(EXPECTED_SECONDS, Mp3Util.durationSeconds(tone()), 0.01);
+        assertEquals(EXPECTED_SECONDS, TrackDuration.seconds(Path.of("tone.mp3"), tone()), 0.01);
     }
 
     @Test
     void largeCoverArtTagDoesNotInflateDuration() throws Exception {
         byte[] tagged = concat(id3v2Tag(2 << 20), tone());
-        assertEquals(EXPECTED_SECONDS, Mp3Util.durationSeconds(tagged), 0.01);
+        assertEquals(EXPECTED_SECONDS, TrackDuration.seconds(Path.of("tone.mp3"), tagged), 0.01);
     }
 
     @Test
@@ -36,7 +39,7 @@ class Mp3UtilTest {
         trailer[1] = 'A';
         trailer[2] = 'G';
         // 尾随标签时 JLayer 读帧会丢最后一帧（解码同源，时长与实际可播 PCM 一致）：允许差 1 帧，不许撑大
-        assertEquals(EXPECTED_SECONDS, Mp3Util.durationSeconds(concat(tone(), trailer)), ONE_FRAME + 0.001);
+        assertEquals(EXPECTED_SECONDS, TrackDuration.seconds(Path.of("tone.mp3"), concat(tone(), trailer)), ONE_FRAME + 0.001);
     }
 
     private static byte[] tone() throws Exception {

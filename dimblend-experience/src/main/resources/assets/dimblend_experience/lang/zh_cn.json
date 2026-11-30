@@ -176,6 +176,7 @@
 	"screen.dimblend_experience.perf.scope.server": "服务端",
 	"screen.dimblend_experience.perf.scope.client": "本机",
 	"screen.dimblend_experience.perf.message.checking": "检查中…",
+	"screen.dimblend_experience.perf.message.rate_limited": "请间隔两秒再请求服务端检查。",
 	"screen.dimblend_experience.perf.message.applying": "正在服务端应用修复…",
 	"screen.dimblend_experience.perf.message.fixed": "已应用修复。",
 	"screen.dimblend_experience.perf.message.fix_failed": "修复失败，请查看游戏日志。",

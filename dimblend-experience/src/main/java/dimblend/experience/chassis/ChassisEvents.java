@@ -6,16 +6,20 @@ import dimblend.experience.compat.sable.ChassisRailLock;
 import dimblend.experience.compat.sable.ChassisWorldAnchorProbe;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.level.BlockEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import java.util.ArrayList;
 import java.util.List;
@@ -37,12 +41,38 @@ public final class ChassisEvents {
         return level.dimension().location().toString().equals("dimblend:rotating");
     }
 
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onPlace(BlockEvent.EntityPlaceEvent event) {
         if (!available() || !(event.getEntity() instanceof Player)
                 || !(event.getLevel() instanceof ServerLevel level) || !inDimension(level)
                 || !event.getBlockSnapshot().getCurrentState().is(AllBlocks.TRAIN_CONTROLS.get())) return;
+        ChassisSelection.invalidateSite(level, event.getPos());
         PENDING.add(new Placement(level, event.getPos().immutable()));
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onBreak(BlockEvent.BreakEvent event) {
+        if (available() && event.getLevel() instanceof ServerLevel level
+                && inDimension(level) && event.getState().is(AllBlocks.TRAIN_CONTROLS.get())) {
+            ChassisSelection.invalidateSite(level, event.getPos());
+        }
+    }
+
+    @SubscribeEvent
+    public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) ChassisSelection.remove(player);
+    }
+
+    @SubscribeEvent
+    public static void onDimensionChange(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) ChassisSelection.onDimensionChange(player);
+    }
+
+    @SubscribeEvent
+    public static void onStopping(ServerStoppingEvent event) {
+        if (available()) StationDepotAssembly.resetCursor();
+        PENDING.clear();
+        ChassisSelection.clear();
     }
 
     /**
@@ -75,7 +105,7 @@ public final class ChassisEvents {
         if (ChassisInteraction.decide(true, player.isShiftKeyDown(), menuTrigger, applicable, player.isCreative())
                 != ChassisInteraction.Action.OPEN) return;
         if (event.getLevel() instanceof ServerLevel) {
-            if (!(player instanceof net.minecraft.server.level.ServerPlayer serverPlayer)
+            if (!(player instanceof ServerPlayer serverPlayer)
                     || !ChassisSelection.open(serverPlayer, event.getPos())) {
                 return;
             }
@@ -125,9 +155,13 @@ public final class ChassisEvents {
     /** Release every rail lock belonging to a dimension that is going away. */
     @SubscribeEvent
     public static void onLevelUnload(LevelEvent.Unload event) {
-        if (event.getLevel() instanceof ServerLevel level
-                && ModList.get().isLoaded("sable") && ModList.get().isLoaded("simurail")) {
-            ChassisRailLock.forget(level);
+        if (event.getLevel() instanceof ServerLevel level) {
+            ChassisSelection.forget(level);
+            PENDING.removeIf(placement -> placement.level() == level);
+            if (available()) StationDepotAssembly.resetCursor();
+            if (ModList.get().isLoaded("sable") && ModList.get().isLoaded("simurail")) {
+                ChassisRailLock.forget(level);
+            }
         }
     }
 

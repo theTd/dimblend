@@ -11,6 +11,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.storage.IOWorker;
 import net.minecraft.world.level.chunk.storage.RegionFile;
@@ -75,13 +76,16 @@ public final class RegionFileDeleter {
         }
     }
 
-    public static CompletableFuture<Result> delete(IOWorker worker, int regionX, int regionZ) {
+    static CompletableFuture<Result> delete(IOWorker worker, int regionX, int regionZ, BooleanSupplier stillActive) {
         IOWorkerAccessor access = (IOWorkerAccessor) worker;
         return access.dimblend$submitTask(() -> {
             for (ChunkPos pending : access.dimblend$getPendingWrites().keySet()) {
                 if (pending.getRegionX() == regionX && pending.getRegionZ() == regionZ) {
                     return Either.left(Result.deferred());
                 }
+            }
+            if (!stillActive.getAsBoolean()) {
+                return Either.left(Result.deferred());
             }
             RegionFileStorageAccessor storage = (RegionFileStorageAccessor) (Object) access.dimblend$getStorage();
             try {

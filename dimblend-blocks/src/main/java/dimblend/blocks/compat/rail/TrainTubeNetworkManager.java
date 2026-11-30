@@ -16,13 +16,15 @@ import org.jetbrains.annotations.Nullable;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -54,7 +56,7 @@ public final class TrainTubeNetworkManager {
      */
     private static final double LINK_DROP_DISTANCE = 26.0;
 
-    private static final Map<ResourceKey<Level>, Set<BlockPos>> PENDING = new HashMap<>();
+    private static final Map<ServerLevel, Set<BlockPos>> PENDING = new HashMap<>();
 
     /**
      * 液池<b>流体身份</b>变过、还没把新快照推给客户端的维度（见 {@link #flushPoolSync}）。
@@ -62,7 +64,7 @@ public final class TrainTubeNetworkManager {
      * <p>泵每 tick 都在改池里的 mB 量，但护目镜只显示流体类型：量变化绝不能触发发包。这里只在
      * "空 ⇄ 非空"或"流体类型换了"时登记一次。</p>
      */
-    private static final Set<ResourceKey<Level>> POOL_DIRTY = new HashSet<>();
+    private static final Set<ServerLevel> POOL_DIRTY = new HashSet<>();
 
     private static final Map<Long, Component> CACHE = new HashMap<>();
     private static long cacheGameTime = Long.MIN_VALUE;
@@ -92,21 +94,58 @@ public final class TrainTubeNetworkManager {
         flushPoolSync(level);
     }
 
+    public static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel level) {
+            PENDING.remove(level);
+            POOL_DIRTY.remove(level);
+            if (cacheLevel == level) {
+                invalidateCache();
+            }
+            TrainTubeLinkInteraction.clearSelections(level);
+        }
+    }
+
+    public static void onServerStopping(ServerStoppingEvent event) {
+        PENDING.clear();
+        POOL_DIRTY.clear();
+        invalidateCache();
+        TrainTubeLinkInteraction.clearSelections();
+    }
+
+    public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            syncTo(player);
+        }
+    }
+
+    public static void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            syncTo(player);
+        }
+    }
+
+    public static void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            TrainTubeLinkInteraction.clearSelection(player.getUUID());
+            syncTo(player);
+        }
+    }
+
     /** 液池流体身份变过：本 tick 末把新快照推给该维度所有玩家（每次同步只推一次）。 */
     private static void flushPoolSync(ServerLevel level) {
-        if (POOL_DIRTY.remove(level.dimension())) {
+        if (POOL_DIRTY.remove(level)) {
             syncLinks(level);
         }
     }
 
     /** 拓扑可能变了（连接位翻转、方块被拆）：记下来，等本 tick 末统一清池。 */
     public static void markPending(ServerLevel level, BlockPos pos) {
-        PENDING.computeIfAbsent(level.dimension(), key -> new HashSet<>()).add(pos.immutable());
+        PENDING.computeIfAbsent(level, key -> new HashSet<>()).add(pos.immutable());
         invalidateCache();
     }
 
     private static void flushPending(ServerLevel level) {
-        Set<BlockPos> pending = PENDING.get(level.dimension());
+        Set<BlockPos> pending = PENDING.get(level);
         if (pending == null || pending.isEmpty()) {
             return;
         }
@@ -118,7 +157,7 @@ public final class TrainTubeNetworkManager {
             onTopologyChanged(level, pos);
         }
         if (pending.isEmpty()) {
-            PENDING.remove(level.dimension());
+            PENDING.remove(level);
         }
         pruneInvalidPools(level);
     }
@@ -318,7 +357,7 @@ public final class TrainTubeNetworkManager {
     }
 
     private static void markPoolDirty(ServerLevel level) {
-        POOL_DIRTY.add(level.dimension());
+        POOL_DIRTY.add(level);
     }
 
     /**
