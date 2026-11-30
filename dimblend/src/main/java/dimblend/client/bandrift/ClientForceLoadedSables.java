@@ -48,6 +48,12 @@ public final class ClientForceLoadedSables {
      * @param centerZ box centre Z: the doorway's lateral centre
      */
     public record Box(long id, double minX, double maxX, double centerY, double centerZ) {
+        VolumetricRiftMath.Aperture aperture(double trackY, double trackZ, double open) {
+            var center = VolumetricRiftMath.shellCenter(centerY, centerZ, trackY, trackZ);
+            return new VolumetricRiftMath.Aperture(center.centerY(), center.centerZ(), open,
+                    BandRiftSpring.SABLE.apertureScale());
+        }
+
         /** Box centre X, for the approach-speed derivative. */
         public double centerX() {
             return (this.minX + this.maxX) * 0.5;

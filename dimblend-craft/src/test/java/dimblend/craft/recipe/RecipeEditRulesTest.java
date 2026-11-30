@@ -43,6 +43,9 @@ class RecipeEditRulesTest {
     private static final ResourceLocation HEATED_BRASS = ResourceLocation.parse("create:mixing/brass_ingot");
     private static final ResourceLocation SUPERHEATED_BRASS =
             ResourceLocation.parse("dimblend_craft:brass_ingot_from_superheated_mixing");
+    private static final ResourceLocation UPSTREAM_LEVITITE = ResourceLocation.parse("aeronautics:mixing/levitite_blend");
+    private static final ResourceLocation SUPERHEATED_LEVITITE =
+            ResourceLocation.parse("dimblend_craft:levitite_blend_from_superheated_mixing");
     private static final ResourceLocation RAILWAY_CASING = ResourceLocation.parse("create:railway_casing");
     private static final ResourceLocation TRAIN_DOOR = ResourceLocation.parse("create:crafting/kinetics/train_door");
     private static final ResourceLocation TRAIN_TRAPDOOR =
@@ -121,6 +124,60 @@ class RecipeEditRulesTest {
                 assertFalse(move.anchorId().equals(SUPERHEATED_BRASS), "超热黄铜配方不应被当作排序锚点");
             }
         }
+    }
+
+    @Test
+    void upstreamLevititeMixingIsDeletedById() {
+        RecipeEdit.DeleteByRecipeId rule = deleteRuleByLabel("浮空混合物原加热配方");
+        assertNotNull(rule);
+        assertEquals(Set.of(UPSTREAM_LEVITITE), rule.recipeIds());
+        assertFalse(rule.defensive());
+        List<RecipeEdit> edits = RecipeEditRules.edits();
+        assertFalse(deliberatelyDeleted(edits).contains(SUPERHEATED_LEVITITE));
+        for (RecipeEdit edit : edits) {
+            if (edit instanceof RecipeEdit.FieldModify fields) {
+                assertFalse(fields.matchesId(UPSTREAM_LEVITITE));
+                assertFalse(fields.matchesId(SUPERHEATED_LEVITITE));
+            }
+            if (edit instanceof RecipeEdit.MoveRecipeBefore move) {
+                assertFalse(move.recipeId().equals(SUPERHEATED_LEVITITE));
+                assertFalse(move.anchorId().equals(SUPERHEATED_LEVITITE));
+            }
+        }
+    }
+
+    @Test
+    void levititeMixingUsesSuperheatAndProduces500Millibuckets() throws Exception {
+        JsonObject recipe = packResource("data/dimblend_craft/recipe/" + SUPERHEATED_LEVITITE.getPath() + ".json");
+        assertEquals(Set.of("type", "heat_requirement", "ingredients", "results", "neoforge:conditions"),
+                recipe.keySet());
+        assertEquals(json("\"create:mixing\""), recipe.get("type"));
+        assertEquals(json("\"superheated\""), recipe.get("heat_requirement"));
+
+        JsonArray ingredients = recipe.getAsJsonArray("ingredients");
+        assertEquals(18, ingredients.size());
+        JsonElement powder = json("""
+                {"item": "aeronautics:end_stone_powder"}
+                """);
+        for (int index = 0; index < 16; index++) {
+            assertEquals(powder, ingredients.get(index), "末地石粉末材料条目 " + index);
+        }
+        assertEquals(json("""
+                {"item": "voidscape:voidic_crystal"}
+                """), ingredients.get(16));
+        assertEquals(json("""
+                {"type": "neoforge:tag", "amount": 1000, "tag": "c:water"}
+                """), ingredients.get(17));
+        assertEquals(json("""
+                [{"id": "aeronautics:levitite_blend", "amount": 500}]
+                """), recipe.get("results"));
+        assertEquals(json("""
+                [
+                  {"type": "neoforge:mod_loaded", "modid": "create"},
+                  {"type": "neoforge:mod_loaded", "modid": "aeronautics"},
+                  {"type": "neoforge:mod_loaded", "modid": "voidscape"}
+                ]
+                """), recipe.get("neoforge:conditions"));
     }
 
     /** 硬不变量：一条配方不允许既被显式删除、又被别的规则改写或当作排序锚点。 */

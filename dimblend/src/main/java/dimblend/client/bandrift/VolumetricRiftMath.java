@@ -156,7 +156,7 @@ public final class VolumetricRiftMath {
      * @param slabX the wall column ({@code k * bandSize}); the wall occupies {@code [slabX, slabX + 1]}
      */
     public static double cloakPlaneX(int slabX, double cameraX) {
-        boolean west = cameraX <= slabX + 0.5;
+        boolean west = cameraX < slabX;
         double offset = 0.04D;
         return west
                 ? (double) slabX - offset
@@ -181,10 +181,10 @@ public final class VolumetricRiftMath {
             Aperture primary, Aperture secondary,
             double radiusY, double radiusZ, double glitch,
             double seconds, double rimWidth) {
-        double direction = cameraX < cloakX ? 1.0 : -1.0;
-        // Absolute distance, not the signed product: the product is -0.0 when the camera stands
-        // exactly on the plane, and a negative zero in a uniform is a needless special case.
-        double planeDistance = Math.abs(cloakX - cameraX);
+        double direction = cameraX < slabX ? 1.0 : -1.0;
+        // Between the two cloak faces the plane is behind the camera in band coordinates.
+        // A negative distance keeps the ray test closed while terrain retains its correct side.
+        double planeDistance = (cloakX - cameraX) * direction;
         Aperture main = primary == null ? Aperture.NONE : primary;
         Aperture extra = secondary == null ? Aperture.NONE : secondary;
         double primaryScale = Math.max(1.0E-3, main.scale());
@@ -300,7 +300,7 @@ public final class VolumetricRiftMath {
      * One aperture against one already-resolved hit point: {@code (hit, edgeMetric)}.
      *
      * <p>{@code edgeMetric} is 1.0 for a miss so that {@code min()} over both apertures picks the
-     * hitting one, and the smaller value (i.e. the nearer torn edge) when both hit.</p>
+     * hitting one, while overlapping hits use the deeper interior to suppress the inner outline.</p>
      */
     public static float[] holeFor(float hitY, float hitZ, float hitWx, float hitWy, float hitWz,
                                   float wobble, float open, float glitch, float seconds,
@@ -387,7 +387,8 @@ public final class VolumetricRiftMath {
         if (primary[0] < 0.5F && secondary[0] < 0.5F) {
             return Rim.MISS;
         }
-        float edgeMetric = Math.min(primary[1], secondary[1]);
+        float edgeMetric = primary[0] + secondary[0] > 1.5F
+                ? Math.max(primary[1], secondary[1]) : Math.min(primary[1], secondary[1]);
         float silhouette = 1.0F - smoothstep(0.0F, silhouetteWidth(p.rimWidth), edgeMetric);
         // World-locked 1/16-block pinpricks: the fracture rim twinkles instead of glowing flat.
         float spark = hash(

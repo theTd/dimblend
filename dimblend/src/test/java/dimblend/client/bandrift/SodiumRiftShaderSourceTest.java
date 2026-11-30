@@ -182,6 +182,17 @@ class SodiumRiftShaderSourceTest {
                 "0.45 * 0.20 = 0.09 normalised radii, the same band the GLSL derives");
     }
 
+    @Test
+    void opaqueApertureUsesSharedMaskAndProjectedHitDepth() throws IOException {
+        String shader = Files.readString(projectDir().resolve(
+                "src/main/resources/assets/dimblend/shaders/core/band_far_sky.fsh"));
+        String main = shader.substring(shader.indexOf("void main()"));
+        assertTrue(main.contains("dimblendEvalRift(farPoint.xyz / farPoint.w)"));
+        assertTrue(main.contains("clip.w <= 0.0 || abs(clip.z) > clip.w"));
+        assertTrue(main.contains("gl_FragDepth = 0.5 * (clip.z / clip.w) + 0.5"));
+        assertTrue(main.contains("fragColor = vec4(color, 1.0)"));
+    }
+
     private static List<Path> riftCopies() {
         Path base = projectDir();
         Path shaders = base.resolve("src/main/resources/assets/dimblend/shaders/core");

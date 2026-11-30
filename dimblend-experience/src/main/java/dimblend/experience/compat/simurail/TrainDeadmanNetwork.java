@@ -18,7 +18,6 @@ public final class TrainDeadmanNetwork {
         registrar.playToClient(DeadmanLatchPayload.TYPE, DeadmanLatchPayload.STREAM_CODEC,
                 (payload, context) -> context.enqueueWork(() -> DeadmanLatchPayload.applyOnClient(payload)));
         MinimumSpeedSync.registerPayloads(event, registrar);
-        TrainBrakeSoundSync.registerPayloads(registrar);
     }
 
     private TrainDeadmanNetwork() {

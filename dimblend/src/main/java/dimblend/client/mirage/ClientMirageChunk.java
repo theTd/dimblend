@@ -231,6 +231,10 @@ public final class ClientMirageChunk implements BlockAndTintGetter {
 
     // ---- light cache -----------------------------------------------------------------------------
 
+    void invalidateLight(int sectionIndex) {
+        this.light[sectionIndex] = null;
+    }
+
     /** Builds one section's packed light cache; a section that is never baked never allocates. */
     public void ensureLight(int sectionIndex) {
         if (sectionIndex < 0 || sectionIndex >= this.sectionCount || this.light[sectionIndex] != null) {
@@ -408,6 +412,13 @@ public final class ClientMirageChunk implements BlockAndTintGetter {
                 this.key.side(), this.key.slabX(), x >> 4, z >> 4);
         if (other != null && other != this) {
             return other.stateAt(x, y, z);
+        }
+        if (!MirageBiomeLookup.isRealSide(this.key.side(), this.key.slabX(), x >> 2)) {
+            // A missing sibling belongs to the other universe in ClientLevel. Extend our
+            // border provisionally until its payload arrives and queues the neighbour rebake.
+            int localX = MirageBiomeLookup.clampBlock(x, this.key.chunkX());
+            int localZ = MirageBiomeLookup.clampBlock(z, this.key.chunkZ());
+            return this.stateAt(localX, y, localZ);
         }
         ClientLevel level = ClientMirageManager.level();
         return level == null ? AIR : level.getBlockState(this.scratch.set(x, y, z));

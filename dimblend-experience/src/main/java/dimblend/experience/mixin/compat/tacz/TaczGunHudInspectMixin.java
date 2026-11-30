@@ -7,7 +7,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 
 /**
- * TACZ 右下角枪械 HUD：非检视期间把<b>左侧</b>枪内弹药数隐藏为 {@code ---}，仅检视期间显示真实数字（2026-11-29）。
+ * TACZ 右下角枪械 HUD：检视、换弹及换弹结束后 3 秒内显示左侧枪内弹药数，其他时间显示 {@code ---}。
  *
  * <p>TACZ 1.1.8 {@code GunHudOverlay#render} 的布局：左侧 1.5 倍字号是弹匣内子弹数
  * （{@code ammoCountColor}），右侧 0.8 倍字号是背包备弹（{@code inventoryAmmoCountColor}）。

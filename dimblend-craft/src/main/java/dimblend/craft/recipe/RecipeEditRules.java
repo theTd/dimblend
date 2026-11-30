@@ -605,6 +605,10 @@ public final class RecipeEditRules {
                 .slot(2, RecipeIngredient.item("create:goggles"))
                 .build());
 
+        // —— 3.24 浮空混合物 ——
+        edits.add(new RecipeEdit.DeleteByRecipeId("浮空混合物原加热配方",
+                Set.of(ResourceLocation.parse("aeronautics:mixing/levitite_blend"))));
+
         return edits.build();
     }
 
