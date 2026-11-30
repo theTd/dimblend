@@ -87,6 +87,10 @@ public final class VolumetricRiftState {
         distance = seamDistance;
         open = openFactor;
         glitch = glitchDensity;
+        setShellUniforms(shell, glowRed, glowGreen, glowBlue);
+    }
+
+    static void setShellUniforms(VolumetricRiftMath.Params shell, float glowRed, float glowGreen, float glowBlue) {
         PLANE[0] = shell.normalX();
         PLANE[1] = shell.secCenterY();
         PLANE[2] = shell.secCenterZ();
@@ -102,7 +106,7 @@ public final class VolumetricRiftState {
         STYLE[0] = glowRed;
         STYLE[1] = glowGreen;
         STYLE[2] = glowBlue;
-        STYLE[3] = (float) seconds;
+        STYLE[3] = shell.seconds();
         CAM[0] = shell.camX();
         CAM[1] = shell.camY();
         CAM[2] = shell.camZ();

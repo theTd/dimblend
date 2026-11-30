@@ -136,7 +136,8 @@ vec2 dimblendEvalRift(vec3 p) {
     // Silhouette only. A "just behind the plane" surface term cannot be selective now that a real
     // wall sits 0.04 blocks behind it (it tinted the whole wall), so the rim is the torn edge.
     float silWidth = clamp(u_RiftCam.w * 0.20, 0.02, 0.30);
-    float silRim = 1.0 - smoothstep(0.0, silWidth, min(primary.y, secondary.y));
+    float edge = primary.x + secondary.x > 1.5 ? max(primary.y, secondary.y) : min(primary.y, secondary.y);
+    float silRim = 1.0 - smoothstep(0.0, silWidth, edge);
     // World-locked 1/16-block pinpricks: the fracture rim twinkles instead of glowing flat.
     float spark = step(0.985, dimblendRiftHash(floor(hitW * 16.0) + vec3(0.0, 0.0, floor(u_RiftStyle.w * 7.0))));
     return vec2(1.0, min(1.0, silRim + spark * silRim * 0.35));

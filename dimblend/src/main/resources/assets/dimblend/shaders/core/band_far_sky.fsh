@@ -1,14 +1,7 @@
 #version 150
 
-// Far-band sky fragment stage. u_InvViewProj is the inverse of projection * (rotation-only)
-// model-view, so unprojecting NDC (xy, 1, 1) gives a camera-relative world direction. The same
-// rift block as mirage_terrain.fsh decides which pixels belong to the far universe; the rest are
-// discarded so the near sky shows through untouched.
-
+uniform mat4 u_ViewProj;
 uniform mat4 u_InvViewProj;
-uniform vec3 u_Zenith;
-uniform vec3 u_Horizon;
-uniform float u_Stars;
 
 in vec2 v_Ndc;
 
@@ -119,7 +112,8 @@ vec2 dimblendEvalRift(vec3 p) {
     // Silhouette only. A "just behind the plane" surface term cannot be selective now that a real
     // wall sits 0.04 blocks behind it (it tinted the whole wall), so the rim is the torn edge.
     float silWidth = clamp(u_RiftCam.w * 0.20, 0.02, 0.30);
-    float silRim = 1.0 - smoothstep(0.0, silWidth, min(primary.y, secondary.y));
+    float edge = primary.x + secondary.x > 1.5 ? max(primary.y, secondary.y) : min(primary.y, secondary.y);
+    float silRim = 1.0 - smoothstep(0.0, silWidth, edge);
     // World-locked 1/16-block pinpricks: the fracture rim twinkles instead of glowing flat.
     float spark = step(0.985, dimblendRiftHash(floor(hitW * 16.0) + vec3(0.0, 0.0, floor(u_RiftStyle.w * 7.0))));
     return vec2(1.0, min(1.0, silRim + spark * silRim * 0.35));
@@ -148,24 +142,18 @@ void main() {
         discard;
     }
     vec3 dir = normalize(farPoint.xyz / farPoint.w);
-    vec2 rift = dimblendEvalRift(dir * 512.0);
+    vec2 rift = dimblendEvalRift(farPoint.xyz / farPoint.w);
     if (rift.x < 0.5) {
         discard;
     }
 
-    float up = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 color = mix(u_Horizon, u_Zenith, up * up);
-    if (u_Stars > 0.001) {
-        // World-locked 1/220-radian star bins: rotating the camera never makes them slide.
-        vec3 cell = floor(dir * 220.0);
-        float star = pow(dimblendRiftHash(cell), 26.0);
-        float twinkle = 0.65 + 0.35 * sin(u_RiftStyle.w * 1.7 + cell.x * 0.7 + cell.z * 1.3);
-        color += vec3(0.85, 0.90, 1.0) * star * u_Stars * 2.2 * twinkle;
-    }
-    if (rift.y > 0.01) {
-        // Saturated far-lane colour on the outer ring; only the tight fracture core goes white.
-        vec3 hot = mix(u_RiftStyle.rgb, vec3(1.0, 0.97, 0.92), smoothstep(0.75, 1.0, rift.y) * 0.6) * 1.30;
-        color = mix(color, hot, rift.y * 0.85);
-    }
+    vec3 hit = dir * (u_RiftPlane.w / (dir.x * u_RiftPlane.x));
+    vec4 clip = u_ViewProj * vec4(hit, 1.0);
+    if (clip.w <= 0.0 || abs(clip.z) > clip.w) discard;
+    gl_FragDepth = 0.5 * (clip.z / clip.w) + 0.5;
+    float grain = dimblendRiftHash(floor((hit + u_RiftCam.xyz) * 4.0));
+    vec3 color = mix(vec3(0.88, 0.012, 0.055), vec3(0.30, 0.01, 0.13),
+                     smoothstep(0.03, 0.65, rift.y) * (0.5 + 0.5 * grain));
+    color = mix(color, vec3(1.0, 0.95, 0.65), smoothstep(0.63, 0.98, rift.y));
     fragColor = vec4(color, 1.0);
 }

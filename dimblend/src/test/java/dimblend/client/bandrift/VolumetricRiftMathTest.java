@@ -31,6 +31,17 @@ class VolumetricRiftMathTest {
     // ---- stationary aperture ------------------------------------------------------------------
 
     @Test
+    void sableBoxUsesVaultLockBlendAndFreeCenter() {
+        for (int offset : new int[]{0, 16, 22, 28, 36}) {
+            var box = new ClientForceLoadedSables.Box(1, 2, 5, 70, 4 + offset);
+            var aperture = box.aperture(70, 4, 0.8);
+            double expected = offset <= 16 ? 0 : offset == 22 ? 11 : offset;
+            assertEquals(4 + expected, aperture.centerZ(), 1e-6);
+            assertEquals(70, aperture.centerY(), 1e-6);
+        }
+    }
+
+    @Test
     void closedApertureNeverMasks() {
         VolumetricRiftMath.Params params = aperture(4000.0, 0.0);
         assertTrue(params.closed());
@@ -469,6 +480,19 @@ class VolumetricRiftMathTest {
     // ---- D1: the cloak plane in front of the restored wall ---------------------------------------
 
     @Test
+    void crossingInsideTheWallCannotStampRedOntoTheForwardView() {
+        for (double offset : new double[]{-0.01, 0.0, 0.5, 1.01}) {
+            double camera = SEAM + offset;
+            var shell = VolumetricRiftMath.volume(SEAM, VolumetricRiftMath.cloakPlaneX(SEAM, camera),
+                    camera, 0, 0, new VolumetricRiftMath.Aperture(0, 0, 1, 1),
+                    VolumetricRiftMath.Aperture.NONE, 10, 10, 0, 0, 0.45);
+            assertTrue(shell.planeW() < 0);
+            assertFalse(VolumetricRiftMath.eval(shell, 20, 0, 0).hit());
+            assertFalse(VolumetricRiftMath.eval(shell, -20, 0, 0).hit());
+        }
+    }
+
+    @Test
     void maskPlaneSitsJustInFrontOfTheWallsCameraFacingFace() {
         assertEquals(0.04F, VolumetricRiftMath.CLOAK_OFFSET, 1.0E-6F);
         assertEquals(1.0F, VolumetricRiftMath.WALL_THICKNESS, 1.0E-6F);
@@ -476,8 +500,8 @@ class VolumetricRiftMathTest {
                 "west of the wall the plane is 0.04 in front of its west face");
         assertEquals(SEAM + 1.04, VolumetricRiftMath.cloakPlaneX(SEAM, SEAM + 0.51), 1.0E-9,
                 "east of the wall the plane is 0.04 in front of its east face");
-        assertEquals(SEAM - 0.04, VolumetricRiftMath.cloakPlaneX(SEAM, SEAM + 0.5), 1.0E-9,
-                "the exact centre of the column still counts as the west side");
+        assertEquals(SEAM + 1.04, VolumetricRiftMath.cloakPlaneX(SEAM, SEAM + 0.5), 1.0E-9,
+                "inside the column use the same band as the mirage planner");
         assertEquals(SEAM - 0.04, VolumetricRiftMath.cloakPlaneX(SEAM, SEAM - 0.5), 1.0E-9);
     }
 

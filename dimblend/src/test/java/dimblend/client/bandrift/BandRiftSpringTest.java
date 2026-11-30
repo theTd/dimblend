@@ -23,6 +23,18 @@ class BandRiftSpringTest {
     }
 
     @Test
+    void sableSpringOpensTheAlignedFullSizeDoorWithThePlayerOutOfRange() {
+        var spring = new BandRiftSpring(BandRiftSpring.SABLE);
+        run(spring, 1.0, 0.0, 3.0);
+        var box = new ClientForceLoadedSables.Box(1, 95, 99, 75, 5);
+        var aperture = box.aperture(70, 0, spring.openFactor());
+        assertEquals(1.0, aperture.open(), 0.01);
+        assertEquals(BandRiftSpring.SABLE.apertureScale(), aperture.scale());
+        assertEquals(70.0, aperture.centerY());
+        assertEquals(0.0, aperture.centerZ());
+    }
+
+    @Test
     void farDistanceClosesTheMembrane() {
         assertEquals(0.0, BandRiftSpring.target(44.0, 16.0, false), 1.0E-9);
         assertEquals(0.0, BandRiftSpring.target(200.0, 16.0, false), 1.0E-9);

@@ -65,6 +65,12 @@ public final class MirageBiomeLookup {
         return side == MirageChunkKey.WEST_BAND_INTO_EAST ? qx < seamQuartX : qx >= seamQuartX;
     }
 
+    /** Nearest block column in a resident chunk while its mirage neighbour is pending. */
+    static int clampBlock(int coordinate, int chunk) {
+        int first = chunk << 4;
+        return Math.clamp(coordinate, first, first + 15);
+    }
+
     /** Clamps a global quart X into {@code chunkX}'s own four quart columns. */
     public static int clampQx(int qx, int chunkX) {
         int first = chunkX << 2;

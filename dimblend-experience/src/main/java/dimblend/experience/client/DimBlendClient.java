@@ -46,7 +46,7 @@ public final class DimBlendClient {
         });
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(
                 dimblend.experience.compat.starlight.CrystalbornCatalystTooltips::onItemTooltip));
-        // TACZ「长按换弹=检视」：tacz 缺席时类不解析（引用写在校验后的执行路径里）。
+        // TACZ 弹匣余量 HUD：仅在 TACZ 在场时注册轮询。
         event.enqueueWork(() -> {
             if (net.neoforged.fml.ModList.get().isLoaded("tacz")) {
                 dimblend.experience.compat.tacz.TaczReloadInspectClient.install();
@@ -67,15 +67,11 @@ public final class DimBlendClient {
                 (ClientPlayerNetworkEvent.LoggingOut logout) -> {
                     ClientFarCurseTier.reset();
                     ClientDeadmanLatch.reset();
-                    dimblend.experience.compat.tacz.TaczReloadInspect.reset();
                     if (net.neoforged.fml.ModList.get().isLoaded("tacz")) {
                         dimblend.experience.compat.tacz.TaczReloadInspectClient.resetAll();
                     }
                     dimblend.experience.compat.simurail.ClientMinimumSpeedState.reset();
                     TrainHornClient.reset();
-                    if (net.neoforged.fml.ModList.get().isLoaded("simurail")) {
-                        dimblend.experience.compat.simurail.client.TrainBrakeSoundClient.reset();
-                    }
                     dimblend.experience.compat.connected.LinkedTransmitterDiagnostics.reset();
                 }));
     }

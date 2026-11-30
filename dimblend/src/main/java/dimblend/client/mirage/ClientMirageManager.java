@@ -20,7 +20,7 @@ import dimblend.mirage.MirageChunkPayload;
 import dimblend.mirage.MirageClientReceiver;
 import dimblend.mirage.MirageRequestPayload;
 import dimblend.worldgen.OakTrackCorridor;
-import java.util.ArrayDeque;
+import java.util.LinkedHashSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -84,7 +84,7 @@ public final class ClientMirageManager {
 
     private static final Map<Integer, Seam> SEAMS = new LinkedHashMap<>();
     private static final Map<Long, Side> SIDES = new HashMap<>();
-    private static final ArrayDeque<BakeJob> BAKE = new ArrayDeque<>();
+    private static final LinkedHashSet<BakeJob> BAKE = new LinkedHashSet<>();
 
     private static long tick;
     /** Last client tick on which a chunk payload was accepted; 0 = nothing received yet. */
@@ -189,7 +189,19 @@ public final class ClientMirageManager {
             seam.westLane = payload.otherLaneName();
         }
         for (int sectionIndex : chunk.bakeOrder()) {
-            BAKE.addLast(new BakeJob(chunk, sectionIndex));
+            BAKE.add(new BakeJob(chunk, sectionIndex));
+        }
+        // Existing fluid corners, AO and side faces may have sampled provisional neighbours.
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if (dx == 0 && dz == 0) continue;
+                var neighbour = side.chunks.get(ChunkPos.asLong(key.chunkX() + dx, key.chunkZ() + dz));
+                if (neighbour == null) continue;
+                for (int section : neighbour.bakeOrder()) {
+                    neighbour.invalidateLight(section);
+                    if (neighbour.mesh(section) != null) BAKE.add(new BakeJob(neighbour, section));
+                }
+            }
         }
         payloads++;
     }
@@ -372,7 +384,7 @@ public final class ClientMirageManager {
         }
         long deadline = System.nanoTime() + BAKE_BUDGET_NANOS;
         while (!BAKE.isEmpty() && System.nanoTime() < deadline) {
-            BakeJob job = BAKE.pollFirst();
+            BakeJob job = BAKE.removeFirst();
             if (job == null || job.chunk().isReleased()) {
                 continue;
             }
@@ -450,6 +462,10 @@ public final class ClientMirageManager {
         int blockAtlas = minecraft.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getId();
         shader.setSampler("Sampler0", blockAtlas);
         shader.setSampler("Sampler2", lightmapTextureId > 0 ? lightmapTextureId : RenderSystem.getShaderTexture(2));
+        // The eastern real terrain starts beyond the restored wall column. Carry the
+        // westward tableau up to the same clip plane as the camera-facing real terrain.
+        double xOffset = side == MirageChunkKey.EAST_BAND_INTO_WEST
+                ? VolumetricRiftMath.WALL_THICKNESS + VolumetricRiftMath.CLOAK_OFFSET : 0.0;
         int draws = 0;
         shader.apply();
         try {
@@ -465,7 +481,7 @@ public final class ClientMirageManager {
                     }
                     if (origin != null) {
                         origin.set(
-                                (float) (mesh.originX() - camera.x),
+                                (float) (mesh.originX() + xOffset - camera.x),
                                 (float) (mesh.originY() - camera.y),
                                 (float) (mesh.originZ() - camera.z));
                         origin.upload();

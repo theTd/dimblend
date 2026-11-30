@@ -230,7 +230,6 @@
 		"compat.lootjournal.LootJournalLayoutSanitizerMixin",
 		"compat.lootjournal.LootJournalItemIconRenderMixin",
 		"compat.tacz.TaCzScopeStencilCleanupMixin",
-		"compat.tacz.TaczReloadKeyMixin",
 		"compat.tacz.TaczGunHudInspectMixin",
 		"compat.toolbelt.ToolBeltRadialMenuBackpackGuardMixin",
 		"compat.create.StockKeeperRequestScreenOrderMixin",

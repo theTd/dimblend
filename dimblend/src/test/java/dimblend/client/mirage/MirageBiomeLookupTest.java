@@ -20,6 +20,14 @@ class MirageBiomeLookupTest {
     private static final int SEAM_QUART = 1024;
 
     @Test
+    void provisionalFluidCornersSampleTheAdjacentLocalEdge() {
+        assertEquals(-16, MirageBiomeLookup.clampBlock(-17, -1));
+        assertEquals(-1, MirageBiomeLookup.clampBlock(0, -1));
+        assertEquals(15, MirageBiomeLookup.clampBlock(16, 0));
+        assertEquals(9, MirageBiomeLookup.clampBlock(9, 0));
+    }
+
+    @Test
     void ownChunkReadsItsPalette() {
         assertEquals(MirageBiomeLookup.Route.LOCAL,
                 MirageBiomeLookup.route(WEST, SEAM, 256, 3, 1026, 14, false));
