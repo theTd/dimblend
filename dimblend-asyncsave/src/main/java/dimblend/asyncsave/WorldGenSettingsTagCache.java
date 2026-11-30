@@ -19,25 +19,28 @@ import org.slf4j.Logger;
  * 慢 tick 采样里每次自动存档都卡一下）。
  *
  * <p>编码输入在一个世界的生命周期内不变：WorldOptions 是 PrimaryLevelData 的 final 字段，
- * LEVEL_STEM 注册表在服务器启动后即冻结。因此按（WorldOptions 实例, 冻结注册表实例）缓存
+ * LEVEL_STEM 注册表在服务器启动后即冻结。因此按（WorldOptions 实例, RegistryAccess 实例,
+ * 冻结的 LEVEL_STEM 实例）缓存
  * 编码结果，之后每次返回副本——NBT 树拷贝比 Codec 编码便宜一个数量级，且调用方拿到的
- * 是私有副本，不会改到缓存。换世界后两个弱引用都指向新实例，缓存自然失效。
+ * 是私有副本，不会改到缓存。换世界后任一输入实例不同，缓存即失效。
  */
 public final class WorldGenSettingsTagCache {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static WeakReference<WorldOptions> cachedOptions = new WeakReference<>(null);
+    private static WeakReference<RegistryAccess> cachedAccess = new WeakReference<>(null);
     private static WeakReference<Registry<LevelStem>> cachedDimensions = new WeakReference<>(null);
     private static Tag cachedTag;
 
     /**
-     * 返回 WorldGenSettings 的编码结果；{@code encoder} 只在缓存未命中时调用。
-     * 非 NBT 结果（别的 DynamicOps）与编码失败一律不缓存、原样返回。
+     * 返回 PrimaryLevelData 使用 NBT DynamicOps 编码的 WorldGenSettings。
+     * {@code encoder} 只在缓存未命中时调用，编码失败原样返回。
      */
     @SuppressWarnings("unchecked")
     public static synchronized <T> DataResult<T> encode(WorldOptions options, RegistryAccess access,
                                                         Supplier<DataResult<T>> encoder) {
         Registry<LevelStem> dimensions = access.registryOrThrow(Registries.LEVEL_STEM);
-        if (cachedTag != null && cachedOptions.get() == options && cachedDimensions.get() == dimensions) {
+        if (cachedTag != null && cachedOptions.get() == options && cachedAccess.get() == access
+                && cachedDimensions.get() == dimensions) {
             return DataResult.success((T) cachedTag.copy());
         }
         long started = System.nanoTime();
@@ -47,6 +50,7 @@ public final class WorldGenSettingsTagCache {
             return result;
         }
         cachedOptions = new WeakReference<>(options);
+        cachedAccess = new WeakReference<>(access);
         cachedDimensions = new WeakReference<>(dimensions);
         cachedTag = tag.copy();
         LOGGER.info("WorldGenSettings encoded in {} ms; later level.dat saves reuse it",

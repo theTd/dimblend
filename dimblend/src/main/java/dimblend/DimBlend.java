@@ -4,17 +4,15 @@ import dimblend.api.BandTrainMarker;
 import dimblend.api.MinimumSpeedState;
 import dimblend.api.WarpGateColumns;
 import dimblend.band.BandInfoPayload;
-import dimblend.band.BandInfoSync;
 import dimblend.band.BandLanePayload;
-import dimblend.band.BandLaneSync;
 import dimblend.band.BandTrainPayload;
-import dimblend.client.DimBlendClient;
 import dimblend.command.DimBlendCommands;
 import dimblend.diagnostics.HangWatchdog;
 import dimblend.mirage.BandSeamInfoPayload;
 import dimblend.mirage.MirageChunkPayload;
 import dimblend.mirage.MirageRequestPayload;
 import dimblend.mirage.MirageServerManager;
+import dimblend.network.CorePlayerSync;
 import dimblend.purge.RegionPurgeConfig;
 import dimblend.purge.RegionPurgeController;
 import dimblend.compat.CorridorTrackProtector;
@@ -24,7 +22,6 @@ import dimblend.compat.VoidscapeBand;
 import dimblend.compat.VoidscapeNetherDezombify;
 import dimblend.compat.VoidscapeUndeadInfusion;
 import dimblend.time.TimeLockPayload;
-import dimblend.time.TimeLockSync;
 import dimblend.weather.ServerGlobalWeatherLock;
 import dimblend.worldgen.ChunkGenMonitor;
 import dimblend.worldgen.CorridorLavaOriginals;
@@ -61,9 +58,6 @@ public final class DimBlend {
     private static final ChunkGenMonitor MONITOR = new ChunkGenMonitor();
     private static final HangWatchdog WATCHDOG = new HangWatchdog();
     private static final RegionPurgeController PURGE = new RegionPurgeController();
-    private static final TimeLockSync TIME_LOCK = new TimeLockSync();
-    private static final BandInfoSync BAND_INFO = new BandInfoSync();
-    private static final BandLaneSync BAND_LANE = new BandLaneSync();
 
     public DimBlend(IEventBus modBus, ModContainer container) {
         DimBlendRegistries.register(modBus);
@@ -83,12 +77,10 @@ public final class DimBlend {
         NeoForge.EVENT_BUS.addListener(DimBlend::onRegisterCommands);
         modBus.addListener(DimBlend::onRegisterPayloads);
         modBus.addListener(DimBlend::onRegisterGameTests);
-        NeoForge.EVENT_BUS.register(TIME_LOCK);
-        NeoForge.EVENT_BUS.register(BAND_INFO);
-        NeoForge.EVENT_BUS.register(BAND_LANE);
+        CorePlayerSync.register(NeoForge.EVENT_BUS);
         NeoForge.EVENT_BUS.addListener(ServerGlobalWeatherLock::onLevelTick);
         if (FMLEnvironment.dist == Dist.CLIENT) {
-            DimBlendClient.register(modBus);
+            dimblend.client.DimBlendClient.register(modBus);
         }
         NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, TerraBlenderRotatingCompat::onServerAboutToStart);
         NeoForge.EVENT_BUS.addListener(CreateTrackGraphCompat::onChunkLoad);
@@ -101,6 +93,8 @@ public final class DimBlend {
         NeoForge.EVENT_BUS.addListener(RegionBoundaryWallProtector::onPistonPre);
         NeoForge.EVENT_BUS.addListener(WarpGatePassageGuard::onEntityTickPost);
         NeoForge.EVENT_BUS.addListener(WarpGateSableCrossing::onLevelTick);
+        NeoForge.EVENT_BUS.addListener(WarpGateSableCrossing::onLevelUnload);
+        NeoForge.EVENT_BUS.addListener(WarpGateSableCrossing::onServerStopping);
         NeoForge.EVENT_BUS.register(MirageServerManager.get());
         NeoForge.EVENT_BUS.addListener(DimBlend::onLevelUnload);
         // dimblend:rotating's delegate placement states may only run their concentric-ring biome
@@ -154,7 +148,6 @@ public final class DimBlend {
     private static void onServerStopped(ServerStoppedEvent event) {
         BandTrainMarker.clear();
         MinimumSpeedState.clearAll();
-        dimblend.bandrift.ForceLoadedSableSync.reset();
     }
 
     /** Minimum-speed marks are keyed by dimension and stamped with that level's game time. */

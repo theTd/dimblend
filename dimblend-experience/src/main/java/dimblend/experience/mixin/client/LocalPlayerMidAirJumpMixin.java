@@ -77,7 +77,8 @@ public abstract class LocalPlayerMidAirJumpMixin extends AbstractClientPlayer {
             require = 1, allow = 1)
     private void dimblend$midAirJump(CallbackInfo ci) {
         LocalPlayer player = (LocalPlayer) (Object) this;
-        boolean inFluid = player.isInWater() || player.isInLava() || player.isInFluidType();
+        boolean inFluid = MidAirJumpRules.blocksForFluid(
+                player.isInWater(), player.isInLava(), player.isInFluidType(), player.isSwimming());
         boolean flyingOrJustStopped = player.getAbilities().flying || this.dimblend$wasFlyingAtTickStart;
         boolean recharge = MidAirJumpRules.shouldRecharge(player.onGround(), inFluid,
                 player.onClimbable(), player.isPassenger(), flyingOrJustStopped,

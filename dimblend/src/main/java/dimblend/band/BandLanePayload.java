@@ -1,6 +1,6 @@
 package dimblend.band;
 
-import dimblend.client.ClientBandLane;
+import dimblend.network.CoreClientReceivers;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
@@ -15,12 +15,8 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
  * in belongs to, plus the scripted outward neighbor's lane ("" = random draw,
  * displayed as "未知"). Drives client-only cosmetic features: the Biome
  * Notifier "地下" suffix (see dimblend.mixin.BiomeNotifierMixin) and the
- * current/next region names above the band progress HUD (see
- * dimblend.client.BandProgressHud). Sent only on region change, by
- * {@link BandLaneSync}. Registered on both sides via
- * {@link #register(PayloadRegistrar)}; the handler only ever runs on the
- * client, so the {@link ClientBandLane} reference is resolved lazily and is
- * safe on a dedicated server.
+ * current/next region names above the band progress HUD. Both sides register
+ * the same payload, with a receiver installed only on the physical client.
  */
 public record BandLanePayload(String lane, String nextLane) implements CustomPacketPayload {
     public static final CustomPacketPayload.Type<BandLanePayload> TYPE =
@@ -42,6 +38,6 @@ public record BandLanePayload(String lane, String nextLane) implements CustomPac
 
     private static void handle(BandLanePayload payload, IPayloadContext context) {
         // PayloadRegistrar already wraps handlers onto the main thread.
-        ClientBandLane.apply(payload.lane(), payload.nextLane());
+        CoreClientReceivers.BAND_LANE.accept(payload, context);
     }
 }

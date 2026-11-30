@@ -50,12 +50,4 @@ public record MinimumSpeedActivePayload(ResourceLocation dimension, List<UUID> s
     public Type<? extends CustomPacketPayload> type() {
         return TYPE;
     }
-
-    /**
-     * 客户端落地口（与 {@code DeadmanLatchPayload#applyOnClient} 同型）：
-     * 只在客户端线程执行，服务端永远不会触达 {@code ClientMinimumSpeedState}。
-     */
-    public static void applyOnClient(MinimumSpeedActivePayload payload) {
-        ClientMinimumSpeedState.accept(payload);
-    }
 }

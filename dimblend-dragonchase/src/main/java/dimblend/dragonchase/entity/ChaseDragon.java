@@ -165,6 +165,8 @@ public class ChaseDragon extends EnderDragon implements ChaseDragonHandle {
     private Vec3 breathTo;
 
     private boolean bossBarShown;
+    private boolean encounterPaused;
+    private boolean checkRestoredEncounter;
     private int clientGrowlTime = 100;
     private int crystalSyncAge;
     private long lastTicketChunk = Long.MIN_VALUE;
@@ -278,6 +280,26 @@ public class ChaseDragon extends EnderDragon implements ChaseDragonHandle {
         this.trainFront = trainFront;
     }
 
+    public void setEncounterPaused(boolean paused) {
+        if (this.encounterPaused == paused) {
+            return;
+        }
+        this.encounterPaused = paused;
+        this.lastNestCenter = null;
+        this.lastTrainFront = null;
+        this.trainVelocity = Vec3.ZERO;
+        if (paused) {
+            this.setDeltaMovement(Vec3.ZERO);
+            this.setBossBarViewers(List.of());
+            this.setHealingCrystals(List.of());
+            this.setHealingCrystalCount(0);
+        }
+    }
+
+    public boolean isEncounterPaused() {
+        return this.encounterPaused;
+    }
+
     /**
      * §3.4: accept the shot. Without a nest anchor (a bare dragon) it fires straight at the target;
      * with one it enters {@link ChaseDragonHandle.Mode#CHASE_FIREBALL}, pulls back to the train
@@ -304,8 +326,8 @@ public class ChaseDragon extends EnderDragon implements ChaseDragonHandle {
             return false;
         }
         Vec3 mouth = this.mouthPosition();
-        ChaseEntityTickets.keepTicking(serverLevel, mouth);
-        ChaseEntityTickets.keepTicking(serverLevel, target);
+        ChaseEntityTickets.keepTicking(serverLevel, this.getUUID(), mouth);
+        ChaseEntityTickets.keepTicking(serverLevel, this.getUUID(), target);
         ChaseFireball fireball = ChaseFireball.spawn(serverLevel, this, mouth, target, ChaseFireball.TRAVEL_TICKS);
         if (!serverLevel.addFreshEntity(fireball)) {
             return false;
@@ -561,17 +583,26 @@ public class ChaseDragon extends EnderDragon implements ChaseDragonHandle {
             this.bossBarShown = false;
         }
         super.remove(reason);
-        // I25: `/kill` never runs startDying()/onKilled() — vanilla EnderDragon.kill() calls
-        // remove(KILLED) directly — so this funnel is the only "the dragon is gone" signal a chase
-        // BGM gets. Chunk unloads use setRemoved(UNLOADED_TO_CHUNK) and never reach here, and a
-        // prologue dragon must not end a chase's music.
-        if (serverSide && reason.shouldDestroy() && endsChaseMusicOnRemoval()) {
+        // Vanilla /kill bypasses onKilled(). Destruction of an active dragon ends the encounter.
+        if (serverSide && reason.shouldDestroy() && isChaseDragon()) {
             ChaseDirector.onChaseDragonRemoved(this.getUUID());
         }
     }
 
+    @Override
+    public void tick() {
+        if (this.checkRestoredEncounter && this.level() instanceof ServerLevel level) {
+            this.checkRestoredEncounter = false;
+            if (!ChaseDirector.isCurrentDragon(level, this.getUUID(), this.mode)) {
+                this.discardSilently();
+                return;
+            }
+        }
+        super.tick();
+    }
+
     /** True for the five modes of a spawned chase dragon; false for the prologue's two. */
-    private boolean endsChaseMusicOnRemoval() {
+    private boolean isChaseDragon() {
         return switch (this.mode) {
             case PROLOGUE_ORBIT, PROLOGUE_DEPART -> false;
             case CHASE_FOLLOW, CHASE_FIREBALL, CHASE_BREATH, CHASE_CATCH_UP, DYING -> true;
@@ -587,7 +618,7 @@ public class ChaseDragon extends EnderDragon implements ChaseDragonHandle {
         this.processFlappingMovement();
         if (this.level().isClientSide) {
             this.tickClientGrowl();
-        } else if (this.level() instanceof ServerLevel serverLevel) {
+        } else if (this.level() instanceof ServerLevel serverLevel && this.mode != ChaseDragonHandle.Mode.DYING) {
             long chunkKey = this.chunkPosition().toLong();
             if (chunkKey != this.lastTicketChunk || this.tickCount % 10 == 0) {
                 this.lastTicketChunk = chunkKey;
@@ -625,7 +656,7 @@ public class ChaseDragon extends EnderDragon implements ChaseDragonHandle {
                 this.lerpPositionAndRotationStep(this.lerpSteps, this.lerpX, this.lerpY, this.lerpZ, this.lerpYRot, this.lerpXRot);
                 this.lerpSteps--;
             }
-        } else {
+        } else if (!this.encounterPaused) {
             this.tickHealing();
             this.tickServerFlight();
             this.tickBossBar();
@@ -1094,7 +1125,7 @@ public class ChaseDragon extends EnderDragon implements ChaseDragonHandle {
     @Override
     public void startSeenByPlayer(ServerPlayer player) {
         super.startSeenByPlayer(player);
-        if (!this.level().isClientSide && this.sentCrystalIds.length > 0) {
+        if (!this.level().isClientSide && this.isChaseDragon()) {
             PacketDistributor.sendToPlayer(player, new CrystalBeams(this.getId(), this.sentCrystalIds));
         }
     }
@@ -1216,6 +1247,7 @@ public class ChaseDragon extends EnderDragon implements ChaseDragonHandle {
     @Override
     public void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
+        this.checkRestoredEncounter = true;
         if (tag.contains("ChaseSeed")) {
             this.swaySeed = tag.getLong("ChaseSeed");
             this.orbitRadius = 40.0D + Math.floorMod((int) (this.swaySeed ^ (this.swaySeed >>> 32)), 21);

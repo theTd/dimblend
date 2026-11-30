@@ -6,6 +6,8 @@ import com.simibubi.create.content.logistics.funnel.FunnelVisual;
 import dev.engine_room.flywheel.api.visualization.VisualizationContext;
 import dev.engine_room.flywheel.api.visualization.VisualizerRegistry;
 import dev.engine_room.flywheel.lib.visualization.SimpleBlockEntityVisualizer;
+import dimblend.blocks.compat.create.DimBlendBlocksPonderPlugin;
+import net.createmod.ponder.foundation.PonderIndex;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
@@ -22,6 +24,8 @@ public final class DumpFunnelClient {
     public static void register(IEventBus modEventBus) {
         modEventBus.addListener(DumpFunnelClient::onRegisterRenderers);
         modEventBus.addListener(DumpFunnelClient::onClientSetup);
+        // 思索插件：仅客户端登记归属标签，不注册场景
+        PonderIndex.addPlugin(new DimBlendBlocksPonderPlugin());
     }
 
     private static void onRegisterRenderers(EntityRenderersEvent.RegisterRenderers event) {

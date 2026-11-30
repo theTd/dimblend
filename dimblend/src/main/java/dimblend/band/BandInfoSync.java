@@ -10,7 +10,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
 /**
@@ -28,9 +27,21 @@ public final class BandInfoSync {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;
         }
+        sync(player, false);
+    }
+
+    public void pushBaseline(ServerPlayer player) {
+        sync(player, true);
+    }
+
+    private void sync(ServerPlayer player, boolean baseline) {
         ServerLevel level = player.serverLevel();
         if (!level.dimension().equals(DimBlendRegistries.ROTATING_LEVEL)) {
-            this.sent.remove(player.getUUID());
+            forget(player.getUUID());
+            if (baseline) {
+                player.connection.send(new ClientboundCustomPayloadPacket(
+                        new BandInfoPayload(0)));
+            }
             return;
         }
         int bandSize = bandSizeOf(level);
@@ -41,9 +52,12 @@ public final class BandInfoSync {
         player.connection.send(new ClientboundCustomPayloadPacket(new BandInfoPayload(bandSize)));
     }
 
-    @SubscribeEvent
-    public void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
-        this.sent.remove(event.getEntity().getUUID());
+    public void forget(UUID playerId) {
+        this.sent.remove(playerId);
+    }
+
+    public void reset() {
+        this.sent.clear();
     }
 
     private static int bandSizeOf(ServerLevel level) {

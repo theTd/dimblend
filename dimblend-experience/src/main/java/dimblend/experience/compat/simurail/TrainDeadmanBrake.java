@@ -326,11 +326,12 @@ public final class TrainDeadmanBrake {
         if (!scan && signalChanges.isEmpty()) {
             return;
         }
-        List<Vec3> attendants = new ArrayList<>();
+        List<TrainDeadmanMath.Position> attendants = new ArrayList<>();
         if (scan) {
             for (var player : level.players()) {
-                if (!player.isSpectator()) {
-                    attendants.add(SableWorldPosition.project(level, player.position()));
+                if (TrainDeadmanMath.canAttend(player.isAlive(), player.isSpectator())) {
+                    Vec3 position = SableWorldPosition.project(level, player.position());
+                    attendants.add(new TrainDeadmanMath.Position(position.x, position.y, position.z));
                 }
             }
         }
@@ -338,7 +339,7 @@ public final class TrainDeadmanBrake {
         var consists = TrainDeadmanMath.cluster(snapshotCarriages(level, fleet));
         Set<UUID> previous = latchedCarriages(level.dimension());
         Set<UUID> next = TrainDeadmanMath.updateLatches(previous, consists, signalChanges,
-                consist -> scan && isUnattended(consist.bogeys(), attendants, radius * radius));
+                consist -> scan && TrainDeadmanMath.isUnattended(consist.bogeys(), attendants, radius * radius));
         if (!next.equals(previous)) {
             applyLatch(level, next);
         }
@@ -420,19 +421,6 @@ public final class TrainDeadmanBrake {
         // calculateCapacity 迭代 sources 会顺手剔除失效 source（javap 核实）——服务端
         // 主线程此处调用与 Create 自身 updateNetwork 同语境，可接受；故不放进 MRV 钩子
         return TrainDeadmanStressMath.forcedImpact(network.calculateCapacity(), bogey.getTheoreticalSpeed());
-    }
-
-    private static boolean isUnattended(List<TrainDeadmanMath.Probe> bogeys, List<Vec3> attendants,
-                                        double radiusSq) {
-        if (!TrainDeadmanMath.hasFast(bogeys)) {
-            return false;
-        }
-        for (Vec3 player : attendants) {
-            if (TrainDeadmanMath.nearestDistanceSq(bogeys, player.x, player.y, player.z) <= radiusSq) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private static List<TrainDeadmanMath.Carriage> snapshotCarriages(ServerLevel level, Fleet fleet) {

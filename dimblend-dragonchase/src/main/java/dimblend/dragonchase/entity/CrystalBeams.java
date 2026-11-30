@@ -1,13 +1,11 @@
 package dimblend.dragonchase.entity;
 
 import dimblend.dragonchase.DimBlendDragonChase;
-import dimblend.dragonchase.client.ClientCrystalBeams;
+import dimblend.dragonchase.DragonChaseClientReceivers;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 /**
@@ -59,10 +57,6 @@ public record CrystalBeams(int dragonId, int[] crystalIds) implements CustomPack
     }
 
     public static void handle(CrystalBeams payload, IPayloadContext context) {
-        context.enqueueWork(() -> {
-            if (FMLEnvironment.dist == Dist.CLIENT) {
-                ClientCrystalBeams.accept(payload);
-            }
-        });
+        context.enqueueWork(() -> DragonChaseClientReceivers.receive(payload));
     }
 }

@@ -1,6 +1,7 @@
 package dimblend.experience.tuning;
 
 import dimblend.experience.DimBlend;
+import dimblend.experience.network.ClientPayloadReceiver;
 import dimblend.experience.tuning.perf.PerfCheckReportPayload;
 import dimblend.experience.tuning.perf.PerfCheckRequestPayload;
 import dimblend.experience.tuning.perf.PerfCheckService;
@@ -15,6 +16,9 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
 @EventBusSubscriber(modid = DimBlend.MODID, bus = EventBusSubscriber.Bus.MOD)
 public final class TuningNetwork {
+
+    public static final ClientPayloadReceiver<TuningSnapshotPayload> SNAPSHOT_RECEIVER = new ClientPayloadReceiver<>();
+    public static final ClientPayloadReceiver<PerfCheckReportPayload> PERF_REPORT_RECEIVER = new ClientPayloadReceiver<>();
     /**
      * Snapshot protocol version. The snapshot carries one value per option, so adding or removing an option
      * changes the wire length: v27 dropped the nine train horn pitch presets, v28 added the observer blaze
@@ -37,8 +41,7 @@ public final class TuningNetwork {
                     }
                 }));
         registrar.playToClient(TuningSnapshotPayload.TYPE, TuningSnapshotPayload.STREAM_CODEC,
-                (payload, context) -> context.enqueueWork(() ->
-                        dimblend.experience.client.TuningClient.receive(payload)));
+                SNAPSHOT_RECEIVER::handle);
         registrar.playToServer(PerfCheckRequestPayload.TYPE, PerfCheckRequestPayload.STREAM_CODEC,
                 (payload, context) -> context.enqueueWork(() -> {
                     if (context.player() instanceof ServerPlayer player) {
@@ -46,8 +49,7 @@ public final class TuningNetwork {
                     }
                 }));
         registrar.playToClient(PerfCheckReportPayload.TYPE, PerfCheckReportPayload.STREAM_CODEC,
-                (payload, context) -> context.enqueueWork(() ->
-                        dimblend.experience.client.TuningClient.receivePerfReport(payload)));
+                PERF_REPORT_RECEIVER::handle);
     }
 
     public static void open(ServerPlayer player) {

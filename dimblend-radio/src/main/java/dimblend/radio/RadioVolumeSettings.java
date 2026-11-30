@@ -42,7 +42,7 @@ public final class RadioVolumeSettings {
 
     /** The stored value, snapped to the grid, for one jukebox. */
     public static int get(JukeboxBlockEntity jukebox) {
-        return RadioVolumeRule.clampToStep(jukebox.getData(VOLUME));
+        return RadioVolumeRule.clampToStep(jukebox.getExistingData(VOLUME).orElse(RadioVolumeRule.DYNAMIC));
     }
 
     /** Stores a value for one jukebox. The caller has already validated the permission. */

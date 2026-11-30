@@ -15,8 +15,8 @@ public final class ChaseDragons {
 
     /** Spawns a prologue dragon (§3.2) at {@code pos} in {@link ChaseDragonHandle.Mode#PROLOGUE_ORBIT}; no boss bar. */
     public static ChaseDragonHandle spawnPrologue(ServerLevel level, Vec3 pos) {
-        ChaseEntityTickets.keepTicking(level, pos);
         ChaseDragon dragon = ChaseDragon.createPrologue(level, pos);
+        ChaseEntityTickets.keepTicking(level, dragon.getUUID(), pos);
         if (!level.addFreshEntity(dragon)) {
             DimBlendDragonChase.LOGGER.warn("Prologue dragon was rejected by {} at {}", level.dimension().location(), pos);
         }
@@ -28,8 +28,8 @@ public final class ChaseDragons {
      * with {@code maxHealth} (already computed by the director) at full health.
      */
     public static ChaseDragonHandle spawnChase(ServerLevel level, Vec3 pos, float maxHealth) {
-        ChaseEntityTickets.keepTicking(level, pos);
         ChaseDragon dragon = ChaseDragon.createChase(level, pos, maxHealth);
+        ChaseEntityTickets.keepTicking(level, dragon.getUUID(), pos);
         if (!level.addFreshEntity(dragon)) {
             DimBlendDragonChase.LOGGER.warn("Chase dragon was rejected by {} at {}", level.dimension().location(), pos);
         }

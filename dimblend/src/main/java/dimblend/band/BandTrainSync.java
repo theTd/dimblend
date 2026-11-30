@@ -12,7 +12,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
@@ -30,7 +29,7 @@ import net.neoforged.neoforge.network.registration.NetworkRegistry;
  * 不同玩家会得出不同结果。下发的是这列车的整链两端（{@code headX} 更远 / {@code tailX} 更近），
  * HUD 才能同时画出车头与车尾两个像素字形。</p>
  *
- * <p>{@link BandTrainMarker#override()} 生效时改为整维度广播它给定的 x 与警戒位，完全绕过
+ * <p>{@link BandTrainMarker#overrideFor(UUID, double)} 对当前玩家生效时发送它给定的 x 与警戒位，绕过
  * {@link BandTrainLocator} 候选与 320 格窗口（需求 §3.3：标记指向龙巢并变红，龙巢在龙巢车厢
  * 里，不需要是“常加载车体”也不必在玩家 320 格内）。override 清空后下一次扫描回到常规逻辑；
  * 去重表存整条 payload（两端 + alert），所以清空或颜色翻转都会重发，而重复值不发。清空时若玩家
@@ -67,46 +66,55 @@ public final class BandTrainSync {
         if (level.players().isEmpty()) {
             return;
         }
-        BandTrainMarker.Marker marker = BandTrainMarker.override();
-        List<BandTrainMath.Candidate> candidates = marker == null
-                ? BandTrainLocator.candidates(level)
-                : List.<BandTrainMath.Candidate>of();
-        for (ServerPlayer player : level.getServer().getPlayerList().getPlayers()) {
-            if (!player.serverLevel().dimension().equals(DimBlendRegistries.ROTATING_LEVEL)) {
-                // 离开该维度就丢掉去重记录：回来时（客户端已清缓存）必须重发一次。
-                SENT.remove(player.getUUID());
-                continue;
+        List<BandTrainMath.Candidate> candidates = null;
+        for (ServerPlayer player : level.players()) {
+            BandTrainMarker.Marker marker = BandTrainMarker.overrideFor(player.getUUID(), player.getX());
+            if (marker == null && candidates == null) {
+                candidates = BandTrainLocator.candidates(level);
             }
-            Optional<BandTrainMath.Selection> located = marker == null
-                    ? BandTrainMath.selectFrontmost(candidates, player.getX(), player.getZ())
-                    : Optional.<BandTrainMath.Selection>empty();
-            BandTrainPayload previous = SENT.get(player.getUUID());
-            BandTrainPayload payload = resolvePayload(marker, located, previous);
-            if (payload == null) {
-                // 没有 override、320 格内也没有合格 sable，且上一次不是警戒：客户端继续用上一次
-                // 的位置（需求 #6），不发清空。
-                continue;
-            }
-            // 客户端没装本模组、或没协商出这条通道时不能发原始包：NeoForge 发送侧会判定为
-            // 非法 payload，接收侧对没注册的 modded payload 会直接断开客户端。判定用 listener
-            // 自己的协议（服务端 play 监听器即 PLAY），与 MouseClickMixin 客户端侧同一惯例。
-            // 在记去重表之前判定：没发出去的值不算“已下发”，下个 tick 才有机会补送（例如清警戒
-            // 的那一条）。
-            if (!NetworkRegistry.hasChannel(player.connection, BandTrainPayload.TYPE.id())) {
-                continue;
-            }
-            SENT.put(player.getUUID(), payload);
-            if (payload.equals(previous)) {
-                continue;
-            }
-            player.connection.send(new ClientboundCustomPayloadPacket(payload));
+            sync(player, marker, candidates == null ? List.of() : candidates, false);
         }
+    }
+
+    public static void pushBaseline(ServerPlayer player) {
+        ServerLevel level = player.serverLevel();
+        if (!level.dimension().equals(DimBlendRegistries.ROTATING_LEVEL)) {
+            send(player, BandTrainPayload.EMPTY);
+            return;
+        }
+        BandTrainMarker.Marker marker = BandTrainMarker.overrideFor(player.getUUID(), player.getX());
+        sync(player, marker, marker == null ? BandTrainLocator.candidates(level) : List.of(), true);
+    }
+
+    private static void sync(ServerPlayer player, BandTrainMarker.Marker marker,
+            List<BandTrainMath.Candidate> candidates, boolean baseline) {
+        Optional<BandTrainMath.Selection> located = marker == null
+                ? BandTrainMath.selectFrontmost(candidates, player.getX(), player.getZ())
+                : Optional.empty();
+        UUID playerId = player.getUUID();
+        BandTrainPayload previous = SENT.get(playerId);
+        BandTrainPayload payload = resolvePayload(marker, located, previous);
+        if (payload == null && baseline) {
+            payload = BandTrainPayload.EMPTY;
+        }
+        // No ordinary update means the client keeps its last marker. Only a fresh baseline can clear it.
+        if (payload != null && !payload.equals(previous) && send(player, payload)) {
+            SENT.put(playerId, payload);
+        }
+    }
+
+    private static boolean send(ServerPlayer player, BandTrainPayload payload) {
+        if (!NetworkRegistry.hasChannel(player.connection, BandTrainPayload.TYPE.id())) {
+            return false;
+        }
+        player.connection.send(new ClientboundCustomPayloadPacket(payload));
+        return true;
     }
 
     /**
      * 本 tick 要下发的 payload，{@code null} 表示不发。
      *
-     * <p>override 生效时整维度广播它的 x 与警戒位。override 清空后，只有两种情况必须发：
+     * <p>override 对当前玩家生效时发送它的 x 与警戒位。override 失效后，只有两种情况必须发：
      * 320 格内找到了车（回到常规目标），或者上一次是警戒位——后者是需求 §3.3 的收尾：龙巢消失
      * 时玩家可能正站在 320 格内没有车的区段，此时若直接 {@code continue}，客户端会永远停在
      * 红色警戒线上。清警戒时沿用上一次的 x，让白线留在原地而不是跳开。
@@ -132,15 +140,11 @@ public final class BandTrainSync {
         return null;
     }
 
-    @SubscribeEvent
-    public static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
-        SENT.remove(event.getEntity().getUUID());
+    public static void forget(UUID playerId) {
+        SENT.remove(playerId);
     }
 
-    @SubscribeEvent
-    public static void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
-        // 换维度后客户端缓存已清（ClientBandTrain 按关卡身份清空），去重记录要一起丢，
-        // 回到旋转维度时才一定重发一次，不必等下一次位置变化。
-        SENT.remove(event.getEntity().getUUID());
+    public static void reset() {
+        SENT.clear();
     }
 }

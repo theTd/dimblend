@@ -27,8 +27,8 @@ import dimblend.craft.DimblendCraft;
  * 处理，最后经原版 {@link RecipeManager#replaceRecipes} 原子生效。
  *
  * <p>调用点有两个阶段：数据包重载（{@link RecipeEditReloadListener}，初始加载与
- * /reload）与服务器启动后（{@code DimblendCraft.onServerStarted}，处理上游在重载之外
- * 动态注入的配方）；两个阶段各传各的规则子集。执行器本身无状态：规则是纯数据，
+ * /reload）与动态配方就绪后（{@link LateRecipeEdits}）；两个阶段各传各的规则子集。
+ * 执行器本身无状态：规则是纯数据，
  * 每次应用都从零重放，天然幂等。目标 mod 缺失的规则不产生任何改动，只输出未命中告警。</p>
  *
  * <p>除规则表之外，重载阶段还会顺带跑一次 {@link TaczGunRecipeEditor}（TACZ 枪械工作台
@@ -50,7 +50,7 @@ public final class RecipeEditApplicator {
      *
      * <p>它是反射改写（不依赖规则表），只在数据包重载阶段跑一次：tacz 会在重载末尾的
      * {@code TagsUpdatedEvent} 里初始化产物，而重跑一遍会把材料数量加成 2（见
-     * {@link TaczGunRecipeEditor} 类注释）。因此 {@code ServerStartedEvent} 的晚期规则
+     * {@link TaczGunRecipeEditor} 类注释）。因此动态配方的晚期规则
      * 走三参数重载，恒为 false。</p>
      *
      * @param appendGunCrafts 是否执行 {@link TaczGunRecipeEditor}

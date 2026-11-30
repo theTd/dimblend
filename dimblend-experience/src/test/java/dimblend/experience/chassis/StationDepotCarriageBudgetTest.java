@@ -96,4 +96,29 @@ class StationDepotCarriageBudgetTest {
         // experience owns it: it must never be routed into sable's physics config.
         assertFalse(option.sable());
     }
+
+    @Test
+    void bandOneCannotSpendBandFivesShareAndBothRespectTheGlobalCap() {
+        int limit = 6;
+        int bandOne = StationDepotCarriageBudget.spatialBand(2048, 2048);
+        int bandFive = StationDepotCarriageBudget.spatialBand(10240, 2048);
+        assertEquals(1, bandOne);
+        assertEquals(5, bandFive);
+        assertEquals(-1, StationDepotCarriageBudget.spatialBand(-0.25, 2048));
+        int[] carsByBand = new int[6];
+        for (int global = 0; global < 3; global++) {
+            assertTrue(StationDepotCarriageBudget.admits(global, carsByBand[bandOne]++, limit));
+        }
+        assertFalse(StationDepotCarriageBudget.admits(3, carsByBand[bandOne], limit));
+        assertTrue(StationDepotCarriageBudget.admits(3, carsByBand[bandFive], limit));
+        assertTrue(StationDepotCarriageBudget.admits(5, 2, limit));
+        assertFalse(StationDepotCarriageBudget.admits(6, 0, limit));
+    }
+
+    @Test
+    void oddGlobalLimitsStillReserveHalfForOtherBands() {
+        assertTrue(StationDepotCarriageBudget.admits(0, 0, 3));
+        assertFalse(StationDepotCarriageBudget.admits(1, 1, 3));
+        assertTrue(StationDepotCarriageBudget.admits(2, 0, 3));
+    }
 }

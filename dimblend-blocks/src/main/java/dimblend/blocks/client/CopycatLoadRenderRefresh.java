@@ -10,6 +10,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 
 /** Rebuild once after a newly loaded copycat's model data is available, including command placement. */
@@ -19,6 +20,11 @@ public final class CopycatLoadRenderRefresh {
     private static final Set<BlockEntity> PENDING = Collections.newSetFromMap(new IdentityHashMap<>());
 
     private CopycatLoadRenderRefresh() {}
+
+    @SubscribeEvent
+    public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        PENDING.clear();
+    }
 
     public static void schedule(BlockEntity blockEntity) {
         var level = blockEntity.getLevel();

@@ -106,6 +106,13 @@ public final class CarAssembler {
         }
     }
 
+    static void releaseNestTicket(ServerLevel level, @Nullable ServerSubLevel nest) {
+        ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+        if (container != null && nest != null && !nest.isRemoved()) {
+            container.removeForceLoadTicket(nest, SubLevelLoadingTicketType.COMMAND_FORCED, Unit.INSTANCE);
+        }
+    }
+
     /**
      * Builds and assembles one car.
      *

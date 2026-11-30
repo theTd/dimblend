@@ -116,6 +116,8 @@ dependencies {
 
 tasks.named('test', Test).configure {
     useJUnitPlatform()
+    // Reload tests use a real RecipeManager and bootstrap vanilla items.
+    classpath += files(tasks.named('createMinecraftArtifacts').flatMap { it.resourcesArtifact })
 }
 
 // 规则表引用 Minecraft 的 ResourceLocation，MDG 只把它加到 main 的类路径上。

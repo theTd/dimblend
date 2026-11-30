@@ -14,12 +14,10 @@ import com.simibubi.create.content.equipment.wrench.WrenchItem;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
@@ -47,7 +45,7 @@ public final class TrainTubeLinkInteraction {
 
     private static final long SELECTION_TIMEOUT_TICKS = 2400L;
 
-    private record Selection(ResourceKey<Level> dimension, UUID subLevel, BlockPos pos, long gameTime) {
+    private record Selection(ServerLevel level, UUID subLevel, BlockPos pos, long gameTime) {
     }
 
     private static final Map<UUID, Selection> SELECTIONS = new HashMap<>();
@@ -67,7 +65,7 @@ public final class TrainTubeLinkInteraction {
         }
         long now = level.getGameTime();
         Selection selection = SELECTIONS.get(serverPlayer.getUUID());
-        if (selection != null && (selection.dimension() != level.dimension()
+        if (selection != null && (selection.level() != level
                 || now - selection.gameTime() > SELECTION_TIMEOUT_TICKS)) {
             SELECTIONS.remove(serverPlayer.getUUID());
             selection = null;
@@ -98,7 +96,7 @@ public final class TrainTubeLinkInteraction {
             case NOT_ON_TRAIN -> hint(serverPlayer, "only_on_train", ChatFormatting.YELLOW);
             case SELECT -> {
                 SELECTIONS.put(serverPlayer.getUUID(),
-                        new Selection(level.dimension(), subLevel, pos.immutable(), now));
+                        new Selection(level, subLevel, pos.immutable(), now));
                 hint(serverPlayer, "selected", ChatFormatting.GOLD);
                 syncSelection(serverPlayer);
             }
@@ -196,7 +194,7 @@ public final class TrainTubeLinkInteraction {
         for (Iterator<Map.Entry<UUID, Selection>> iterator = SELECTIONS.entrySet().iterator(); iterator.hasNext();) {
             Map.Entry<UUID, Selection> entry = iterator.next();
             Selection selection = entry.getValue();
-            if (selection.dimension() != level.dimension()) {
+            if (selection.level() != level) {
                 continue;
             }
             ServerPlayer player = findPlayer(level, entry.getKey());
@@ -244,7 +242,7 @@ public final class TrainTubeLinkInteraction {
     @Nullable
     public static TrainTubeSelection selectionOf(ServerPlayer player) {
         Selection selection = SELECTIONS.get(player.getUUID());
-        if (selection == null || selection.dimension() != player.level().dimension()) {
+        if (selection == null || selection.level() != player.level()) {
             return null;
         }
         return new TrainTubeSelection(selection.subLevel(), selection.pos());
@@ -262,6 +260,18 @@ public final class TrainTubeLinkInteraction {
     }
 
     public static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
-        SELECTIONS.remove(event.getEntity().getUUID());
+        clearSelection(event.getEntity().getUUID());
+    }
+
+    static void clearSelection(UUID playerId) {
+        SELECTIONS.remove(playerId);
+    }
+
+    static void clearSelections(ServerLevel level) {
+        SELECTIONS.values().removeIf(selection -> selection.level() == level);
+    }
+
+    static void clearSelections() {
+        SELECTIONS.clear();
     }
 }

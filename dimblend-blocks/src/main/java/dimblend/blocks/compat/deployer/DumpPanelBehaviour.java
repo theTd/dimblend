@@ -2,8 +2,10 @@ package dimblend.blocks.compat.deployer;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import com.simibubi.create.AllBlocks;
+import com.simibubi.create.AllMenuTypes;
 import com.simibubi.create.AllSoundEvents;
 import com.simibubi.create.Create;
 import com.simibubi.create.content.logistics.BigItemStack;
@@ -23,8 +25,7 @@ import com.simibubi.create.foundation.blockEntity.behaviour.ValueSettingsFormatt
 import com.simibubi.create.foundation.blockEntity.behaviour.ValueSettingsBehaviour;
 
 import dev.engine_room.flywheel.lib.model.baked.PartialModel;
-import dimblend.blocks.compat.deployer.client.DumpGaugeClient;
-import dimblend.blocks.compat.deployer.client.DumpGaugePartialModels;
+import dimblend.blocks.compat.BlockInteractionTarget;
 import net.createmod.catnip.platform.CatnipServices;
 import net.liukrast.deployer.lib.logistics.LogisticallyLinked;
 import net.liukrast.deployer.lib.logistics.board.AbstractPanelBehaviour;
@@ -50,6 +51,8 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.BlockHitResult;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.api.distmarker.OnlyIn;
 import net.neoforged.neoforge.common.Tags;
 
 /**
@@ -62,9 +65,7 @@ import net.neoforged.neoforge.common.Tags;
  * <p>滑条映射见 {@link DumpGaugeMath}（锁定判定 #19）：0 未启用、1 目标 0、2..100 → 1..99。
  * 外部 {@code NUMBERS} 信号直接给 units（负值 = 未启用），与滑条共用同一件数换算。</p>
  *
- * <p>外观：暗钢蓝重着色面板（贴图 {@code block/dump_gauge/dump_panel*}，
- * 部分模型见 {@link dimblend.blocks.compat.deployer.client.DumpGaugePartialModels}），
- * 屏为 {@link dimblend.blocks.compat.deployer.client.DumpPanelScreen}，标题「卸料设置」。</p>
+ * <p>外观：暗钢蓝重着色面板（贴图 {@code block/dump_gauge/dump_panel*}），设置页标题为「卸料设置」。</p>
  */
 public class DumpPanelBehaviour extends AbstractPanelBehaviour implements RenderFilterSlot {
 
@@ -72,9 +73,17 @@ public class DumpPanelBehaviour extends AbstractPanelBehaviour implements Render
     private static final String STACK_GLYPH = "\u25A4";
 
     private static ValueSettingsFormatter formatter;
+    private static volatile Consumer<DumpPanelBehaviour> openClientScreen = panel -> {};
+    private static volatile Consumer<DumpPanelBehaviour> tickClientOutline = panel -> {};
 
     public DumpPanelBehaviour(PanelType<?> type, FactoryPanelBlockEntity panelBE, FactoryPanelBlock.PanelSlot slot) {
         super(type, panelBE, slot);
+    }
+
+    public static void installClientHooks(Consumer<DumpPanelBehaviour> openScreen,
+            Consumer<DumpPanelBehaviour> tickOutline) {
+        openClientScreen = openScreen;
+        tickClientOutline = tickOutline;
     }
 
     // ---------------------------------------------------------------- 连接
@@ -144,14 +153,10 @@ public class DumpPanelBehaviour extends AbstractPanelBehaviour implements Render
     }
 
     @Override
+    @OnlyIn(Dist.CLIENT)
     public PartialModel getModel(FactoryPanelBlock.PanelState state, FactoryPanelBlock.PanelType type) {
-        DumpGaugePartialModels.init();
-        boolean active = state == FactoryPanelBlock.PanelState.ACTIVE;
-        if (type == FactoryPanelBlock.PanelType.PACKAGER) {
-            return active ? DumpGaugePartialModels.PANEL_RESTOCKER_WITH_BULB
-                    : DumpGaugePartialModels.PANEL_RESTOCKER;
-        }
-        return active ? DumpGaugePartialModels.PANEL_WITH_BULB : DumpGaugePartialModels.PANEL;
+        // Deployer's abstract renderer hook fixes this descriptor. NeoForge removes our override on dedicated servers.
+        return dimblend.blocks.compat.deployer.client.DumpGaugeClient.modelFor(state, type);
     }
 
     /**
@@ -183,17 +188,16 @@ public class DumpPanelBehaviour extends AbstractPanelBehaviour implements Render
         return true;
     }
 
-    /**
-     * 打开「卸料设置」屏。
-     *
-     * <p>照抄 Deployer {@code AbstractPanelBehaviour#displayScreen} 的写法：不在方法上打
-     * {@code @OnlyIn(CLIENT)}，而是用 {@code LocalPlayer} 判据把客户端分支挡住——
-     * 专用服务端永远不会真执行到这里，类的链接/校验因此不会去加载客户端类。</p>
-     */
+    /** 打开「卸料设置」屏；普通右键路径只调用客户端安装的中性回调。 */
     @Override
+    @OnlyIn(Dist.CLIENT)
     public void displayScreen(Player player) {
+        openSettings(player);
+    }
+
+    private void openSettings(Player player) {
         if (player != null && player.level().isClientSide) {
-            DumpGaugeClient.openScreen(this);
+            openClientScreen.accept(this);
         }
     }
 
@@ -242,6 +246,9 @@ public class DumpPanelBehaviour extends AbstractPanelBehaviour implements Render
     @Override
     public void onShortInteract(Player player, InteractionHand hand, Direction side, BlockHitResult hitResult,
             boolean client) {
+        if (!client && !isCurrentInteraction(player)) {
+            return;
+        }
         ItemStack held = player.getItemInHand(hand);
         boolean frequencyItem = isFrequencyItem(held);
         boolean candidate = !frequencyItem && canShortInteract(held);
@@ -250,7 +257,7 @@ public class DumpPanelBehaviour extends AbstractPanelBehaviour implements Render
         switch (DumpGaugeInteraction.route(click)) {
             case APPLY_FILTER -> applyFilterFromHand(player, side, held);
             case OPEN_SET_ITEM_MENU -> openSetItemMenu(player);
-            case OPEN_SCREEN -> displayScreen(player);
+            case OPEN_SCREEN -> openSettings(player);
             case ASSIGN_FREQUENCY -> assignFrequency(player, held);
             case CONSUME_ONLY, IGNORE -> {
                 // 客户端拿着物品/网络物品时什么都不做（服务端负责写状态）；
@@ -269,7 +276,31 @@ public class DumpPanelBehaviour extends AbstractPanelBehaviour implements Render
     /** Create 的 {@code FactoryPanelSetItemMenu}；Deployer 的 {@code createMenu} 恒返回 {@code null}，必须覆盖。 */
     @Override
     public AbstractContainerMenu createMenu(int containerId, Inventory playerInventory, Player player) {
-        return FactoryPanelSetItemMenu.create(containerId, playerInventory, this);
+        if (!canConfigure(player)) {
+            return null;
+        }
+        return new FactoryPanelSetItemMenu(AllMenuTypes.FACTORY_PANEL_SET_ITEM.get(), containerId, playerInventory, this) {
+            @Override
+            public boolean stillValid(Player player) {
+                return canConfigure(player);
+            }
+
+            @Override
+            protected void saveData(FactoryPanelBehaviour panel) {
+                // Create saves on menu removal, including expiry after a move, death or block replacement.
+                if (canConfigure(this.player)) {
+                    super.saveData(panel);
+                }
+            }
+        };
+    }
+
+    private boolean isCurrentInteraction(Player player) {
+        return BlockInteractionTarget.canUse(player, panelBE()) && panelBE().panels.get(this.slot) == this;
+    }
+
+    public boolean canConfigure(Player player) {
+        return isCurrentInteraction(player) && Create.LOGISTICS.mayInteract(network, player);
     }
 
     /**
@@ -381,6 +412,9 @@ public class DumpPanelBehaviour extends AbstractPanelBehaviour implements Render
 
     @Override
     public void setValueSettings(Player player, ValueSettingsBehaviour.ValueSettings settings, boolean ctrlDown) {
+        if (!player.level().isClientSide && !canConfigure(player)) {
+            return;
+        }
         int raw = DumpGaugeMath.clampRaw(settings.value());
         boolean stacks = settings.row() == 1;
         if (count == raw && upTo == stacks && !ctrlDown) {
@@ -477,7 +511,7 @@ public class DumpPanelBehaviour extends AbstractPanelBehaviour implements Render
                 bulb.tickChaser();
             }
             if (active) {
-                DumpGaugeClient.tickPanel(this);
+                tickClientOutline.accept(this);
             }
             return;
         }

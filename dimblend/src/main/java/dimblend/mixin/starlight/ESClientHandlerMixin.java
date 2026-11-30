@@ -1,7 +1,7 @@
 package dimblend.mixin.starlight;
 
 import cn.leolezury.eternalstarlight.common.client.handler.ESClientHandler;
-import dimblend.compat.starlight.StarlightWeatherClient;
+import dimblend.client.starlight.StarlightWeatherClient;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;

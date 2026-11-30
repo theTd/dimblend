@@ -12,7 +12,9 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtIo;
@@ -42,6 +44,25 @@ class ReadOnlyRegionScannerAbsenceTest {
         assertEquals(0, result.errors().total(), "an unwritten region is not a failure");
         assertEquals(1, result.absentCandidates().size());
         assertEquals(new StructureCandidate(HOUSE, 5, 9), result.absentCandidates().get(0));
+    }
+
+    @Test
+    void cancellationBetweenChunksClosesTheReaderAndSkipsRemainingIo(@TempDir Path tempDir)
+            throws IOException {
+        Path directory = tempDir.resolve("region");
+        writeChunk(directory, 0, 0, chunkTag(0, 0, HOUSE));
+        var candidates = List.of(new StructureCandidate(HOUSE, 0, 0), new StructureCandidate(HOUSE, 1, 1));
+        var context = new RegionReadContext(Level.OVERWORLD, DATA_VERSION, directory, MIN_BUILD_HEIGHT, LEVEL_HEIGHT);
+        var absent = new ArrayList<StructureCandidate>();
+        var errors = new RegionReadErrors();
+        var checks = new AtomicInteger();
+
+        assertTrue(ReadOnlyRegionScanner.scanInto(context, candidates, absent, errors,
+                () -> checks.incrementAndGet() == 3).isEmpty());
+        assertEquals(3, checks.get());
+        assertTrue(absent.isEmpty(), "the missing second chunk was never read");
+        assertEquals(0, errors.snapshot().total());
+        Files.delete(region(directory, 0, 0));
     }
 
     @Test

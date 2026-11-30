@@ -39,6 +39,11 @@ public final class RadioClock {
         return radioMillis;
     }
 
+    static void reset() {
+        radioMillis = 0L;
+        lastTickNanos = -1L;
+    }
+
     private RadioClock() {
     }
 }

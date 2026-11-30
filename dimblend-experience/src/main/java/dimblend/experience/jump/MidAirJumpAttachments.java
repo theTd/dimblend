@@ -15,9 +15,9 @@ public final class MidAirJumpAttachments {
     public static final DeferredRegister<AttachmentType<?>> ATTACHMENTS =
             DeferredRegister.create(NeoForgeRegistries.ATTACHMENT_TYPES, DimBlend.MODID);
 
-    public static final DeferredHolder<AttachmentType<?>, AttachmentType<Boolean>> USED_THIS_AIRBORNE =
+    public static final DeferredHolder<AttachmentType<?>, AttachmentType<MidAirJumpServerState>> SERVER_STATE =
             ATTACHMENTS.register("mid_air_jump_used", () -> AttachmentType
-                    .builder(() -> Boolean.FALSE)
+                    .builder(MidAirJumpServerState::new)
                     .build());
 
     private MidAirJumpAttachments() {

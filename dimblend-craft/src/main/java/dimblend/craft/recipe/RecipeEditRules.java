@@ -69,13 +69,11 @@ import com.google.gson.JsonPrimitive;
  *       配方 {@code kaleidoscope_cookery:millstone/gunpowder_from_flint}，按配方 ID 删除；
  *       哨兵机械臂的弹药切削配方（{@code create:cutting}，铜板 =&gt; 待加工弹壳）不在
  *       数据包中，由上游在 {@code ServerAboutToStartEvent} 按 TACZ 弹药表动态注入
- *       （反射改 {@code RecipeManager.byType}，配方 ID 形如
+ *       （通过 {@code RecipeManager.replaceRecipes} 写入，配方 ID 形如
  *       {@code sentrymechanicalarm:ammo_cutting/<弹药路径>}，数量随弹药表变化，
  *       2026-10-14 实例日志核实当前 30 条），故经 {@link RecipeEdit.ModifyRecipeFieldsByIdPrefix}
- *       前缀匹配放进 {@link #lateEdits()}，在 {@code ServerStartedEvent}（晚于上游注入点）
- *       统一把材料 {@code ingredients.0.item} 改写为黄铜板 {@code create:brass_sheet}。
- *       /reload 后上游动态配方本身即被原版重载清掉且不再注入（上游行为），
- *       晚期规则无需也不应在重载阶段重放。</li>
+ *       前缀匹配放进 {@link #lateEdits()}，启动与 /reload 都在动态配方就绪后
+ *       把材料 {@code ingredients.0.item} 改写为黄铜板 {@code create:brass_sheet}。</li>
  *   <li>列车机壳原料删除（2026-10-31 修订）：删除所有以 {@code create:railway_casing}
  *       为原料的配方，但按配方 ID 豁免列车门 {@code create:crafting/kinetics/train_door}
  *       与列车活板门 {@code create:crafting/kinetics/train_trapdoor}。
@@ -618,9 +616,8 @@ public final class RecipeEditRules {
     }
 
     /**
-     * 服务器启动后阶段（{@code ServerStartedEvent}）应用的规则：作用于上游在数据包
-     * 重载之外动态注入的配方。本阶段规则在初始加载与 /reload 的重载阶段一律不参与，
-     * 未命中告警也只针对启动后的最终配方状态。
+     * 动态配方就绪后应用的规则。初次启动由 ServerStartedEvent 触发，
+     * /reload 在全服 OnDatapackSyncEvent 中补齐动态配方后、向玩家发配方包前执行。
      */
     public static List<RecipeEdit> lateEdits() {
         // —— 3.15 哨兵机械臂弹药切削（2026-10-14 修订） ——

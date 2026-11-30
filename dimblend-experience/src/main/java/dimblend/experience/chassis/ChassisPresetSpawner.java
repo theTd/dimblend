@@ -40,12 +40,15 @@ public final class ChassisPresetSpawner {
             if (!started) ChassisConstruction.broadcast(level, "unsafe");
             return started;
         }
-        if (!ChassisSite.clearCar(level, controlsPos, preset.halfLength(), preset.halfWidth(), preset.height(),
+        if (ChassisConstruction.reserved(level, controlsPos) || !ChassisSite.clearCar(level, controlsPos, preset.halfLength(), preset.halfWidth(), preset.height(),
                 Map.of(controlsPos, level.getBlockState(controlsPos)))) {
             ChassisConstruction.broadcast(level, "unsafe");
             return false;
         }
-        level.removeBlock(controlsPos, false);
+        if (!level.removeBlock(controlsPos, false)) {
+            ChassisConstruction.broadcast(level, "unsafe");
+            return false;
+        }
         boolean built = switch (preset.family()) {
             case REWARD -> spawnReward(level, controlsPos, preset);
             case DRAGON -> spawnDragon(level, preset, controlsPos.getX());

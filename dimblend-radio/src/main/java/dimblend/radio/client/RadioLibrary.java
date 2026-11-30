@@ -23,6 +23,8 @@ import net.minecraft.Util;
 import net.neoforged.fml.loading.FMLPaths;
 
 import dimblend.radio.DimBlendRadio;
+import dimblend.radio.audio.TrackDuration;
+import dimblend.radio.net.RadioHelloPayload;
 
 /**
  * 客户端曲库：{@code <gameDir>/dimblend_radio/<1..14>/*.{ogg,mp3,flac,wav}}。
@@ -92,7 +94,7 @@ public final class RadioLibrary {
                     try {
                         byte[] bytes = Files.readAllBytes(file);
                         String hash = sha256(bytes);
-                        double seconds = probeSeconds(file, bytes);
+                        double seconds = TrackDuration.seconds(file, bytes);
                         String[] tag = TrackTitles.readTag(file.getFileName().toString(), bytes);
                         String title = tag == null ? null : tag[0];
                         String artist = tag == null ? null : tag[1];
@@ -118,12 +120,18 @@ public final class RadioLibrary {
 
     public synchronized static Map<Integer, Map<String, Double>> catalogView() {
         Map<Integer, Map<String, Double>> out = new HashMap<>();
-        for (var entry : TRACKS.entrySet()) {
+        int remaining = RadioHelloPayload.MAX_TOTAL_TRACKS;
+        for (int station = 1; station <= 14 && remaining > 0; station++) {
             Map<String, Double> tracks = new HashMap<>();
-            for (Track track : entry.getValue()) {
+            int limit = Math.min(remaining, RadioHelloPayload.MAX_TRACKS_PER_STATION);
+            for (Track track : TRACKS.getOrDefault(station, List.of())) {
+                if (tracks.size() == limit) {
+                    break;
+                }
                 tracks.put(track.hash(), track.seconds());
             }
-            out.put(entry.getKey(), tracks);
+            remaining -= tracks.size();
+            out.put(station, tracks);
         }
         return out;
     }
@@ -290,24 +298,6 @@ public final class RadioLibrary {
                         : (double) mono.data().length / mono.format().getFrameSize() / mono.format().getSampleRate();
                 return new Pcm(mono.format(), mono.data(), seconds);
             }
-        }
-    }
-
-    private static double probeSeconds(Path file, byte[] bytes) {
-        String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
-        try {
-            if (name.endsWith(".mp3")) {
-                return Mp3Util.durationSeconds(bytes);
-            } else if (name.endsWith(".flac")) {
-                return FlacHeader.durationSeconds(file);
-            } else if (name.endsWith(".wav")) {
-                return WavHeader.durationSeconds(file);
-            } else {
-                return OggHeader.durationSeconds(bytes);
-            }
-        } catch (Exception e) {
-            DimBlendRadio.LOGGER.warn("[radio] probe duration failed for {}", file, e);
-            return 180.0;
         }
     }
 

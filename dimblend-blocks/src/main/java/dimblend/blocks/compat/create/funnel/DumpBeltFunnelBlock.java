@@ -7,8 +7,10 @@ import com.simibubi.create.content.logistics.funnel.FunnelBlock;
 import com.simibubi.create.content.logistics.funnel.FunnelBlockEntity;
 import com.simibubi.create.foundation.block.ProperWaterloggedBlock;
 
+import dimblend.blocks.compat.BlockInteractionTarget;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
@@ -108,8 +110,13 @@ public class DumpBeltFunnelBlock extends AbstractHorizontalFunnelBlock {
     @Override
     public InteractionResult onWrenched(BlockState state, UseOnContext context) {
         Level level = context.getLevel();
-        if (level.isClientSide) {
+        if (!(level instanceof ServerLevel serverLevel)) {
             return InteractionResult.SUCCESS;
+        }
+        var blockEntity = BlockInteractionTarget.loadedBlockEntity(serverLevel, context.getClickedPos());
+        if (!(blockEntity instanceof DumpFunnelBlockEntity)
+                || !BlockInteractionTarget.canUse(context.getPlayer(), blockEntity)) {
+            return InteractionResult.PASS;
         }
         BeltFunnelBlock.Shape current = state.getValue(SHAPE);
         BeltFunnelBlock.Shape next = switch (current) {

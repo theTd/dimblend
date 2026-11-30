@@ -5,6 +5,7 @@ import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.ticket.SubLevelLoadingTicketType;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dimblend.api.CorridorRails;
 import dimblend.experience.DimBlend;
 import net.minecraft.core.BlockPos;
@@ -42,10 +43,10 @@ public final class ChassisConstruction {
                 || !ChassisSite.clear(level, center, Map.of(), true)) return false;
         // Resolve the complete block palette before consuming the controller.
         blueprint.cells().forEach(ChassisBlocks::state);
+        if (!level.removeBlock(center, false)) return false;
         data.builds.add(new ChassisBuildData.Build(center, blueprint));
         data.setDirty();
         level.getChunkSource().addRegionTicket(BUILD_TICKET, new ChunkPos(center), TICKET_RADIUS, center);
-        level.removeBlock(center, false);
         return true;
     }
 
@@ -94,16 +95,31 @@ public final class ChassisConstruction {
             Map<BlockPos, BlockState> placed) {
         var center = build.center;
         // Explicit membership also assembles the separated side rails without gathering terrain or track.
-        var car = SubLevelAssemblyHelper.assembleBlocks(level, center, placed.keySet(), new BoundingBox3i(
-                center.getX() - 22, center.getY(), center.getZ() - 2,
-                center.getX() + 22, center.getY(), center.getZ() + 2));
-        if (car == null || car.isRemoved()) throw new IllegalStateException("Chassis assembly failed at " + center);
+        ServerSubLevel car;
+        try {
+            car = SubLevelAssemblyHelper.assembleBlocks(level, center, placed.keySet(), new BoundingBox3i(
+                    center.getX() - 22, center.getY(), center.getZ() - 2,
+                    center.getX() + 22, center.getY(), center.getZ() + 2));
+        } catch (RuntimeException failure) {
+            DimBlend.LOGGER.warn("Chassis assembly failed at {}", center, failure);
+            cancel(level, data, build, placed);
+            return;
+        }
+        if (car == null || car.isRemoved()) {
+            cancel(level, data, build, placed);
+            return;
+        }
         // Sable's plot has its own light engine and assembly never fills it; without this the
         // chassis renders and reloads fully black (see SablePlotRelight).
-        dimblend.experience.compat.sable.SablePlotRelight.relight(level, car);
-        SubLevelContainer.getContainer(level).addForceLoadTicket(car, SubLevelLoadingTicketType.COMMAND_FORCED, Unit.INSTANCE);
-        ChassisAssemblyRegistration.register(level, car, build.blueprint, center);
-        finish(level, data, build);
+        try {
+            dimblend.experience.compat.sable.SablePlotRelight.relight(level, car);
+            SubLevelContainer.getContainer(level).addForceLoadTicket(car, SubLevelLoadingTicketType.COMMAND_FORCED, Unit.INSTANCE);
+            ChassisAssemblyRegistration.register(level, car, build.blueprint, center);
+        } catch (RuntimeException failure) {
+            DimBlend.LOGGER.warn("Assembled chassis at {} could not finish registration", center, failure);
+        } finally {
+            finish(level, data, build);
+        }
     }
 
     private static void cancel(ServerLevel level, ChassisBuildData data, ChassisBuildData.Build build,

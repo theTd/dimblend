@@ -13,6 +13,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import javax.annotation.Nullable;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -48,11 +49,10 @@ import net.minecraft.world.level.levelgen.structure.StructureStart;
  * more than reading a region header, and a scan window is roughly 200×200 chunks. Predicting every
  * absent candidate at once would stall the scan executor, so each scan spends a fixed budget on the
  * <b>nearest</b> chunks and results are cached per chunk: a fresh world fills in over successive
- * refreshes, while a visited area costs nothing. The cache never needs explicit invalidation — once a
+ * refreshes, while a visited area costs nothing. Between source changes, once a
  * chunk has a saved start it is no longer absent, so it is not looked up again.
  *
- * <p>Thread-confined to the scan executor; the map is synchronized only so {@link #clear()} from the
- * session teardown cannot race a scan.
+ * <p>Thread-confined to the scan executor, including source cache invalidation.
  */
 final class StructurePredictor {
     /**
@@ -106,7 +106,8 @@ final class StructurePredictor {
             PredictionContext context,
             List<StructureCandidate> absent,
             double playerX,
-            double playerZ) {
+            double playerZ,
+            BooleanSupplier cancelled) {
         if (absent.isEmpty() || !context.shouldGenerateStructures()) {
             // A level created without structure generation will never contain these structures;
             // predicting would invent buildings the world does not have.
@@ -134,6 +135,9 @@ final class StructurePredictor {
         int skipped = 0;
         int failed = 0;
         for (Map.Entry<Long, List<StructureCandidate>> entry : ordered) {
+            if (cancelled.getAsBoolean()) {
+                return Prediction.empty();
+            }
             if (chunkDistance(playerX, playerZ, entry.getKey()) > reachBlocks) {
                 continue;
             }
@@ -164,8 +168,8 @@ final class StructurePredictor {
         return new Prediction(outlines, generated, hits, skipped, failed);
     }
 
-    /** Frees every cached chunk; called when the session ends. */
-    synchronized void clear() {
+    /** Drops cached results built for an older source configuration. */
+    void clear() {
         this.cache.clear();
     }
 
@@ -231,7 +235,7 @@ final class StructurePredictor {
         return boxes;
     }
 
-    private synchronized void put(ChunkKey key, Map<ResourceLocation, StructureOutline> value) {
+    private void put(ChunkKey key, Map<ResourceLocation, StructureOutline> value) {
         if (this.cache.size() >= MAX_CACHED_CHUNKS) {
             // Oldest insertion first: the scan visits nearest-first, so the oldest entry is the
             // farthest from where the player has been.

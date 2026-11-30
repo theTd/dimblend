@@ -50,12 +50,17 @@ public final class ClientBandTrain {
         return lastAlert;
     }
 
+    public static void reset() {
+        level = null;
+        lastHeadX = Double.NaN;
+        lastTailX = Double.NaN;
+        lastAlert = false;
+    }
+
     private static void resetIfLevelChanged(Level current) {
         if (current != level) {
+            reset();
             level = current;
-            lastHeadX = Double.NaN;
-            lastTailX = Double.NaN;
-            lastAlert = false;
         }
     }
 }

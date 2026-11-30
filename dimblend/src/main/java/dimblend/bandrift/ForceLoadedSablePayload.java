@@ -1,6 +1,6 @@
 package dimblend.bandrift;
 
-import dimblend.client.bandrift.ClientForceLoadedSables;
+import dimblend.network.CoreClientReceivers;
 import io.netty.handler.codec.DecoderException;
 import java.util.ArrayList;
 import java.util.List;
@@ -9,8 +9,6 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
@@ -18,7 +16,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
  * Server to client: the UUIDs of the Sable sub-levels the server is force-loading in the rotating
  * dimension.
  *
- * <p><b>Ids only, no geometry.</b> See {@link ClientForceLoadedSables} for the reasoning: the
+ * <p><b>Ids only, no geometry.</b> The
  * client already has every sub-level's swept box (Sable maintains it per tick with the interpolated
  * pose), so the packet carries the identity and the client resolves the box. Sending boxes from the
  * server would be a tick stale and would need extrapolation to stay attached to the drawing train.</p>
@@ -88,10 +86,7 @@ public record ForceLoadedSablePayload(List<UUID> ids) implements CustomPacketPay
     }
 
     public static void handle(ForceLoadedSablePayload payload, IPayloadContext context) {
-        context.enqueueWork(() -> {
-            if (FMLEnvironment.dist == Dist.CLIENT) {
-                ClientForceLoadedSables.apply(payload.ids());
-            }
-        });
+        // PayloadRegistrar already wraps handlers onto the main thread.
+        CoreClientReceivers.FORCE_LOADED_SABLES.accept(payload, context);
     }
 }

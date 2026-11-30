@@ -1,9 +1,9 @@
 package dimblend.experience.compat.camerapture;
 
-import java.util.Map;
+import dimblend.experience.DimBlend;
+import java.util.LinkedHashMap;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import javax.annotation.Nullable;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
@@ -11,6 +11,9 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 
 /**
  * The capture position stored on a CameraCapture picture.
@@ -23,6 +26,7 @@ import net.minecraft.world.item.component.CustomData;
  * <p>The compound is {@code {dimension: "<id>", x: double, y: double, z: double}}. {@code y} is the
  * player's eye height at capture time.
  */
+@EventBusSubscriber(modid = DimBlend.MODID)
 public final class PhotoOriginData {
     /** NBT compound key inside {@link DataComponents#CUSTOM_DATA}. */
     public static final String KEY = "dimblend_photo_origin";
@@ -35,7 +39,7 @@ public final class PhotoOriginData {
     /** Uploads that never complete would otherwise pin an entry per capture forever. */
     private static final int MAX_PENDING = 1024;
 
-    private static final Map<UUID, Origin> PENDING = new ConcurrentHashMap<>();
+    private static final LinkedHashMap<UUID, Origin> PENDING = new LinkedHashMap<>(16, 0.75F, true);
 
     /** A dimension plus a world position; {@code y} is the eye height at capture time. */
     public record Origin(ResourceLocation dimension, double x, double y, double z) {
@@ -48,13 +52,26 @@ public final class PhotoOriginData {
     }
 
     /** Remembers the origin of the picture currently being uploaded under {@code pictureId}. */
-    public static void record(UUID pictureId, Origin origin) {
+    public static synchronized void record(UUID pictureId, Origin origin) {
         Objects.requireNonNull(pictureId, "pictureId");
         Objects.requireNonNull(origin, "origin");
-        if (PENDING.size() >= MAX_PENDING) {
-            PENDING.clear();
-        }
         PENDING.put(pictureId, origin);
+        if (PENDING.size() > MAX_PENDING) {
+            PENDING.pollFirstEntry();
+        }
+    }
+
+    static synchronized @Nullable Origin take(UUID pictureId) {
+        return PENDING.remove(pictureId);
+    }
+
+    @SubscribeEvent
+    public static void onServerStopping(ServerStoppingEvent event) {
+        clearPending();
+    }
+
+    static synchronized void clearPending() {
+        PENDING.clear();
     }
 
     /**
@@ -62,7 +79,7 @@ public final class PhotoOriginData {
      * forgets it. Called from the picture upload callback on the server.
      */
     public static ItemStack attach(ItemStack stack, UUID pictureId) {
-        Origin origin = PENDING.remove(pictureId);
+        Origin origin = take(pictureId);
         if (origin != null) {
             write(stack, origin);
         }

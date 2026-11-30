@@ -1,6 +1,6 @@
 package dimblend.band;
 
-import dimblend.client.ClientBandProgress;
+import dimblend.network.CoreClientReceivers;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
@@ -12,10 +12,8 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 /**
  * Server → client push carrying the rotating dimension's band size so the
  * client can derive band index and within-band progress from its own X
- * coordinate for the HUD (see dimblend.client.BandProgressHud). Registered on
- * both sides via {@link #register(PayloadRegistrar)}; the handler only ever
- * runs on the client, so the {@link ClientBandProgress} reference is resolved
- * lazily and is safe on a dedicated server.
+ * coordinate for the HUD. Both sides register the same payload, with a
+ * receiver installed only on the physical client.
  */
 public record BandInfoPayload(int bandSize) implements CustomPacketPayload {
     public static final CustomPacketPayload.Type<BandInfoPayload> TYPE =
@@ -36,6 +34,6 @@ public record BandInfoPayload(int bandSize) implements CustomPacketPayload {
 
     private static void handle(BandInfoPayload payload, IPayloadContext context) {
         // PayloadRegistrar already wraps handlers onto the main thread.
-        ClientBandProgress.apply(payload.bandSize());
+        CoreClientReceivers.BAND_INFO.accept(payload, context);
     }
 }

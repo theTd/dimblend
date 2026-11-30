@@ -1,7 +1,8 @@
-package dimblend.compat.starlight;
+package dimblend.client.starlight;
 
 import cn.leolezury.eternalstarlight.common.client.weather.ClientWeatherState;
 import dimblend.DimBlendRegistries;
+import dimblend.compat.starlight.StarlightBand;
 import net.minecraft.client.Minecraft;
 
 /**

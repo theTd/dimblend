@@ -42,9 +42,4 @@ public record NicknameSyncPayload(Map<ResourceLocation, String> nicknames) imple
             PacketDistributor.sendToPlayer(player, payload);
         }
     }
-
-    /** 客户端应用入口：仅由 S2C 处理器在客户端线程触达。 */
-    public static void applyOnClient(NicknameSyncPayload payload) {
-        ClientNicknames.replaceAll(payload.nicknames());
-    }
 }

@@ -1,6 +1,6 @@
 package dimblend.experience.mixin.compat.accessories;
 
-import dimblend.experience.compat.accessories.AccessoriesSurvivalRules;
+import dimblend.experience.client.AccessoriesClientSurvivalRules;
 import io.wispforest.accessories.client.AccessoriesClient;
 import io.wispforest.accessories.compat.config.ScreenType;
 import io.wispforest.owo.ui.layers.Layer;
@@ -33,14 +33,14 @@ public abstract class AccessoriesClientSurvivalMixin {
             allow = 1)
     private static Consumer<Layer<?, ?>.Instance> dimblend$skipSurvivalInventoryButton(
             Consumer<Layer<?, ?>.Instance> upstreamInitializer) {
-        return AccessoriesSurvivalRules.wrapLayerInitializer(upstreamInitializer);
+        return AccessoriesClientSurvivalRules.InventoryLayer.wrapLayerInitializer(upstreamInitializer);
     }
 
     @Inject(method = "attemptToOpenScreen(ZLio/wispforest/accessories/compat/config/ScreenType;)Z",
             at = @At("HEAD"), cancellable = true, remap = false, require = 1, allow = 1)
     private static void dimblend$blockSurvivalOpen(boolean targetLook, ScreenType screenType,
             CallbackInfoReturnable<Boolean> cir) {
-        if (AccessoriesSurvivalRules.isClientSurvival()) {
+        if (AccessoriesClientSurvivalRules.isClientSurvival()) {
             cir.setReturnValue(false);
         }
     }

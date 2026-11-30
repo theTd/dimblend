@@ -13,7 +13,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
 /**
@@ -46,13 +45,21 @@ public final class BandLaneSync {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;
         }
+        sync(player, false);
+    }
+
+    public void pushBaseline(ServerPlayer player) {
+        sync(player, true);
+    }
+
+    private void sync(ServerPlayer player, boolean baseline) {
         ServerLevel level = player.serverLevel();
-        if (!level.dimension().equals(DimBlendRegistries.ROTATING_LEVEL)) {
-            this.sent.remove(player.getUUID());
-            return;
-        }
-        ChunkGenerator generator = level.getChunkSource().getGenerator();
-        if (!(generator instanceof RotatingChunkGenerator rotating)) {
+        if (!level.dimension().equals(DimBlendRegistries.ROTATING_LEVEL)
+                || !(level.getChunkSource().getGenerator() instanceof RotatingChunkGenerator rotating)) {
+            forget(player.getUUID());
+            if (baseline) {
+                player.connection.send(new ClientboundCustomPayloadPacket(new BandLanePayload("unknown", "")));
+            }
             return;
         }
         int region = BandLayout.regionOfBlockX(player.getBlockX(), rotating.bandSize());
@@ -74,9 +81,12 @@ public final class BandLaneSync {
                 new BandLanePayload(lane, nextLaneAt(rotating, region, creative, revealEnd))));
     }
 
-    @SubscribeEvent
-    public void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
-        this.sent.remove(event.getEntity().getUUID());
+    public void forget(UUID playerId) {
+        this.sent.remove(playerId);
+    }
+
+    public void reset() {
+        this.sent.clear();
     }
 
     /** Lane of the band owning {@code blockX}, same resolution as chunk generation. Shared with the weather lock. */

@@ -1,15 +1,12 @@
 package dimblend.dragonchase.music;
 
 import dimblend.dragonchase.DimBlendDragonChase;
-import dimblend.dragonchase.client.music.ClientChaseMusicController;
+import dimblend.dragonchase.DragonChaseClientReceivers;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
@@ -23,10 +20,9 @@ import net.neoforged.neoforge.network.registration.NetworkRegistry;
  * travel as the {@code crossfade} flag rather than as durations, because the client is the only
  * side that knows whether it was already playing Phase A.
  *
- * <p>Sent on {@code startChase}, the first drop below 50% HP, the killing blow (a single
- * {@code PHASE_END} track), every chase-ending transition, and to each player on login / dimension
- * change. {@link #send} never puts an unregistered payload on the wire: a client without this
- * channel is skipped, exactly like the band-train sync.
+ * <p>The director sends a player's current phase when their encounter membership or the music
+ * changes, and syncs it on login, respawn and dimension change. {@link #send} skips clients
+ * without the channel.
  *
  * <p>Wire layout stays {@code [phase ordinal byte][track byte][crossfade bool]}. The phase set grew
  * from three values to four ({@code IDLE 0}, {@code PHASE_A 1}, {@code PHASE_B 2}, {@code PHASE_END
@@ -68,11 +64,7 @@ public record ChaseMusicStatePayload(ChaseMusicPhase phase, int track, boolean c
     }
 
     public static void handle(ChaseMusicStatePayload payload, IPayloadContext context) {
-        context.enqueueWork(() -> {
-            if (FMLEnvironment.dist == Dist.CLIENT) {
-                ClientChaseMusicController.accept(payload.phase(), payload.track(), payload.crossfade());
-            }
-        });
+        context.enqueueWork(() -> DragonChaseClientReceivers.receive(payload));
     }
 
     /** Wiring line for {@code DragonChaseRegistries.registerPayloads}. */
@@ -90,12 +82,5 @@ public record ChaseMusicStatePayload(ChaseMusicPhase phase, int track, boolean c
             return;
         }
         PacketDistributor.sendToPlayer(player, new ChaseMusicStatePayload(phase, track, crossfade));
-    }
-
-    /** Every player in the chase dimension; players elsewhere never hear it, so they are not sent. */
-    public static void broadcast(ServerLevel level, ChaseMusicPhase phase, int track, boolean crossfade) {
-        for (ServerPlayer player : level.players()) {
-            send(player, phase, track, crossfade);
-        }
     }
 }

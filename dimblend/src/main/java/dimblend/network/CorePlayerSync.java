@@ -1,0 +1,75 @@
+package dimblend.network;
+
+import dimblend.band.BandInfoSync;
+import dimblend.band.BandLaneSync;
+import dimblend.band.BandTrainSync;
+import dimblend.bandrift.ForceLoadedSableSync;
+import dimblend.time.TimeLockSync;
+import java.util.UUID;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+
+/** Coordinates snapshots and dedup state at server-side player and world boundaries. */
+public final class CorePlayerSync {
+    private static final TimeLockSync TIME_LOCK = new TimeLockSync();
+    private static final BandInfoSync BAND_INFO = new BandInfoSync();
+    private static final BandLaneSync BAND_LANE = new BandLaneSync();
+
+    private CorePlayerSync() {
+    }
+
+    public static void register(IEventBus bus) {
+        bus.register(TIME_LOCK);
+        bus.register(BAND_INFO);
+        bus.register(BAND_LANE);
+        bus.addListener(CorePlayerSync::onPlayerLoggedIn);
+        bus.addListener(CorePlayerSync::onPlayerChangedDimension);
+        bus.addListener(CorePlayerSync::onPlayerRespawn);
+        bus.addListener(CorePlayerSync::onPlayerLoggedOut);
+        bus.addListener(CorePlayerSync::onServerStopping);
+    }
+
+    private static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
+        pushPlayerBaseline(event);
+    }
+
+    private static void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+        pushPlayerBaseline(event);
+    }
+
+    private static void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
+        pushPlayerBaseline(event);
+    }
+
+    private static void pushPlayerBaseline(PlayerEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            forgetPlayerSync(player.getUUID());
+            BAND_INFO.pushBaseline(player);
+            BAND_LANE.pushBaseline(player);
+            TIME_LOCK.pushBaseline(player);
+            BandTrainSync.pushBaseline(player);
+            ForceLoadedSableSync.pushBaseline(player);
+        }
+    }
+
+    private static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
+        forgetPlayerSync(event.getEntity().getUUID());
+    }
+
+    private static void forgetPlayerSync(UUID playerId) {
+        BAND_INFO.forget(playerId);
+        BAND_LANE.forget(playerId);
+        TIME_LOCK.forget(playerId);
+        BandTrainSync.forget(playerId);
+    }
+
+    private static void onServerStopping(ServerStoppingEvent event) {
+        ForceLoadedSableSync.reset();
+        BAND_INFO.reset();
+        BAND_LANE.reset();
+        TIME_LOCK.reset();
+        BandTrainSync.reset();
+    }
+}

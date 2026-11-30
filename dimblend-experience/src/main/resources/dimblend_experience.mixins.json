@@ -132,7 +132,6 @@
 		"compat.dirtywater.TeapotDirtyWaterMixin",
 		"compat.dirtywater.TeapotItemDirtyWaterMixin",
 		"compat.toolbelt.ToolBeltConfigBackpackGuardMixin",
-		"compat.sophisticated.RecipeHelperClientLevelMixin",
 		"compat.sophisticated.StorageContainerMenuSyncMixin",
 		"compat.sophisticated.SlotSuppliedHandlerMixin",
 		"compat.sophisticated.CraftingItemHandlerMixin",
@@ -215,6 +214,7 @@
 		"compat.gunsmith.GunsmithGunNoRepairMixin"
 	],
 	"client": [
+		"compat.sophisticated.RecipeHelperClientLevelMixin",
 		"client.InBedChatScreenMixin",
 		"client.LocalPlayerMidAirJumpMixin",
 		"client.FrontlightBlockChangeMixin",

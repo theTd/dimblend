@@ -8,6 +8,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.projectile.DragonFireball;
 import net.minecraft.world.level.Level;
@@ -59,11 +60,16 @@ public class ChaseFireball extends DragonFireball {
         if (this.isRemoved()) {
             return;
         }
+        Entity owner = this.getOwner();
+        if (owner instanceof ChaseDragon dragon && (!dragon.isAlive() || dragon.isEncounterPaused())) {
+            this.discard();
+            return;
+        }
         this.elapsedTicks++;
         Vec3 next = FireballPath.positionAt(this.launchPos, this.targetPos, this.elapsedTicks, this.travelTicks);
         this.setPos(next.x, next.y, next.z);
         if (this.level() instanceof ServerLevel serverLevel && (this.elapsedTicks == 1 || this.elapsedTicks % 10 == 0)) {
-            ChaseEntityTickets.keepTicking(serverLevel, this);
+            ChaseEntityTickets.keepTicking(serverLevel, owner == null ? this.getUUID() : owner.getUUID(), this);
         }
         if (FireballPath.arrived(this.elapsedTicks, this.travelTicks)) {
             this.impact();
@@ -83,6 +89,9 @@ public class ChaseFireball extends DragonFireball {
         }
         if (this.getOwner() instanceof ChaseDragonHandle dragon) {
             ChaseDragons.listener().onFireballImpact(dragon, this.targetPos);
+        }
+        if (this.level() instanceof ServerLevel serverLevel) {
+            ChaseEntityTickets.releaseChase(serverLevel, this.getUUID());
         }
         this.discard();
     }

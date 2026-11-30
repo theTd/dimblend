@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import dimblend.radio.audio.TrackDuration;
 import net.minecraft.Util;
 import net.minecraft.util.RandomSource;
 import net.neoforged.fml.loading.FMLPaths;
@@ -19,19 +20,18 @@ import net.neoforged.fml.loading.FMLPaths;
 /**
  * 服务端曲库：站台 →（hash → 时长秒）。只记元数据，不存音频。
  *
- * <p>双来源并集：服务端直扫游戏目录（hash 全、时长未知，占位 -1）+
- * 客户端 hello 上报（hash + 时长，取 max）。hello 只增不减，永不覆盖掉服务端扫到的 hash
- * （旧代码按站整表替换，空 hello 会洗掉全表）。</p>
+ * <p>服务端扫描音频文件并确定时长。集成服主机或无本地音频的服务器管理员可以补充曲库。</p>
  */
 public final class RadioCatalog {
+    private static final String EMPTY_TRACK = "empty";
     private static final Map<Integer, Map<String, Double>> LENGTHS = new HashMap<>();
+    private static final Map<Integer, Map<String, Double>> LOCAL_LENGTHS = new HashMap<>();
+    private static Map<Integer, Map<String, Double>> helloLengths = Map.of();
     /** 已记过 180s 兜底日志的 station:hash（只记一次，防轮询刷屏）。 */
     private static final java.util.Set<String> FALLBACK_LOGGED = new HashSet<>();
-    private static volatile boolean serverScanned;
-
-    public synchronized static void put(int station, Map<String, Double> hashToSeconds) {
-        LENGTHS.put(station, new HashMap<>(hashToSeconds));
-    }
+    private static boolean serverScanned;
+    private static boolean hasLocalAudio;
+    private static long scanGeneration;
 
     public synchronized static long lengthTicks(int station, String hash) {
         Double seconds = null;
@@ -64,55 +64,72 @@ public final class RadioCatalog {
         return stationMap != null && !stationMap.isEmpty();
     }
 
-    /** C2S hello 并集：只增不减，时长取 max（已有 hash 时长被抬高时记一行，高估毒化可追溯）。 */
-    public synchronized static void mergeHello(Map<Integer, Map<String, Double>> stations) {
-        int added = 0;
-        for (var stationEntry : stations.entrySet()) {
-            Map<String, Double> map = LENGTHS.computeIfAbsent(stationEntry.getKey(), k -> new HashMap<>());
-            for (var track : stationEntry.getValue().entrySet()) {
-                Double prev = map.get(track.getKey());
-                if (prev == null) {
-                    added++;
-                    map.put(track.getKey(), track.getValue());
-                } else if (track.getValue() > prev) {
-                    DimBlendRadio.LOGGER.info(
-                            "[radio] catalog length raised by hello: station={} hash={} {}s -> {}s",
-                            stationEntry.getKey(), shortHash(track.getKey()), prev, track.getValue());
-                    map.put(track.getKey(), track.getValue());
-                }
-            }
+    /** Refreshes placeholder or removed tracks after an authorized catalog change. */
+    public synchronized static boolean needsTrackRefresh(int station, String hash) {
+        return hasTracks(station) ? !isKnown(station, hash) : !EMPTY_TRACK.equals(hash);
+    }
+
+    public synchronized static void acceptHello(Map<Integer, Map<String, Double>> stations,
+            boolean dedicated, boolean owner, boolean operator) {
+        boolean integratedHost = !dedicated && owner;
+        if (!integratedHost && (!operator || !serverScanned || hasLocalAudio)) {
+            return;
         }
-        if (added > 0) {
-            DimBlendRadio.LOGGER.info("[radio] server catalog merged hello: +{} tracks", added);
+        Map<Integer, Map<String, Double>> copy = new HashMap<>();
+        stations.forEach((station, tracks) -> copy.put(station, Map.copyOf(tracks)));
+        helloLengths = copy;
+        rebuild();
+    }
+
+    private static void rebuild() {
+        LENGTHS.clear();
+        helloLengths.forEach((station, tracks) -> LENGTHS.put(station, new HashMap<>(tracks)));
+        for (var entry : LOCAL_LENGTHS.entrySet()) {
+            LENGTHS.computeIfAbsent(entry.getKey(), key -> new HashMap<>()).putAll(entry.getValue());
         }
     }
 
-    /** 服务端直扫（同步，首次信号触发时兜底；正常走启动时异步预热）。只算 hash 不解码。 */
+    /** 专用服启动扫描，集成服首次信号触发时也可同步兜底。 */
     public synchronized static void ensureServerScannedSync() {
         if (!serverScanned) {
             scanServerNow();
         }
     }
 
-    public static void scanServerAsync() {
+    public synchronized static void scanServerAsync() {
+        long generation = scanGeneration;
         Util.ioPool().execute(() -> {
-            try {
-                ensureServerScannedSync();
-            } catch (Exception e) {
-                DimBlendRadio.LOGGER.warn("[radio] server scan failed", e);
+            synchronized (RadioCatalog.class) {
+                if (generation == scanGeneration) {
+                    ensureServerScannedSync();
+                }
             }
         });
     }
 
-    public synchronized static void scanServerNow() {
+    public synchronized static void reset() {
+        scanGeneration++; // Invalidate scans queued before this shutdown.
+        serverScanned = false;
+        hasLocalAudio = false;
+        LENGTHS.clear();
+        LOCAL_LENGTHS.clear();
+        helloLengths = Map.of();
+        FALLBACK_LOGGED.clear();
+    }
+
+    private static void scanServerNow() {
+        scanServerNow(FMLPaths.GAMEDIR.get().resolve("dimblend_radio"));
+    }
+
+    static synchronized void scanServerNow(Path root) {
         try {
-            Path root = FMLPaths.GAMEDIR.get().resolve("dimblend_radio");
             Files.createDirectories(root);
-            int total = 0;
+            Map<Integer, Map<String, Double>> scanned = new HashMap<>();
+            boolean foundAudio = false;
             for (int station = 1; station <= 14; station++) {
                 Path dir = root.resolve(String.valueOf(station));
                 Files.createDirectories(dir);
-                Map<String, Double> map = LENGTHS.computeIfAbsent(station, k -> new HashMap<>());
+                Map<String, Double> map = new HashMap<>();
                 try (var stream = Files.list(dir)) {
                     for (Path file : stream.filter(Files::isRegularFile).sorted().toList()) {
                         String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
@@ -120,22 +137,24 @@ public final class RadioCatalog {
                                 || name.endsWith(".flac") || name.endsWith(".wav"))) {
                             continue;
                         }
+                        foundAudio = true;
                         try {
-                            String hash = sha256(Files.readAllBytes(file));
-                            if (!map.containsKey(hash)) {
-                                map.put(hash, -1.0);
-                                total++;
-                            }
+                            byte[] bytes = Files.readAllBytes(file);
+                            map.put(sha256(bytes), TrackDuration.seconds(file, bytes));
                         } catch (Exception e) {
                             DimBlendRadio.LOGGER.warn("[radio] server skip unreadable file {}", file, e);
                         }
                     }
                 }
+                scanned.put(station, map);
             }
+            LOCAL_LENGTHS.clear();
+            LOCAL_LENGTHS.putAll(scanned);
+            hasLocalAudio = foundAudio;
             serverScanned = true;
+            rebuild();
             int known = LENGTHS.values().stream().mapToInt(Map::size).sum();
-            DimBlendRadio.LOGGER.info("[radio] server catalog: 14 stations, {} tracks (+{} new)",
-                    known, total);
+            DimBlendRadio.LOGGER.info("[radio] server catalog: 14 stations, {} tracks", known);
         } catch (Exception e) {
             DimBlendRadio.LOGGER.warn("[radio] server scan failed", e);
         }
@@ -144,7 +163,7 @@ public final class RadioCatalog {
     public synchronized static String pickNext(int station, String avoidHash, RandomSource random) {
         Map<String, Double> stationMap = LENGTHS.get(station);
         if (stationMap == null || stationMap.isEmpty()) {
-            return avoidHash != null ? avoidHash : "empty";
+            return EMPTY_TRACK;
         }
         List<String> hashes = new ArrayList<>(stationMap.keySet());
         Collections.sort(hashes);

@@ -3,6 +3,7 @@ package dimblend.blocks.compat.rail;
 import java.util.ArrayList;
 import java.util.List;
 
+import dimblend.blocks.compat.BlockInteractionTarget;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -12,6 +13,8 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.event.level.BlockEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 /**
@@ -24,7 +27,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
  */
 public final class TrainTubePlacementGuard {
 
-    private record PendingTeardown(ServerLevel level, BlockPos pos, Entity placer) {
+    private record PendingTeardown(ServerLevel level, BlockPos pos, Entity placer, BlockEntity placedEntity) {
     }
 
     private static final List<PendingTeardown> PENDING = new ArrayList<>();
@@ -44,7 +47,9 @@ public final class TrainTubePlacementGuard {
         if (TrainTubeSable.canPlace(level, pos, event.getEntity())) {
             return;
         }
-        PENDING.add(new PendingTeardown(level, pos, event.getEntity()));
+        if (BlockInteractionTarget.loadedBlockEntity(level, pos) instanceof TrainPressuredTubeBlockEntity placedEntity) {
+            PENDING.add(new PendingTeardown(level, pos, event.getEntity(), placedEntity));
+        }
     }
 
     public static void onServerTickPost(ServerTickEvent.Post event) {
@@ -58,9 +63,23 @@ public final class TrainTubePlacementGuard {
         }
     }
 
+    public static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel level) {
+            PENDING.removeIf(pending -> pending.level() == level);
+        }
+    }
+
+    public static void onServerStopping(ServerStoppingEvent event) {
+        PENDING.clear();
+    }
+
     private static void teardown(PendingTeardown pending) {
         ServerLevel level = pending.level();
         BlockPos pos = pending.pos();
+        BlockEntity blockEntity = BlockInteractionTarget.loadedBlockEntity(level, pos);
+        if (blockEntity == null || blockEntity != pending.placedEntity()) {
+            return;
+        }
         BlockState state = level.getBlockState(pos);
         if (!TrainTubes.isTube(state)) {
             return;
@@ -72,11 +91,11 @@ public final class TrainTubePlacementGuard {
             return;
         }
         ServerPlayer player = (ServerPlayer) placer;
-        BlockEntity blockEntity = level.getBlockEntity(pos);
         List<ItemStack> refunds = Block.getDrops(state, level, pos, blockEntity, player, ItemStack.EMPTY);
-        level.destroyBlock(pos, false, player);
-        for (ItemStack refund : refunds) {
-            player.getInventory().placeItemBackInInventory(refund);
+        if (level.destroyBlock(pos, false, player)) {
+            for (ItemStack refund : refunds) {
+                player.getInventory().placeItemBackInInventory(refund);
+            }
         }
     }
 }

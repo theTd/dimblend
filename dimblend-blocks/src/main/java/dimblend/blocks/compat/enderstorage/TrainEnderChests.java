@@ -68,6 +68,8 @@ public final class TrainEnderChests {
         modEventBus.addListener(TrainEnderChests::onRegisterCapabilities);
         NeoForge.EVENT_BUS.addListener(TrainEnderChestGuard::onEntityPlace);
         NeoForge.EVENT_BUS.addListener(TrainEnderChestGuard::onServerTickPost);
+        NeoForge.EVENT_BUS.addListener(TrainEnderChestGuard::onLevelUnload);
+        NeoForge.EVENT_BUS.addListener(TrainEnderChestGuard::onServerStopping);
         if (ModList.get().isLoaded("create")) {
             TrainEnderChestCreateCompat.register(modEventBus);
         }

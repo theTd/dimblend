@@ -144,17 +144,10 @@ public final class TuningSettings {
         }
     }
 
-    /**
-     * A remote client's copy of the server's values, in memory only.
-     *
-     * <p>The radio branch is gone as of 2026-11-03: those four knobs moved to the jukebox screen in
-     * {@code dimblend-radio}, which owns their server round-trip itself, so this panel no longer
-     * carries a value for them to apply.
-     */
-    public static void applyRemote(TuningOption option, double value, boolean serverAvailable) {
-        if (Config.isLoaded()) {
-            applyExperience(option, value);
-        }
+    /** Optional owners' SERVER values are shown in the panel from the snapshot itself. */
+    public static boolean hasClientRuntimeValue(TuningOption option) {
+        return !option.sable() && !option.dragonChase() && option != TuningOption.SOILING_MULTIPLIER
+                && option != TuningOption.BOGIE_ROLL_TORQUE;
     }
 
     private TuningSettings() {

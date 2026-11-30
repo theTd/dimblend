@@ -1,5 +1,7 @@
 package dimblend.radio.client;
 
+import dimblend.radio.audio.TrackDuration;
+
 import java.net.URL;
 import java.nio.file.Path;
 
@@ -29,7 +31,7 @@ class FlacDecoderTest {
     @ParameterizedTest
     @CsvSource(textBlock = FIXTURES)
     void headerDurationMatchesStreamInfo(String name, int rate, int channels, double seconds) throws Exception {
-        assertEquals(seconds, FlacHeader.durationSeconds(fixture(name)), 1e-6);
+        assertEquals(seconds, TrackDuration.seconds(fixture(name), new byte[0]), 1e-6);
     }
 
     @ParameterizedTest

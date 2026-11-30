@@ -6,8 +6,6 @@ import java.util.List;
 import org.jetbrains.annotations.Nullable;
 
 import dimblend.blocks.DimBlendBlocks;
-import dimblend.blocks.compat.rail.client.ClientTrainTubeLinks;
-import dimblend.blocks.compat.rail.client.ClientTrainTubePools;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.FriendlyByteBuf;
@@ -15,11 +13,9 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.Fluid;
 import net.neoforged.bus.api.IEventBus;
-import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
@@ -29,7 +25,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
  * 跨车厢连接表 + 各管道节点液池的服务端 → 客户端同步包。
  *
  * <p>只发"当前维度的全部连接 + 全部非空液池 + 收件人自己的挂起选择"这一份快照（连接表最多几十条，
- * 液池条目是分量内节点数），客户端收到后整体替换，因此不需要增量协议，也不存在乱序问题。登录、换维度、
+ * 液池条目是分量内节点数），客户端收到后整体替换，因此不需要增量协议，也不存在乱序问题。登录、重生、换维度、
  * 建/断连接、选中/取消端点、切走扳手、液池<b>流体身份</b>变化时各推一次。</p>
  *
  * <p><b>液池为什么按"节点键"逐个发</b>：池的规范锚点是分量内字典序最小的节点，玩家戴护目镜看的可能是
@@ -137,13 +133,10 @@ public record TrainTubeLinksPayload(ResourceKey<Level> dimension, List<TrainTube
 
     private static void handle(TrainTubeLinksPayload payload, IPayloadContext context) {
         // 客户端状态只能在主线程改：渲染线程每帧都在读这份表
-        context.enqueueWork(() -> {
-            ClientTrainTubeLinks.accept(payload.dimension(), payload.links(), payload.selection());
-            ClientTrainTubePools.accept(payload.dimension(), payload.pools());
-        });
+        context.enqueueWork(() -> TrainTubeClientBridge.receive(payload));
     }
 
-    // ------------------------------------------------------------------ 注册 / 推送时机
+    // ------------------------------------------------------------------ 注册
 
     public static void register(IEventBus modEventBus) {
         modEventBus.addListener(TrainTubeLinksPayload::onRegisterPayloads);
@@ -152,17 +145,5 @@ public record TrainTubeLinksPayload(ResourceKey<Level> dimension, List<TrainTube
     private static void onRegisterPayloads(RegisterPayloadHandlersEvent event) {
         PayloadRegistrar registrar = event.registrar(DimBlendBlocks.MODID);
         registrar.playToClient(TYPE, STREAM_CODEC, TrainTubeLinksPayload::handle);
-    }
-
-    public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
-        if (event.getEntity() instanceof ServerPlayer player) {
-            TrainTubeNetworkManager.syncTo(player);
-        }
-    }
-
-    public static void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
-        if (event.getEntity() instanceof ServerPlayer player) {
-            TrainTubeNetworkManager.syncTo(player);
-        }
     }
 }

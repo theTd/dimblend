@@ -8,7 +8,8 @@
 		"BucketItemLavaQuenchMixin",
 		"BlockPropertiesAccessor",
 		"compat.copycats.CopycatsObsidianHardnessMixin",
-		"compat.create.CreateCopycatObsidianHardnessMixin"
+		"compat.create.CreateCopycatObsidianHardnessMixin",
+		"compat.create.DumpPanelConfigurationMixin"
 	],
 	"client": [
 		"compat.create.CreateCopycatLoadRenderMixin",

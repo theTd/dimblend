@@ -75,9 +75,4 @@ public record RadioStatePayload(
     public Type<? extends CustomPacketPayload> type() {
         return TYPE;
     }
-
-    /** 客户端应用入口：仅由 S2C 处理器在客户端线程触达。 */
-    public static void applyOnClient(RadioStatePayload payload) {
-        ClientRadioState.apply(payload);
-    }
 }

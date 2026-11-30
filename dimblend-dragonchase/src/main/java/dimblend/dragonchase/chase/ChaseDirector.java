@@ -1,5 +1,6 @@
 package dimblend.dragonchase.chase;
 
+import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.companion.SableCompanion;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dimblend.DimBlendRegistries;
@@ -11,6 +12,7 @@ import dimblend.api.WarpGateColumns;
 import dimblend.dragonchase.DimBlendDragonChase;
 import dimblend.dragonchase.api.DragonChaseTuning;
 import dimblend.dragonchase.carriage.DragonCarriages;
+import dimblend.dragonchase.entity.ChaseDragon;
 import dimblend.dragonchase.entity.ChaseDragonHandle;
 import dimblend.dragonchase.entity.ChaseDragons;
 import dimblend.dragonchase.entity.ChaseEntityTickets;
@@ -19,9 +21,12 @@ import dimblend.dragonchase.music.ChaseMusicPhase;
 import dimblend.dragonchase.music.ChaseMusicStatePayload;
 import dimblend.dragonchase.structure.CarKind;
 import dimblend.dragonchase.structure.DragonCars;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -34,6 +39,8 @@ import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.server.ServerLifecycleHooks;
@@ -48,8 +55,8 @@ import org.joml.Vector3d;
  *   <li>prologue spawn/orbit/departure (§3.2),</li>
  *   <li>nest trigger and deferred build (§3.3),</li>
  *   <li>nest end checks: warp gate or disappeared (§3.3, §3.6),</li>
- *   <li>white-line override and the 2 m/s floor while a nest exists (§3.3),</li>
- *   <li>WAITING start, ACTIVE/WON rules, lose check (§3.3, §3.4, §3.6),</li>
+ *   <li>encounter scope and marker,</li>
+ *   <li>WAITING start, ACTIVE/WON rules, lose check and the scoped 2 m/s floor (§3.3, §3.4, §3.6),</li>
  *   <li>breath zone crossing and the deferred fireball car (§3.4).</li>
  * </ol>
  *
@@ -63,6 +70,8 @@ public final class ChaseDirector {
     private static final int DEBUG_NEST_AHEAD = 300;
     /** Deferred builds are attempted at most once per 0.2 s, so a dropped car lands promptly. */
     private static final long BUILD_RETRY_TICKS = 4L;
+    private static final long UNATTENDED_TIMEOUT_TICKS = 600L;
+    private static final ChaseMusicAudience MUSIC = new ChaseMusicAudience();
     /** A persistent director failure is logged at most this often (10 s), never once per tick. */
     private static final long ERROR_LOG_INTERVAL = 200L;
     /** Game time of the last logged director failure; {@code Long.MIN_VALUE} before the first. */
@@ -85,8 +94,32 @@ public final class ChaseDirector {
 
     /** A world switch must not leave a stale red marker behind in the next world's progress bar. */
     public static void onServerStopped(ServerStoppedEvent event) {
-        BandTrainMarker.setOverride(null);
-        ChaseSpawnRule.publish(false, 0.0D, 0.0D);
+        BandTrainMarker.clear();
+        MUSIC.clear();
+        lastErrorLogTick = Long.MIN_VALUE;
+    }
+
+    static void onServerStopping(ServerStoppingEvent event) {
+        ServerLevel level = event.getServer().getLevel(DimBlendRegistries.ROTATING_LEVEL);
+        if (level != null) {
+            clearPresentation(level);
+            DragonChaseSavedData data = DragonChaseSavedData.get(level);
+            DragonCars.releaseNestTicket(level, ChaseTrackScan.byId(level, data.nestId));
+            data.nestTicketEnsured = false;
+        }
+    }
+
+    static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel level
+                && level.dimension().equals(DimBlendRegistries.ROTATING_LEVEL)) {
+            clearPresentation(level);
+        }
+    }
+
+    private static void clearPresentation(ServerLevel level) {
+        BandTrainMarker.clear();
+        resetMusic(level);
+        ChaseEntityTickets.clear(level);
     }
 
     /**
@@ -125,8 +158,7 @@ public final class ChaseDirector {
         long now = level.getGameTime();
         data.beginGrace(now);
 
-        List<ChaseTrackScan.Car> all = ChaseTrackScan.forceLoaded(level);
-        List<ChaseTrackScan.Car> corridor = ChaseTrackScan.corridor(level, all);
+        List<ChaseTrackScan.Car> corridor = ChaseTrackScan.corridor(level, ChaseTrackScan.forceLoaded(level));
 
         tickPrologue(level, data, corridor, bandSize, now);
         tickNestQueue(level, data, corridor, bandSize, now);
@@ -140,27 +172,41 @@ public final class ChaseDirector {
                     abandonChase(level, data);
                 }
             } else {
-                if (!data.nestTicketEnsured) {
+                if (data.phase != DragonChaseSavedData.Phase.WON && !data.nestTicketEnsured) {
                     // A restart drops the nest's COMMAND_FORCED ticket; re-issue it exactly once.
                     DragonCars.ensureNestTicket(level, nest);
                     data.nestTicketEnsured = true;
                 }
                 if (WarpGateColumns.touchesGate(level, nest.boundingBox().toMojang())) {
                     // §3.3/§3.6: the gate dissolves the nest reward-wagon style and ends the chase.
-                    DragonCarriages.dissolve(level, nest);
                     abandonChase(level, data);
+                    DragonCarriages.dissolve(level, nest);
                     nest = null;
                 }
             }
         }
 
-        tickMarker(data, nest);
-        ChaseSpawnRule.publish(data.phase == DragonChaseSavedData.Phase.ACTIVE && nest != null,
-                nest == null ? 0.0D : centerX(nest), nest == null ? 0.0D : centerZ(nest));
-        tickSpeedFloor(level, all, nest, data.phase);
-        tickChase(level, data, corridor, nest, bandSize, now);
-        ChaseBreathZones.tick(level, data, all);
-        tickPendingCar(level, data, now);
+        restoreLegacyTarget(level, data, corridor, nest);
+        List<ChaseTrackScan.Car> consist = targetConsist(level, data);
+        ChaseEncounterScope scope = encounterScope(level, data, nest, consist, bandSize);
+        List<ChaseEncounterScope.Player> players = level.players().stream().map(ChaseDirector::encounterPlayer).toList();
+        tickMarker(data, nest, scope, players);
+        boolean attended = !consist.isEmpty() && scope != null && players.stream().anyMatch(scope::isCrew);
+        tickChase(level, data, consist, nest, scope, bandSize, now, attended);
+        if (data.phase != DragonChaseSavedData.Phase.IDLE && data.unattendedSince == Long.MIN_VALUE) {
+            tickSpeedFloor(level, consist, nest, data.phase, scope, players);
+        }
+        if (data.phase == DragonChaseSavedData.Phase.ACTIVE && nest != null
+                && data.unattendedSince == Long.MIN_VALUE) {
+            ChaseSpawnRule.publish(level, centerX(nest), centerZ(nest));
+            ChaseBreathZones.tick(level, data, consist, scope.participants(players));
+            tickPendingCar(level, data, now);
+        } else {
+            ChaseSpawnRule.clear(level);
+        }
+        for (ServerPlayer player : level.players()) {
+            syncMusic(player, data, scope, true);
+        }
     }
 
     // ---------------------------------------------------------------- prologue (§3.2)
@@ -284,6 +330,7 @@ public final class ChaseDirector {
             }
             int region = ChaseMath.regionOf(candidate.centerX(), bandSize);
             data.pendingNestX = region * bandSize + (int) ChaseMath.NEST_LOCAL_X;
+            rememberTarget(data, candidate);
             data.nestRegion = region;
             data.phase = DragonChaseSavedData.Phase.WAITING;
             data.pendingNestRetryAt = 0L;
@@ -311,7 +358,11 @@ public final class ChaseDirector {
 
     private static ChaseTrackScan.Car nestCandidate(ServerLevel level, DragonChaseSavedData data,
             List<ChaseTrackScan.Car> corridor, int bandSize) {
+        Set<UUID> nonCrew = DragonCarriages.activeCarIds(level);
         for (ChaseTrackScan.Car car : corridor) {
+            if (nonCrew.contains(car.id())) {
+                continue;
+            }
             int region = ChaseMath.regionOf(car.centerX(), bandSize);
             if (region < ChaseMath.FIRST_NEST_REGION) {
                 continue;
@@ -337,9 +388,83 @@ public final class ChaseDirector {
 
     // ---------------------------------------------------------------- marker and floor (§3.3)
 
-    private static void tickMarker(DragonChaseSavedData data, ServerSubLevel nest) {
-        if (nest != null) {
-            BandTrainMarker.setOverride(new BandTrainMarker.Marker(centerX(nest), true));
+    private static void rememberTarget(DragonChaseSavedData data, ChaseTrackScan.Car car) {
+        data.targetCarId = car.id();
+        data.targetX = car.centerX();
+        data.setDirty();
+    }
+
+    /** Older worlds stored the nest but did not store which train triggered it. */
+    private static void restoreLegacyTarget(ServerLevel level, DragonChaseSavedData data,
+            List<ChaseTrackScan.Car> corridor, ServerSubLevel nest) {
+        if (data.targetCarId != null || nest == null || data.phase == DragonChaseSavedData.Phase.IDLE) {
+            return;
+        }
+        double nestX = centerX(nest);
+        Set<UUID> nonCrew = DragonCarriages.activeCarIds(level);
+        List<ChaseTrackScan.Car> candidates = corridor.stream().filter(car -> !nonCrew.contains(car.id())
+                && car.centerX() < nestX && nestX - car.centerX() <= DragonChaseTuning.loseDistance()).toList();
+        ChaseTrackScan.Car target = leaderBehind(candidates, data.nestId, nestX);
+        if (target != null) {
+            rememberTarget(data, target);
+        }
+    }
+
+    static List<ChaseTrackScan.Car> targetConsist(ServerLevel level, DragonChaseSavedData data) {
+        ServerSubLevel target = ChaseTrackScan.byId(level, data.targetCarId);
+        if (target == null) {
+            return List.of();
+        }
+        ServerSubLevel nest = ChaseTrackScan.byId(level, data.nestId);
+        double nestX = nest == null ? data.nestCenterX : centerX(nest);
+        if (data.nestId != null && Math.abs(centerX(target) - nestX)
+                > DragonChaseTuning.loseDistance() + ChaseMath.CHASE_START_DISTANCE) {
+            return List.of();
+        }
+        Set<UUID> nonCrew = DragonCarriages.activeCarIds(level);
+        return ChaseTrackScan.consist(target).stream().filter(car -> !nonCrew.contains(car.id())).toList();
+    }
+
+    private static ChaseEncounterScope encounterScope(ServerLevel level, DragonChaseSavedData data,
+            ServerSubLevel nest, List<ChaseTrackScan.Car> consist, int bandSize) {
+        if (data.phase == DragonChaseSavedData.Phase.IDLE || data.nestId == null || bandSize <= 0) {
+            return null;
+        }
+        double nestX = nest == null ? data.nestCenterX : centerX(nest);
+        double fallback = Double.isFinite(data.targetX) ? data.targetX : nestX;
+        double trainMin = fallback;
+        double trainMax = fallback;
+        if (!consist.isEmpty()) {
+            trainMin = consist.stream().mapToDouble(car -> car.box().minX).min().orElseThrow();
+            trainMax = consist.stream().mapToDouble(ChaseTrackScan.Car::frontX).max().orElseThrow();
+        }
+        Set<UUID> ids = new HashSet<>();
+        consist.forEach(car -> ids.add(car.id()));
+        Entity dragon = data.dragonId == null ? null : level.getEntity(data.dragonId);
+        double dragonX = dragon == null || dragon.isRemoved() ? nestX : dragon.getX();
+        return ChaseEncounterScope.around(trainMin, trainMax, nestX, dragonX,
+                Math.min(bandSize, ChaseMath.ADVANCEMENT_RADIUS), ids);
+    }
+
+    private static ChaseEncounterScope.Player encounterPlayer(ServerPlayer player) {
+        boolean rotating = player.level().dimension().equals(DimBlendRegistries.ROTATING_LEVEL);
+        var riding = rotating ? SableCompanion.INSTANCE.getTrackingOrVehicleSubLevel(player) : null;
+        UUID ridingId = riding instanceof ServerSubLevel sub && !sub.isRemoved() ? sub.getUniqueId() : null;
+        double x = player.getX();
+        if (rotating && Sable.HELPER.getContaining(player.serverLevel(), player.blockPosition())
+                instanceof ServerSubLevel plot) {
+            x = plot.logicalPose().transformPosition(player.position()).x;
+        }
+        return new ChaseEncounterScope.Player(player.getUUID(), x, rotating, player.isAlive(),
+                player.isSpectator(), ridingId);
+    }
+
+    private static void tickMarker(DragonChaseSavedData data, ServerSubLevel nest, ChaseEncounterScope scope,
+            List<ChaseEncounterScope.Player> players) {
+        if (nest != null && scope != null && data.phase != DragonChaseSavedData.Phase.WON) {
+            BandTrainMarker.setScopedOverride(new BandTrainMarker.ScopedMarker(
+                    new BandTrainMarker.Marker(centerX(nest), true), scope.minX(), scope.maxX(),
+                    scope.participants(players)));
             data.markerSet = true;
         } else {
             clearMarker(data);
@@ -348,123 +473,105 @@ public final class ChaseDirector {
 
     private static void clearMarker(DragonChaseSavedData data) {
         if (data.markerSet) {
-            BandTrainMarker.setOverride(null);
+            BandTrainMarker.clear();
             data.markerSet = false;
         }
     }
 
-    /**
-     * §3.3: while a nest exists, every force-loaded sub-level below 2 m/s is topped up to 2 m/s —
-     * except idle station-depot spares (assumption Q1) and consists the ender brake holds (§2.3).
-     *
-     * <p>The floor is only ever applied while the whole crew is aboard a Sable sub-level
-     * ({@link #allPlayersOnSable}): once a player is flying after the dragon, has fallen off a car
-     * and cannot get back on yet, is waiting to respawn, or stands in another dimension, the train
-     * must not be dragged forward underneath them. A skipped tick marks no car as governed or
-     * actively pushed, so the parking brake behaves exactly as it does with no nest at all.
-     *
-     * <p>In ACTIVE the nest is skipped here: {@link #tickChase} already raises it to its keep-away
-     * target, and two deltas measured against the same stale velocity would overshoot it. WAITING
-     * skips it too, so a queued-to-parked nest stays parked where it was built until the train
-     * approaches. Only in WON does the floor push the nest on toward a warp gate (§3.6).
-     */
-    private static void tickSpeedFloor(ServerLevel level, List<ChaseTrackScan.Car> all, ServerSubLevel nest,
-            DragonChaseSavedData.Phase phase) {
-        if (nest == null || !DragonChaseTuning.speedFloorEnabled() || !allPlayersOnSable(level)) {
+    /** §3.3: govern the target consist while every living participant is aboard a Sable car. */
+    private static void tickSpeedFloor(ServerLevel level, List<ChaseTrackScan.Car> consist, ServerSubLevel nest,
+            DragonChaseSavedData.Phase phase, ChaseEncounterScope scope, List<ChaseEncounterScope.Player> players) {
+        if (nest == null || scope == null || !DragonChaseTuning.speedFloorEnabled()
+                || !scope.allEncounterCrewOnSable(players)) {
             return;
         }
-        UUID nestId = nest.getUniqueId();
-        for (ChaseTrackScan.Car car : all) {
-            if ((phase == DragonChaseSavedData.Phase.ACTIVE || phase == DragonChaseSavedData.Phase.WAITING)
-                    && car.id().equals(nestId)) {
-                continue;
+        for (ChaseTrackScan.Car car : consist) {
+            if (!ChaseTrackScan.isIdleDepotCar(level, car.id())) {
+                applySpeedFloor(level, car);
             }
-            if (ChaseTrackScan.isIdleDepotCar(level, car.id()) || ChaseTrackScan.isBrakeLatched(level, car.id())) {
-                continue;
-            }
-            // MinimumSpeedState: this car is the floor's business this tick, and while it is below
-            // the floor the floor (not the parking brake) decides its speed.
-            MinimumSpeedState.markGoverned(level, car.id());
-            if (car.vx() >= ChaseMath.SPEED_FLOOR) {
-                continue;
-            }
-            double delta = ChaseMath.topUpDelta(car.vx(), ChaseMath.SPEED_FLOOR);
-            ChaseTrackScan.topUp(car.sub(), delta);
-            if (delta > 0.0D) {
-                MinimumSpeedState.markActivelyPushing(level, car.id());
-            }
+        }
+        // In ACTIVE the nest already has a separate keep-away floor. WAITING leaves it parked.
+        if (phase == DragonChaseSavedData.Phase.WON) {
+            applySpeedFloor(level, ChaseTrackScan.of(nest));
         }
     }
 
-    /**
-     * §3.3: the floor is for a crew that is riding the train, so it is offered only while every
-     * non-spectator player on the server stands or rides on a Sable sub-level
-     * ({@link SableCompanion#INSTANCE}). Spectators never count in either direction: they cannot
-     * ride and they must not be able to hold the floor off from the outside either.
-     *
-     * <p>A player who is dead (waiting to respawn) is not "on" a sub-level even if the corpse's
-     * position still resolves one, and a player in another dimension has no sub-level here at all —
-     * both fail this check, which is the point: the train waits instead of driving away from them.
-     *
-     * <p>Reads the server-wide player list, not {@code level.players()}: the gate asks about the
-     * whole crew, so a player who fell out of the rotating dimension keeps the floor off.
-     */
-    private static boolean allPlayersOnSable(ServerLevel level) {
-        List<ServerPlayer> players = level.getServer() != null
-                ? level.getServer().getPlayerList().getPlayers()
-                : level.players();
-        int eligiblePlayers = 0;
-        int playersOnSable = 0;
-        for (ServerPlayer player : players) {
-            if (player.isSpectator()) {
-                continue;
-            }
-            eligiblePlayers++;
-            if (player.isAlive() && SableCompanion.INSTANCE.getTrackingOrVehicleSubLevel(player) != null) {
-                playersOnSable++;
-            }
+    private static void applySpeedFloor(ServerLevel level, ChaseTrackScan.Car car) {
+        if (ChaseTrackScan.isBrakeLatched(level, car.id())) {
+            return;
         }
-        return ChaseMath.speedFloorAllowed(eligiblePlayers, playersOnSable);
+        MinimumSpeedState.markGoverned(level, car.id());
+        double delta = ChaseMath.topUpDelta(car.vx(), ChaseMath.SPEED_FLOOR);
+        if (delta > 0.0D) {
+            ChaseTrackScan.topUp(car.sub(), delta);
+            MinimumSpeedState.markActivelyPushing(level, car.id());
+        }
     }
 
     // ---------------------------------------------------------------- chase (§3.3, §3.4, §3.6)
 
     private static void tickChase(ServerLevel level, DragonChaseSavedData data, List<ChaseTrackScan.Car> corridor,
-            ServerSubLevel nest, int bandSize, long now) {
+            ServerSubLevel nest, ChaseEncounterScope scope, int bandSize, long now, boolean attended) {
         if (data.phase == DragonChaseSavedData.Phase.WAITING) {
             if (nest == null) {
                 // A save edited or a nest removed between queue and build: do not wedge in WAITING.
                 // During the post-load grace a Sable sub-level may simply still be restoring, so the
                 // demotion waits until the grace has expired.
                 if (data.pendingNestX == null && data.graceElapsed(now)) {
-                    data.phase = DragonChaseSavedData.Phase.IDLE;
-                    data.setDirty();
+                    abandonChase(level, data);
                 }
                 return;
             }
-            startIfApproached(level, data, corridor, nest, now);
+            if (attended) {
+                data.unattendedSince = Long.MIN_VALUE;
+                startIfApproached(level, data, corridor, nest, now);
+            } else {
+                waitForCrew(level, data, now);
+            }
             return;
         }
-        if (data.phase != DragonChaseSavedData.Phase.ACTIVE && data.phase != DragonChaseSavedData.Phase.WON) {
+        if (data.phase != DragonChaseSavedData.Phase.ACTIVE) {
             return;
         }
         if (nest == null) {
+            waitForCrew(level, data, now);
             return;
         }
 
         double nestX = centerX(nest);
         double nestZ = centerZ(nest);
-        data.nestCenterX = Mth.floor(nestX);
+        int currentX = Mth.floor(nestX);
+        if (data.nestCenterX != currentX) {
+            data.nestCenterX = currentX;
+            data.setDirty();
+        }
+        if (!corridor.isEmpty() && Mth.floor(data.targetX) != Mth.floor(corridor.getFirst().centerX())) {
+            data.targetX = corridor.getFirst().centerX();
+            data.setDirty();
+        }
         ChaseTrackScan.Car leader = leaderBehind(corridor, data.nestId, nestX);
         ChaseTrackScan.Car trainRef = trainFrontCar(corridor, data.nestId, nestX);
         double nestVx = ChaseTrackScan.speedX(nest);
-        double minSpeed = data.phase == DragonChaseSavedData.Phase.ACTIVE ? currentMinSpeed(data) : 0.0D;
+        double minSpeed = currentMinSpeed(data);
 
         ChaseDragonHandle dragon = data.dragonId == null ? null : ChaseDragons.find(level, data.dragonId);
+        if (dragon != null && dragon.mode() == ChaseDragonHandle.Mode.DYING) {
+            killChase(level, data);
+            return;
+        }
         if (dragon instanceof Entity dragonEntity && now % 10L == 0L) {
             ChaseEntityTickets.keepTicking(level, dragonEntity);
         }
-        if (dragon != null && dragon.isAliveAndLoaded()) {
+        if (dragon instanceof ChaseDragon chaseDragon) {
+            chaseDragon.setEncounterPaused(!attended);
+        }
+        if (!attended || dragon == null) {
+            data.lastNestCenterX = nestX;
+            waitForCrew(level, data, now);
+            return;
+        }
+        data.unattendedSince = Long.MIN_VALUE;
+        if (dragon.isAliveAndLoaded()) {
             Vec3 nestPos = new Vec3(nestX, ChaseMath.TRACK_Y, nestZ);
             Vec3 trainFront = trainRef != null
                     ? new Vec3(trainRef.frontX(), ChaseMath.TRACK_Y, nestZ)
@@ -479,47 +586,42 @@ public final class ChaseDirector {
             dragon.setHealingCrystalCount(DragonCarriages.healingCrystalCount(level));
             dragon.setBossBarName(Component.translatable("boss.dimblend_dragonchase.dragon",
                     ChaseMath.romanOrArabic(data.generation), ChaseMath.tenths(nestVx), ChaseMath.tenths(minSpeed)));
-            dragon.setBossBarViewers(bossBarViewers(level, nestX, nestZ));
+            dragon.setBossBarViewers(bossBarViewers(level, scope, nestX, nestZ));
         }
 
-        if (data.phase == DragonChaseSavedData.Phase.ACTIVE) {
-            if (!Double.isNaN(data.lastNestCenterX) && nestX > data.lastNestCenterX) {
-                data.nestDistance += nestX - data.lastNestCenterX;
-            }
-            data.lastNestCenterX = nestX;
-
-            // §3.3/§3.4: the minimum speed holds even when no car is inside the keep-away window.
-            double target = leader == null
-                    ? minSpeed
-                    : ChaseMath.nestTargetSpeed(minSpeed, DragonChaseTuning.keepAwayDistance(), nestX,
-                            leader.centerX(), leader.vx());
-
-            double nestDelta = ChaseMath.topUpDelta(nestVx, target);
-            ChaseTrackScan.topUp(nest, nestDelta);
-            // MinimumSpeedState: the nest is held at its own floor for the whole chase, so the
-            // parking brake must not pin it to 0 while the dragon is still being led.
-            MinimumSpeedState.markGoverned(level, nest.getUniqueId());
-            if (nestDelta > 0.0D) {
-                MinimumSpeedState.markActivelyPushing(level, nest.getUniqueId());
-            }
-
-            forceBarrenEndAhead(level, data, nestX, bandSize);
-
-            if (dragon != null && dragon.isAliveAndLoaded()) {
-                // §3.4: one place decides when the dragon shoots or breathes, retried every tick so
-                // a threshold reached while it was busy is never swallowed.
-                tryDispatchDragonActions(data, dragon, nestX, now);
-                // BGM: same retried-every-tick treatment for the 50% drop, so a chase loaded from a
-                // save whose dragon is already below half health still starts Phase B exactly once.
-                maybeTriggerPhaseB(level, data, dragon);
-            }
+        if (data.graceElapsed(now) && !anyBehind(corridor, data.nestId, nestX)) {
+            failChase(level, data);
+            return;
         }
 
-        // §3.3 decision nest-trigger: a chase that started and then lost the train behind it ends.
-        // §3.6: after the kill the failure rule no longer applies, so WON never fails the chase that
-        // already paid out its nest rewards.
-        if (data.phase == DragonChaseSavedData.Phase.ACTIVE && data.graceElapsed(now)
-                && !anyBehind(corridor, data.nestId, nestX)) {
+        if (!Double.isNaN(data.lastNestCenterX) && nestX > data.lastNestCenterX) {
+            data.nestDistance += nestX - data.lastNestCenterX;
+        }
+        data.lastNestCenterX = nestX;
+
+        // The nest's own keep-away floor uses only the target consist's lead car.
+        double target = leader == null
+                ? minSpeed
+                : ChaseMath.nestTargetSpeed(minSpeed, DragonChaseTuning.keepAwayDistance(), nestX,
+                        leader.centerX(), leader.vx());
+        double nestDelta = ChaseMath.topUpDelta(nestVx, target);
+        ChaseTrackScan.topUp(nest, nestDelta);
+        MinimumSpeedState.markGoverned(level, nest.getUniqueId());
+        if (nestDelta > 0.0D) {
+            MinimumSpeedState.markActivelyPushing(level, nest.getUniqueId());
+        }
+
+        forceBarrenEndAhead(level, data, nestX, bandSize);
+        if (dragon.isAliveAndLoaded()) {
+            tryDispatchDragonActions(data, dragon, nestX, now);
+            maybeTriggerPhaseB(level, data, dragon);
+        }
+    }
+
+    private static void waitForCrew(ServerLevel level, DragonChaseSavedData data, long now) {
+        if (data.unattendedSince == Long.MIN_VALUE) {
+            data.unattendedSince = now;
+        } else if (data.graceElapsed(now) && now - data.unattendedSince >= UNATTENDED_TIMEOUT_TICKS) {
             failChase(level, data);
         }
     }
@@ -569,7 +671,6 @@ public final class ChaseDirector {
         data.phaseBTrack = -1;
         data.phaseBTriggered = false;
         data.setDirty();
-        ChaseMusicStatePayload.broadcast(level, ChaseMusicPhase.PHASE_A, data.phaseATrack, false);
     }
 
     /** §3.4: passing local 1024 of the nest's region forces the next region to barren End, once. */
@@ -635,10 +736,12 @@ public final class ChaseDirector {
         return false;
     }
 
-    private static List<ServerPlayer> bossBarViewers(ServerLevel level, double nestX, double nestZ) {
+    private static List<ServerPlayer> bossBarViewers(ServerLevel level, ChaseEncounterScope scope,
+            double nestX, double nestZ) {
         List<ServerPlayer> viewers = new ArrayList<>();
         for (ServerPlayer player : level.players()) {
-            if (ChaseMath.withinRadius(player.getX(), player.getZ(), nestX, nestZ, ChaseMath.ADVANCEMENT_RADIUS)) {
+            if (scope.includes(encounterPlayer(player)) && ChaseMath.withinRadius(
+                    player.getX(), player.getZ(), nestX, nestZ, ChaseMath.ADVANCEMENT_RADIUS)) {
                 viewers.add(player);
             }
         }
@@ -696,168 +799,208 @@ public final class ChaseDirector {
         data.musicPhase = ChaseMusicPhase.PHASE_B;
         data.phaseBTrack = level.random.nextInt(ChaseMusicMath.TRACK_COUNT);
         data.setDirty();
-        ChaseMusicStatePayload.broadcast(level, ChaseMusicPhase.PHASE_B, data.phaseBTrack, true);
     }
 
-    /**
-     * Ends the chase BGM: the clients fade the audible track out over 16 s and then release their
-     * MUSIC block. Idempotent — every chase-ending path calls it, and several of them run for the
-     * same chase (e.g. {@code discardSilently} removes the dragon before {@code forgetChase}).
-     *
-     * <p>A chase that already played its {@link ChaseMusicPhase#PHASE_END} epilogue is
-     * {@code IDLE} here, so {@code wasAudible} is false and this sends nothing: the 200-tick corpse
-     * removal and the later warp-gate {@code abandonChase} must never cut the epilogue short.
-     */
-    private static void endChaseMusic(ServerLevel level, DragonChaseSavedData data) {
-        boolean wasAudible = data.musicPhase != ChaseMusicPhase.IDLE;
-        data.musicPhase = ChaseMusicPhase.IDLE;
-        if (wasAudible) {
-            data.setDirty();
-            ChaseMusicStatePayload.broadcast(level, ChaseMusicPhase.IDLE, -1, false);
-        }
+    private static void resetMusic(ServerLevel level) {
+        resetMusicExcept(level, Set.of());
     }
 
-    /**
-     * The victory epilogue: one non-looping track, the same author as this chase's Phase A track
-     * ({@link ChaseMusicMath#phaseEndTrack}), broadcast exactly once at the killing blow.
-     *
-     * <p>{@code musicPhase} is deliberately set to {@link ChaseMusicPhase#IDLE} <b>before</b> the
-     * broadcast, and {@code PHASE_END} is never persisted. All four boundaries then hold by
-     * construction:
-     * <ol>
-     *   <li>the 200-tick death animation's {@code onChaseDragonRemoved -> endChaseMusic} sees
-     *       {@code IDLE} and sends nothing, so the epilogue is not cut off;</li>
-     *   <li>the nest reaching the warp gate later calls {@code abandonChase -> endChaseMusic}, which
-     *       is equally silent;</li>
-     *   <li>a reconnect or a dimension change goes through {@code syncMusic}, which reads
-     *       {@code IDLE} and never replays the one-shot track;</li>
-     *   <li>a lost chase ({@code failChase}) or a mid-fight {@code /kill} still leaves
-     *       {@code phase_A/B} in {@code musicPhase} and takes the plain 16 s fade instead.</li>
-     * </ol>
-     */
-    private static void playPhaseEndMusic(ServerLevel level, DragonChaseSavedData data) {
-        int track = ChaseMusicMath.phaseEndTrack(data.phaseATrack);
-        data.musicPhase = ChaseMusicPhase.IDLE;
-        data.setDirty();
-        ChaseMusicStatePayload.broadcast(level, ChaseMusicPhase.PHASE_END, track, true);
+    private static void resetMusicExcept(ServerLevel level, Set<UUID> continuing) {
+        MUSIC.drain((id, state) -> {
+            if (continuing.contains(id)) {
+                return;
+            }
+            ServerPlayer player = level.getServer().getPlayerList().getPlayer(id);
+            if (player != null) {
+                sendMusic(player, state, false);
+            }
+        });
     }
 
-    /**
-     * {@code ChaseDragon.remove} funnel: the chase dragon was destroyed. This is the only signal
-     * {@code /kill} leaves — vanilla's {@code EnderDragon.kill()} removes the entity with
-     * {@code RemovalReason.KILLED} and never runs the death path, so {@code startDying} and
-     * {@code onKilled -> killChase} are bypassed. The music still has to end.
-     *
-     * <p>Chunk unloading does not reach here ({@code UNLOADED_TO_CHUNK} goes through
-     * {@code setRemoved}, not {@code remove}); the caller filters on {@code shouldDestroy()} and on
-     * the mode anyway, so a prologue dragon never ends a chase's music.
-     */
+    /** A destroyed active dragon (including /kill) cannot leave behind an active encounter. */
     public static void onChaseDragonRemoved(UUID dragonId) {
         ServerLevel level = rotatingLevel();
         if (level == null || dragonId == null) {
             return;
         }
+        ChaseEntityTickets.releaseChase(level, dragonId);
         DragonChaseSavedData data = DragonChaseSavedData.get(level);
-        if (data.dragonId == null || !data.dragonId.equals(dragonId)) {
-            return;
+        if (dragonId.equals(data.dragonId) && data.phase == DragonChaseSavedData.Phase.ACTIVE) {
+            // The removal callback can run inside the entity's own remove(). Clear the id first.
+            data.dragonId = null;
+            failChase(level, data);
         }
-        endChaseMusic(level, data);
     }
 
-    /** Login / reconnect: a player entering the chase dimension mid-run must get the current track. */
     public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
-            syncMusic(player);
+            syncMusicOnArrival(player);
         }
     }
 
-    /** Dimension change: entering {@code dimblend:rotating} resumes the track, leaving ends it. */
     public static void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
-            syncMusic(player);
+            syncMusicOnArrival(player);
         }
     }
 
-    private static void syncMusic(ServerPlayer player) {
-        if (!player.level().dimension().equals(DimBlendRegistries.ROTATING_LEVEL)) {
-            // The client resets on its own when the dimension differs; this is the explicit
-            // "leaving the chase" signal the brief asks for.
-            ChaseMusicStatePayload.send(player, ChaseMusicPhase.IDLE, -1, false);
+    static void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            syncMusicOnArrival(player);
+        }
+    }
+
+    static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
+        MUSIC.forget(event.getEntity().getUUID());
+    }
+
+    private static void syncMusicOnArrival(ServerPlayer player) {
+        MUSIC.forget(player.getUUID());
+        ServerLevel level = player.serverLevel();
+        if (!level.dimension().equals(DimBlendRegistries.ROTATING_LEVEL)) {
+            sendMusic(player, ChaseMusicAudience.State.NONE, false);
             return;
         }
-        DragonChaseSavedData data = DragonChaseSavedData.get(player.serverLevel());
+        DragonChaseSavedData data = DragonChaseSavedData.get(level);
+        ServerSubLevel nest = ChaseTrackScan.byId(level, data.nestId);
+        ChaseEncounterScope scope = encounterScope(level, data, nest, targetConsist(level, data),
+                RegionLanes.bandSize(level));
+        syncMusic(player, data, scope, false);
+    }
+
+    private static void syncMusic(ServerPlayer player, DragonChaseSavedData data, ChaseEncounterScope scope,
+            boolean tick) {
+        boolean included = scope != null && scope.includes(encounterPlayer(player));
+        ChaseMusicAudience.State previous = MUSIC.previous(player.getUUID());
+        // The one-shot epilogue finishes for its original audience as long as they stay in range.
+        if (included && data.phase == DragonChaseSavedData.Phase.WON && previous != null
+                && previous.phase() == ChaseMusicPhase.PHASE_END) {
+            return;
+        }
         ChaseMusicPhase phase = ChaseMusicStatePayload.audiblePhase(data.musicPhase,
                 data.phase == DragonChaseSavedData.Phase.ACTIVE);
-        if (phase == ChaseMusicPhase.IDLE) {
-            ChaseMusicStatePayload.send(player, ChaseMusicPhase.IDLE, -1, false);
-            return;
+        ChaseMusicAudience.State next = switch (phase) {
+            case PHASE_A -> new ChaseMusicAudience.State(phase, data.phaseATrack);
+            case PHASE_B -> new ChaseMusicAudience.State(phase, data.phaseBTrack);
+            default -> ChaseMusicAudience.State.NONE;
+        };
+        next = next.within(included);
+        if (MUSIC.update(player.getUUID(), next)) {
+            boolean crossfade = tick && next.phase() == ChaseMusicPhase.PHASE_B && previous != null
+                    && previous.phase() == ChaseMusicPhase.PHASE_A;
+            sendMusic(player, next, crossfade);
         }
-        int track = phase == ChaseMusicPhase.PHASE_B ? data.phaseBTrack : data.phaseATrack;
-        // Not a crossfade: a joining client starts the current track cleanly.
-        ChaseMusicStatePayload.send(player, phase, track, false);
+    }
+
+    private static void sendMusic(ServerPlayer player, ChaseMusicAudience.State state, boolean crossfade) {
+        ChaseMusicStatePayload.send(player, state.phase(), state.track(), crossfade);
     }
 
     // ---------------------------------------------------------------- transition helpers
 
-    /** §3.3/§3.6: discard the dragon (if alive), clear the marker and forget the chase. */
     private static void abandonChase(ServerLevel level, DragonChaseSavedData data) {
         discardDragon(level, data);
-        DragonCarriages.retireHealing(level);
-        clearMarker(data);
-        endChaseMusic(level, data);
+        clearCombat(level, data, ChaseTrackScan.byId(level, data.nestId));
+        resetMusic(level);
         data.forgetChase();
-        ChaseSpawnRule.publish(false, 0.0D, 0.0D);
     }
 
-    /**
-     * §3.3 decision nest-trigger: the chase failed (train fell behind) or the debug command asked
-     * for the failure branch. The region stays used.
-     */
     public static void failChase(ServerLevel level, DragonChaseSavedData data) {
-        discardDragon(level, data);
-        DragonCarriages.retireHealing(level);
         ServerSubLevel nest = ChaseTrackScan.byId(level, data.nestId);
+        abandonChase(level, data);
         if (nest != null) {
             DragonCarriages.removeNow(level, nest);
         }
-        clearMarker(data);
-        endChaseMusic(level, data);
-        data.forgetChase();
-        ChaseSpawnRule.publish(false, 0.0D, 0.0D);
     }
 
-    /** §3.6: rewards, advancement and the next generation. The nest keeps fleeing until it is gone. */
+    private static void clearCombat(ServerLevel level, DragonChaseSavedData data, ServerSubLevel nest) {
+        data.breathZones.clear();
+        data.pendingCarKind = null;
+        data.musicPhase = ChaseMusicPhase.IDLE;
+        data.nestTicketEnsured = false;
+        data.setDirty();
+        clearMarker(data);
+        ChaseSpawnRule.clear(level);
+        ChaseEntityTickets.releaseChase(level, data.dragonId);
+        DragonCars.releaseNestTicket(level, nest);
+        DragonCarriages.retireHealing(level);
+        ChaseDragonHandle dragon = data.dragonId == null ? null : ChaseDragons.find(level, data.dragonId);
+        if (dragon != null) {
+            dragon.setHealingCrystals(List.of());
+            dragon.setHealingCrystalCount(0);
+        }
+        DragonCarriages.syncCrystalMounts(level);
+    }
+
+    /** §3.6: pay the shared reward once, then release the combat state. */
     public static void killChase(ServerLevel level, DragonChaseSavedData data) {
-        if (data.phase != DragonChaseSavedData.Phase.ACTIVE) {
+        if (!ChaseSettlement.canSettle(data.phase == DragonChaseSavedData.Phase.ACTIVE, data.settledGeneration)) {
             return;
         }
-        DragonCarriages.retireHealing(level);
         ServerSubLevel nest = ChaseTrackScan.byId(level, data.nestId);
-        data.phase = DragonChaseSavedData.Phase.WON;
-        // BGM: the victory epilogue starts at the killing blow, not when the 200-tick corpse
-        // disappears. It replaces "fade the fight track out" rather than following it.
-        playPhaseEndMusic(level, data);
-        if (nest != null) {
-            double nestX = centerX(nest);
-            double nestZ = centerZ(nest);
-            long seed = level.getSeed() * 31L + data.generation;
-            DragonCars.placeNestRewards(level, nest, seed);
-            ChaseAdvancements.grantWithin(level, nestX, nestZ, ChaseAdvancements.RESPAWN_DRAGON,
-                    ChaseAdvancements.RESPAWN_DRAGON_CRITERION);
+        if (nest == null) {
+            return;
         }
-        data.generation++;
-        data.setDirty();
+        ChaseEncounterScope scope = encounterScope(level, data, nest, targetConsist(level, data),
+                RegionLanes.bandSize(level));
+        List<ServerPlayer> audience = scope == null ? List.of() : level.players().stream()
+                .filter(player -> scope.includes(encounterPlayer(player))).toList();
+        int endTrack = ChaseMusicMath.phaseEndTrack(data.phaseATrack);
+        int generation = data.generation;
+        try {
+            data.checkpointVictory(level);
+        } catch (IOException error) {
+            long now = level.getGameTime();
+            if (lastErrorLogTick == Long.MIN_VALUE || now - lastErrorLogTick >= ERROR_LOG_INTERVAL) {
+                lastErrorLogTick = now;
+                DimBlendDragonChase.LOGGER.error("Cannot checkpoint Dragon Chase victory for {}", data.nestId, error);
+            }
+            return;
+        }
+        try {
+            long seed = level.getSeed() * 31L + generation;
+            DragonCars.placeNestRewards(level, nest, seed);
+            ChaseAdvancements.grantTo(level, audience.stream().filter(ServerPlayer::isAlive)
+                    .filter(player -> !player.isSpectator()).toList(), ChaseAdvancements.RESPAWN_DRAGON,
+                    ChaseAdvancements.RESPAWN_DRAGON_CRITERION);
+        } finally {
+            clearCombat(level, data, nest);
+            finishVictoryMusic(level, audience, endTrack);
+        }
+    }
+
+    private static void finishVictoryMusic(ServerLevel level, List<ServerPlayer> audience, int endTrack) {
+        Set<UUID> continuing = new HashSet<>();
+        audience.forEach(player -> continuing.add(player.getUUID()));
+        resetMusicExcept(level, continuing);
+        ChaseMusicAudience.State outro = new ChaseMusicAudience.State(ChaseMusicPhase.PHASE_END, endTrack);
+        for (ServerPlayer player : audience) {
+            MUSIC.update(player.getUUID(), outro);
+            sendMusic(player, outro, true);
+        }
     }
 
     private static void discardDragon(ServerLevel level, DragonChaseSavedData data) {
-        if (data.dragonId == null) {
-            return;
-        }
-        ChaseDragonHandle dragon = ChaseDragons.find(level, data.dragonId);
-        if (dragon != null) {
-            dragon.discardSilently();
-        }
+        UUID id = data.dragonId;
         data.dragonId = null;
+        if (id != null) {
+            ChaseDragonHandle dragon = ChaseDragons.find(level, id);
+            if (dragon != null) {
+                dragon.setHealingCrystals(List.of());
+                dragon.discardSilently();
+            }
+            ChaseEntityTickets.releaseChase(level, id);
+        }
+    }
+
+    /** A dragon restored from a chunk can outlive the chase that spawned it. */
+    public static boolean isCurrentDragon(ServerLevel level, UUID dragonId, ChaseDragonHandle.Mode mode) {
+        if (!level.dimension().equals(DimBlendRegistries.ROTATING_LEVEL)) {
+            return true;
+        }
+        DragonChaseSavedData data = DragonChaseSavedData.get(level);
+        return dragonId.equals(data.prologueDragonId) || dragonId.equals(data.dragonId)
+                && (data.phase == DragonChaseSavedData.Phase.ACTIVE || mode == ChaseDragonHandle.Mode.DYING);
     }
 
     // ---------------------------------------------------------------- debug entry points
@@ -902,20 +1045,16 @@ public final class ChaseDirector {
             return false;
         }
         DragonChaseSavedData data = DragonChaseSavedData.get(level);
-        discardDragon(level, data);
-        ServerSubLevel old = ChaseTrackScan.byId(level, data.nestId);
-        if (old != null) {
-            DragonCarriages.removeNow(level, old);
-        }
-        clearMarker(data);
-        endChaseMusic(level, data);
-        data.forgetChase();
-
-        ChaseTrackScan.Car nearest = nearest(ChaseTrackScan.corridor(level, ChaseTrackScan.forceLoaded(level)), nearX, nearZ);
+        failChase(level, data);
+        Set<UUID> nonCrew = DragonCarriages.activeCarIds(level);
+        List<ChaseTrackScan.Car> corridor = ChaseTrackScan.corridor(level, ChaseTrackScan.forceLoaded(level));
+        ChaseTrackScan.Car nearest = nearest(corridor.stream().filter(car -> !nonCrew.contains(car.id())).toList(),
+                nearX, nearZ);
         if (nearest == null) {
             return false;
         }
         int x = Mth.floor(nearest.centerX()) + DEBUG_NEST_AHEAD;
+        rememberTarget(data, nearest);
         data.pendingNestX = x;
         data.nestRegion = ChaseMath.regionOf(x, bandSize);
         data.phase = DragonChaseSavedData.Phase.WAITING;
@@ -990,14 +1129,11 @@ public final class ChaseDirector {
         if (prologue != null) {
             prologue.discardSilently();
         }
-        clearMarker(data);
-        endChaseMusic(level, data);
-        // A debug reset must also silence a one-shot Phase End already playing: the epilogue keeps
-        // musicPhase at IDLE, so endChaseMusic above is silent by design and this explicit
-        // broadcast is the only way to stop it.
-        ChaseMusicStatePayload.broadcast(level, ChaseMusicPhase.IDLE, -1, false);
+        clearCombat(level, data, null);
+        resetMusic(level);
+        ChaseEntityTickets.clear(level);
         data.forgetEverything();
-        ChaseSpawnRule.publish(false, 0.0D, 0.0D);
+        ChaseSpawnRule.clear(level);
     }
 
     public static void debugSetGeneration(ServerLevel level, int generation) {

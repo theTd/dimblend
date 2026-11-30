@@ -6,7 +6,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import dimblend.experience.compat.accessories.AccessoriesSurvivalRules;
+import dimblend.experience.client.AccessoriesClientSurvivalRules;
 import dimblend.experience.compat.curios.CuriosCosmeticButtonHider;
 import net.minecraft.client.gui.screens.Screen;
 
@@ -26,7 +26,7 @@ public abstract class CuriosScreenSurvivalMixin {
 
     @Inject(method = "updateRenderButtons", at = @At("TAIL"), remap = false, require = 1, allow = 1)
     private void dimblend$stripCosmeticButton(CallbackInfo ci) {
-        if (!AccessoriesSurvivalRules.isClientSurvival()) {
+        if (!AccessoriesClientSurvivalRules.isClientSurvival()) {
             return;
         }
         CuriosCosmeticButtonHider.hide((Screen) (Object) this);

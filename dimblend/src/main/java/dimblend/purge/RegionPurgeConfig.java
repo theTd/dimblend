@@ -14,7 +14,7 @@ public final class RegionPurgeConfig {
             .define("enabled", true);
 
     public static final ModConfigSpec.IntValue KEEP_CHUNKS = BUILDER
-            .comment("Keep every region file within this many chunks along X of an online player or a pregen logout anchor.",
+            .comment("Keep every region file within this many chunks along X of an online player or a valid offline anchor.",
                     "Raised at runtime to at least max(pregen xBehind, xAhead) + 8 and view distance + 8, so purge never fights pregen or player loading")
             .defineInRange("keepChunks", 96, 32, 4096);
 
@@ -29,6 +29,14 @@ public final class RegionPurgeConfig {
     public static final ModConfigSpec.IntValue MAX_REGIONS_PER_SCAN = BUILDER
             .comment("Upper bound of regions deleted per scan (each region is up to three .mca files)")
             .defineInRange("maxRegionsPerScan", 2, 1, 64);
+
+    public static final ModConfigSpec.IntValue OFFLINE_ANCHOR_EXPIRY_DAYS = BUILDER
+            .comment("Days to retain an offline purge anchor. Zero keeps anchors indefinitely.")
+            .defineInRange("offlineAnchorExpiryDays", 0, 0, Integer.MAX_VALUE);
+
+    public static final ModConfigSpec.BooleanValue PURGE_DRY_RUN = BUILDER
+            .comment("Log eligible region deletions and Sable ticket releases without applying them.")
+            .define("purgeDryRun", false);
 
     public static final ModConfigSpec SPEC = BUILDER.build();
 

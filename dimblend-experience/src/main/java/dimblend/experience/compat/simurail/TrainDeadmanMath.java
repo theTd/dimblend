@@ -97,6 +97,18 @@ public final class TrainDeadmanMath {
         return nearestSq;
     }
 
+    public record Position(double x, double y, double z) {
+    }
+
+    static boolean canAttend(boolean alive, boolean spectator) {
+        return alive && !spectator;
+    }
+
+    static boolean isUnattended(List<Probe> bogeys, List<Position> attendants, double radiusSq) {
+        return hasFast(bogeys) && attendants.stream().noneMatch(player ->
+                nearestDistanceSq(bogeys, player.x(), player.y(), player.z()) <= radiusSq);
+    }
+
     /** Initial observation establishes a baseline; any subsequent raw signal-level change is an edge. */
     public static boolean signalChanged(Integer previous, int current) {
         return previous != null && previous != current;

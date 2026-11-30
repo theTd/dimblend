@@ -1,6 +1,6 @@
 package dimblend.experience.mixin.compat.sophisticated;
 
-import dimblend.experience.compat.sophisticated.SophisticatedClientLevels;
+import dimblend.experience.client.SophisticatedClientLevels;
 import java.util.Optional;
 import net.minecraft.world.level.Level;
 import org.spongepowered.asm.mixin.Mixin;

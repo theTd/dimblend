@@ -9,7 +9,6 @@ import com.simibubi.create.content.decoration.bracket.BracketedBlockEntityBehavi
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 
-import dimblend.blocks.compat.rail.client.ClientTrainTubePools;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
@@ -31,7 +30,7 @@ import net.neoforged.neoforge.fluids.capability.IFluidHandler;
  *
  * <p><b>护目镜</b>（Create 6.0.10 {@code com.simibubi.create.api.equipment.goggles.IHaveGoggleInformation}，
  * 实读 jar 与源码）：服务端一律 {@code false}（专用服/逻辑端不参与 overlay），客户端读
- * {@link ClientTrainTubePools} 的快照。空管返回 {@code false}——连弹窗都不出现；
+ * {@link TrainTubeClientBridge} 提供的快照。空管返回 {@code false}——连弹窗都不出现；
  * 非空则两行：灰字 {@code 加压管道流体：} + 灰字流体名。刻意不用
  * {@code containedFluidTooltip}：那套会补一行"量 / 容量"，与"管路只显示类型"的口径冲突。</p>
  */
@@ -66,7 +65,7 @@ public class TrainPressuredTubeBlockEntity extends SmartBlockEntity implements I
         if (level == null || !level.isClientSide) {
             return false;
         }
-        FluidStack fluid = ClientTrainTubePools.fluidFor(level.dimension(), this);
+        FluidStack fluid = TrainTubeClientBridge.fluidFor(level.dimension(), this);
         if (fluid == null || fluid.isEmpty()) {
             return false;
         }

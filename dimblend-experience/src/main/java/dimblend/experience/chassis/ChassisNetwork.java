@@ -1,12 +1,15 @@
 package dimblend.experience.chassis;
 
 import dimblend.experience.DimBlend;
+import dimblend.experience.network.ClientPayloadReceiver;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
 @EventBusSubscriber(modid = DimBlend.MODID, bus = EventBusSubscriber.Bus.MOD)
 public final class ChassisNetwork {
+
+    public static final ClientPayloadReceiver<ChassisScreenPayload> SCREEN_RECEIVER = new ClientPayloadReceiver<>();
     private ChassisNetwork() {}
     @SubscribeEvent public static void register(RegisterPayloadHandlersEvent event) {
         // Bumped to 2 when the choice payload became a preset id and the confirmation left the
@@ -18,7 +21,6 @@ public final class ChassisNetwork {
                         ChassisSelection.choose(player, payload);
                     }
                 }));
-        registrar.playToClient(ChassisScreenPayload.TYPE, ChassisScreenPayload.STREAM_CODEC, (payload, context) ->
-                context.enqueueWork(() -> dimblend.experience.client.ChassisScreen.apply(payload)));
+        registrar.playToClient(ChassisScreenPayload.TYPE, ChassisScreenPayload.STREAM_CODEC, SCREEN_RECEIVER::handle);
     }
 }

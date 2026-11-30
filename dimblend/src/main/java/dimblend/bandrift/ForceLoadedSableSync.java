@@ -9,14 +9,16 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.registration.NetworkRegistry;
 import org.slf4j.Logger;
 
 /**
  * Server side of the Sable trigger: collects the force-loaded sub-level ids and broadcasts them
- * with {@link ForceLoadedSablePayload}, at most once per {@link ForceLoadSyncPlan#INTERVAL_TICKS}
- * ticks.
+ * with {@link ForceLoadedSablePayload}, with at least {@link ForceLoadSyncPlan#INTERVAL_TICKS}
+ * ticks between broadcasts. Player baselines bypass that cadence.
  *
  * <h2>Where this is ticked from</h2>
  * <p>{@code WarpGateSableCrossing#onLevelTick} — the module's existing Sable tick host, which
@@ -33,9 +35,8 @@ import org.slf4j.Logger;
  * "received" is not "force-loaded" (a sub-level can be within tracking range of the camera but
  * barely moving, and vice versa).</p>
  *
- * <p><b>Never sends unregistered.</b> {@link ForceLoadedSablePayload#register} flips the flag below.
- * Until the integration line is added, a moving train simply gets no client doorway (and one warning
- * at most) instead of an exception every 12 ticks.</p>
+ * <p>{@link ForceLoadedSablePayload#register} enables sending for the lifetime of the mod.
+ * The cadence and last snapshots are reset at server shutdown.</p>
  */
 public final class ForceLoadedSableSync {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -45,6 +46,7 @@ public final class ForceLoadedSableSync {
     private static long lastSendTick = ForceLoadSyncPlan.NEVER;
     private static List<UUID> lastSent = List.of();
     private static long lastTick = Long.MIN_VALUE;
+    private static boolean baselineDiffers;
 
     private ForceLoadedSableSync() {
     }
@@ -56,9 +58,30 @@ public final class ForceLoadedSableSync {
 
     /** For a fresh world / connection: forget the cadence so the next tick re-broadcasts. */
     public static void reset() {
+        warnedUnregistered = false;
+        baselineDiffers = false;
         lastSendTick = ForceLoadSyncPlan.NEVER;
         lastSent = List.of();
         lastTick = Long.MIN_VALUE;
+    }
+
+    /** Sends the destination's current set immediately without changing the broadcast cadence. */
+    public static void pushBaseline(ServerPlayer player) {
+        if (!payloadRegistered || !NetworkRegistry.hasChannel(player.connection, ForceLoadedSablePayload.TYPE.id())) {
+            return;
+        }
+        ServerLevel level = player.serverLevel();
+        boolean rotating = level.dimension().equals(DimBlendRegistries.ROTATING_LEVEL);
+        List<UUID> current = rotating && sablePresent() ? SableSource.forceLoaded(level) : List.of();
+        PacketDistributor.sendToPlayer(player, new ForceLoadedSablePayload(current));
+        // A targeted snapshot can observe a transient set between broadcasts. Reconcile it at
+        // the next allowed broadcast even if the set reverts to lastSent in the meantime.
+        baselineDiffers |= rotating && !current.equals(lastSent);
+    }
+
+    private static boolean sablePresent() {
+        ModList mods = ModList.get();
+        return mods != null && mods.isLoaded("sable");
     }
 
     /**
@@ -78,7 +101,7 @@ public final class ForceLoadedSableSync {
             }
             return;
         }
-        if (ModList.get() == null || !ModList.get().isLoaded("sable")) {
+        if (!sablePresent()) {
             return;
         }
         long now = level.getGameTime();
@@ -87,9 +110,11 @@ public final class ForceLoadedSableSync {
         }
         lastTick = now;
         List<UUID> current = SableSource.forceLoaded(level);
-        if (!ForceLoadSyncPlan.shouldSend(now, lastSendTick, current, lastSent)) {
+        if (!ForceLoadSyncPlan.shouldSend(now, lastSendTick, current, lastSent,
+                ForceLoadSyncPlan.INTERVAL_TICKS, baselineDiffers)) {
             return;
         }
+        baselineDiffers = false;
         lastSendTick = now;
         lastSent = current;
         PacketDistributor.sendToPlayersInDimension(level, new ForceLoadedSablePayload(current));

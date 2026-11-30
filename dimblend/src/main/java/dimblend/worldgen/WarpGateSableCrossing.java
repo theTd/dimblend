@@ -1,6 +1,7 @@
 package dimblend.worldgen;
 
 import com.mojang.logging.LogUtils;
+import dev.ryanhcode.sable.api.SubLevelHelper;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
@@ -12,11 +13,14 @@ import dimblend.api.WarpGateMotion;
 import dimblend.api.WarpGateParticles;
 import dimblend.bandrift.ForceLoadedSableSync;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -30,6 +34,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import org.joml.Vector3d;
 import org.slf4j.Logger;
@@ -87,6 +93,22 @@ public final class WarpGateSableCrossing {
         }
     }
 
+    public static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel level
+                && DimBlendRegistries.ROTATING_LEVEL.equals(level.dimension())) {
+            resetTracking();
+        }
+    }
+
+    public static void onServerStopping(ServerStoppingEvent event) {
+        resetTracking();
+    }
+
+    static void resetTracking() {
+        INSIDE.clear();
+        TRACK.clear();
+    }
+
     private static void onServerTick(ServerLevel level) {
         if (!ModList.get().isLoaded("sable")) {
             return;
@@ -121,6 +143,7 @@ public final class WarpGateSableCrossing {
             }
             if (level.getGameTime() % PRUNE_INTERVAL == 0) {
                 TRACK.keySet().removeIf(id -> container.getSubLevel(id) == null);
+                INSIDE.removeIf(id -> container.getSubLevel(id) == null);
             }
             List<ServerSubLevel> subs = container.getAllSubLevels();
             CrewGate crew = new CrewGate();
@@ -144,8 +167,8 @@ public final class WarpGateSableCrossing {
          *
          * <p>The order matters, and it is the order {@link WarpGateMotion#decide} encodes: a
          * structure clear on the +X side is turned back out first, then a forward crossing is held
-         * while the crew is split, and only then does the push apply — to a structure somebody is
-         * riding. A crossing the gate refuses or holds never plays the crossing effects, because it
+         * until a living player is aboard the chain, and only then does the push apply.
+         * A crossing the gate refuses or holds never plays the crossing effects, because it
          * is not crossing.
          */
         private static void crossOne(ServerLevel level, RotatingChunkGenerator rotating, ServerSubLevel sub,
@@ -164,7 +187,12 @@ public final class WarpGateSableCrossing {
             }
             Vector3d velocity = handle.getLinearVelocity(new Vector3d());
             WarpGateMotion.Side side = sideFor(sub.getUniqueId(), box, slabX);
-            boolean anyAboard = crew.anyPlayerOnAnySubLevel(level);
+            if (!crew.sampled) {
+                collectCrew(level, crew);
+                crew.sampled = true;
+            }
+            boolean anyAboard = !crew.occupied.isEmpty() && crew.anyAboard(SubLevelHelper.getLoadingDependencyChain(sub)
+                    .stream().map(ServerSubLevel::getUniqueId));
             WarpGateMotion.Action action = WarpGateMotion.decide(velocity.x, side, anyAboard);
 
             double deltaX = WarpGateMotion.deltaX(action, velocity.x);
@@ -195,6 +223,14 @@ public final class WarpGateSableCrossing {
             playCrossingEffects(level, sub, box, slabX, gateMaxDy);
         }
 
+        private static void collectCrew(ServerLevel level, CrewGate crew) {
+            for (ServerPlayer player : level.players()) {
+                crew.observe(player.serverLevel() == level, player.isAlive(), () ->
+                        SableCompanion.INSTANCE.getTrackingOrVehicleSubLevel(player) instanceof ServerSubLevel attached
+                                && attached.getLevel() == level && !attached.isRemoved() ? attached.getUniqueId() : null);
+            }
+        }
+
         /**
          * The sound and the doubled particle burst, once per sub-level per entry.
          *
@@ -209,7 +245,7 @@ public final class WarpGateSableCrossing {
          */
         private static void playCrossingEffects(
                 ServerLevel level, ServerSubLevel sub, AABB box, int slabX, int gateMaxDy) {
-            if (!INSIDE.add(sub.getUniqueId())) {
+            if (!markInside(sub.getUniqueId())) {
                 return;
             }
             Vec3 centre = box.getCenter();
@@ -239,33 +275,31 @@ public final class WarpGateSableCrossing {
         }
     }
 
-    /**
-     * One tick's memoised answer to whether any player (any game mode) is on any Sable sub-level.
-     */
-    private static final class CrewGate {
-        private Boolean anyAboard;
+    /** One sweep's snapshot of the sub-levels occupied by living players in this level. */
+    static final class CrewGate {
+        private final Set<UUID> occupied = new HashSet<>();
+        private boolean sampled;
 
-        boolean anyPlayerOnAnySubLevel(ServerLevel level) {
-            if (anyAboard != null) {
-                return anyAboard;
-            }
-            List<ServerPlayer> players = level.getServer() != null
-                    ? level.getServer().getPlayerList().getPlayers()
-                    : level.players();
-            boolean found = false;
-            for (ServerPlayer player : players) {
-                if (SableCompanion.INSTANCE.getTrackingOrVehicleSubLevel(player) != null) {
-                    found = true;
-                    break;
+        void observe(boolean sameLevel, boolean alive, Supplier<UUID> attachment) {
+            if (sameLevel && alive) {
+                UUID attached = attachment.get();
+                if (attached != null) {
+                    this.occupied.add(attached);
                 }
             }
-            anyAboard = found;
-            return found;
+        }
+
+        boolean anyAboard(Stream<UUID> chain) {
+            return chain.anyMatch(this.occupied::contains);
         }
     }
 
+    static boolean markInside(UUID id) {
+        return INSIDE.add(id);
+    }
+
     /** The side to judge this sub-level by, remembering the last side it was clear of. */
-    private static WarpGateMotion.Side sideFor(UUID id, AABB box, int slabX) {
+    static WarpGateMotion.Side sideFor(UUID id, AABB box, int slabX) {
         Track track = TRACK.get(id);
         WarpGateMotion.Side side = track != null && track.slabX() == slabX
                 ? track.side()

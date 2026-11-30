@@ -1,9 +1,7 @@
 package dimblend.radio.server;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 import dimblend.radio.RadioCatalog;
 import dimblend.radio.RadioControl;
@@ -22,6 +20,9 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
+import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
@@ -42,6 +43,7 @@ public final class RadioSync {
     private static SignalReading lastLoggedReading;
     /** 上次曲终推进/全量补推的服务钟读数（毫秒，仅服务端线程读写）。 */
     private static long lastFullPollMillis;
+    private static final RadioHelloLimiter HELLOS = new RadioHelloLimiter();
 
     /**
      * 唱片机作为通知方：自身状态变化（插/取唱片翻 HAS_RECORD）、贴附元件与红石线通知其邻居时触发。
@@ -98,34 +100,50 @@ public final class RadioSync {
 
     /** 定向广播某台电台状态（删除也广播 playing=false，客户端清实例）。 */
     public static void broadcast(ServerLevel level, BlockPos pos) {
-        ResourceLocation dim = level.dimension().location();
-        long now = RadioClock.now();
-        var entry = RadioState.get(dim.toString(), pos);
-        RadioStatePayload payload;
-        if (entry.isEmpty()) {
-            payload = new RadioStatePayload(dim, pos, 0, 0, "", 0, 0, false, now, 0);
-        } else {
-            var e = entry.get();
-            payload = new RadioStatePayload(dim, pos, e.station(), e.side(),
-                    e.trackHash() == null ? "" : e.trackHash(), e.startMillis(), e.nonce(), e.playing(), now,
-                    e.volumePercent());
-        }
+        RadioStatePayload payload = statePayload(level.dimension().location(), pos);
         for (ServerPlayer player : level.players()) {
             PacketDistributor.sendToPlayer(player, payload);
         }
     }
 
-    /** C2S hello：合并曲库并集（只增不减，时长取 max），然后全量补推一次。 */
-    public static void onHello(MinecraftServer server, RadioHelloPayload hello) {
-        RadioCatalog.mergeHello(hello.stations());
-        for (ServerLevel level : server.getAllLevels()) {
-            pushAll(level);
+    private static RadioStatePayload statePayload(ResourceLocation dim, BlockPos pos) {
+        long now = RadioClock.now();
+        var entry = RadioState.get(dim.toString(), pos);
+        if (entry.isEmpty()) {
+            return new RadioStatePayload(dim, pos, 0, 0, "", 0, 0, false, now, 0);
         }
+        var e = entry.get();
+        return new RadioStatePayload(dim, pos, e.station(), e.side(),
+                e.trackHash() == null ? "" : e.trackHash(), e.startMillis(), e.nonce(), e.playing(), now,
+                e.volumePercent());
+    }
+
+    /** Ordinary clients' reports do not change the server catalog. */
+    public static void onHello(ServerPlayer player, RadioHelloPayload hello) {
+        if (!HELLOS.accept(player.getUUID(), hello, System.nanoTime())) {
+            return;
+        }
+        MinecraftServer server = player.serverLevel().getServer();
+        boolean dedicated = server.isDedicatedServer();
+        boolean owner = !dedicated && server.isSingleplayerOwner(player.getGameProfile());
+        boolean operator = player.hasPermissions(2);
+        if (owner || operator) {
+            RadioCatalog.acceptHello(hello.stations(), dedicated, owner, operator);
+        }
+        pushSnapshot(player);
     }
 
     @SubscribeEvent
     public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
         pushToPlayerLevel(event);
+    }
+
+    @SubscribeEvent
+    public static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            HELLOS.remove(player.getUUID());
+            RadioTuneService.removePlayer(player.getUUID());
+        }
     }
 
     /**
@@ -134,19 +152,57 @@ public final class RadioSync {
      */
     @SubscribeEvent
     public static void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+        RadioTuneService.closeSession(event.getEntity().getUUID());
         pushToPlayerLevel(event);
     }
 
     @SubscribeEvent
     public static void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
+        RadioTuneService.closeSession(event.getEntity().getUUID());
         pushToPlayerLevel(event);
     }
 
     private static void pushToPlayerLevel(PlayerEvent event) {
-        if (event.getEntity() instanceof ServerPlayer player
-                && player.serverLevel() instanceof ServerLevel level) {
-            pushAll(level);
+        if (event.getEntity() instanceof ServerPlayer player) {
+            pushSnapshot(player);
         }
+    }
+
+    private static void pushSnapshot(ServerPlayer player) {
+        ResourceLocation dim = player.serverLevel().dimension().location();
+        for (BlockPos pos : RadioState.keys(dim.toString())) {
+            PacketDistributor.sendToPlayer(player, statePayload(dim, pos));
+        }
+    }
+
+    @SubscribeEvent
+    public static void onServerAboutToStart(ServerAboutToStartEvent event) {
+        if (event.getServer().isDedicatedServer()) {
+            RadioCatalog.ensureServerScannedSync();
+        } else {
+            RadioCatalog.scanServerAsync();
+        }
+    }
+
+    @SubscribeEvent
+    public static void onServerStopping(ServerStoppingEvent event) {
+        resetRuntime();
+    }
+
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        // Also covers a crash that skipped ServerStoppingEvent.
+        resetRuntime();
+    }
+
+    private static void resetRuntime() {
+        RadioState.clear();
+        RadioClock.reset();
+        lastFullPollMillis = 0L;
+        lastLoggedReading = null;
+        HELLOS.clear();
+        RadioTuneService.reset();
+        RadioCatalog.reset();
     }
 
     /** 20 tick 看门狗（切台/调音量即时）+ 服务钟 5s 轮询的补推与曲终推进。 */
@@ -271,7 +327,7 @@ public final class RadioSync {
                 RadioState.remove(level, pos);
                 continue;
             }
-            if (top != e.station()) {
+            if (top != e.station() || RadioCatalog.needsTrackRefresh(top, e.trackHash())) {
                 RadioState.advanceNow(level, pos, top, side,
                         (station, avoid) -> RadioCatalog.pickNext(station, avoid, level.random));
             } else if (side != e.side()) {

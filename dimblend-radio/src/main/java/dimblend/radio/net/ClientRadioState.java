@@ -38,7 +38,6 @@ public final class ClientRadioState {
                         hash.length() <= 8 ? hash : hash.substring(0, 8));
             }
         }
-        dimblend.radio.client.RadioController.onStateChanged();
     }
 
     /**

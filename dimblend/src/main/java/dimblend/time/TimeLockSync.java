@@ -11,7 +11,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
 /**
@@ -30,9 +29,20 @@ public final class TimeLockSync {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;
         }
+        sync(player, false);
+    }
+
+    public void pushBaseline(ServerPlayer player) {
+        sync(player, true);
+    }
+
+    private void sync(ServerPlayer player, boolean baseline) {
         ServerLevel level = player.serverLevel();
         if (!level.dimension().equals(DimBlendRegistries.ROTATING_LEVEL)) {
-            this.sent.remove(player.getUUID());
+            forget(player.getUUID());
+            if (baseline) {
+                send(player, TimeLockTarget.NONE);
+            }
             return;
         }
         TimeLockTarget target = targetAt(level, player.getBlockX());
@@ -40,8 +50,12 @@ public final class TimeLockSync {
         if (target.equals(previous)) {
             return;
         }
+        send(player, target);
+    }
+
+    private static void send(ServerPlayer player, TimeLockTarget target) {
         // PrimaryLevelData: Level.getDayTime is mixed to the column lock.
-        Wire wire = Wire.of(target, level.getLevelData().getDayTime());
+        Wire wire = Wire.of(target, player.serverLevel().getLevelData().getDayTime());
         player.connection.send(new ClientboundCustomPayloadPacket(
                 new TimeLockPayload(wire.modeId(), wire.time())));
     }
@@ -57,9 +71,12 @@ public final class TimeLockSync {
         }
     }
 
-    @SubscribeEvent
-    public void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
-        this.sent.remove(event.getEntity().getUUID());
+    public void forget(UUID playerId) {
+        this.sent.remove(playerId);
+    }
+
+    public void reset() {
+        this.sent.clear();
     }
 
     private static TimeLockTarget targetAt(ServerLevel level, int blockX) {

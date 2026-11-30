@@ -14,6 +14,8 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.api.distmarker.OnlyIn;
 
 /**
  * 过滤器槽位定位，逐行对齐 Create 6.0.10 的
@@ -66,6 +68,7 @@ public class DumpFunnelFilterSlotPositioning extends ValueBoxTransform.Sided {
     }
 
     @Override
+    @OnlyIn(Dist.CLIENT)
     public void rotate(LevelAccessor level, BlockPos pos, BlockState state, PoseStack ms) {
         Direction facing = AbstractFunnelBlock.getFunnelFacing(state);
         DumpFunnelLayout.SlotRotation mode = DumpFunnelLayout.slotRotation(facing, beltShapeOf(state),

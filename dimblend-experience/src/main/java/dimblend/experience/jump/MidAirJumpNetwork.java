@@ -1,8 +1,10 @@
 package dimblend.experience.jump;
 
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.effect.MobEffects;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
@@ -17,6 +19,7 @@ public final class MidAirJumpNetwork {
         MidAirJumpAttachments.ATTACHMENTS.register(modEventBus);
         modEventBus.addListener(MidAirJumpNetwork::onRegisterPayloads);
         NeoForge.EVENT_BUS.addListener(MidAirJumpNetwork::onPlayerTickPre);
+        NeoForge.EVENT_BUS.addListener(MidAirJumpNetwork::onDimensionChange);
     }
 
     private static void onRegisterPayloads(RegisterPayloadHandlersEvent event) {
@@ -29,13 +32,38 @@ public final class MidAirJumpNetwork {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;
         }
-        boolean inFluid = player.isInWater() || player.isInLava() || player.isInFluidType();
-        if (MidAirJumpRules.shouldRecharge(player.onGround(), inFluid, player.onClimbable(),
-                player.isPassenger(), player.getAbilities().flying, player.isFallFlying())
-                && player.hasData(MidAirJumpAttachments.USED_THIS_AIRBORNE.get())
-                && Boolean.TRUE.equals(player.getData(MidAirJumpAttachments.USED_THIS_AIRBORNE.get()))) {
-            player.setData(MidAirJumpAttachments.USED_THIS_AIRBORNE.get(), Boolean.FALSE);
+        if (!player.hasData(MidAirJumpAttachments.SERVER_STATE.get())) {
+            return;
         }
+        boolean inFluid = inFluid(player);
+        boolean recharge = MidAirJumpRules.shouldRecharge(player.onGround(), inFluid,
+                player.onClimbable(), player.isPassenger(), player.getAbilities().flying, player.isFallFlying());
+        if (player.getData(MidAirJumpAttachments.SERVER_STATE.get()).tick(player.server.getTickCount(),
+                recharge, player.onGround(), eligibleExceptGround(player, inFluid))) {
+            acknowledge(player);
+        }
+    }
+
+    private static void onDimensionChange(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            player.removeData(MidAirJumpAttachments.SERVER_STATE.get());
+        }
+    }
+
+    private static boolean inFluid(ServerPlayer player) {
+        return MidAirJumpRules.blocksForFluid(
+                player.isInWater(), player.isInLava(), player.isInFluidType(), player.isSwimming());
+    }
+
+    private static boolean eligibleExceptGround(ServerPlayer player, boolean inFluid) {
+        return MidAirJumpRules.eligible(false, player.getAbilities().flying, player.isFallFlying(),
+                player.isPassenger(), player.isSpectator(), inFluid, player.onClimbable(),
+                player.hasEffect(MobEffects.LEVITATION), !player.isAlive());
+    }
+
+    private static void acknowledge(ServerPlayer player) {
+        player.resetFallDistance();
+        MidAirJumpEffects.broadcastServerCloudToOthers(player);
     }
 
     /**
@@ -47,16 +75,10 @@ public final class MidAirJumpNetwork {
             if (!(context.player() instanceof ServerPlayer player)) {
                 return;
             }
-            if (player.isSpectator() || player.isPassenger() || player.getAbilities().flying
-                    || player.isFallFlying() || player.isDeadOrDying()) {
-                return;
+            if (player.getData(MidAirJumpAttachments.SERVER_STATE.get()).request(player.server.getTickCount(),
+                    player.onGround(), eligibleExceptGround(player, inFluid(player)))) {
+                acknowledge(player);
             }
-            if (Boolean.TRUE.equals(player.getData(MidAirJumpAttachments.USED_THIS_AIRBORNE.get()))) {
-                return;
-            }
-            player.setData(MidAirJumpAttachments.USED_THIS_AIRBORNE.get(), Boolean.TRUE);
-            player.resetFallDistance();
-            MidAirJumpEffects.broadcastServerCloudToOthers(player);
         });
     }
 

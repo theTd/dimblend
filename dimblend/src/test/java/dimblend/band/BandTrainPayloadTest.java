@@ -39,6 +39,20 @@ class BandTrainPayloadTest {
     }
 
     @Test
+    void emptyBaselineRoundTripsInTheExistingFields() {
+        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            BandTrainPayload.STREAM_CODEC.encode(buffer, BandTrainPayload.EMPTY);
+            BandTrainPayload decoded = BandTrainPayload.STREAM_CODEC.decode(buffer);
+            assertEquals(BandTrainPayload.EMPTY, decoded);
+            assertTrue(BandTrainMath.keepLast(java.util.Optional.empty(), decoded.headX(), decoded.tailX()).isEmpty());
+            assertFalse(decoded.alert());
+        } finally {
+            buffer.release();
+        }
+    }
+
+    @Test
     void atIsTheSinglePointFormUsedForAlerts() {
         assertEquals(new BandTrainPayload(700.0, 700.0, true), BandTrainPayload.at(700.0, true),
                 "警戒目标只有一个点，两端相等");
