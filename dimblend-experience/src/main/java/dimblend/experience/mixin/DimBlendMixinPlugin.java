@@ -58,6 +58,10 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             return isLoaded("tacz")
                     && classPresent("com.tacz.guns.client.gui.overlay.GunHudOverlay");
         }
+        if (mixinClassName.endsWith(".compat.tacz.TaczBulletClosedShulkerMixin")) {
+            return isLoaded("tacz")
+                    && classPresent("com.tacz.guns.entity.EntityKineticBullet");
+        }
         if (mixinClassName.endsWith(".compat.toolbelt.ToolBeltConfigBackpackGuardMixin")) {
             return isLoaded("toolbelt")
                     && classPresent("dev.gigaherz.toolbelt.ConfigData");

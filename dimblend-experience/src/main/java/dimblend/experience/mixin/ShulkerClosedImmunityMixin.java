@@ -1,5 +1,8 @@
 package dimblend.experience.mixin;
 
+import dimblend.experience.exploration.ShulkerClosedImmunityRules;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.DamageTypeTags;
@@ -7,6 +10,7 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.monster.Shulker;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -17,8 +21,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  *
  * <p>原版只在闭合态免疫箭矢（{@code AbstractArrow}），其余伤害照常结算，且闭合态仍会被点燃。
  * 新口径：仅在<b>完全闭上</b>（{@code getRawPeekAmount() == 0} 且当前动画高度已降到 0）时
- * 免疫一切非 {@code BYPASSES_INVULNERABILITY} 伤害；开壳 1 秒动画期间（露出缝隙）照常可被击中。
- * 免疫仍给一次闭合闷响反馈（{@code SHULKER_HURT_CLOSED}），并在每 tick 压灭火焰，
+ * 仅虚空与通用强制击杀伤害可绕过闭合免疫，壳有缝隙时照常可被击中。
+ * 免疫直击或爆炸时每 tick 最多播放一次闭合闷响（{@code SHULKER_HURT_CLOSED}），并在每 tick 压灭火焰，
  * 避免 TaCZ 燃烧弹在壳外挂燃烧、开壳瞬间异常掉血。</p>
  *
  * <p>上游 {@code getRawPeekAmount()} / {@code isClosed()} 与 {@code currentPeekAmount} 都是
@@ -28,14 +32,18 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(Shulker.class)
 public abstract class ShulkerClosedImmunityMixin {
 
+    @Unique
+    private long dimblend$lastClosedSoundTick = Long.MIN_VALUE;
+
     @Inject(method = "hurt", at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
     private void dimblend$fullyShutIsImmune(DamageSource source, float amount,
             CallbackInfoReturnable<Boolean> cir) {
-        if (source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) {
+        Shulker self = (Shulker) (Object) this;
+        if (!dimblend$isFullyShut()) {
             return;
         }
-        Shulker self = (Shulker) (Object) this;
-        if (!dimblend$isFullyShut(self)) {
+        ResourceLocation damageTypeId = source.typeHolder().unwrapKey().map(ResourceKey::location).orElse(null);
+        if (ShulkerClosedImmunityRules.bypassesClosedImmunity(damageTypeId)) {
             return;
         }
         if (self.getRemainingFireTicks() > 0) {
@@ -43,7 +51,10 @@ public abstract class ShulkerClosedImmunityMixin {
         }
         // 只有真正"打上去"的伤害源（实体直击/爆炸）才给闭合闷响；环境伤害保持安静。
         Entity direct = source.getDirectEntity();
-        if (direct != null || source.is(DamageTypeTags.IS_EXPLOSION)) {
+        long gameTime = self.level().getGameTime();
+        if (!self.level().isClientSide() && (direct != null || source.is(DamageTypeTags.IS_EXPLOSION))
+                && ShulkerClosedImmunityRules.shouldPlayClosedSound(gameTime, this.dimblend$lastClosedSoundTick)) {
+            this.dimblend$lastClosedSoundTick = gameTime;
             self.level().playSound(null, self.blockPosition(), SoundEvents.SHULKER_HURT_CLOSED,
                     SoundSource.NEUTRAL, 1.0F, 1.0F);
         }
@@ -54,13 +65,15 @@ public abstract class ShulkerClosedImmunityMixin {
     @Inject(method = "tick", at = @At("HEAD"), require = 1, allow = 1)
     private void dimblend$noIgnitionWhileShut(CallbackInfo ci) {
         Shulker self = (Shulker) (Object) this;
-        if (self.getRemainingFireTicks() > 0 && dimblend$isFullyShut(self)) {
+        if (self.getRemainingFireTicks() > 0 && dimblend$isFullyShut()) {
             self.clearFire();
         }
     }
 
-    private static boolean dimblend$isFullyShut(Shulker shulker) {
-        ShulkerPeekAccess access = (ShulkerPeekAccess) shulker;
-        return access.dimblend$rawPeekAmount() == 0 && access.dimblend$currentPeekAmount() <= 0.0F;
+    @Unique
+    private boolean dimblend$isFullyShut() {
+        ShulkerPeekAccess access = (ShulkerPeekAccess) this;
+        return ShulkerClosedImmunityRules.isFullyShut(access.dimblend$rawPeekAmount(),
+                access.dimblend$currentPeekAmount());
     }
 }

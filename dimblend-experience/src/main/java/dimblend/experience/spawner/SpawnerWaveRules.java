@@ -36,6 +36,14 @@ public final class SpawnerWaveRules {
         return waves >= WAVE_LIMIT;
     }
 
+    public static int remainingWaves(int spawnWaves) {
+        return Math.max(0, WAVE_LIMIT - Math.max(0, spawnWaves));
+    }
+
+    public static boolean shouldShowRemainingWaves(boolean nearPlayer, int spawnWaves) {
+        return nearPlayer && remainingWaves(spawnWaves) > 0;
+    }
+
     private SpawnerWaveRules() {
     }
 }

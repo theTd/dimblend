@@ -18,6 +18,8 @@ import net.minecraft.world.level.Level;
  */
 public final class TotemBurst {
 
+    public static final float SOUND_VOLUME = 0.5F;
+
     /** 粒子数量，对齐原版图腾激活的 30 颗。 */
     private static final int PARTICLE_COUNT = 30;
 
@@ -41,7 +43,7 @@ public final class TotemBurst {
                 PARTICLE_COUNT,
                 PARTICLE_SPREAD, PARTICLE_SPREAD, PARTICLE_SPREAD,
                 PARTICLE_SPEED);
-        level.playSound(null, pos, SoundEvents.TOTEM_USE, SoundSource.BLOCKS, 1.0F, 1.0F);
+        level.playSound(null, pos, SoundEvents.TOTEM_USE, SoundSource.BLOCKS, SOUND_VOLUME, 1.0F);
     }
 
     /**

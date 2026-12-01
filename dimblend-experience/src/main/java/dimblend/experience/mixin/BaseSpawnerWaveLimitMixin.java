@@ -8,13 +8,16 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.datafixers.util.Either;
 import dimblend.experience.spawner.SpawnerRetireHelper;
 import dimblend.experience.spawner.SpawnerWaveRules;
+import dimblend.experience.spawner.SpawnerWaveState;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.BaseSpawner;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.AABB;
 import org.spongepowered.asm.mixin.Mixin;
@@ -41,10 +44,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  *       方块自毁失败时，后续 tick 继续尝试。</li>
  * </ul>
  *
- * <p>纯规则在 {@link SpawnerWaveRules}（普通包），mixin 包内只有这个 mixin 类。</p>
+ * <p>客户端通过 {@link SpawnerWaveState} 读取已完成波数；每次计数后沿用方块实体更新包同步。</p>
  */
 @Mixin(BaseSpawner.class)
-public abstract class BaseSpawnerWaveLimitMixin {
+public abstract class BaseSpawnerWaveLimitMixin implements SpawnerWaveState {
 
     /** 已完成的产出波次数（持久化在 {@link SpawnerWaveRules#NBT_KEY}）。 */
     @Unique
@@ -59,6 +62,11 @@ public abstract class BaseSpawnerWaveLimitMixin {
 
     @Unique
     private boolean dimblend$retiring;
+
+    @Override
+    public int dimblend$spawnWaves() {
+        return this.dimblend$spawnWaves;
+    }
 
     @Inject(method = "load", at = @At("TAIL"), require = 1, allow = 1)
     private void dimblend$loadSpawnWaves(Level level, BlockPos pos, CompoundTag tag, CallbackInfo ci) {
@@ -122,8 +130,12 @@ public abstract class BaseSpawnerWaveLimitMixin {
             this.dimblend$countedThisTick = true;
             this.dimblend$spawnWaves = SpawnerWaveRules.nextWaveCount(this.dimblend$spawnWaves, true);
             Either<BlockEntity, Entity> owner = ((BaseSpawner) (Object) this).getOwner();
-            if (owner != null) {
-                owner.left().ifPresent(BlockEntity::setChanged);
+            BlockEntity blockEntity = owner == null ? null : owner.left().orElse(null);
+            if (blockEntity != null) {
+                blockEntity.setChanged();
+                BlockPos blockPos = blockEntity.getBlockPos();
+                BlockState state = level.getBlockState(blockPos);
+                level.sendBlockUpdated(blockPos, state, state, Block.UPDATE_CLIENTS);
             }
         }
         return added;

@@ -2,6 +2,8 @@ package dimblend.radio.client;
 
 import dimblend.radio.RadioLiveSettings;
 import dimblend.radio.RadioSignals;
+import dimblend.radio.SubLevelProjection;
+import dimblend.radio.acoustics.AcousticAvailability;
 import dimblend.radio.acoustics.AcousticSurfaceKinds;
 import dimblend.radio.net.ClientRadioState;
 import dimblend.radio.net.RadioHelloPayload;
@@ -31,7 +33,7 @@ import dimblend.radio.DimBlendRadio;
 /**
  * Server state selects the track; one local monotonic clock drives resume offsets and goggles.
  * That clock survives mute/device restarts and is discarded only when the play-through changes.
- * Every channel gets a unique PCM feed, even when several radios play the same file.
+ * The loudest received station gets a channel with its own PCM feed.
  */
 @EventBusSubscriber(modid = DimBlendRadio.MODID, value = Dist.CLIENT)
 public final class RadioController {
@@ -48,13 +50,15 @@ public final class RadioController {
     private record CachedPcm(javax.sound.sampled.AudioFormat format, byte[] pcm, float boost) {
     }
 
-    /** A radio that stopped or changed track; its channel still plays out the reverb and delayed direct sound. */
+    /** The previous track at a station can still play out its reverb and delayed direct sound. */
     private static final class Releasing {
+        final LiveKey key;
         final RadioInstance instance;
         final RadioPcmFeed.Handle feed;
         int ticksLeft = RELEASE_TICKS;
 
-        Releasing(RadioInstance instance, RadioPcmFeed.Handle feed) {
+        Releasing(LiveKey key, RadioInstance instance, RadioPcmFeed.Handle feed) {
+            this.key = key;
             this.instance = instance;
             this.feed = feed;
         }
@@ -81,6 +85,7 @@ public final class RadioController {
             java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
 
     private static boolean helloSent;
+    private static LiveKey currentWinner;
     private static final Map<String, Boolean> MISSING_WARNED = new HashMap<>();
 
     /** A device/resource reload is an interruption, even if OpenAL had buffered the final seconds. */
@@ -92,6 +97,7 @@ public final class RadioController {
         RELEASING.forEach(releasing -> releasing.feed.release());
         RELEASING.clear();
         REQUESTS.clear();
+        currentWinner = null;
         // PLAYBACKS survives so the replacement channels resume without consulting gameTime.
     }
 
@@ -109,7 +115,6 @@ public final class RadioController {
     private static void resetSession() {
         stopAll();
         PLAYBACKS.clear();
-        REQUESTS.clear();
         MISSING_WARNED.clear();
         ClientRadioState.clear();
         helloSent = false;
@@ -177,36 +182,71 @@ public final class RadioController {
             stopAll(); // Keep the local clock: mute must not rewind a lagging server's track.
             return;
         }
-        tickReleasing(mc);
+        long now = System.nanoTime();
+        // Record completed channels before selecting, so a finished station frees the slot this tick.
+        LIVE.entrySet().removeIf(entry -> {
+            Live live = entry.getValue();
+            if (mc.getSoundManager().isActive(live.instance())) {
+                return false;
+            }
+            boolean exhausted = live.feed().exhausted();
+            live.playback().channelEnded(exhausted);
+            var state = stateOf(entry.getKey());
+            if (exhausted && matches(live.playback(), state)) {
+                DimBlendRadio.LOGGER.info(
+                        "[radio] local finished, waiting for server advance: pos={} hash={} nonce={} start={}",
+                        entry.getKey().pos(), shortHash(state.trackHash()), state.nonce(), state.startMillis());
+            }
+            mc.getSoundManager().stop(live.instance());
+            live.feed().release();
+            return true;
+        });
+
         String dim = mc.level.dimension().location().toString();
+        var listener = mc.getSoundManager().getListenerTransform().position();
+        double range = AcousticAvailability.possible() ? RadioAcousticController.AUDIBLE_RANGE
+                : RadioInjector.RANGE_BLOCKS;
+        List<RadioLoudestSelection.Candidate<LiveKey>> candidates = new ArrayList<>();
+        for (var stateEntry : ClientRadioState.view().entrySet()) {
+            var key = stateEntry.getKey();
+            var state = stateEntry.getValue();
+            if (!key.dimension().equals(dim) || !state.playing()
+                    || !RadioAudibilityRules.validSignal(state.station(), state.side())) {
+                continue;
+            }
+            if (RadioLibrary.fileOf(state.trackHash()) == null) {
+                warnMissing(state);
+                continue;
+            }
+            LiveKey liveKey = new LiveKey(key.dimension(), key.pos());
+            RadioPlayback playback = PLAYBACKS.get(liveKey);
+            if (playback != null && playback.finished(now)) {
+                continue;
+            }
+            double distance = listener.distanceTo(SubLevelProjection.worldCenter(mc.level, key.pos()));
+            double receivedVolume = RadioLoudestSelection.receivedVolume(state.volumePercent(), distance, range);
+            if (receivedVolume > 0.0) {
+                candidates.add(new RadioLoudestSelection.Candidate<>(liveKey, receivedVolume, distance, key.pos().asLong()));
+            }
+        }
+        LiveKey winner = RadioLoudestSelection.select(candidates, currentWinner);
+        currentWinner = winner;
+        REQUESTS.keySet().removeIf(key -> !key.equals(winner));
+
         var it = LIVE.entrySet().iterator();
         while (it.hasNext()) {
             var entry = it.next();
             LiveKey key = entry.getKey();
             Live live = entry.getValue();
             var state = stateOf(key);
-            boolean active = mc.getSoundManager().isActive(live.instance());
-            if (!matches(live.playback(), state) || !key.dimension().equals(dim)
-                    || live.instance().isStopped() || !active) {
-                // Read-ahead alone is NOT completion. The channel must have ended too.
-                if (!active) {
-                    live.playback().channelEnded(live.feed().exhausted());
-                    if (live.feed().exhausted() && live.playback().finished(System.nanoTime())
-                            && matches(live.playback(), state)) {
-                        // 本地播完且服务端仍指当前曲：进入静默等待，下一首起播见 [radio] playing
-                        DimBlendRadio.LOGGER.info(
-                                "[radio] local finished, waiting for server advance: pos={} hash={} nonce={} start={}",
-                                key.pos(), shortHash(state.trackHash()), state.nonce(), state.startMillis());
-                    }
-                } else if (key.dimension().equals(dim) && !live.instance().isStopped() && live.feed().endInput()) {
-                    // Stopped or switched by the server: what still sounds in the room rings out,
-                    // alongside the next track if one starts.
-                    RELEASING.add(new Releasing(live.instance(), live.feed()));
-                    it.remove();
-                    continue;
+            if (!key.equals(winner) || !matches(live.playback(), state) || live.instance().isStopped()) {
+                if (key.equals(winner) && !live.instance().isStopped() && live.feed().endInput()) {
+                    // A track change at the winning station can keep that station's room tail.
+                    RELEASING.add(new Releasing(key, live.instance(), live.feed()));
+                } else {
+                    mc.getSoundManager().stop(live.instance());
+                    live.feed().release();
                 }
-                mc.getSoundManager().stop(live.instance());
-                live.feed().release();
                 it.remove();
                 continue;
             }
@@ -221,16 +261,11 @@ public final class RadioController {
             // Every tick too: a radio on a structure can carry it into another place.
             followReception(mc, key.pos(), live.feed());
         }
-        for (var stateEntry : ClientRadioState.view().entrySet()) {
-            var key = stateEntry.getKey();
-            var state = stateEntry.getValue();
-            if (!key.dimension().equals(dim) || !state.playing()
-                    || !RadioAudibilityRules.validSignal(state.station(), state.side())) {
-                continue;
-            }
-            LiveKey liveKey = new LiveKey(key.dimension(), key.pos());
-            if (!LIVE.containsKey(liveKey)) {
-                startInstance(mc, liveKey, state);
+        tickReleasing(mc, winner);
+        if (winner != null && !LIVE.containsKey(winner)) {
+            var state = stateOf(winner);
+            if (state != null) {
+                startInstance(mc, winner, state);
             }
         }
     }
@@ -244,7 +279,7 @@ public final class RadioController {
         }
         if (feed.setReception(reception)) {
             DimBlendRadio.LOGGER.info("[radio] reception={} pos={} world={} dimension={}", reception, pos,
-                    dimblend.radio.SubLevelProjection.worldCenter(mc.level, pos), mc.level.dimension().location());
+                    SubLevelProjection.worldCenter(mc.level, pos), mc.level.dimension().location());
         }
     }
 
@@ -294,21 +329,6 @@ public final class RadioController {
     }
 
     private static void startInstance(Minecraft mc, LiveKey key, RadioStatePayload state) {
-        RadioPlayback playback = PLAYBACKS.get(key);
-        if (playback != null && playback.finished(System.nanoTime())) {
-            // A "finished" playback while the server is still mid-track is a stale record
-            // (e.g. from a startup-race offset), not a song that truly ended — drop it so the
-            // fresh server-clock offset below can rebuild playback instead of latching silence
-            // until the server advances the track. Tradeoff: if the local clock legitimately
-            // finished but the server estimate lags, the tail replays once (seconds, self-terminating).
-            double serverSeconds = Math.max(0, ClientRadioState.estimateServerNow(
-                    new ClientRadioState.Key(key.dimension(), key.pos()), state) - state.startMillis()) / 1000.0;
-            if (serverSeconds >= playback.duration()) {
-                return;
-            }
-            PLAYBACKS.remove(key);
-            playback = null;
-        }
         if (REQUESTS.containsKey(key)) {
             return;
         }
@@ -354,11 +374,12 @@ public final class RadioController {
             CachedPcm pcm = decodedPcm;
             mc.execute(() -> {
                 if (REQUESTS.get(key) != request) {
-                    return; // disconnected/reconnected while decoding
+                    return; // The request was discarded while decoding.
                 }
                 try {
                     var current = stateOf(key);
-                    if (pcm == null || mc.level != requestedLevel || current == null || !current.playing()
+                    if (!key.equals(currentWinner) || pcm == null || mc.level != requestedLevel
+                            || current == null || !current.playing()
                             || !RadioAudibilityRules.validSignal(current.station(), current.side())
                             || current.nonce() != state.nonce() || current.startMillis() != state.startMillis()
                             || !current.trackHash().equals(state.trackHash())
@@ -430,10 +451,11 @@ public final class RadioController {
         return hash.length() <= 8 ? hash : hash.substring(0, 8);
     }
 
-    /** Ends play-outs whose channel finished, or that ran past {@link #RELEASE_TICKS}. */
-    private static void tickReleasing(Minecraft mc) {
+    /** Ends play-outs on station takeover, channel completion or timeout. */
+    private static void tickReleasing(Minecraft mc, LiveKey winner) {
         RELEASING.removeIf(releasing -> {
-            if (mc.getSoundManager().isActive(releasing.instance) && --releasing.ticksLeft > 0) {
+            if ((winner == null || winner.equals(releasing.key))
+                    && mc.getSoundManager().isActive(releasing.instance) && --releasing.ticksLeft > 0) {
                 return false;
             }
             mc.getSoundManager().stop(releasing.instance);
@@ -443,6 +465,8 @@ public final class RadioController {
     }
 
     private static void stopAll() {
+        currentWinner = null;
+        REQUESTS.clear();
         RadioAcousticController.reset();
         Minecraft mc = Minecraft.getInstance();
         for (Releasing releasing : RELEASING) {
