@@ -14,11 +14,13 @@ import net.minecraft.resources.ResourceLocation;
  *
  * <p>生存模式允许的四种：隐形、宽轨标准（小）、宽轨 scotch yoke（大）、宽轨 scotch yoke
  * （特大）。其余样式、物理参数、角度/位移/连接件/控制模式一并在选项界面里藏掉；
- * 创造模式完全不受影响。</p>
+ * 应力范围适用于生存与创造模式。</p>
  */
 public final class SimurailSurvivalBogeyRules {
 
     public static final String LANG_SURVIVAL_STYLES = "dimblend_experience.bogey.survival_styles";
+    public static final float MAX_STRESS = 48.0F;
+    public static final int SCROLL_MAX_EXCLUSIVE = (int) (MAX_STRESS * 2) + 1;
 
     /** 生存模式可选的转向架样式（来源：Railways 的 BogeyEntry id）。 */
     public static final ResourceLocation INVISIBLE = ResourceLocation.parse("railways:invisible");
@@ -44,12 +46,12 @@ public final class SimurailSurvivalBogeyRules {
         return unchanged || targetAllowed;
     }
 
-    /** 生存模式只接受 stress 变更，且必须夹在 [0, 32]。 */
+    /** 有限应力限制在 [0, 48]，非有限值归零。 */
     public static float sanitizeStress(float incoming) {
-        if (Float.isNaN(incoming)) {
+        if (!Float.isFinite(incoming)) {
             return 0.0F;
         }
-        return Math.max(0.0F, Math.min(32.0F, incoming));
+        return Math.clamp(incoming, 0.0F, MAX_STRESS);
     }
 
     private SimurailSurvivalBogeyRules() {

@@ -35,6 +35,8 @@ import net.minecraft.world.level.chunk.ChunkGenerator;
  * mid-session never changes where a seam <em>is</em>, only whether a wall is written there.</p>
  */
 public final class BandSeam {
+    public static final int NO_SEAM = Integer.MIN_VALUE;
+
     /**
      * {@code false} (default) = the {@code warp_gate} wall column is written.
      * {@code true} = no null_block wall, seam enforced by logic only.
@@ -69,10 +71,20 @@ public final class BandSeam {
     }
 
     /**
-     * Runtime check for the passage guard and the Sable sweep: returns the block X of the
-     * first seam-column slab the given box overlaps, or -1.
+     * Legacy overload used by {@link RegionBoundaryWall#overlappedBoundaryColumn}.
+     * Returns -1 when there is no seam.
      */
     public static int overlappedSeamColumn(
+            RotatingChunkGenerator rotating,
+            double minX, double maxX,
+            double minY, double maxY,
+            double minZ, double maxZ) {
+        int slabX = findOverlappedSeamColumn(rotating, minX, maxX, minY, maxY, minZ, maxZ);
+        return slabX == NO_SEAM ? -1 : slabX;
+    }
+
+    /** Returns the first overlapping seam X, or {@link #NO_SEAM} if there is none. */
+    public static int findOverlappedSeamColumn(
             RotatingChunkGenerator rotating,
             double minX, double maxX,
             double minY, double maxY,
@@ -81,7 +93,7 @@ public final class BandSeam {
                 minX, maxX, minY, maxY, minZ, maxZ);
     }
 
-    /** Layout/test overload of {@link #overlappedSeamColumn(RotatingChunkGenerator, double, double, double, double, double, double)}. */
+    /** Layout overload of {@link #findOverlappedSeamColumn}. */
     public static int overlappedSeamColumn(
             BandLayout layout,
             int bandSize,
@@ -102,7 +114,7 @@ public final class BandSeam {
                 return x;
             }
         }
-        return -1;
+        return NO_SEAM;
     }
 
     /**

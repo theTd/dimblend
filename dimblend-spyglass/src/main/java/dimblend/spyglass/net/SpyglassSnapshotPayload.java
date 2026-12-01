@@ -55,10 +55,7 @@ public record SpyglassSnapshotPayload(
             List<StructureOutline> structures = new ArrayList<>(structureCount);
             int totalPieces = 0;
             for (int i = 0; i < structureCount; i++) {
-                ResourceLocation id = friendly.readResourceLocation();
-                int startChunkX = friendly.readInt();
-                int startChunkZ = friendly.readInt();
-                StructureKey key = readKey(id, startChunkX, startChunkZ);
+                StructureKey key = StructureKey.STREAM_CODEC.decode(friendly);
                 OutlineBox bounds = readBox(friendly);
                 int pieceCount = readCount(friendly, MAX_PIECES_PER_STRUCTURE, "pieces");
                 if (pieceCount == 0) {
@@ -85,9 +82,7 @@ public record SpyglassSnapshotPayload(
             friendly.writeLong(value.sequence);
             friendly.writeVarInt(value.structures.size());
             for (StructureOutline structure : value.structures) {
-                friendly.writeResourceLocation(structure.key().id());
-                friendly.writeInt(structure.key().startChunkX());
-                friendly.writeInt(structure.key().startChunkZ());
+                StructureKey.STREAM_CODEC.encode(friendly, structure.key());
                 writeBox(friendly, structure.bounds());
                 friendly.writeVarInt(structure.pieces().size());
                 for (OutlineBox piece : structure.pieces()) {
@@ -136,14 +131,6 @@ public record SpyglassSnapshotPayload(
             return new OutlineBox(minX, minY, minZ, maxX, maxY, maxZ);
         } catch (IllegalArgumentException exception) {
             throw new DecoderException("Invalid outline box: " + exception.getMessage(), exception);
-        }
-    }
-
-    private static StructureKey readKey(ResourceLocation id, int startChunkX, int startChunkZ) {
-        try {
-            return new StructureKey(id, startChunkX, startChunkZ);
-        } catch (IllegalArgumentException exception) {
-            throw new DecoderException("Invalid structure key: " + exception.getMessage(), exception);
         }
     }
 

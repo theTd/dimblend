@@ -1,6 +1,7 @@
 package dimblend.spyglass.net;
 
 import dimblend.spyglass.DimBlendSpyglass;
+import dimblend.spyglass.server.SpyglassServerService;
 import dimblend.spyglass.server.SpyglassSourceService;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -26,8 +27,10 @@ public final class SpyglassNetwork {
      * <p>Bumped to 8 when the shape payload was removed entirely: the spyglass no longer sends
      * structure block data, and a protocol-7 client would wait for packets this version never sends.
      * Version 8 also adds the {@link SpyglassBusyPayload} scan flag.
+     *
+     * <p>Version 9 adds multiplayer structure mark updates.
      */
-    private static final String PROTOCOL_VERSION = "8";
+    private static final String PROTOCOL_VERSION = "9";
 
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {
@@ -46,6 +49,18 @@ public final class SpyglassNetwork {
                 SpyglassSourcesPayload.TYPE,
                 SpyglassSourcesPayload.STREAM_CODEC,
                 (payload, context) -> SpyglassSourceHandlers.handle(payload));
+        registrar.playToClient(
+                SpyglassOtherMarksPayload.TYPE,
+                SpyglassOtherMarksPayload.STREAM_CODEC,
+                (payload, context) -> SpyglassOtherMarksHandlers.handle(payload));
+        registrar.playToServer(
+                SpyglassSetMarkPayload.TYPE,
+                SpyglassSetMarkPayload.STREAM_CODEC,
+                (payload, context) -> {
+                    if (context.player() instanceof ServerPlayer player) {
+                        SpyglassServerService.setMark(player, payload);
+                    }
+                });
         registrar.playToServer(
                 SpyglassSourceEditPayload.TYPE,
                 SpyglassSourceEditPayload.STREAM_CODEC,

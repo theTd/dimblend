@@ -1,7 +1,7 @@
 package dimblend.experience.mixin;
 
 import com.mojang.datafixers.util.Either;
-import dimblend.experience.spawner.TotemBurst;
+import dimblend.experience.spawner.SpawnerRetireHelper;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -20,7 +20,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * <p>切点取状态机跳变 <b>{@code EJECTING_REWARD → COOLDOWN}</b>（1.21.1
  * {@code TrialSpawnerState#tickAndGetNext} 的 EJECTING_REWARD 分支：所有被检测玩家都领完、
  * 产奖闸门关闭）：{@code tickServer} HEAD 记下旧状态，TAIL 比较：
- * 旧 {@code EJECTING_REWARD} 且新 {@code COOLDOWN} → 播 {@link TotemBurst} + 破坏方块。
+ * 旧 {@code EJECTING_REWARD} 且新 {@code COOLDOWN} → 清除方块并播放一次图腾特效。
  * 不祥试炼走的同一套状态机（{@code isOminous} 只换掉落表），所以默认一并生效。</p>
  *
  * <p>为什么挂在 {@code TrialSpawner#tickServer} 而不是 {@code TrialSpawnerBlockEntity}：
@@ -36,8 +36,24 @@ public abstract class TrialSpawnerRetireMixin {
     @Unique
     private TrialSpawnerState dimblend$previousState;
 
-    @Inject(method = "tickServer", at = @At("HEAD"), require = 1, allow = 1)
+    @Unique
+    private boolean dimblend$retirementPending;
+
+    @Unique
+    private boolean dimblend$retireBurstPlayed;
+
+    @Unique
+    private boolean dimblend$retiring;
+
+    @Inject(method = "tickServer", at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
     private void dimblend$recordPreviousState(ServerLevel level, BlockPos pos, boolean isOminous, CallbackInfo ci) {
+        if (this.dimblend$retirementPending) {
+            ci.cancel();
+            if (!this.dimblend$retiring) {
+                this.dimblend$retireSpawner(level, pos);
+            }
+            return;
+        }
         this.dimblend$previousState = ((TrialSpawner) (Object) this).getState();
     }
 
@@ -49,10 +65,22 @@ public abstract class TrialSpawnerRetireMixin {
         if (previous != TrialSpawnerState.EJECTING_REWARD || self.getState() != TrialSpawnerState.COOLDOWN) {
             return;
         }
-        TotemBurst.play(level, pos);
-        Either<BlockEntity, Entity> owner = self.getOwner();
-        if (owner != null) {
-            owner.left().ifPresent(blockEntity -> level.destroyBlock(blockEntity.getBlockPos(), false));
+        this.dimblend$retirementPending = true;
+        this.dimblend$retireSpawner(level, pos);
+    }
+
+    @Unique
+    private void dimblend$retireSpawner(ServerLevel level, BlockPos pos) {
+        this.dimblend$retiring = true;
+        try {
+            Either<BlockEntity, Entity> owner = ((TrialSpawner) (Object) this).getOwner();
+            BlockEntity blockOwner = owner == null ? null : owner.left().orElse(null);
+            SpawnerRetireHelper.Result result =
+                    SpawnerRetireHelper.retireBlockSpawner(level, pos, blockOwner, this.dimblend$retireBurstPlayed);
+            this.dimblend$retireBurstPlayed = result.burstPlayed();
+            this.dimblend$retirementPending = !result.removed();
+        } finally {
+            this.dimblend$retiring = false;
         }
     }
 }

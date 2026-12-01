@@ -307,14 +307,14 @@ public final class StationDepotAssembly {
             return true;
         }
         int limit = Config.STATION_CARRIAGE_LIMIT.get();
-        var counts = StationDepotCarriageBudget.countCars(level, site.center, pendingSites);
-        if (StationDepotCarriageBudget.admits(counts.global(), counts.band(), limit)) {
+        int globalCars = StationDepotCarriageBudget.countCars(level, pendingSites);
+        if (StationDepotCarriageBudget.admits(globalCars, limit)) {
             return true;
         }
         if (data.firstBudgetReport(site.center)) {
             DimBlend.LOGGER.info(
-                    "Station depot chassis at {} waiting for a carriage slot (save {}/{}, band {}/{})",
-                    site.center, counts.global(), limit, counts.band(), limit / 2);
+                    "Station depot chassis at {} waiting for a carriage slot (save {}/{})",
+                    site.center, globalCars, limit);
         }
         return false;
     }

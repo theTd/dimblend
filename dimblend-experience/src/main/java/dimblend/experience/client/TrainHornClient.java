@@ -2,6 +2,7 @@ package dimblend.experience.client;
 
 import com.simibubi.create.content.decoration.steamWhistle.WhistleBlock;
 import com.simibubi.create.content.decoration.steamWhistle.WhistleBlockEntity;
+import dimblend.experience.DimBlend;
 import dimblend.experience.compat.create.HornPlaybackMath;
 import dimblend.experience.compat.create.TrainHorn;
 import dimblend.experience.compat.create.TrainHornPayload;
@@ -9,14 +10,19 @@ import dimblend.experience.compat.sable.SableWorldPosition;
 import net.createmod.catnip.math.AngleHelper;
 import net.createmod.catnip.math.VecHelper;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.ModList;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
 
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.Map;
 
 /**
@@ -39,16 +45,17 @@ public final class TrainHornClient {
 
     private static final Map<BlockPos, HornWindow> WINDOWS = new HashMap<>();
     private static final Map<BlockPos, TrainHornSoundInstance> SOUNDS = new HashMap<>();
+    private static ClientLevel activeLevel;
 
     /** S2C 处理器落点（客户端线程）。判定走 {@link HornPlaybackMath#decideForPacket}。 */
     public static void apply(TrainHornPayload payload) {
         Minecraft mc = Minecraft.getInstance();
+        syncLevel(mc.level);
         if (mc.level == null) {
             return;
         }
         BlockPos pos = payload.pos().immutable();
-        // 窗口不存在 = 客户端已无在响的片段（clipEnded）；同一张判定表，与服务端同源
-        boolean clipEnded = !WINDOWS.containsKey(pos);
+        boolean clipEnded = !WINDOWS.containsKey(pos) && !SOUNDS.containsKey(pos);
         if (HornPlaybackMath.decideForPacket(payload.start(), clipEnded) == HornPlaybackMath.Action.STOP) {
             stopHorn(pos);
             return;
@@ -64,20 +71,20 @@ public final class TrainHornClient {
         }
         TrainHorn.HornKind kind = kinds[ordinal];
         long now = mc.level.getGameTime();
-        sweepExpired(now);
         TrainHornSoundInstance previous = SOUNDS.remove(pos);
         if (previous != null) {
             mc.getSoundManager().stop(previous);
         }
         WINDOWS.put(pos, new HornWindow(now + kind.durationTicks(), kind));
         // 距离门：起播时已在 512 格外就不占声道（音量曲线本身也会给 0）
-        Vec3 world = SableWorldPosition.project(mc.level, Vec3.atCenterOf(pos));
-        Vec3 camera = mc.gameRenderer.getMainCamera().getPosition();
-        if (camera.distanceTo(world) >= TrainHorn.MAX_RADIUS) {
+        double distance = payload.dimensionWide() ? 0.0D : mc.gameRenderer.getMainCamera().getPosition()
+                .distanceTo(SableWorldPosition.project(mc.level, Vec3.atCenterOf(pos)));
+        if (!HornPlaybackMath.canStartAtDistance(payload.dimensionWide(), distance)) {
             return;
         }
         TrainHornSoundInstance sound = new TrainHornSoundInstance(
-                kind.sound(), pos, payload.pitch(), kind.durationTicks());
+                kind.sound(), mc.level, pos, payload.pitch(), kind.durationTicks(),
+                payload.dimensionWide(), payload.fadeInTicks());
         SOUNDS.put(pos, sound);
         mc.getSoundManager().play(sound);
     }
@@ -88,11 +95,8 @@ public final class TrainHornClient {
      * 任何「本地推断断电」的对账——服务端权威，避免双端各判一次而互相打架。
      */
     public static boolean tickSpecialMode(WhistleBlockEntity be) {
+        syncLevel(Minecraft.getInstance().level);
         BlockPos pos = be.getBlockPos();
-        TrainHornSoundInstance sound = SOUNDS.get(pos);
-        if (sound != null && sound.isStopped()) {
-            SOUNDS.remove(pos);
-        }
         BlockState state = be.getBlockState();
         if (!(state.getBlock() instanceof WhistleBlock) || be.getLevel() == null) {
             stopHorn(pos);
@@ -110,6 +114,7 @@ public final class TrainHornClient {
     /** 汽笛客户端 tick 查询：当前是否处于鸣笛窗口（过期即清除并视为未鸣笛）。 */
     public static boolean isHornActive(BlockPos pos) {
         Minecraft mc = Minecraft.getInstance();
+        syncLevel(mc.level);
         if (mc.level == null) {
             return false;
         }
@@ -119,7 +124,6 @@ public final class TrainHornClient {
         }
         if (mc.level.getGameTime() >= window.untilTick()) {
             WINDOWS.remove(pos);
-            SOUNDS.remove(pos);
             return false;
         }
         return true;
@@ -175,7 +179,7 @@ public final class TrainHornClient {
         }
     }
 
-    /** 登出清理（DimBlendClient 的 LoggingOut 钩子调用）：防跨世界同坐标继承残窗与声音。 */
+    /** 登出或切换 ClientLevel 时清理音频和动画窗口。 */
     public static void reset() {
         Minecraft mc = Minecraft.getInstance();
         for (TrainHornSoundInstance sound : SOUNDS.values()) {
@@ -183,15 +187,29 @@ public final class TrainHornClient {
         }
         SOUNDS.clear();
         WINDOWS.clear();
+        activeLevel = null;
     }
 
-    private static void sweepExpired(long now) {
-        Iterator<Map.Entry<BlockPos, HornWindow>> it = WINDOWS.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<BlockPos, HornWindow> entry = it.next();
-            if (now >= entry.getValue().untilTick()) {
-                it.remove();
-                SOUNDS.remove(entry.getKey());
+    private static void syncLevel(ClientLevel level) {
+        if (activeLevel != level) {
+            reset();
+            activeLevel = level;
+        }
+    }
+
+    @EventBusSubscriber(modid = DimBlend.MODID, bus = EventBusSubscriber.Bus.GAME, value = Dist.CLIENT)
+    public static final class Lifecycle {
+        @SubscribeEvent
+        public static void onClientTick(ClientTickEvent.Post event) {
+            if (!ModList.get().isLoaded("create")) {
+                return;
+            }
+            Minecraft mc = Minecraft.getInstance();
+            syncLevel(mc.level);
+            if (activeLevel != null) {
+                long now = activeLevel.getGameTime();
+                WINDOWS.values().removeIf(window -> now >= window.untilTick());
+                SOUNDS.values().removeIf(sound -> sound.isStopped() || !mc.getSoundManager().isActive(sound));
             }
         }
     }

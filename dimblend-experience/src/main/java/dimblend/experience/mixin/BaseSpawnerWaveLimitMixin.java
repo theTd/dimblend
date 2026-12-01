@@ -1,23 +1,19 @@
 package dimblend.experience.mixin;
 
 import java.util.List;
-import java.util.Optional;
 import java.util.function.Predicate;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.datafixers.util.Either;
+import dimblend.experience.spawner.SpawnerRetireHelper;
 import dimblend.experience.spawner.SpawnerWaveRules;
-import dimblend.experience.spawner.TotemBurst;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.level.BaseSpawner;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.AABB;
@@ -41,9 +37,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  *       就把本 tick 标记为"有产出的波次"，并 +1；计数持久化在 NBT
  *       {@link SpawnerWaveRules#NBT_KEY}（{@code load}/{@code save} 双端），旧存档缺省 0。</li>
  *   <li><b>自毁</b>：达到 {@link SpawnerWaveRules#WAVE_LIMIT} 波的那一波照常生成；下一 tick
- *       {@code serverTick} 开头先播 {@link TotemBurst}，再按 owner 分派：方块实体走
- *       {@code level.destroyBlock(pos, false)}（碎块粒子+破坏音、不掉方块不掉经验），
- *       漏斗矿车刷怪笼走 {@code discard()} 并补掉一个原版矿车物品。随后 {@code ci.cancel()} 结束本 tick。</li>
+ *       {@code serverTick} 开头取消刷怪，交给 {@link SpawnerRetireHelper} 清除刷怪笼并播放一次图腾特效。
+ *       方块自毁失败时，后续 tick 继续尝试。</li>
  * </ul>
  *
  * <p>纯规则在 {@link SpawnerWaveRules}（普通包），mixin 包内只有这个 mixin 类。</p>
@@ -59,10 +54,17 @@ public abstract class BaseSpawnerWaveLimitMixin {
     @Unique
     private boolean dimblend$countedThisTick;
 
+    @Unique
+    private boolean dimblend$retireBurstPlayed;
+
+    @Unique
+    private boolean dimblend$retiring;
+
     @Inject(method = "load", at = @At("TAIL"), require = 1, allow = 1)
     private void dimblend$loadSpawnWaves(Level level, BlockPos pos, CompoundTag tag, CallbackInfo ci) {
         this.dimblend$spawnWaves = tag.getInt(SpawnerWaveRules.NBT_KEY);
         this.dimblend$countedThisTick = false;
+        this.dimblend$retireBurstPlayed = false;
     }
 
     @Inject(method = "save", at = @At("TAIL"), require = 1, allow = 1)
@@ -70,12 +72,14 @@ public abstract class BaseSpawnerWaveLimitMixin {
         tag.putInt(SpawnerWaveRules.NBT_KEY, this.dimblend$spawnWaves);
     }
 
-    /** 已到阈值：先播图腾特效再销毁，然后结束本 tick（不再生成、不再写计时）。 */
+    /** 达到阈值后取消刷怪，直到笼子清除。 */
     @Inject(method = "serverTick", at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
     private void dimblend$retireBeforeNextWave(ServerLevel level, BlockPos pos, CallbackInfo ci) {
         if (SpawnerWaveRules.shouldSelfDestruct(this.dimblend$spawnWaves)) {
-            this.dimblend$retireSpawner(level, pos);
             ci.cancel();
+            if (!this.dimblend$retiring) {
+                this.dimblend$retireSpawner(level, pos);
+            }
             return;
         }
         this.dimblend$countedThisTick = false;
@@ -94,10 +98,10 @@ public abstract class BaseSpawnerWaveLimitMixin {
             require = 1,
             allow = 1
     )
-    private static List<? extends Entity> dimblend$skipNearbyEntityCheck(ServerLevel level,
-                                                                         EntityTypeTest<Entity, ?> typeTest,
-                                                                         AABB area,
-                                                                         Predicate<? super Entity> selector) {
+    private List<? extends Entity> dimblend$skipNearbyEntityCheck(ServerLevel level,
+                                                                 EntityTypeTest<Entity, ?> typeTest,
+                                                                 AABB area,
+                                                                 Predicate<? super Entity> selector) {
         return List.of();
     }
 
@@ -117,35 +121,30 @@ public abstract class BaseSpawnerWaveLimitMixin {
         if (added && !this.dimblend$countedThisTick) {
             this.dimblend$countedThisTick = true;
             this.dimblend$spawnWaves = SpawnerWaveRules.nextWaveCount(this.dimblend$spawnWaves, true);
+            Either<BlockEntity, Entity> owner = ((BaseSpawner) (Object) this).getOwner();
+            if (owner != null) {
+                owner.left().ifPresent(BlockEntity::setChanged);
+            }
         }
         return added;
     }
 
-    /**
-     * 按 owner 销毁：方块实体 → 破坏方块（不掉落）；漏斗矿车 → 丢弃矿车并补一个原版矿车物品。
-     */
     @Unique
     private void dimblend$retireSpawner(ServerLevel level, BlockPos pos) {
-        TotemBurst.play(level, pos);
-        Either<BlockEntity, Entity> owner = ((BaseSpawner) (Object) this).getOwner();
-        if (owner != null) {
-            Optional<BlockEntity> blockOwner = owner.left();
-            if (blockOwner.isPresent()) {
-                BlockEntity blockEntity = blockOwner.get();
-                level.destroyBlock(blockEntity.getBlockPos(), false);
-                return;
+        this.dimblend$retiring = true;
+        try {
+            Either<BlockEntity, Entity> owner = ((BaseSpawner) (Object) this).getOwner();
+            Entity entity = owner == null ? null : owner.right().orElse(null);
+            SpawnerRetireHelper.Result result;
+            if (entity != null) {
+                result = SpawnerRetireHelper.retireEntitySpawner(level, pos, entity, this.dimblend$retireBurstPlayed);
+            } else {
+                BlockEntity blockOwner = owner == null ? null : owner.left().orElse(null);
+                result = SpawnerRetireHelper.retireBlockSpawner(level, pos, blockOwner, this.dimblend$retireBurstPlayed);
             }
-            Optional<Entity> entityOwner = owner.right();
-            if (entityOwner.isPresent()) {
-                Entity entity = entityOwner.get();
-                BlockPos where = entity.blockPosition();
-                TotemBurst.play(level, where);
-                Block.popResource(level, where, new ItemStack(Items.MINECART));
-                entity.discard();
-                return;
-            }
+            this.dimblend$retireBurstPlayed = result.burstPlayed();
+        } finally {
+            this.dimblend$retiring = false;
         }
-        // 兜底（vanilla 的两个实现都会给出 owner；这里防第三方 BaseSpawner 返回 null）。
-        level.destroyBlock(pos, false);
     }
 }

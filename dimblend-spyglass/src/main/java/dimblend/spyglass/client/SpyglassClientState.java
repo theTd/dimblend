@@ -3,18 +3,30 @@ package dimblend.spyglass.client;
 import dimblend.api.RegionLanes;
 import dimblend.spyglass.DimBlendSpyglass;
 import dimblend.spyglass.net.SpyglassBusyHandlers;
+import dimblend.spyglass.net.SpyglassOtherMarksPayload;
+import dimblend.spyglass.net.SpyglassSetMarkPayload;
 import dimblend.spyglass.net.SpyglassSnapshotPayload;
 import dimblend.spyglass.structure.SpyglassDistance;
+import dimblend.spyglass.structure.StructureKey;
 import dimblend.spyglass.structure.StructureOutline;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.Level;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
 /**
  * Latest structure snapshot for the current client level.
@@ -33,6 +45,10 @@ public final class SpyglassClientState {
     private static ResourceLocation dimension;
     private static long sequence;
     private static List<StructureOutline> structures = List.of();
+    private static final Set<StructureKey> otherMarks = new HashSet<>();
+    private static ClientLevel otherMarksLevel;
+    /** Last nonempty selection sent on this connection. */
+    private static SpyglassSetMarkPayload publishedMark;
     /** Memo of the last {@link #currentStructures()} filter; the mark publisher uses it per frame. */
     private static long memoFrame = Long.MIN_VALUE;
     private static List<StructureOutline> memoSnapshot = List.of();
@@ -66,6 +82,51 @@ public final class SpyglassClientState {
         dimension = currentDimension;
         sequence = payload.sequence();
         structures = payload.structures();
+    }
+
+    static void applyOtherMarks(SpyglassOtherMarksPayload payload) {
+        ClientLevel level = Minecraft.getInstance().level;
+        if (level == null || !level.dimension().equals(payload.dimension())) {
+            return;
+        }
+        if (!payload.append()) {
+            otherMarks.clear();
+            otherMarksLevel = level;
+        }
+        if (otherMarksLevel == level) {
+            otherMarks.addAll(payload.keys());
+        }
+    }
+
+    static boolean markedByAnotherPlayer(ClientLevel level, StructureKey key) {
+        return level != null && otherMarksLevel == level && otherMarks.contains(key);
+    }
+
+    /** Selection metadata can change as outlines refresh. Publish only key or dimension changes. */
+    static void publishSelection() {
+        Minecraft minecraft = Minecraft.getInstance();
+        StructureSelection.Entry selected = StructureSelection.current();
+        SpyglassSetMarkPayload update;
+        if (selected == null || minecraft.level == null) {
+            if (publishedMark == null) {
+                return;
+            }
+            update = new SpyglassSetMarkPayload(publishedMark.dimension(), Optional.empty());
+        } else {
+            ResourceKey<Level> currentDimension = minecraft.level.dimension();
+            if (publishedMark != null && publishedMark.dimension().equals(currentDimension)
+                    && publishedMark.key().orElseThrow().equals(selected.key())) {
+                return;
+            }
+            update = new SpyglassSetMarkPayload(currentDimension, Optional.of(selected.key()));
+        }
+        ClientPacketListener connection = minecraft.getConnection();
+        if (connection == null || !connection.getConnection().isConnected()
+                || !NetworkRegistry.hasChannel(connection, SpyglassSetMarkPayload.TYPE.id())) {
+            return;
+        }
+        PacketDistributor.sendToServer(update);
+        publishedMark = update.key().isPresent() ? update : null;
     }
 
     /**
@@ -143,6 +204,8 @@ public final class SpyglassClientState {
         dimension = null;
         sequence = 0L;
         structures = List.of();
+        otherMarks.clear();
+        otherMarksLevel = null;
         memoFrame = Long.MIN_VALUE;
         memoSnapshot = List.of();
         memoStructures = List.of();
@@ -156,6 +219,7 @@ public final class SpyglassClientState {
         // A selection belongs to the level it was made in: never let it point into another dimension,
         // and never let a held mouse button survive a disconnect as an armed latch.
         StructureSelection.clear();
+        publishSelection();
         MarkFrame.publish(null);
         MarkScreenFrame.reset();
         StructureMarkInput.reset();
@@ -163,6 +227,7 @@ public final class SpyglassClientState {
 
     @SubscribeEvent
     public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        publishedMark = null;
         clear();
     }
 

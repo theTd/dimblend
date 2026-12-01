@@ -29,6 +29,14 @@ class MarkerGlyphTest {
     }
 
     @Test
+    void anotherPlayersMarkWrapsBothSelectedAndUnselectedGlyphs() {
+        assertEquals("<?>", MarkerGlyph.wrapOtherMark(MarkerGlyph.of(true, false)));
+        assertEquals("<!>", MarkerGlyph.wrapOtherMark(MarkerGlyph.of(false, false)));
+        assertEquals("<[?]>", MarkerGlyph.wrapOtherMark(MarkerGlyph.of(true, true)));
+        assertEquals("<[!]>", MarkerGlyph.wrapOtherMark(MarkerGlyph.of(false, true)));
+    }
+
+    @Test
     void selectedGlyphsStayPrintableAscii() {
         for (String glyph : new String[] {MarkerGlyph.of(true, true), MarkerGlyph.of(false, true)}) {
             assertEquals(3, glyph.length());

@@ -1,10 +1,9 @@
-package dimblend.experience.compat;
+package dimblend.experience.compat.simurail;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import dimblend.experience.compat.simurail.SimurailSurvivalBogeyRules;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
 
@@ -55,9 +54,19 @@ class SimurailSurvivalBogeyRulesTest {
 
     @Test
     void stressIsClampedToTheSameRangeTheScreenUses() {
-        assertEquals(0.0F, SimurailSurvivalBogeyRules.sanitizeStress(-5.0F));
-        assertEquals(8.0F, SimurailSurvivalBogeyRules.sanitizeStress(8.0F));
-        assertEquals(32.0F, SimurailSurvivalBogeyRules.sanitizeStress(128.0F));
+        assertEquals(0.0F, SimurailSurvivalBogeyRules.sanitizeStress(0.0F));
+        assertEquals(32.0F, SimurailSurvivalBogeyRules.sanitizeStress(32.0F));
+        assertEquals(48.0F, SimurailSurvivalBogeyRules.sanitizeStress(48.0F));
+        assertEquals(48.0F, SimurailSurvivalBogeyRules.sanitizeStress(48.5F));
+        assertEquals(0.0F, SimurailSurvivalBogeyRules.sanitizeStress(-1.0F));
+        assertEquals(97, SimurailSurvivalBogeyRules.SCROLL_MAX_EXCLUSIVE);
+        assertEquals(48.0F, (SimurailSurvivalBogeyRules.SCROLL_MAX_EXCLUSIVE - 1) * 0.5F);
+    }
+
+    @Test
+    void nonFiniteStressFallsBackToZero() {
         assertEquals(0.0F, SimurailSurvivalBogeyRules.sanitizeStress(Float.NaN));
+        assertEquals(0.0F, SimurailSurvivalBogeyRules.sanitizeStress(Float.POSITIVE_INFINITY));
+        assertEquals(0.0F, SimurailSurvivalBogeyRules.sanitizeStress(Float.NEGATIVE_INFINITY));
     }
 }

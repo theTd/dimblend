@@ -1,10 +1,11 @@
 package dimblend.block;
 
 import com.simibubi.create.content.contraptions.AbstractContraptionEntity;
-import dev.ryanhcode.sable.companion.SableCompanion;
 import dimblend.DimBlendRegistries;
+import dimblend.coop.WarpGateReturnHandler;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.BlockGetter;
@@ -28,9 +29,8 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * Warp gate: fills the railway corridor cross-section at region boundaries.
  *
  * Extends the vanilla end gateway, so it inherits the starfield block-entity look, the
- * portal particles, the light, and the unbreakable/no-drop properties — but it is a
- * barrier, not a portal: {@link #entityInside} is overridden to a no-op so the teleport
- * chain never starts.
+ * portal particles, the light, and the unbreakable/no-drop properties. Players can
+ * enter the block, and pedestrians return to their spawn using the server-side handler.
  *
  * Collision is split by the entity on {@link CollisionContext}, the same pattern as
  * scaffolding. Vanilla {@code CollisionContext.empty()} <em>is</em> an
@@ -40,10 +40,8 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * <ul>
  *   <li>null entity / empty context — empty. Sable {@code isSolid} and Create
  *       {@code ContraptionCollider} both see air;</li>
- *   <li>entity and {@link #mayPass} — empty, so a player on a Sable structure is
- *       not scraped off;</li>
- *   <li>entity and not {@link #mayPass} — full cube, walking players hit a wall
- *       on both client and server.</li>
+ *   <li>players and Create contraptions — empty;</li>
+ *   <li>other entities — full cube on both client and server.</li>
  * </ul>
  * {@link dimblend.worldgen.WarpGatePassageGuard} stays as a clip/teleport safety net
  * and shares {@link #mayPass}.
@@ -53,12 +51,11 @@ public final class WarpGateBlock extends EndGatewayBlock {
         super(properties);
     }
 
-    /**
-     * Vanilla teleports here. The warp gate must not: standing inside it is decided by
-     * collision + {@link dimblend.worldgen.WarpGatePassageGuard}, not by portal logic.
-     */
     @Override
     protected void entityInside(BlockState state, Level level, BlockPos pos, Entity entity) {
+        if (!level.isClientSide && entity instanceof ServerPlayer player) {
+            WarpGateReturnHandler.onPlayerTouchGate(player);
+        }
     }
 
     @Override
@@ -76,34 +73,19 @@ public final class WarpGateBlock extends EndGatewayBlock {
      * mesh does not bake the gate as solid.
      */
     static VoxelShape collisionShapeFor(@Nullable Entity entity) {
-        if (entity == null) {
-            return Shapes.empty();
-        }
-        return mayPass(entity) ? Shapes.empty() : Shapes.block();
+        return collisionShapeForType(entity == null ? null : entity.getClass());
     }
 
-    /**
-     * Who may occupy a gate cell. Used by {@link #getCollisionShape} and
-     * {@link dimblend.worldgen.WarpGatePassageGuard}.
-     *
-     * <ul>
-     *   <li>Create contraptions (including carriages) — they are Sable kinematic bodies;</li>
-     *   <li>players in creative or spectator;</li>
-     *   <li>other players only while standing on / riding a Sable structure
-     *       ({@link SableCompanion} is a no-op when Sable is absent).</li>
-     * </ul>
-     */
+    static VoxelShape collisionShapeForType(@Nullable Class<? extends Entity> entityType) {
+        return entityType == null || mayPassType(entityType) ? Shapes.empty() : Shapes.block();
+    }
+
     public static boolean mayPass(Entity entity) {
-        if (entity instanceof AbstractContraptionEntity) {
-            return true;
-        }
-        if (entity instanceof Player player) {
-            if (player.isSpectator() || player.isCreative()) {
-                return true;
-            }
-            return SableCompanion.INSTANCE.getTrackingOrVehicleSubLevel(player) != null;
-        }
-        return false;
+        return mayPassType(entity.getClass());
+    }
+
+    private static boolean mayPassType(Class<? extends Entity> entityType) {
+        return Player.class.isAssignableFrom(entityType) || AbstractContraptionEntity.class.isAssignableFrom(entityType);
     }
 
     @Override

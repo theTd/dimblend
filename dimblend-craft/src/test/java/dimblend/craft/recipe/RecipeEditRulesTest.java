@@ -1002,6 +1002,27 @@ class RecipeEditRulesTest {
         assertNull(rule.newResultCount(), "只换材料，不得改产物数量");
     }
 
+    @Test
+    void transmissionChainUsesIronNuggetsInAllEightOuterSlots() {
+        ResourceLocation chain = ResourceLocation.parse("createtransmission:transmission_chain");
+        RecipeEdit.ModifyShapedGrid rule = gridRuleByResult(chain);
+        assertNotNull(rule, "缺少链条有序合成的网格规则");
+        assertEquals(Set.of(chain), rule.resultTargets());
+        Set<Integer> outerSlots = Set.of(1, 2, 3, 4, 6, 7, 8, 9);
+        assertEquals(outerSlots, rule.slotEdits().keySet(), "只编辑外圈八格，保留第 5 格的传动杆");
+        for (int slot : outerSlots) {
+            assertEquals(RecipeIngredient.item("minecraft:iron_nugget"), rule.slotEdits().get(slot),
+                    "槽位 " + slot + " 必须使用铁粒");
+        }
+        assertNull(rule.newResultCount(), "沿用原配方的链条产量");
+        ResourceLocation deployer = ResourceLocation.parse("createtransmission:transmission_chain_deployer");
+        RecipeEdit.DeleteByRecipeId deleteRule = deleteRuleByLabel("链条锁链机械手配方");
+        assertNotNull(deleteRule, "缺少删除链条锁链机械手配方的规则");
+        assertEquals(Set.of(deployer), deleteRule.recipeIds(), "只删原锁链机械手配方");
+        assertFalse(deleteRule.defensive(), "该配方随 createtransmission 提供，非防御性规则");
+        assertFalse(deleteRule.recipeIds().contains(chain), "不得误删链条有序合成配方");
+    }
+
     /**
      * 重载阶段的规则集里不得出现「材料级删除」。
      *

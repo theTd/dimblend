@@ -607,6 +607,13 @@ public final class RecipeEditRules {
         edits.add(new RecipeEdit.DeleteByRecipeId("浮空混合物原加热配方",
                 Set.of(ResourceLocation.parse("aeronautics:mixing/levitite_blend"))));
 
+        // 链条有序合成：中心传动杆外侧的八格全部使用铁粒；并删除原锁链机械手配方。
+        edits.add(modify("链条", "createtransmission:transmission_chain")
+                .slots(Set.of(1, 2, 3, 4, 6, 7, 8, 9), RecipeIngredient.item("minecraft:iron_nugget"))
+                .build());
+        edits.add(new RecipeEdit.DeleteByRecipeId("链条锁链机械手配方",
+                Set.of(ResourceLocation.parse("createtransmission:transmission_chain_deployer"))));
+
         return edits.build();
     }
 

@@ -1,5 +1,6 @@
 {
   "block.dimblend.warp_gate": "Warp Gate",
+  "message.dimblend.train_departed": "The train has departed. Use the warp gates at either end of the region to return to the train.",
   "dimblend.biome_suffix.underground": " Underground",
   "tooltip.dimblend.voidscape_infuser": "This thing harbors extra malice toward all undead in the world",
   "tooltip.dimblend.voidscape_collector": "For some reason, this thing duplicates stone and mineral rock right beneath it",

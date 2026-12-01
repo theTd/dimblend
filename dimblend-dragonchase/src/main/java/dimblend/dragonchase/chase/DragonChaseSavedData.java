@@ -143,14 +143,18 @@ public final class DragonChaseSavedData extends SavedData {
     /** Whether this director currently owns {@code BandTrainMarker}'s override. Transient. */
     public boolean markerSet;
     /**
-     * Whether this chase already re-issued the nest's {@code COMMAND_FORCED} ticket after a load.
-     * Transient: a restart drops the ticket with the chunk, so it is restored on the first tick
-     * that sees the nest again.
+     * Whether this chase has confirmed the nest's {@code COMMAND_FORCED} ticket since loading.
+     * Transient: the director checks the ticket again when it first sees the nest after restart.
      */
     public boolean nestTicketEnsured;
 
     public static DragonChaseSavedData get(ServerLevel level) {
         return level.getDataStorage().computeIfAbsent(FACTORY, FILE_ID);
+    }
+
+    boolean isNestForceLoadProtected(UUID subLevelId) {
+        return this.nestId != null && this.nestId.equals(subLevelId)
+                && (this.phase == Phase.WAITING || this.phase == Phase.ACTIVE);
     }
 
     /** §2.7: the first tick after a load starts the 10 s grace. */

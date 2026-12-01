@@ -76,6 +76,7 @@ public final class StructureMarkInput {
             return;
         }
         StructureSelection.toggle(frame.marks().get(hit).entry());
+        SpyglassClientState.publishSelection();
         // Swallow the press: vanilla would otherwise turn it into an attack while scoping.
         event.setCanceled(true);
     }

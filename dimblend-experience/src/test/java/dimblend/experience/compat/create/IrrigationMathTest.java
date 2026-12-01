@@ -66,6 +66,23 @@ class IrrigationMathTest {
     }
 
     @Test
+    void dryFarmlandCoverageIncludesTheSameLayerCornersOnly() {
+        double[] bounds = IrrigationMath.coverageBounds(-16, 64, 15, 3);
+        assertTrue(coversBlock(bounds, -19, 64, 18), "diagonal corner across chunk boundaries");
+        assertTrue(coversBlock(bounds, -13, 64, 12), "opposite diagonal corner");
+        assertFalse(coversBlock(bounds, -20, 64, 18), "past the X radius");
+        assertFalse(coversBlock(bounds, -19, 64, 19), "past the Z radius");
+        assertFalse(coversBlock(bounds, -16, 63, 15), "lower layer");
+        assertFalse(coversBlock(bounds, -16, 65, 15), "upper layer");
+    }
+
+    private static boolean coversBlock(double[] bounds, int x, int y, int z) {
+        return bounds[0] <= x && x < bounds[3]
+                && bounds[1] <= y && y < bounds[4]
+                && bounds[2] <= z && z < bounds[5];
+    }
+
+    @Test
     void intervalBeatsRoundsUpToFullInterval() {
         assertEquals(120, IrrigationMath.intervalBeats(1200));
         assertEquals(40, IrrigationMath.intervalBeats(400));

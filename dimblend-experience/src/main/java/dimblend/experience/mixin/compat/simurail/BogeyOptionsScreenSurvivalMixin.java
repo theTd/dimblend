@@ -4,6 +4,7 @@ import com.crystaelix.simurail.content.bogey.PhysicsBogeyOptionsScreen;
 import com.crystaelix.simurail.gui.SLabel;
 import com.simibubi.create.foundation.gui.widget.ScrollInput;
 import com.simibubi.create.foundation.gui.widget.SelectionScrollInput;
+import dimblend.experience.compat.simurail.SimurailSurvivalBogeyRules;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -11,14 +12,16 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Constant;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyConstant;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * 生存模式的转向架选项界面只留应力（2026-11-25 LOCKED #3 {@code bogey_survival_menu}）。
  *
  * <p>物理/角度/位移/垂直/控制/连接件六组设置整组隐藏（控件从可渲染列表移除、标题置灰留位），
- * 应力条保留可调。创造模式完全不受影响：无论哪种模式，服务端另有一道合并闸
+ * 应力条在两种模式下都可调至 48.0。服务端另有一道合并闸
  * （{@code PhysicsBogeySetOptionsPacket} 的 mixin），客户端界面只是"别让玩家点到
  * 改了也不生效的开关"。</p>
  *
@@ -67,6 +70,12 @@ public abstract class BogeyOptionsScreenSurvivalMixin extends Screen {
         super(title);
     }
 
+    // Set the range before Simurail applies the saved state and formats the label.
+    @ModifyConstant(method = "init()V", constant = @Constant(intValue = 65), require = 1, allow = 1)
+    private int dimblend$extendStressScrollRange(int original) {
+        return SimurailSurvivalBogeyRules.SCROLL_MAX_EXCLUSIVE;
+    }
+
     @Inject(method = "init", at = @At("TAIL"), require = 1, allow = 1)
     private void dimblend$restrictSurvivalOptions(CallbackInfo ci) {
         if (dimblend$isCreative()) {
@@ -91,7 +100,7 @@ public abstract class BogeyOptionsScreenSurvivalMixin extends Screen {
     }
 
     @Unique
-    private static boolean dimblend$isCreative() {
+    private boolean dimblend$isCreative() {
         Minecraft minecraft = Minecraft.getInstance();
         return minecraft.player != null && minecraft.player.isCreative();
     }

@@ -32,7 +32,7 @@ import net.neoforged.neoforge.fluids.capability.IFluidHandler;
  * {@code allowExtraction} 常开，催熟扣水走公开 capability 即可，无需 accessor。
  * UP 面 capability 为 null，这里固定用 DOWN 面读取。</p>
  *
- * <p>调用方（Mixin）：服务端每 10 tick 调一次 {@link #tick}；BE 销毁时调
+ * <p>调用方（Mixin）：服务端每 tick 调一次 {@link #tick} 检查遮挡，常规保湿每 10 tick 推进；BE 销毁时调
  * {@link #drop} 摘票。票据本身是内存态（区块卸载由
  * {@code FarmlandWaterManager} 按 master chunk 自动清理），水位/开关恢复后
  * 下一拍自动重建。</p>
@@ -45,6 +45,7 @@ public final class ItemDrainIrrigation {
         public AABBTicket ticket;
         /** 建票时的半径；Config 热改半径后靠此比对触发重建。 */
         public int ticketRadius;
+        private boolean blockedByCover;
     }
 
     /** Mixin 实现：提供 {@link State} 持有。 */
@@ -53,12 +54,24 @@ public final class ItemDrainIrrigation {
     }
 
     /**
-     * 保湿推进（调用方保证：服务端、总开关已开、约每 10 tick 一次）。
-     * 空水箱/非水/capability 缺失时摘票返回；否则建票并维持。
+     * 保湿推进（调用方保证：服务端、总开关已开）。下界以外遮挡即摘票，解除时立即检查水箱；
+     * 其余情况下每 10 tick 检查水箱，空水箱/非水/capability 缺失时摘票。
      * 保湿不消耗水量，也没有最低水量门槛——只要有水就保湿。
      */
     public static void tick(ServerLevel level, ItemDrainBlockEntity be, State state) {
-        IFluidHandler handler = level.getCapability(Capabilities.FluidHandler.BLOCK, be.getBlockPos(), Direction.DOWN);
+        BlockPos pos = be.getBlockPos();
+        boolean occluded = ItemDrainOcclusion.isOccluded(level, pos);
+        boolean nether = occluded && ItemDrainNetherEvaporation.isNetherBiome(level, pos);
+        if (!ItemDrainOcclusion.allowsIrrigation(nether, occluded)) {
+            state.blockedByCover = true;
+            drop(state);
+            return;
+        }
+        if (!state.blockedByCover && level.getGameTime() % 10 != 0) {
+            return;
+        }
+        state.blockedByCover = false;
+        IFluidHandler handler = level.getCapability(Capabilities.FluidHandler.BLOCK, pos, Direction.DOWN);
         if (handler == null || handler.getTanks() < 1) {
             drop(state);
             return;

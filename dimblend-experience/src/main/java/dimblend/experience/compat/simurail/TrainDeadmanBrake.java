@@ -5,17 +5,16 @@ import com.crystaelix.simurail.content.bogey.PhysicsBogeyBlockEntity;
 import com.simibubi.create.content.kinetics.KineticNetwork;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.companion.SableCompanion;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import dimblend.api.NonCrewCarriages;
 import dimblend.experience.Config;
-import dimblend.experience.compat.sable.SableWorldPosition;
 import dimblend.experience.exploration.RotatingDimension;
 import dimblend.experience.reward.RewardWagonSites;
 import dimblend.experience.mixin.compat.simurail.AutomaticCouplerPartnerAccessor;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
@@ -36,7 +35,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * E7': emergency brake for unattended moving consists in rotating.
  * Bogey ticks only collect samples. The level's post-tick scans a complete fleet, using actual
- * carriage/coupler topology and freshly projected positions rather than a sound-broadcast cache.
+ * carriage/coupler topology and current Sable player attachments.
  * Latches are scoped to connected consists; any raw redstone level change resets that whole consist.
  */
 public final class TrainDeadmanBrake {
@@ -326,20 +325,20 @@ public final class TrainDeadmanBrake {
         if (!scan && signalChanges.isEmpty()) {
             return;
         }
-        List<TrainDeadmanMath.Position> attendants = new ArrayList<>();
+        Set<UUID> occupiedCarriages = new HashSet<>();
         if (scan) {
             for (var player : level.players()) {
-                if (TrainDeadmanMath.canAttend(player.isAlive(), player.isSpectator())) {
-                    Vec3 position = SableWorldPosition.project(level, player.position());
-                    attendants.add(new TrainDeadmanMath.Position(position.x, position.y, position.z));
+                if (TrainDeadmanMath.canAttend(player.isAlive(), player.isSpectator())
+                        && SableCompanion.INSTANCE.getTrackingOrVehicleSubLevel(player) instanceof SubLevel carriage
+                        && !carriage.isRemoved() && carriage.getLevel() == level) {
+                    occupiedCarriages.add(carriage.getUniqueId());
                 }
             }
         }
-        double radius = Config.TRAIN_DEADMAN_RADIUS.get();
         var consists = TrainDeadmanMath.cluster(snapshotCarriages(level, fleet));
         Set<UUID> previous = latchedCarriages(level.dimension());
         Set<UUID> next = TrainDeadmanMath.updateLatches(previous, consists, signalChanges,
-                consist -> scan && TrainDeadmanMath.isUnattended(consist.bogeys(), attendants, radius * radius));
+                consist -> scan && TrainDeadmanMath.isUnattended(consist, occupiedCarriages));
         if (!next.equals(previous)) {
             applyLatch(level, next);
         }
@@ -428,10 +427,8 @@ public final class TrainDeadmanBrake {
         if (container == null) {
             return List.of();
         }
-        // 2026-11-04 用户条目：奖励车厢的车架不参与玩家掉落检测。它的车架既不算「编组在动」，
-        // 也不当值守锚点——否则马达板车一拉杆自己往 x+ 走、玩家还站在站台上，它就被当成
-        // 「无人值守的列车」当场刹死，这个功能就没有意义了。挂在玩家列车上的奖励车厢仍然
-        // 计入编组（能连钩），只是它自己不出 Probe，列车自己的车架照旧判定。
+        // 2026-11-04 用户条目：奖励车厢的车架不参与移动判定，允许玩家在站台上启动马达板车。
+        // 奖励车厢挂上玩家列车后仍属于该编组，站在上面的玩家也算值守。
         //
         // 同一条规则适用于「非玩家车厢」（dimblend.api.NonCrewCarriages）：末影龙追逐自己
         // 刷出来的龙巢/末影刹车车/水晶车不是玩家的编组，龙巢还以 10–32 m/s 逃在玩家前方
@@ -454,9 +451,8 @@ public final class TrainDeadmanBrake {
             if (nonCrew.contains(carriage.getUniqueId())) {
                 continue;
             }
-            Vec3 pos = SableWorldPosition.project(level, bogey.getBlockPos().getCenter());
             probes.computeIfAbsent(carriage.getUniqueId(), key -> new ArrayList<>())
-                    .add(new TrainDeadmanMath.Probe(pos.x, pos.y, pos.z, entry.getValue().speed()));
+                    .add(new TrainDeadmanMath.Probe(entry.getValue().speed()));
         }
         List<TrainDeadmanMath.Carriage> carriages = new ArrayList<>();
         for (SubLevel carriage : container.getAllSubLevels()) {

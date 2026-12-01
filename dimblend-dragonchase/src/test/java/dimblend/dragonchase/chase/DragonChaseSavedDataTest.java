@@ -25,6 +25,24 @@ class DragonChaseSavedDataTest {
     }
 
     @Test
+    void stoppingKeepsOnlyTheMatchingWaitingOrActiveNestTicket() {
+        DragonChaseSavedData data = new DragonChaseSavedData();
+        data.nestId = UUID.randomUUID();
+        UUID otherCar = UUID.randomUUID();
+        for (DragonChaseSavedData.Phase phase : DragonChaseSavedData.Phase.values()) {
+            data.phase = phase;
+            boolean protectedPhase = phase == DragonChaseSavedData.Phase.WAITING
+                    || phase == DragonChaseSavedData.Phase.ACTIVE;
+            assertEquals(protectedPhase, data.isNestForceLoadProtected(data.nestId), phase.name());
+            assertFalse(data.isNestForceLoadProtected(otherCar), phase.name());
+            assertFalse(data.isNestForceLoadProtected(null), phase.name());
+        }
+        data.phase = DragonChaseSavedData.Phase.WAITING;
+        data.nestId = null;
+        assertFalse(data.isNestForceLoadProtected(null));
+    }
+
+    @Test
     void victorySnapshotAdvancesOnceAndCleansCombatWhenReadAfterRestart() {
         DragonChaseSavedData active = new DragonChaseSavedData();
         active.phase = DragonChaseSavedData.Phase.ACTIVE;

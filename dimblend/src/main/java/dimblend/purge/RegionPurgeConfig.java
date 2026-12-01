@@ -35,7 +35,7 @@ public final class RegionPurgeConfig {
             .defineInRange("offlineAnchorExpiryDays", 0, 0, Integer.MAX_VALUE);
 
     public static final ModConfigSpec.BooleanValue PURGE_DRY_RUN = BUILDER
-            .comment("Log eligible region deletions and Sable ticket releases without applying them.")
+            .comment("Log eligible region and Sable deletions and Sable ticket releases without applying them.")
             .define("purgeDryRun", false);
 
     public static final ModConfigSpec SPEC = BUILDER.build();

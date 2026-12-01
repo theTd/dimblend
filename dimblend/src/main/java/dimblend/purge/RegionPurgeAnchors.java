@@ -72,6 +72,13 @@ public final class RegionPurgeAnchors extends SavedData {
         return this.byPlayer.values().stream().mapToInt(Anchor::chunkX).toArray();
     }
 
+    int[] offlineChunkXs(Set<UUID> online) {
+        return this.byPlayer.entrySet().stream()
+                .filter(entry -> !online.contains(entry.getKey()))
+                .mapToInt(entry -> entry.getValue().chunkX())
+                .toArray();
+    }
+
     private static RegionPurgeAnchors load(CompoundTag tag, HolderLookup.Provider registries) {
         return load(tag, System.currentTimeMillis());
     }

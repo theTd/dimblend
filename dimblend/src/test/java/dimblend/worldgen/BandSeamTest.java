@@ -132,20 +132,31 @@ class BandSeamTest {
                 seam - 0.25, seam + 0.25, 62.0, 82.0, -1.0, 1.0));
         assertEquals(seam, BandSeam.overlappedSeamColumn(layout, BAND,
                 seam, seam + 1.0, 63.0, 81.0, 0.0, 1.0), "box starting on the slab still overlaps");
-        assertEquals(-1, BandSeam.overlappedSeamColumn(layout, BAND,
+        assertEquals(BandSeam.NO_SEAM, BandSeam.overlappedSeamColumn(layout, BAND,
                 seam - 1.0, seam, 63.0, 81.0, 0.0, 1.0), "box ending on the slab edge does not");
-        assertEquals(-1, BandSeam.overlappedSeamColumn(layout, BAND,
+        assertEquals(BandSeam.NO_SEAM, BandSeam.overlappedSeamColumn(layout, BAND,
                 seam - 0.25, seam + 0.25, 82.1, 90.0, -1.0, 1.0), "above the apex");
-        assertEquals(-1, BandSeam.overlappedSeamColumn(layout, BAND,
+        assertEquals(BandSeam.NO_SEAM, BandSeam.overlappedSeamColumn(layout, BAND,
                 seam - 0.25, seam + 0.25, 40.0, 62.9, -1.0, 1.0), "below the vault floor");
-        assertEquals(-1, BandSeam.overlappedSeamColumn(layout, BAND,
+        assertEquals(BandSeam.NO_SEAM, BandSeam.overlappedSeamColumn(layout, BAND,
                 seam - 0.25, seam + 0.25, 63.0, 81.0, -20.0, -10.2), "outside the corridor Z span");
-        assertEquals(-1, BandSeam.overlappedSeamColumn(layout, BAND,
+        assertEquals(BandSeam.NO_SEAM, BandSeam.overlappedSeamColumn(layout, BAND,
                 seam - 0.25, seam + 0.25, 63.0, 81.0, 10.1, 20.0), "outside the corridor Z span");
         int open = sameLaneSeam(layout);
-        assertEquals(-1, BandSeam.overlappedSeamColumn(layout, BAND,
+        assertEquals(BandSeam.NO_SEAM, BandSeam.overlappedSeamColumn(layout, BAND,
                 open - 0.25, open + 0.25, 63.0, 81.0, -1.0, 1.0),
                 "no gate on a same-lane boundary");
+    }
+
+    @Test
+    void seamAtNegativeXIsARealSlab() {
+        BandLayout layout = layout();
+        int seam = java.util.stream.IntStream.rangeClosed(-16, -1)
+                .map(region -> region * BAND)
+                .filter(x -> BandSeam.ownsSeamColumn(layout, BAND, x))
+                .findFirst().orElseThrow();
+        assertEquals(seam, BandSeam.overlappedSeamColumn(layout, BAND,
+                seam - 0.25, seam + 0.25, 64.0, 66.0, -0.2, 0.2));
     }
 
     @Test

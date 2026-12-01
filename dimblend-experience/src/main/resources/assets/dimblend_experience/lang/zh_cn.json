@@ -375,6 +375,7 @@
 	"pack.dimblend_experience.thermolith_override": "DimBlend 温石模式贴图",
 	"dimblend_experience.bogey.survival_styles": "生存可用样式",
 	"hud.dimblend_experience.item_drain.evaporating": "蒸发中（%1$s×%2$s）",
+	"hud.dimblend_experience.item_drain.obstructed": "被遮挡",
 	"item.dimblend_experience.supplement.tap_for_brew_barrel": "酒桶专用",
 	"item.dimblend_experience.supplement.filter_core_pocket": "位于背包时 可过滤喝下去的水",
 	"item.dimblend_experience.supplement.filter_core_frame": "或放入净水器框架 过滤管路的水",

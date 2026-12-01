@@ -1,8 +1,11 @@
 package dimblend.experience.compat.create;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dimblend.experience.compat.create.HornPlaybackMath.Action;
+import dimblend.experience.compat.create.HornPlaybackMath.SignalHistory;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -103,5 +106,70 @@ class HornPlaybackMathTest {
     void debounceWidensByOneTickOnly() {
         assertEquals(1, HornPlaybackMath.DEBOUNCE_TICKS,
                 "the lock is a one-tick debounce, not the whole clip length any more");
+    }
+
+    @Test
+    void firstSignalFadesIn() {
+        SignalHistory firstSignal = new SignalHistory(false, -1L).withPower(true, 0L);
+        assertTrue(firstSignal.powered());
+        assertEquals(40, firstSignal.riseFadeInTicks(0L));
+    }
+
+    @Test
+    void quietPeriodIsMeasuredFromFallingEdge() {
+        long fallingTick = 10L;
+        SignalHistory low = new SignalHistory(true, -1L).withPower(false, fallingTick);
+        assertFalse(low.powered());
+        assertEquals(fallingTick, low.lastPoweredEndTick());
+        for (long elapsed : new long[]{0L, 1L, 159L}) {
+            long now = fallingTick + elapsed;
+            assertEquals(0, low.withPower(true, now).riseFadeInTicks(now), "low for " + elapsed + " ticks");
+        }
+        for (long elapsed : new long[]{160L, 161L, 400L}) {
+            long now = fallingTick + elapsed;
+            assertEquals(40, low.withPower(true, now).riseFadeInTicks(now), "low for " + elapsed + " ticks");
+        }
+    }
+
+    @Test
+    void fallingEdgeAfterNaturalClipEndStillResetsQuietTimer() {
+        SignalHistory high = new SignalHistory(false, -1L).withPower(true, 0L);
+        assertEquals(Action.IDLE, HornPlaybackMath.decide(true, false, false, true));
+
+        SignalHistory low = high.withPower(false, 240L).withPower(false, 250L);
+        assertEquals(240L, low.lastPoweredEndTick());
+        assertEquals(0, low.withPower(true, 260L).riseFadeInTicks(260L));
+    }
+
+    @Test
+    void fadeInReachesFullVolumeAtFortyTicks() {
+        assertEquals(0.0F, HornPlaybackMath.envelope(0, 40, -1));
+        assertEquals(0.5F, HornPlaybackMath.envelope(20, 40, -1));
+        assertEquals(1.0F, HornPlaybackMath.envelope(40, 40, -1));
+        assertEquals(1.0F, HornPlaybackMath.envelope(60, 40, -1));
+        assertEquals(1.0F, HornPlaybackMath.envelope(0, 0, -1));
+    }
+
+    @Test
+    void stopDuringFadeInOnlyDecreasesVolume() {
+        assertEquals(HornPlaybackMath.envelope(1, 40, -1), HornPlaybackMath.envelope(1, 40, 1));
+        assertEquals(0.01875F, HornPlaybackMath.envelope(2, 40, 1), 0.000001F);
+        assertEquals(0.0F, HornPlaybackMath.envelope(5, 40, 1));
+        assertEquals(0.0F, HornPlaybackMath.envelope(1, 40, 0));
+        assertEquals(0.75F, HornPlaybackMath.envelope(21, 0, 20));
+    }
+
+    @Test
+    void dimensionWidePlaybackBypassesDistanceRules() {
+        assertEquals(528.0D, HornPlaybackMath.BROADCAST_RADIUS);
+        assertTrue(HornPlaybackMath.canStartAtDistance(false, 511.99D));
+        assertFalse(HornPlaybackMath.canStartAtDistance(false, 512.0D));
+        assertTrue(HornPlaybackMath.canStartAtDistance(true, 20_000.0D));
+        assertEquals(1.0F, HornPlaybackMath.distanceVolume(false, 256.0D));
+        assertEquals(0.5F, HornPlaybackMath.distanceVolume(false, 384.0D));
+        assertEquals(0.0F, HornPlaybackMath.distanceVolume(false, 512.0D));
+        assertEquals(0.0F, HornPlaybackMath.distanceVolume(false, 20_000.0D));
+        assertEquals(1.0F, HornPlaybackMath.distanceVolume(true, 384.0D));
+        assertEquals(1.0F, HornPlaybackMath.distanceVolume(true, 20_000.0D));
     }
 }

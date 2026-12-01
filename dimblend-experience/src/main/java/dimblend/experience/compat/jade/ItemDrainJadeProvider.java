@@ -2,15 +2,12 @@ package dimblend.experience.compat.jade;
 
 import com.simibubi.create.content.fluids.drain.ItemDrainBlockEntity;
 
-import dimblend.experience.Config;
 import dimblend.experience.DimBlend;
 import dimblend.experience.compat.create.ItemDrainGrowthBoost;
 import dimblend.experience.compat.create.ItemDrainHud;
-import dimblend.experience.compat.create.ItemDrainNetherEvaporation;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.Fluids;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.fluids.FluidStack;
@@ -26,7 +23,7 @@ import snownee.jade.api.config.IPluginConfig;
  *
  * <p>数据通道：Jade 只在玩家注视目标时按自身节流同步 server data，无全局流量。
  * 服务端写入当前水量（mb，只认水，口径同 {@code ItemDrainIrrigation}）、催熟剩余
- * tick（{@code countdown*10}，未在计时为 -1）以及"是否正在下界蒸发"和覆盖面宽
+ * tick（{@code countdown*10}，未在计时为 -1）、下界蒸发和遮挡状态，以及覆盖面宽
  * （{@code 2 * itemDrainCoverageRadius + 1}，默认 7）；客户端按 Config 副本组装文案
  * （{@link ItemDrainHud#hudLines}，与护目镜共用）。</p>
  *
@@ -42,6 +39,7 @@ public final class ItemDrainJadeProvider implements IServerDataProvider<BlockAcc
     private static final String TAG_WATER_MB = "WaterMb";
     private static final String TAG_BOOST_TICKS_LEFT = "BoostTicksLeft";
     private static final String TAG_EVAPORATING = "Evaporating";
+    private static final String TAG_OBSTRUCTED = "Obstructed";
     private static final String TAG_COVERAGE_DIAMETER = "CoverageDiameter";
 
     private ItemDrainJadeProvider() {
@@ -59,22 +57,15 @@ public final class ItemDrainJadeProvider implements IServerDataProvider<BlockAcc
                 waterMb = stored.getAmount();
             }
         }
-        data.putInt(TAG_WATER_MB, waterMb);
         int countdown = ((ItemDrainGrowthBoost.HasState) be).dimblend$growthState().countdown;
-        data.putInt(TAG_BOOST_TICKS_LEFT, countdown > 0 ? countdown * 10 : -1);
-        boolean evaporating = false;
-        int diameter = 1;
-        if (Config.isLoaded()) {
-            int radius = Config.ITEM_DRAIN_COVERAGE_RADIUS.get();
-            diameter = 2 * radius + 1;
-            Level level = accessor.getLevel();
-            evaporating = ItemDrainHud.shouldShowEvaporating(waterMb,
-                    ItemDrainNetherEvaporation.isNetherBiome(level, be.getBlockPos()),
-                    Config.ITEM_DRAIN_NETHER_EVAPORATION.get(),
-                    Config.ITEM_DRAIN_NETHER_EVAPORATION_RATE_MB_PER_SECOND.get());
-        }
-        data.putBoolean(TAG_EVAPORATING, evaporating);
-        data.putInt(TAG_COVERAGE_DIAMETER, diameter);
+        int boostTicksLeft = countdown > 0 ? countdown * 10 : -1;
+        ItemDrainHud.Snapshot snapshot = ItemDrainHud.snapshot(accessor.getLevel(), be.getBlockPos(), waterMb,
+                boostTicksLeft);
+        data.putInt(TAG_WATER_MB, snapshot.waterMb());
+        data.putInt(TAG_BOOST_TICKS_LEFT, boostTicksLeft);
+        data.putBoolean(TAG_EVAPORATING, snapshot.evaporating());
+        data.putBoolean(TAG_OBSTRUCTED, snapshot.obstructed());
+        data.putInt(TAG_COVERAGE_DIAMETER, snapshot.coverageDiameter());
     }
 
     @Override
@@ -87,6 +78,7 @@ public final class ItemDrainJadeProvider implements IServerDataProvider<BlockAcc
                 data.getInt(TAG_WATER_MB),
                 data.getInt(TAG_BOOST_TICKS_LEFT),
                 data.getBoolean(TAG_EVAPORATING),
+                data.getBoolean(TAG_OBSTRUCTED),
                 data.contains(TAG_COVERAGE_DIAMETER) ? data.getInt(TAG_COVERAGE_DIAMETER) : 0);
         for (var line : ItemDrainHud.hudLines(snapshot)) {
             tooltip.add(line);

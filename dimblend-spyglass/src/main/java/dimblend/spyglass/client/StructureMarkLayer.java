@@ -25,7 +25,8 @@ import org.joml.Vector3f;
 /**
  * Draws one {@code ?} or {@code !} above every structure in range: {@code ?} for an outline replayed
  * from the seed (no blocks exist yet), {@code !} for a structure read from a saved chunk. The
- * selected structure is drawn in brackets, {@code [?]} or {@code [!]}.
+ * selected structure is drawn in brackets, {@code [?]} or {@code [!]}. Another player's mark
+ * adds angle brackets around that text while preserving the core glyph's position and box.
  *
  * <p>The layer sits directly <b>below</b> {@link VanillaGuiLayers#CAMERA_OVERLAYS}, the layer that
  * draws the spyglass scope, so the vanilla lens texture and its four black fills mask these marks
@@ -191,6 +192,13 @@ public final class StructureMarkLayer {
             pose.pushPose();
             pose.scale(MarkLayout.GLYPH_SCALE, MarkLayout.GLYPH_SCALE, 1.0F);
             pose.translate(x / MarkLayout.GLYPH_SCALE, y / MarkLayout.GLYPH_SCALE, 0.0F);
+            boolean markedByAnotherPlayer = label.structure() != null
+                    && SpyglassClientState.markedByAnotherPlayer(minecraft.level, label.structure().entry().key());
+            if (markedByAnotherPlayer) {
+                // Offset only the drawn text so the core glyph keeps its original position.
+                pose.translate(-font.getSplitter().stringWidth(MarkerGlyph.OTHER_MARK_LEFT), 0.0F, 0.0F);
+                glyph = MarkerGlyph.wrapOtherMark(glyph);
+            }
             graphics.drawString(font, glyph, 0, 0, COLOR, true);
             pose.popPose();
         }
