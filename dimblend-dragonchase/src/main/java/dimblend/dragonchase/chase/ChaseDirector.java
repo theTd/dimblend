@@ -104,7 +104,9 @@ public final class ChaseDirector {
         if (level != null) {
             clearPresentation(level);
             DragonChaseSavedData data = DragonChaseSavedData.get(level);
-            DragonCars.releaseNestTicket(level, ChaseTrackScan.byId(level, data.nestId));
+            if (!isNestForceLoadProtected(level, data.nestId)) {
+                DragonCars.releaseNestTicket(level, ChaseTrackScan.byId(level, data.nestId));
+            }
             data.nestTicketEnsured = false;
         }
     }
@@ -139,11 +141,7 @@ public final class ChaseDirector {
         if (!level.dimension().equals(DimBlendRegistries.ROTATING_LEVEL)) {
             return false;
         }
-        DragonChaseSavedData data = DragonChaseSavedData.get(level);
-        return data.nestId != null
-                && data.nestId.equals(subLevelId)
-                && (data.phase == DragonChaseSavedData.Phase.WAITING
-                        || data.phase == DragonChaseSavedData.Phase.ACTIVE);
+        return DragonChaseSavedData.get(level).isNestForceLoadProtected(subLevelId);
     }
 
     private static void tick(ServerLevel level) {

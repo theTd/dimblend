@@ -55,12 +55,32 @@ public abstract class WhistleHornBlockMixin {
         // 先对账特殊模式：邻接引擎变化可能在本拍发生，进入转换会重置音高与尺寸
         TrainHorn.reconcile(serverLevel, pos, current);
         BlockState after = level.getBlockState(pos);
+        if (!(after.getBlock() instanceof WhistleBlock)) {
+            return;
+        }
         boolean powered = after.getValue(WhistleBlock.POWERED);
         // 2026-10-31「沿开始、电平结束」：上升沿起播，下降沿立即停，电平不变则不动
         if (!previouslyPowered && powered) {
             TrainHorn.onPoweredEdge(serverLevel, pos, after);
         } else if (previouslyPowered && !powered) {
-            TrainHorn.onPoweredFall(serverLevel, pos, after);
+            TrainHorn.onPoweredFall(serverLevel, pos);
+        }
+    }
+
+    @Inject(method = "onRemove", at = @At("HEAD"), require = 1, allow = 1)
+    private void dimblend$trackHornPower(BlockState state, Level level, BlockPos pos, BlockState newState,
+            boolean isMoving, CallbackInfo ci) {
+        if (!(level instanceof ServerLevel serverLevel)) {
+            return;
+        }
+        if (!newState.is(state.getBlock())) {
+            TrainHorn.onWhistleRemoved(serverLevel, pos);
+            return;
+        }
+        boolean wasPowered = state.getValue(WhistleBlock.POWERED);
+        boolean powered = newState.getValue(WhistleBlock.POWERED);
+        if (wasPowered != powered) {
+            TrainHorn.recordPowerChange(serverLevel, pos, wasPowered, powered);
         }
     }
 

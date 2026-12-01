@@ -8,15 +8,13 @@ import net.minecraft.world.level.chunk.storage.IOWorker;
 
 /**
  * Decouples {@link RegionPurgeController} from Sable classloading when Sable is not installed.
- * Only {@link RegionSablePurger} touches {@code dev.ryanhcode.sable.*} classes.
+ * Optional Sable implementation types stay in {@link RegionSablePurger}.
  */
 interface SablePurgeBridge {
 
     /**
-     * Releases force-load tickets on unmanned Sable chains once they remain continuously eligible
-     * for {@code idleTicks}. There is deliberately no keep-distance term: a car parked behind the
-     * keep window is exactly the abandoned corridor chassis this must unticket, and unticketing is
-     * reversible (it reloads from its holding chunk if a player comes back).
+     * Releases force-load tickets on unmanned Sable chains that stay eligible and outside
+     * the online travel window for {@code idleTicks}.
      *
      * @return number of chains whose force-load tickets were removed this scan
      */
@@ -24,6 +22,7 @@ interface SablePurgeBridge {
             ServerLevel level,
             long nowTick,
             long idleTicks,
+            SableTravelWindow travelWindow,
             LongPredicate inPlotGrid,
             PurgeAction action);
 
@@ -33,16 +32,18 @@ interface SablePurgeBridge {
      * by purges that ran before the orphan entry existed; nothing else ever revisits them. The
      * same protection rules as {@link #releaseRemoteForceLoads} apply (player safety box,
      * force-load guard, plot grid, persistent chunk tickets), and deletion goes through the same
-     * holding-map/plot/tracking cleanup as {@link #purgeRegion}.
+     * holding-map/plot/tracking cleanup as {@link #purgeRegion}. The same bounded sweep can
+     * remove abandoned chains from terrain retained by offline anchors.
      *
      * @param terrainRegionsOnDisk terrain regions still on disk after this scan's deletions
      * @return number of sub-levels removed
      */
-    int purgeOrphans(
+    int sweepHoldingEntries(
             ServerLevel level,
             LongSet terrainRegionsOnDisk,
             LongPredicate inPlotGrid,
             LongPredicate protectedRegion,
+            SableAbandonment.Scan abandonment,
             PurgeAction action,
             @Nullable IOWorker entityWorker,
             @Nullable IOWorker poiWorker);

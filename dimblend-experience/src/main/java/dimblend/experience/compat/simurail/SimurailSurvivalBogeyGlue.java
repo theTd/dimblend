@@ -2,6 +2,7 @@ package dimblend.experience.compat.simurail;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 import com.crystaelix.simurail.api.bogey.BogeyRenderedType;
 import com.crystaelix.simurail.api.bogey.menu.BogeyCategory;
@@ -9,17 +10,16 @@ import com.crystaelix.simurail.api.bogey.menu.BogeyEntry;
 import com.crystaelix.simurail.api.bogey.menu.BogeyEntryCategory;
 import com.crystaelix.simurail.api.bogey.menu.BogeyMenuManager;
 import com.crystaelix.simurail.api.bogey.menu.BogeyMenuSelection;
+import com.crystaelix.simurail.content.bogey.PhysicsBogeyBlockEntity;
 import com.crystaelix.simurail.content.bogey.PhysicsBogeyOptions;
-import java.util.Optional;
+import com.simibubi.create.content.kinetics.KineticNetwork;
 
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.Level;
 
 /**
- * 把 {@link SimurailSurvivalBogeyRules} 的名单翻译成 Simurail 菜单/选项对象。
- *
- * <p>所有 Simurail 类型只出现在这里：规则本体保持纯函数（可单测），
- * 本类只在 mixin 的生存模式分支里被调用，创造模式不会触达。</p>
+ * 将转向架规则应用到 Simurail 菜单和选项，并同步 Create 网络应力。
  */
 public final class SimurailSurvivalBogeyGlue {
 
@@ -53,6 +53,17 @@ public final class SimurailSurvivalBogeyGlue {
             }
         }
         return merged;
+    }
+
+    public static void updateNetworkStress(PhysicsBogeyBlockEntity bogey) {
+        Level level = bogey.getLevel();
+        if (level == null || level.isClientSide() || bogey.isRemoved() || !bogey.hasNetwork()) {
+            return;
+        }
+        KineticNetwork network = bogey.getOrCreateNetwork();
+        if (network != null) {
+            network.updateStressFor(bogey, bogey.calculateStressApplied());
+        }
     }
 
     public static boolean isAllowedType(BogeyRenderedType type) {

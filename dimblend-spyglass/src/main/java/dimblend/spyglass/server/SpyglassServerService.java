@@ -3,8 +3,11 @@ package dimblend.spyglass.server;
 import dimblend.api.RegionLanes;
 import dimblend.spyglass.DimBlendSpyglass;
 import dimblend.spyglass.net.SpyglassBusyPayload;
+import dimblend.spyglass.net.SpyglassOtherMarksPayload;
+import dimblend.spyglass.net.SpyglassSetMarkPayload;
 import dimblend.spyglass.net.SpyglassSnapshotPayload;
 import dimblend.spyglass.structure.SpyglassStructureTags;
+import dimblend.spyglass.structure.StructureKey;
 import dimblend.spyglass.structure.StructureOutline;
 import dimblend.worldgen.RotatingChunkGenerator;
 import dimblend.worldgen.StructureStateBand;
@@ -48,6 +51,7 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
  * Drives the server side of the spyglass feature.
@@ -86,13 +90,7 @@ public final class SpyglassServerService {
     public static void onServerTick(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
         if (server.getTickCount() % SpyglassRefreshPolicy.POLL_INTERVAL_TICKS == 0) {
-            if (current == null || current.server != server) {
-                if (current != null) {
-                    current.close();
-                }
-                current = new Session(server);
-            }
-            current.tick();
+            sessionFor(server).tick();
         }
         // The busy flag is cheap to reconcile every tick, and the client shows it while the scan
         // executor is still working, independently of the 10-tick poll.
@@ -103,12 +101,25 @@ public final class SpyglassServerService {
     }
 
     @SubscribeEvent
+    public static void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            sessionFor(player.server).syncMarks(player);
+        }
+    }
+
+    @SubscribeEvent
     public static void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             SpyglassSourceService.removeViewer(player.getUUID());
             Session session = current;
             if (session != null && player.server == session.server) {
-                PlayerState state = session.states.remove(player.getUUID());
+                UUID playerId = player.getUUID();
+                ResourceKey<Level> oldDimension = session.marks.remove(playerId);
+                if (oldDimension != null) {
+                    // The logout event fires before PlayerList removes the departing player.
+                    session.broadcastMarks(oldDimension, playerId);
+                }
+                PlayerState state = session.states.remove(playerId);
                 if (state != null) {
                     session.cancel(state);
                 }
@@ -125,6 +136,28 @@ public final class SpyglassServerService {
             if (state != null) {
                 session.cancel(state);
             }
+            session.syncArrival(player);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
+        Session session = current;
+        if (session != null && event.getEntity() instanceof ServerPlayer player
+                && player.server == session.server) {
+            session.syncArrival(player);
+        }
+    }
+
+    public static void setMark(ServerPlayer player, SpyglassSetMarkPayload payload) {
+        Session session = current;
+        UUID playerId = player.getUUID();
+        if (session == null || session.server != player.server
+                || session.server.getPlayerList().getPlayer(playerId) != player) {
+            return;
+        }
+        for (ResourceKey<Level> dimension : session.marks.update(playerId, player.level().dimension(), payload)) {
+            session.broadcastMarks(dimension, null);
         }
     }
 
@@ -161,6 +194,16 @@ public final class SpyglassServerService {
         SpyglassSourceService.reset();
     }
 
+    private static Session sessionFor(MinecraftServer server) {
+        if (current == null || current.server != server) {
+            if (current != null) {
+                current.close();
+            }
+            current = new Session(server);
+        }
+        return current;
+    }
+
     private static void closeSession(MinecraftServer server) {
         if (current != null && current.server == server) {
             current.close();
@@ -171,6 +214,7 @@ public final class SpyglassServerService {
     private static final class Session {
         private final MinecraftServer server;
         private final Map<UUID, PlayerState> states = new HashMap<>();
+        private final SpyglassPlayerMarks marks = new SpyglassPlayerMarks();
         private final Map<String, Long> warningTimes = new HashMap<>();
         private final ThreadPoolExecutor executor;
         /** Seed-only replay for chunks with no saved start; carries its own bounded cache. */
@@ -192,6 +236,34 @@ public final class SpyglassServerService {
                         thread.setDaemon(true);
                         return thread;
                     });
+        }
+
+        private void syncArrival(ServerPlayer player) {
+            ResourceKey<Level> oldDimension = this.marks.arrive(player.getUUID(), player.level().dimension());
+            if (oldDimension != null) {
+                broadcastMarks(oldDimension, player.getUUID());
+            }
+            syncMarks(player);
+        }
+
+        private void broadcastMarks(ResourceKey<Level> dimension, @Nullable UUID departingPlayer) {
+            for (ServerPlayer player : this.server.getPlayerList().getPlayers()) {
+                if (dimension.equals(player.level().dimension()) && !player.getUUID().equals(departingPlayer)) {
+                    syncMarks(player);
+                }
+            }
+        }
+
+        private void syncMarks(ServerPlayer player) {
+            ResourceKey<Level> dimension = player.level().dimension();
+            List<StructureKey> keys = List.copyOf(this.marks.otherMarks(player.getUUID(), dimension));
+            int start = 0;
+            do {
+                int end = start + Math.min(SpyglassOtherMarksPayload.MAX_KEYS, keys.size() - start);
+                PacketDistributor.sendToPlayer(player,
+                        new SpyglassOtherMarksPayload(dimension, start != 0, keys.subList(start, end)));
+                start = end;
+            } while (start < keys.size());
         }
 
         private void tick() {
@@ -570,7 +642,9 @@ public final class SpyglassServerService {
                         limited.totalPieces(),
                         outcome.readErrors().total());
                 reportReadErrors(request, outcome.readErrors());
-                SpyglassSnapshotPayload.sendTo(player, request.sequence(), limited.structures());
+                List<StructureOutline> delivered = limited.structures();
+                SpyglassSnapshotPayload.sendTo(player, request.sequence(), delivered);
+                this.marks.recordDelivery(player.getUUID(), request.dimension(), delivered);
             } catch (RuntimeException exception) {
                 warnLimited(
                         "send",
@@ -743,6 +817,7 @@ public final class SpyglassServerService {
                 cancel(state);
             }
             this.states.clear();
+            this.marks.clear();
             this.executor.shutdownNow();
         }
     }

@@ -26,10 +26,14 @@ class CoreSyncLifecycleTest {
         // exercised directly below with two players' real dedup entries.
         String source = Files.readString(TestSourceTree.mainFile("java/dimblend/network/CorePlayerSync.java"));
         for (String event : List.of("PlayerLoggedIn", "PlayerChangedDimension", "PlayerRespawn")) {
-            assertTrue(source.contains("addListener(CorePlayerSync::on" + event + ")"), event);
+            String priority = event.equals("PlayerLoggedIn") ? "EventPriority.LOWEST, " : "";
+            assertTrue(source.contains("addListener(" + priority + "CorePlayerSync::on" + event + ")"), event);
             assertTrue(source.contains("on" + event + "(PlayerEvent." + event + "Event event) {\n"
                     + "        pushPlayerBaseline(event);"), event);
         }
+        int hint = source.indexOf("sendLoginTrainHint(player);");
+        assertTrue(hint > source.indexOf("private static void onPlayerLoggedIn"));
+        assertTrue(hint < source.indexOf("private static void onPlayerChangedDimension"));
         int clear = source.indexOf("forgetPlayerSync(player.getUUID());");
         assertTrue(clear >= 0);
         for (String sync : List.of("BAND_INFO", "BAND_LANE", "TIME_LOCK", "BandTrainSync", "ForceLoadedSableSync")) {

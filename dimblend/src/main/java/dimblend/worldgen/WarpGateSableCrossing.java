@@ -175,7 +175,7 @@ public final class WarpGateSableCrossing {
                 CrewGate crew) {
             AABB box = worldBox(sub);
             int slabX = overlappingGate(level, rotating, box);
-            if (slabX < 0) {
+            if (slabX == BandSeam.NO_SEAM) {
                 // Not in a gate: re-arm the effects and let the remembered side follow the box out.
                 INSIDE.remove(sub.getUniqueId());
                 refreshClearSide(sub.getUniqueId(), box);
@@ -225,7 +225,7 @@ public final class WarpGateSableCrossing {
 
         private static void collectCrew(ServerLevel level, CrewGate crew) {
             for (ServerPlayer player : level.players()) {
-                crew.observe(player.serverLevel() == level, player.isAlive(), () ->
+                crew.observe(player.serverLevel() == level, player.isAlive() && !player.isSpectator(), () ->
                         SableCompanion.INSTANCE.getTrackingOrVehicleSubLevel(player) instanceof ServerSubLevel attached
                                 && attached.getLevel() == level && !attached.isRemoved() ? attached.getUniqueId() : null);
             }
@@ -336,26 +336,26 @@ public final class WarpGateSableCrossing {
     }
 
     /**
-     * The X of the first gate slab this box overlaps, or -1.
+     * The X of the first gate slab this box overlaps, or {@link BandSeam#NO_SEAM}.
      *
-     * <p>{@link BandSeam#overlappedSeamColumn} already answers exactly this for the corridor
+     * <p>{@link BandSeam#findOverlappedSeamColumn} already answers this for the corridor
      * cross-section; it is reused rather than re-derived so the sweep and the walking player's
      * safety net can never disagree about where a seam is. In frameless mode the gate cells are
      * the carving cross-section itself (no blocks to read); legacy saves still confirm the real
      * {@code warp_gate} blocks.
      */
     private static int overlappingGate(ServerLevel level, RotatingChunkGenerator rotating, AABB box) {
-        int slabX = BandSeam.overlappedSeamColumn(rotating,
+        int slabX = BandSeam.findOverlappedSeamColumn(rotating,
                 box.minX, box.maxX, box.minY, box.maxY, box.minZ, box.maxZ);
-        if (slabX < 0) {
-            return -1;
+        if (slabX == BandSeam.NO_SEAM) {
+            return BandSeam.NO_SEAM;
         }
         int maxDy = BandSeam.isFramelessSeam()
                 ? BandSeam.seamMaxDy(rotating, slabX)
                 : OakTrackCorridor.VAULT_APEX_DY;
         // The column rule says a seam exists at this X; confirm the cells the box really touches
         // are gate cells, so a carved-out or replaced legacy column is not treated as a gate.
-        return overlappingCells(level, box, slabX, maxDy).isEmpty() ? -1 : slabX;
+        return overlappingCells(level, box, slabX, maxDy).isEmpty() ? BandSeam.NO_SEAM : slabX;
     }
 
     /** The gate cells this box overlaps inside slab column {@code slabX}. */

@@ -15,12 +15,15 @@ import com.simibubi.create.foundation.blockEntity.SyncedBlockEntity;
 
 import dimblend.experience.DimBlend;
 import dimblend.experience.ModSounds;
+import dimblend.experience.compat.create.HornPlaybackMath.SignalHistory;
 import dimblend.experience.compat.sable.SableWorldPosition;
+import dimblend.experience.exploration.RotatingDimension;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.entity.player.Player;
@@ -34,6 +37,9 @@ import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.registries.DeferredHolder;
 
 import org.jetbrains.annotations.Nullable;
+
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * 列车汽笛（需求追加 2026-10-21、同日两轮拍板、2026-10-24 修订、2026-10-26 音高改版、
@@ -75,7 +81,7 @@ import org.jetbrains.annotations.Nullable;
  * {@link HornPlaybackMath#DEBOUNCE_TICKS} tick 去抖，存服务端 BE
  * （{@link TrainHornStateAccess}，纯内存不落盘，区块卸载/重进清零——同 SteamEngineOverload
  * 口径）。音高刻度与特殊模式标志则相反：落盘并随 BE 更新包同步客户端。</li>
- * <li>声音下发：自定义 payload 广播到投影后世界坐标 528 格内玩家；客户端
+ * <li>声音下发：旋转维度全维度广播并跳过距离衰减，其他维度广播到投影后世界坐标 528 格内玩家；客户端
  * {@code TrainHornSoundInstance} 每 tick 按 256 格全音量 / 512 格衰减至零的曲线
  * 手算音量（Attenuation.NONE，OpenAL 不做距离衰减但保留方向性声像），
  * 无视遮挡。Sable 结构上按结构当前世界位置播（{@link SableWorldPosition} 投影）。</li>
@@ -83,12 +89,9 @@ import org.jetbrains.annotations.Nullable;
  */
 public final class TrainHorn {
 
-    /** 距离曲线：256 格内全音量。 */
-    public static final double FLAT_RADIUS = 256.0D;
-    /** 距离曲线：512 格衰减至零（以外静音）。 */
-    public static final double MAX_RADIUS = 512.0D;
-    /** 服务端广播半径（世界坐标，略大于 MAX_RADIUS 留余量）。 */
-    private static final double BROADCAST_RADIUS = MAX_RADIUS + 16.0D;
+    private static final SignalHistory NO_SIGNAL = new SignalHistory(false, -1L);
+    private static final SignalHistory INITIAL_HIGH = new SignalHistory(true, -1L);
+    private static final Map<ResourceKey<Level>, Map<BlockPos, SignalHistory>> SIGNALS = new HashMap<>();
 
     /** 音高刻度下限/上限：v = tenths / 10 ∈ [0.0, 2.0]。 */
     public static final int PITCH_TENTHS_MIN = 0;
@@ -188,7 +191,10 @@ public final class TrainHorn {
         access.dimblend$setHornPitch(pitch);
         // 实机排障（2026-10-23 报"音高仍反"）：留下服务端权威的 音高刻度→播放音高 证据
         DimBlend.LOGGER.debug("train horn at {}: kind={}, tenths={}, pitch={}", pos, kind, tenths, pitch);
-        broadcast(level, pos, new TrainHornPayload(pos, (byte) kind.ordinal(), pitch, true));
+        Map<BlockPos, SignalHistory> signals = SIGNALS.get(level.dimension());
+        SignalHistory signal = signals == null ? NO_SIGNAL : signals.getOrDefault(pos, NO_SIGNAL);
+        broadcast(level, new TrainHornPayload(pos, (byte) kind.ordinal(), pitch, true,
+                RotatingDimension.is(level), signal.riseFadeInTicks(now)));
     }
 
     /**
@@ -199,7 +205,11 @@ public final class TrainHorn {
      * 这推翻了 2026-10-26 规则 B 的「断电不清锁、不下发停止包」。素材已经自然播完
      * 则什么都不做——此时没有声音可停。</p>
      */
-    public static void onPoweredFall(ServerLevel level, BlockPos pos, BlockState state) {
+    public static void onPoweredFall(ServerLevel level, BlockPos pos) {
+        stopPlaying(level, pos);
+    }
+
+    private static void stopPlaying(ServerLevel level, BlockPos pos) {
         BlockEntity be = level.getBlockEntity(pos);
         if (!(be instanceof TrainHornStateAccess access)) {
             return;
@@ -214,8 +224,34 @@ public final class TrainHorn {
         float pitch = access.dimblend$hornPitch();
         // 清锁（0 = 未锁定），下一条上升沿立刻可起播
         access.dimblend$setHornLock(0L, kind);
-        DimBlend.LOGGER.debug("train horn at {}: power lost, stop broadcast (kind={})", pos, kind);
-        broadcast(level, pos, new TrainHornPayload(pos, (byte) kind, pitch, false));
+        DimBlend.LOGGER.debug("train horn at {}: stop broadcast (kind={})", pos, kind);
+        broadcast(level, new TrainHornPayload(pos, (byte) kind, pitch, false, RotatingDimension.is(level), 0));
+    }
+
+    /** 方块状态变化提供实际红石电平，素材播完后也会记录下降沿。 */
+    public static void recordPowerChange(ServerLevel level, BlockPos pos, boolean wasPowered, boolean powered) {
+        long now = level.getGameTime();
+        SIGNALS.computeIfAbsent(level.dimension(), key -> new HashMap<>())
+                .compute(pos.immutable(), (key, history) -> {
+                    SignalHistory before = history != null ? history : (wasPowered ? INITIAL_HIGH : NO_SIGNAL);
+                    return before.withPower(powered, now);
+                });
+    }
+
+    public static void onWhistleRemoved(ServerLevel level, BlockPos pos) {
+        Map<BlockPos, SignalHistory> signals = SIGNALS.get(level.dimension());
+        if (signals != null) {
+            signals.remove(pos);
+        }
+        stopPlaying(level, pos);
+    }
+
+    static void clearSignals(ResourceKey<Level> dimension) {
+        SIGNALS.remove(dimension);
+    }
+
+    static void clearSignals() {
+        SIGNALS.clear();
     }
 
     /**
@@ -239,11 +275,16 @@ public final class TrainHorn {
         return since >= 0L && since <= HornPlaybackMath.DEBOUNCE_TICKS;
     }
 
-    private static void broadcast(ServerLevel level, BlockPos pos, TrainHornPayload payload) {
-        Vec3 world = SableWorldPosition.project(level, pos.getCenter());
+    private static void broadcast(ServerLevel level, TrainHornPayload payload) {
         Packet<?> packet = new ClientboundCustomPayloadPacket(payload);
-        level.getServer().getPlayerList()
-                .broadcast(null, world.x, world.y, world.z, BROADCAST_RADIUS, level.dimension(), packet);
+        var players = level.getServer().getPlayerList();
+        if (payload.dimensionWide()) {
+            players.broadcastAll(packet, level.dimension());
+        } else {
+            Vec3 world = SableWorldPosition.project(level, payload.pos().getCenter());
+            players.broadcast(null, world.x, world.y, world.z, HornPlaybackMath.BROADCAST_RADIUS,
+                    level.dimension(), packet);
+        }
     }
 
     /**
@@ -275,6 +316,11 @@ public final class TrainHorn {
         BlockEntity be = level.getBlockEntity(pos);
         if (!(be instanceof TrainHornStateAccess access)) {
             return;
+        }
+        if (level instanceof ServerLevel serverLevel && state.getOptionalValue(WhistleBlock.POWERED).orElse(false)) {
+            // 放置或载入时可能已经得电，现有的红石边沿历史优先。
+            SIGNALS.computeIfAbsent(serverLevel.dimension(), key -> new HashMap<>())
+                    .putIfAbsent(pos.immutable(), INITIAL_HIGH);
         }
         boolean special = kindAt(level, pos, state) != null;
         if (special == access.dimblend$specialMode()) {

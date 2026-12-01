@@ -9,12 +9,12 @@ import java.util.function.Predicate;
 
 /**
  * E7' 无人值守刹车锁存的纯函数。
- * 速度单位与转向架 {@code visualSpeed} 一致（1 b/s = 1 m/s），坐标均为世界坐标。
+ * 速度单位与转向架 {@code visualSpeed} 一致（1 b/s = 1 m/s）。
  */
 public final class TrainDeadmanMath {
 
-    /** One bogey, in world coordinates; speed is the magnitude of visualSpeed in m/s. */
-    public record Probe(double x, double y, double z, double speed) {
+    /** One bogey's absolute visualSpeed in m/s. */
+    public record Probe(double speed) {
     }
 
     /** A loaded Sable carriage and its actual automatic-coupler connections. */
@@ -74,39 +74,19 @@ public final class TrainDeadmanMath {
      *
      * <p>奖励车厢是自带马达、拉杆一拉就自行往 x+ 走的可搜刮小车，没有司机值守这回事。
      * 若把它的车架算进这套判定，它自己的移动会被读成「编组在动且无人值守」，锁存当场把它刹死。
-     * 因此它既不提供「编组在动」的证据，也不当距离判定里的最近车架锚点；它挂在玩家列车上时，
-     * 列车自己的车架照旧判定，锁存仍会传播到它（那是列车的规则，不是它的）。
+     * 它挂在玩家列车上时，列车自己的车架照旧判定速度，玩家站在奖励车厢上也算值守，
+     * 锁存仍会传播到整个编组。
      */
     public static List<Probe> crewProbes(List<Probe> probes, boolean rewardWagon) {
         return rewardWagon ? List.of() : probes;
-    }
-
-    /** 编组上离给定点最近的车架的距离平方（距离判定不看该架速度——2026-10-15 用户口径）。 */
-    public static double nearestDistanceSq(List<Probe> group,
-                                           double px, double py, double pz) {
-        double nearestSq = Double.MAX_VALUE;
-        for (Probe probe : group) {
-            double dx = px - probe.x();
-            double dy = py - probe.y();
-            double dz = pz - probe.z();
-            double distSq = dx * dx + dy * dy + dz * dz;
-            if (distSq < nearestSq) {
-                nearestSq = distSq;
-            }
-        }
-        return nearestSq;
-    }
-
-    public record Position(double x, double y, double z) {
     }
 
     static boolean canAttend(boolean alive, boolean spectator) {
         return alive && !spectator;
     }
 
-    static boolean isUnattended(List<Probe> bogeys, List<Position> attendants, double radiusSq) {
-        return hasFast(bogeys) && attendants.stream().noneMatch(player ->
-                nearestDistanceSq(bogeys, player.x(), player.y(), player.z()) <= radiusSq);
+    static boolean isUnattended(Consist consist, Set<UUID> occupiedCarriages) {
+        return hasFast(consist.bogeys()) && consist.carriageIds().stream().noneMatch(occupiedCarriages::contains);
     }
 
     /** Initial observation establishes a baseline; any subsequent raw signal-level change is an edge. */

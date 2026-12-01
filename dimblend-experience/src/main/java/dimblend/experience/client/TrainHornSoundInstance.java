@@ -1,6 +1,6 @@
 package dimblend.experience.client;
 
-import dimblend.experience.compat.create.TrainHorn;
+import dimblend.experience.compat.create.HornPlaybackMath;
 import dimblend.experience.compat.sable.SableWorldPosition;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -18,7 +18,7 @@ import net.minecraft.world.phys.Vec3;
  * <li><b>距离曲线</b>：{@code Attenuation.NONE} 关闭 OpenAL 距离衰减（
  * {@code Channel.disableAttenuation} 把距离模型设为 AL_NONE），每 tick 由本类手算
  * 音量：256 格内全音量，256→512 线性衰减至零，512 以外静音——原版 LINEAR 从 0 格
- * 就开始衰减，表达不了「256 才开始」；音量字段被引擎钳到 [0,1]
+ * 就开始衰减，表达不了「256 才开始」。全维度鸣笛跳过距离曲线；音量字段被引擎钳到 [0,1]
  * （{@code SoundEngine.calculateVolume}），曲线值域本身不超 1，无钳制失真。</li>
  * <li><b>方向性（立体声）</b>：非 relative 的世界坐标声源 + 单声道素材，OpenAL 按
  * 听者朝向实时声像（立体声素材不做空间化，素材已转单声道）。无视遮挡（原版无遮挡机制）。</li>
@@ -36,15 +36,21 @@ import net.minecraft.world.phys.Vec3;
  */
 public class TrainHornSoundInstance extends AbstractTickableSoundInstance {
 
+    private final ClientLevel level;
     private final BlockPos plotPos;
+    private final boolean dimensionWide;
+    private final int fadeInTicks;
     private final int maxAge;
     private int age;
-    private float fadeFactor = 1.0F;
-    private boolean fadingOut;
+    private int fadeOutStartAge = -1;
 
-    public TrainHornSoundInstance(SoundEvent event, BlockPos plotPos, float pitch, int durationTicks) {
+    public TrainHornSoundInstance(SoundEvent event, ClientLevel level, BlockPos plotPos, float pitch,
+            int durationTicks, boolean dimensionWide, int fadeInTicks) {
         super(event, SoundSource.RECORDS, SoundInstance.createUnseededRandom());
+        this.level = level;
         this.plotPos = plotPos;
+        this.dimensionWide = dimensionWide;
+        this.fadeInTicks = fadeInTicks;
         this.pitch = pitch;
         this.looping = false;
         this.attenuation = Attenuation.NONE;
@@ -54,49 +60,47 @@ public class TrainHornSoundInstance extends AbstractTickableSoundInstance {
         this.x = world.x;
         this.y = world.y;
         this.z = world.z;
-        this.volume = volumeAt(world);
+        this.volume = volumeAt(world) * HornPlaybackMath.envelope(0, fadeInTicks, fadeOutStartAge);
     }
 
     void fadeOut() {
-        this.fadingOut = true;
+        if (fadeOutStartAge < 0) {
+            fadeOutStartAge = age;
+        }
+    }
+
+    @Override
+    public boolean canStartSilent() {
+        return fadeInTicks > 0;
     }
 
     @Override
     public void tick() {
+        if (Minecraft.getInstance().level != level) {
+            this.stop();
+            return;
+        }
         Vec3 world = projectPosition();
         this.x = world.x;
         this.y = world.y;
         this.z = world.z;
-        if (this.fadingOut) {
-            this.fadeFactor = Math.max(0.0F, this.fadeFactor - 0.25F);
-        }
-        this.volume = volumeAt(world) * this.fadeFactor;
-        if (this.fadeFactor <= 0.0F || ++this.age > this.maxAge) {
+        float envelope = HornPlaybackMath.envelope(++age, fadeInTicks, fadeOutStartAge);
+        this.volume = volumeAt(world) * envelope;
+        if ((fadeOutStartAge >= 0 && envelope == 0.0F) || age > maxAge) {
             this.stop();
         }
     }
 
     private Vec3 projectPosition() {
-        ClientLevel level = Minecraft.getInstance().level;
-        if (level == null) {
-            return Vec3.atCenterOf(plotPos);
-        }
         return SableWorldPosition.project(level, Vec3.atCenterOf(plotPos));
     }
 
     /** 距离曲线：256 格内 1.0，256→512 线性到 0，512 以外 0。 */
-    private static float volumeAt(Vec3 world) {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.gameRenderer.getMainCamera().getEntity() == null) {
+    private float volumeAt(Vec3 world) {
+        var camera = Minecraft.getInstance().gameRenderer.getMainCamera();
+        if (!dimensionWide && camera.getEntity() == null) {
             return 0.0F;
         }
-        double distance = mc.gameRenderer.getMainCamera().getPosition().distanceTo(world);
-        if (distance <= TrainHorn.FLAT_RADIUS) {
-            return 1.0F;
-        }
-        if (distance >= TrainHorn.MAX_RADIUS) {
-            return 0.0F;
-        }
-        return (float) ((TrainHorn.MAX_RADIUS - distance) / (TrainHorn.MAX_RADIUS - TrainHorn.FLAT_RADIUS));
+        return HornPlaybackMath.distanceVolume(dimensionWide, camera.getPosition().distanceTo(world));
     }
 }

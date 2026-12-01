@@ -30,6 +30,43 @@ public final class HornPlaybackMath {
      * 素材时长——2026-10-26 规则 B 的整段锁定已被 2026-10-31 用户改版推翻。
      */
     public static final int DEBOUNCE_TICKS = 1;
+    public static final double FLAT_RADIUS = 256.0D;
+    public static final double MAX_RADIUS = 512.0D;
+    public static final double BROADCAST_RADIUS = MAX_RADIUS + 16.0D;
+    private static final long QUIET_TICKS = 160L;
+    private static final int FADE_IN_TICKS = 40;
+    private static final int FADE_OUT_TICKS = 4;
+
+    /** 红石电平历史独立于素材的播放寿命。-1 表示尚未见到下降沿。 */
+    record SignalHistory(boolean powered, long lastPoweredEndTick) {
+        SignalHistory withPower(boolean nextPowered, long now) {
+            return new SignalHistory(nextPowered, powered && !nextPowered ? now : lastPoweredEndTick);
+        }
+
+        int riseFadeInTicks(long now) {
+            return lastPoweredEndTick < 0L || now - lastPoweredEndTick >= QUIET_TICKS ? FADE_IN_TICKS : 0;
+        }
+    }
+
+    public static boolean canStartAtDistance(boolean dimensionWide, double distance) {
+        return dimensionWide || distance < MAX_RADIUS;
+    }
+
+    public static float distanceVolume(boolean dimensionWide, double distance) {
+        if (dimensionWide || distance <= FLAT_RADIUS) {
+            return 1.0F;
+        }
+        return (float) Math.max(0.0D, (MAX_RADIUS - distance) / (MAX_RADIUS - FLAT_RADIUS));
+    }
+
+    /** 淡出开始时冻结淡入进度，使断电后包络只会下降。 */
+    public static float envelope(int age, int fadeInTicks, int fadeOutStartAge) {
+        int fadeInAge = fadeOutStartAge < 0 ? age : fadeOutStartAge;
+        float fadeIn = fadeInTicks <= 0 ? 1.0F : Math.min(1.0F, (float) fadeInAge / fadeInTicks);
+        float fadeOut = fadeOutStartAge < 0 ? 1.0F
+                : Math.max(0.0F, 1.0F - (float) (age - fadeOutStartAge) / FADE_OUT_TICKS);
+        return fadeIn * fadeOut;
+    }
 
     /** 一条边沿该做的事；{@code IDLE} = 无事可做（保持现状）。 */
     public enum Action {

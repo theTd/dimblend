@@ -14,6 +14,7 @@ package dimblend.spyglass.client;
 final class MarkerGlyph {
     static final String PREDICTED = "?";
     static final String SAVED = "!";
+    static final String OTHER_MARK_LEFT = "<";
 
     static String of(boolean predicted) {
         return predicted ? PREDICTED : SAVED;
@@ -23,6 +24,10 @@ final class MarkerGlyph {
     static String of(boolean predicted, boolean selected) {
         String glyph = of(predicted);
         return selected ? "[" + glyph + "]" : glyph;
+    }
+
+    static String wrapOtherMark(String glyph) {
+        return OTHER_MARK_LEFT + glyph + ">";
     }
 
     private MarkerGlyph() {

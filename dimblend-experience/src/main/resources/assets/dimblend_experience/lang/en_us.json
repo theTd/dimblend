@@ -375,6 +375,7 @@
   "pack.dimblend_experience.thermolith_override": "DimBlend Thermolith Mode Textures",
   "dimblend_experience.bogey.survival_styles": "Survival Styles",
   "hud.dimblend_experience.item_drain.evaporating": "Evaporating (%1$s×%2$s)",
+  "hud.dimblend_experience.item_drain.obstructed": "Obstructed",
   "item.dimblend_experience.supplement.tap_for_brew_barrel": "For Brew Barrels only",
   "item.dimblend_experience.supplement.filter_core_pocket": "In your inventory: filters the water you drink",
   "item.dimblend_experience.supplement.filter_core_frame": "Or place in a filter frame: filters piped water",

@@ -71,6 +71,11 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                     && isLoaded("sophisticatedbackpacks")
                     && classPresent("net.p3pp3rf1y.sophisticatedbackpacks.upgrades.smithing.SmithingUpgradeContainer");
         }
+        if (mixinClassName.endsWith(".compat.sophisticated.AnvilUpgradeInputSlotMixin")) {
+            return isLoaded("sophisticatedcore")
+                    && isLoaded("sophisticatedbackpacks")
+                    && classPresent("net.p3pp3rf1y.sophisticatedbackpacks.upgrades.anvil.AnvilUpgradeContainer$PersistableAnvilMenu$1");
+        }
         if (mixinClassName.contains(".compat.sophisticated.")) {
             return isLoaded("sophisticatedcore")
                     && classPresent("net.p3pp3rf1y.sophisticatedcore.common.gui.StorageContainerMenuBase");
@@ -240,6 +245,13 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".compat.coldsweat.RainWetnessShelterMixin")) {
             return isLoaded("cold_sweat") && classPresent("dev.ryanhcode.sable.util.SubLevelRainColumn");
         }
+        if (mixinClassName.endsWith(".compat.coldsweat.HearthSablePlayerGateMixin")) {
+            return isLoaded("cold_sweat")
+                    && isLoaded("sable")
+                    && classPresent("com.momosoftworks.coldsweat.common.blockentity.HearthBlockEntity")
+                    && classPresent("dev.ryanhcode.sable.companion.SableCompanion")
+                    && classPresent("dev.ryanhcode.sable.companion.SubLevelAccess");
+        }
         if (mixinClassName.endsWith(".compat.simurail.PhysicsBogeyChaseBrakeMarkerMixin")) {
             return isLoaded("simurail") && isLoaded("dimblend");
         }
@@ -264,8 +276,21 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                 || mixinClassName.endsWith(".compat.simurail.AutomaticCouplerTypeAccessor")) {
             return isLoaded("simurail");
         }
-        if (mixinClassName.endsWith(".compat.dimblend.WarpGateBlockMixin")) {
-            return isLoaded("dimblend");
+        if (mixinClassName.endsWith(".compat.simurail.PhysicsBogeyOptionsStressCapMixin")) {
+            return isLoaded("simurail")
+                    && classPresent("com.crystaelix.simurail.content.bogey.PhysicsBogeyOptions");
+        }
+        if (mixinClassName.endsWith(".compat.simurail.PhysicsBogeySetOptionsNetworkSyncMixin")) {
+            return isLoaded("simurail")
+                    && isLoaded("create")
+                    && classPresent("com.crystaelix.simurail.content.bogey.PhysicsBogeyBlockEntity")
+                    && classPresent("com.simibubi.create.content.kinetics.KineticNetwork");
+        }
+        if (mixinClassName.endsWith(".compat.simurail.PhysicsBogeyPeripheralStressCapMixin")) {
+            return isLoaded("simurail")
+                    && isLoaded("create")
+                    && isLoaded("computercraft")
+                    && classPresent("com.crystaelix.simurail.compat.computercraft.peripheral.PhysicsBogeyPeripheral");
         }
         // 玩偶兼任售货员（两套管理员已合并为同一入口）：目标分属 Create（SeatBlock /
         // StockTickerInteractionHandler / StockTickerBlockEntity / StockKeeperRequestScreen）与

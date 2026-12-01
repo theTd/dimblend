@@ -32,6 +32,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.chunk.storage.EntityStorage;
 import net.minecraft.world.level.chunk.storage.IOWorker;
 import net.minecraft.world.level.entity.EntityPersistentStorage;
@@ -117,6 +118,7 @@ public final class RegionPurgeController {
     }
 
     private final RegionPurgePlanner planner = new RegionPurgePlanner();
+    private final RegionPurgePlanner abandonmentPlanner = new RegionPurgePlanner();
     @Nullable
     private final SablePurgeBridge sablePurge = ModList.get().isLoaded("sable") ? new RegionSablePurger() : null;
     private final LongOpenHashSet inFlight = new LongOpenHashSet();
@@ -156,8 +158,18 @@ public final class RegionPurgeController {
 
     @SubscribeEvent
     public void onServerTick(ServerTickEvent.Post event) {
+        MinecraftServer server = event.getServer();
+        if (server.isRunning() && server.getTickCount() % 20 == 0
+                && ModList.get().isLoaded("sable") && ModList.get().isLoaded("simurail")) {
+            ServerLevel level = server.getLevel(DimBlendRegistries.ROTATING_LEVEL);
+            if (level != null && !level.noSave()) {
+                BogeyForceLoadReconciler.reconcile(level,
+                        new SableTravelWindow(travelCenters(level, OptionalInt.empty()), effectiveKeepChunks(server)));
+            }
+        }
         if (!RegionPurgeConfig.ENABLED.get()) {
             this.planner.clear();
+            this.abandonmentPlanner.clear();
             if (this.sablePurge != null) {
                 this.sablePurge.clear();
             }
@@ -169,14 +181,14 @@ public final class RegionPurgeController {
         if (this.followUpScanTicks > 0 && --this.followUpScanTicks == 0) {
             OptionalInt extra = this.followUpKeepChunkX != null ? this.followUpKeepChunkX : OptionalInt.empty();
             this.followUpKeepChunkX = null;
-            this.scan(event.getServer(), 0L, FORCE_SCAN_LIMIT, extra, false);
+            this.scan(server, 0L, FORCE_SCAN_LIMIT, extra, false);
             return;
         }
         if (--this.ticksUntilScan > 0) {
             return;
         }
         this.ticksUntilScan = RegionPurgeConfig.SCAN_INTERVAL_SECONDS.get() * 20;
-        this.scan(event.getServer(), RegionPurgeConfig.IDLE_SECONDS.get() * 20L,
+        this.scan(server, RegionPurgeConfig.IDLE_SECONDS.get() * 20L,
                 RegionPurgeConfig.MAX_REGIONS_PER_SCAN.get(), OptionalInt.empty(), false);
     }
 
@@ -196,6 +208,7 @@ public final class RegionPurgeController {
     private void reset() {
         this.epoch++;
         this.planner.clear();
+        this.abandonmentPlanner.clear();
         if (this.sablePurge != null) {
             this.sablePurge.clear();
         }
@@ -294,6 +307,7 @@ public final class RegionPurgeController {
         }
         if (level.noSave()) {
             this.planner.clear();
+            this.abandonmentPlanner.clear();
             if (this.sablePurge != null) {
                 this.sablePurge.clear();
             }
@@ -348,6 +362,7 @@ public final class RegionPurgeController {
             return;
         }
         if (!RegionPurgeConfig.ENABLED.get()) {
+            this.abandonmentPlanner.clear();
             if (this.sablePurge != null) {
                 this.sablePurge.clear();
             }
@@ -356,6 +371,7 @@ public final class RegionPurgeController {
         }
         if (level.noSave()) {
             this.planner.clear();
+            this.abandonmentPlanner.clear();
             if (this.sablePurge != null) {
                 this.sablePurge.clear();
             }
@@ -370,6 +386,7 @@ public final class RegionPurgeController {
         this.lastBusyRegions = busy.size();
         if (centers.length == 0) {
             this.planner.clear();
+            this.abandonmentPlanner.clear();
             if (this.sablePurge != null) {
                 this.sablePurge.clear();
             }
@@ -390,6 +407,7 @@ public final class RegionPurgeController {
                     level,
                     now,
                     idleTicks,
+                    new SableTravelWindow(travelCenters(level, extraKeepChunkX), keep),
                     key -> inSablePlotGrid(level, key),
                     action);
             if (allowFollowUpScan && idleTicks == 0L && unticketed > 0) {
@@ -423,6 +441,7 @@ public final class RegionPurgeController {
                 matched++;
             }
         }
+        int abandonmentBudget = limit - matched;
         int swept = 0;
         for (long key : headerOnly) {
             if (swept >= HEADER_ONLY_PER_SCAN) {
@@ -435,21 +454,30 @@ public final class RegionPurgeController {
                 swept++;
             }
         }
-        int orphans = 0;
+        int sweptSables = 0;
         if (this.sablePurge != null && action.stillActive().getAsBoolean()) {
-            orphans = this.sablePurge.purgeOrphans(
+            SableAbandonment abandonment = this.abandonmentProtection(level, extraKeepChunkX);
+            // The holding-file cursor orders this sweep; keep every idle candidate eligible for it.
+            long[] abandonedReady = this.abandonmentPlanner.plan(
+                    remainingTerrainRegions, abandonment::isOfflineKept, key -> 0,
+                    now, idleTicks, Integer.MAX_VALUE);
+            SableAbandonment.Scan abandoned = new SableAbandonment.Scan(
+                    new LongOpenHashSet(abandonedReady), abandonmentBudget,
+                    () -> this.abandonmentProtection(level, extraKeepChunkX));
+            sweptSables = this.sablePurge.sweepHoldingEntries(
                     level,
                     remainingTerrainRegions,
                     key -> inSablePlotGrid(level, key),
                     this.protectedRegions(level, extraKeepChunkX),
+                    abandoned,
                     action,
                     workerOf(stores, "entities"),
                     workerOf(stores, "poi"));
         }
         this.lastState = dryRun ? "dry-run" : "active";
-        if (!dryRun && (matched > 0 || orphans > 0)) {
-            LOGGER.info("dimblend purge: processed {} region candidate(s), swept {} orphan Sable sub-level(s)",
-                    matched, orphans);
+        if (!dryRun && (matched > 0 || sweptSables > 0)) {
+            LOGGER.info("dimblend purge: processed {} region candidate(s), swept {} Sable sub-level(s)",
+                    matched, sweptSables);
         }
     }
 
@@ -522,6 +550,30 @@ public final class RegionPurgeController {
                 || (this.sablePurge != null
                         && this.sablePurge.hasActiveSubLevel(level, RegionPurgePlanner.keyX(key),
                                 RegionPurgePlanner.keyZ(key)));
+    }
+
+    private static int[] travelCenters(ServerLevel level, OptionalInt extraKeepChunkX) {
+        int[] live = new int[level.players().size() + (extraKeepChunkX.isPresent() ? 1 : 0)];
+        int index = 0;
+        for (ServerPlayer player : level.players()) {
+            live[index++] = projectedChunkX(player);
+        }
+        if (extraKeepChunkX.isPresent()) {
+            live[index] = extraKeepChunkX.getAsInt();
+        }
+        return live;
+    }
+
+    private SableAbandonment abandonmentProtection(ServerLevel level, OptionalInt extraKeepChunkX) {
+        Set<UUID> online = new HashSet<>();
+        for (ServerPlayer player : level.getServer().getPlayerList().getPlayers()) {
+            online.add(player.getUUID());
+        }
+        LongSet busy = busyRegions(level);
+        return new SableAbandonment(effectiveKeepChunks(level.getServer()), travelCenters(level, extraKeepChunkX),
+                RegionPurgeAnchors.get(level).offlineChunkXs(online),
+                key -> busy.contains(key) || this.inFlight.contains(key) || this.retryAfter.containsKey(key)
+                        || inSablePlotGrid(level, key));
     }
 
     private void onDeleted(
@@ -600,8 +652,13 @@ public final class RegionPurgeController {
     private static void recordIfInRotating(ServerPlayer player) {
         ServerLevel level = player.serverLevel();
         if (level.dimension() == DimBlendRegistries.ROTATING_LEVEL) {
-            RegionPurgeAnchors.get(level).record(player.getUUID(), player.chunkPosition().x);
+            RegionPurgeAnchors.get(level).record(player.getUUID(), projectedChunkX(player));
         }
+    }
+
+    private static int projectedChunkX(ServerPlayer player) {
+        double worldX = SableCompanion.INSTANCE.projectOutOfSubLevel(player.serverLevel(), player.position()).x;
+        return Mth.floor(worldX) >> 4;
     }
 
     private static List<Store> stores(ServerLevel level) {
@@ -657,7 +714,7 @@ public final class RegionPurgeController {
         RegionPurgeAnchors anchors = RegionPurgeAnchors.get(level);
         long now = System.currentTimeMillis();
         for (ServerPlayer player : level.players()) {
-            anchors.record(player.getUUID(), player.chunkPosition().x, now);
+            anchors.record(player.getUUID(), projectedChunkX(player), now);
         }
         int expiryDays = RegionPurgeConfig.OFFLINE_ANCHOR_EXPIRY_DAYS.get();
         if (expiryDays > 0) {

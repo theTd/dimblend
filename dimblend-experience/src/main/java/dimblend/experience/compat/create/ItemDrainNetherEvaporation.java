@@ -32,7 +32,8 @@ import net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction;
  * 蒸发只是每拍从当拍实存水里扣，回注把水补回来即继续扣，互不阻断。</p>
  *
  * <p>节拍：调用方（{@code ItemDrainNetherEvaporationMixin} 挂
- * `ItemDrainBlockEntity.tick()V` HEAD）保证服务端、开关已开、每 10 tick 调一次。
+ * `ItemDrainBlockEntity.tick()V` HEAD）保证服务端、开关已开。
+ * 遮挡期间清除余数，每 10 tick 结算蒸发。
  * 10 tick = 0.5 秒，故默认 1 mB/s 每两拍扣 1 mB（余数累加）。配置值不是 2 的倍数时用
  * 余数累加器保证长期平均仍为配置速率（例：3 mB/s 单拍 1.5 mB → 1、2 交替），
  * 而不是每拍向下取整永远为 0。单拍扣量上限 = 当拍实存水量，排空即止。</p>
@@ -86,18 +87,26 @@ public final class ItemDrainNetherEvaporation {
     }
 
     /**
-     * 蒸发推进（调用方保证：服务端、开关已开、约每 10 tick 一次）。
+     * 蒸发推进（调用方保证：服务端、开关已开）。遮挡时清零余数，且不结算蒸发。
      * 非下界群系/非水/空池直接跳过；速率 0 也不扣。每次只扣当拍实存水量以内的部分。
      */
     public static void tick(ServerLevel level, ItemDrainBlockEntity be, State state) {
-        int mbPerSecond = Config.ITEM_DRAIN_NETHER_EVAPORATION_RATE_MB_PER_SECOND.get();
-        if (mbPerSecond <= 0) {
-            state.remainder = 0;
+        boolean beat = level.getGameTime() % TICKS_PER_BEAT == 0;
+        if (!beat && state.remainder == 0) {
             return;
         }
-        if (!isNetherBiome(level, be.getBlockPos())) {
-            // 离开下界带即停：余数清零，重新进入时从正常速率重新开始，不补算离开期间的水量
-            state.remainder = 0;
+        BlockPos pos = be.getBlockPos();
+        if (ItemDrainOcclusion.isOccluded(level, pos)) {
+            reset(state);
+            return;
+        }
+        if (!beat) {
+            return;
+        }
+        int mbPerSecond = Config.ITEM_DRAIN_NETHER_EVAPORATION_RATE_MB_PER_SECOND.get();
+        if (mbPerSecond <= 0 || !isNetherBiome(level, pos)) {
+            // 离开下界带即停：余数清零，重新进入时不补扣。
+            reset(state);
             return;
         }
         Charge charge = charge(state.remainder, mbPerSecond, TICKS_PER_BEAT);
@@ -167,7 +176,7 @@ public final class ItemDrainNetherEvaporation {
     private static final double CLIENT_PARTICLE_VY = 0.03;
 
     /**
-     * 客户端蒸发表现：下界群系 + 池内有水 + 开关开 + 速率 &gt; 0 时，每 tick 以
+     * 客户端蒸发表现：下界群系 + 池内有水 + 未遮挡 + 开关开 + 速率 &gt; 0 时，每 tick 以
      * {@link #CLIENT_PARTICLE_CHANCE} 的概率在池面（y + 0.85）吐一朵上飘 {@code CLOUD}。
      *
      * <p>坐标先经 {@link SableWorldPosition#project} 投影到世界坐标再出粒子：Sable 结构上的
@@ -187,7 +196,8 @@ public final class ItemDrainNetherEvaporation {
         if (Config.ITEM_DRAIN_NETHER_EVAPORATION_RATE_MB_PER_SECOND.get() <= 0) {
             return;
         }
-        if (!isNetherBiome(level, pos)) {
+        if (!ItemDrainOcclusion.allowsEvaporation(isNetherBiome(level, pos),
+                ItemDrainOcclusion.isOccluded(level, pos))) {
             return;
         }
         RandomSource random = level.getRandom();

@@ -52,6 +52,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.LongPredicate;
@@ -76,8 +77,8 @@ import org.slf4j.Logger;
 /**
  * Coordinates Sable sub-level lifecycle with rotating-dimension region purging.
  *
- * <p>All {@code dev.ryanhcode.sable.*} imports live here so {@link RegionPurgeController} remains
- * loadable when Sable is absent.
+ * <p>Sable implementation types live here so {@link RegionPurgeController} remains loadable
+ * with only the bundled Sable companion.
  */
 final class RegionSablePurger implements SablePurgeBridge {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -91,8 +92,8 @@ final class RegionSablePurger implements SablePurgeBridge {
     private static final int MAX_ORPHAN_UNTICKETS_PER_SCAN = 4;
 
     private final SableForceLoadIdleTracker idleTracker = new SableForceLoadIdleTracker();
-    /** Rotates the bounded orphan-region scan so every storage region is eventually inspected. */
-    private int orphanRegionCursor;
+    /** Rotates the bounded file scan so every eligible storage region is eventually inspected. */
+    private int holdingRegionCursor;
 
     private record HoldingCandidateChunk(SubLevelHoldingChunk chunk, boolean inMemory) {
     }
@@ -103,6 +104,13 @@ final class RegionSablePurger implements SablePurgeBridge {
             @Nullable GlobalSavedSubLevelPointer pointer,
             SubLevelHoldingChunk chunk,
             boolean inMemory) {
+        long poseRegionKey() {
+            Vector3dc position = this.data.pose().position();
+            return SableRegionPurgeMath.poseRegionKey(position.x(), position.z());
+        }
+    }
+
+    private record HoldingSweep(Set<HoldingEntry> entries, int abandonedCount) {
     }
 
     @Override
@@ -110,6 +118,7 @@ final class RegionSablePurger implements SablePurgeBridge {
             ServerLevel level,
             long nowTick,
             long idleTicks,
+            SableTravelWindow travelWindow,
             LongPredicate inPlotGrid,
             PurgeAction action) {
         if (!(SubLevelContainer.getContainer(level) instanceof ServerSubLevelContainer container)) {
@@ -135,7 +144,7 @@ final class RegionSablePurger implements SablePurgeBridge {
             }
             Collection<ServerSubLevel> chain = SubLevelHelper.getLoadingDependencyChain(start);
             UUID root = canonicalRoot(chain, visitedIds);
-            if (isChainEligibleForUnticket(level, chain, inPlotGrid, vanillaTickets, null)) {
+            if (isChainEligibleForUnticket(level, chain, inPlotGrid, vanillaTickets, null, travelWindow)) {
                 chainsByRoot.put(root, chain);
                 eligibleRoots.add(root);
             }
@@ -152,7 +161,7 @@ final class RegionSablePurger implements SablePurgeBridge {
             if (chain == null) {
                 continue;
             }
-            if (releaseChain(level, container, containerAcc, chain, inPlotGrid, null, action)) {
+            if (releaseChain(level, container, containerAcc, chain, inPlotGrid, null, travelWindow, action)) {
                 unticketedChains++;
             }
         }
@@ -250,7 +259,7 @@ final class RegionSablePurger implements SablePurgeBridge {
      * Deletes the given holding entries through the one safe path: drop the holding-map/pointer
      * entry, clear the plot occupancy bit and plot chunks, detarget tracking points, persist the
      * modified holding chunks and prune files that became empty. Shared by {@link #purgeRegion}
-     * and {@link #purgeOrphans} so an orphan cannot take a shortcut around the cleanup.
+     * and {@link #sweepHoldingEntries}.
      */
     private static Set<UUID> deleteEntries(
             ServerLevel level,
@@ -325,15 +334,16 @@ final class RegionSablePurger implements SablePurgeBridge {
      * already gone, so they never enter the ready set) were unreachable. This pass finds them from
      * the other side: live abandoned chains first (unticket them so they unload), then the holding
      * map and, in a bounded rotation, the on-disk {@code .slvlr} files of holding regions whose
-     * terrain is gone. Selection is component-atomic and skips every protection the unticket pass
-     * honours, then deletes through {@link #deleteEntries}.
+     * terrain is gone or which may hold abandoned chains. Selection is component-atomic and keeps
+     * the unticket pass protections, then deletes through {@link #deleteEntries}.
      */
     @Override
-    public int purgeOrphans(
+    public int sweepHoldingEntries(
             ServerLevel level,
             LongSet terrainRegionsOnDisk,
             LongPredicate inPlotGrid,
             LongPredicate protectedRegion,
+            SableAbandonment.Scan abandonment,
             PurgeAction action,
             @Nullable IOWorker entityWorker,
             @Nullable IOWorker poiWorker) {
@@ -360,13 +370,19 @@ final class RegionSablePurger implements SablePurgeBridge {
             collectChunkEntries(chunk, true, storageAcc, storageFolder, allTickets, container,
                     false, 0, 0, entriesByUuid);
         }
-        collectDiskOrphanChunks(mapAcc, storage, storageAcc, storageFolder, allTickets, container,
-                terrainRegionsOnDisk, inPlotGrid, entriesByUuid);
+        boolean scanForAbandoned = abandonment.regionBudget() > 0 && !abandonment.readyRegions().isEmpty();
+        collectDiskHoldingChunks(mapAcc, storage, storageAcc, storageFolder, allTickets, container,
+                terrainRegionsOnDisk, inPlotGrid, scanForAbandoned, entriesByUuid);
 
-        Set<HoldingEntry> toDelete = selectOrphanEntries(level, entriesByUuid, container, allTickets,
-                terrainRegionsOnDisk, vanillaTickets, inPlotGrid, protectedRegion, MAX_ORPHAN_PURGES_PER_SCAN);
+        // Refresh after opening the holding files. Selection and deletion run synchronously on
+        // the server thread, with the plot, ticket, and player checks applied to every member.
+        HoldingSweep sweep = selectHoldingEntries(level, entriesByUuid, container, allTickets,
+                terrainRegionsOnDisk, vanillaTickets, inPlotGrid, protectedRegion, abandonment,
+                scanForAbandoned ? abandonment.refresh().get() : null, MAX_ORPHAN_PURGES_PER_SCAN);
+        Set<HoldingEntry> toDelete = sweep.entries();
         if (toDelete.isEmpty() || !action.permitsMutation(() ->
-                LOGGER.info("[purge][dry-run] would delete {} orphan Sable sub-level(s)", toDelete.size()))) {
+                LOGGER.info("[purge][dry-run] would delete {} orphan and {} abandoned Sable sub-level(s)",
+                        toDelete.size() - sweep.abandonedCount(), sweep.abandonedCount()))) {
             return 0;
         }
 
@@ -387,8 +403,9 @@ final class RegionSablePurger implements SablePurgeBridge {
                             level, RegionPurgePlanner.keyX(key), RegionPurgePlanner.keyZ(key), region.getValue()));
                 }
             }
-            LOGGER.info("dimblend purge: swept {} orphan Sable sub-level(s) in deleted terrain ({} chain(s) unticketed)",
-                    deleted.size(), unticketed);
+            LOGGER.info("dimblend purge: swept {} Sable sub-level(s), including {} in abandoned chains"
+                            + " ({} orphan chain(s) unticketed)",
+                    deleted.size(), sweep.abandonedCount(), unticketed);
         }
         return deleted.size();
     }
@@ -417,10 +434,10 @@ final class RegionSablePurger implements SablePurgeBridge {
             for (ServerSubLevel member : chain) {
                 visited.add(member.getUniqueId());
             }
-            if (!isChainEligibleForUnticket(level, chain, inPlotGrid, vanillaTickets, terrainRegionsOnDisk)) {
+            if (!isChainEligibleForUnticket(level, chain, inPlotGrid, vanillaTickets, terrainRegionsOnDisk, null)) {
                 continue;
             }
-            if (releaseChain(level, container, containerAcc, chain, inPlotGrid, terrainRegionsOnDisk, action)) {
+            if (releaseChain(level, container, containerAcc, chain, inPlotGrid, terrainRegionsOnDisk, null, action)) {
                 unticketed++;
                 if (unticketed >= MAX_ORPHAN_UNTICKETS_PER_SCAN) {
                     break;
@@ -433,7 +450,8 @@ final class RegionSablePurger implements SablePurgeBridge {
     /** Re-resolves the chain and its live protections immediately before removing any ticket. */
     private static boolean releaseChain(ServerLevel level, ServerSubLevelContainer container,
             ServerSubLevelContainerAccessor containerAcc, Collection<ServerSubLevel> expectedChain,
-            LongPredicate inPlotGrid, @Nullable LongSet terrainRegionsOnDisk, PurgeAction action) {
+            LongPredicate inPlotGrid, @Nullable LongSet terrainRegionsOnDisk,
+            @Nullable SableTravelWindow travelWindow, PurgeAction action) {
         if (expectedChain.isEmpty() || !action.stillActive().getAsBoolean()) {
             return false;
         }
@@ -441,7 +459,8 @@ final class RegionSablePurger implements SablePurgeBridge {
         Collection<ServerSubLevel> chain = SubLevelHelper.getLoadingDependencyChain(start);
         if (!new HashSet<>(expectedChain).equals(new HashSet<>(chain))
                 || chain.stream().anyMatch(member -> container.getSubLevel(member.getUniqueId()) != member)
-                || !isChainEligibleForUnticket(level, chain, inPlotGrid, vanillaTickets(level), terrainRegionsOnDisk)) {
+                || !isChainEligibleForUnticket(
+                        level, chain, inPlotGrid, vanillaTickets(level), terrainRegionsOnDisk, travelWindow)) {
             return false;
         }
         var activeTickets = containerAcc.dimblend$getActiveTickets();
@@ -457,16 +476,7 @@ final class RegionSablePurger implements SablePurgeBridge {
         }
         boolean released = false;
         for (ServerSubLevel member : chain) {
-            ObjectSet<SubLevelLoadingTicket<?>> tickets = activeTickets.get(member);
-            if (tickets != null) {
-                for (SubLevelLoadingTicket<?> ticket : new ArrayList<>(tickets)) {
-                    released |= removeTicketUnchecked(container, member, ticket);
-                }
-            }
-            if (allTickets.remove(member.getUniqueId()) != null) {
-                SubLevelTicketsSavedData.getOrLoad(level).setDirty();
-                released = true;
-            }
+            released |= revokeDirectTickets(level, containerAcc, member);
         }
         if (released) {
             LOGGER.info("dimblend purge: released force-load ticket(s) on unmanned Sable chain {} ({} member(s))",
@@ -475,12 +485,26 @@ final class RegionSablePurger implements SablePurgeBridge {
         return released;
     }
 
+    static boolean revokeDirectTickets(
+            ServerLevel level, ServerSubLevelContainerAccessor container, ServerSubLevel member) {
+        // Sable stores only this member's direct tickets in these maps. Dependencies are
+        // expanded separately by collectForceLoadedSubLevels().
+        boolean wasActive = container.dimblend$getActiveTickets().remove(member) != null;
+        boolean wasSaved = container.dimblend$getAllTickets().remove(member.getUniqueId()) != null;
+        if (wasActive || wasSaved) {
+            SubLevelTicketsSavedData.getOrLoad(level).setDirty();
+        }
+        return wasActive || wasSaved;
+    }
+
     /**
-     * Opens on-disk holding regions whose terrain is gone and collects their sub-levels. Bounded
-     * to {@link #MAX_ORPHAN_REGION_FILES_PER_SCAN} regions per scan with a rotating cursor so one
+     * Opens on-disk holding regions whose terrain is gone and collects their sub-levels. A
+     * travel sweep also reads holding regions with terrain, since Sable saves a whole chain in
+     * one holding chunk which can lie across a region boundary from the members' canonical poses.
+     * Bounded to {@link #MAX_ORPHAN_REGION_FILES_PER_SCAN} regions per scan with a rotating cursor so one
      * region with surviving non-orphan entries cannot starve the others.
      */
-    private void collectDiskOrphanChunks(
+    private void collectDiskHoldingChunks(
             SubLevelHoldingChunkMapAccessor mapAcc,
             SubLevelStorage storage,
             SubLevelStorageAccessor storageAcc,
@@ -489,6 +513,7 @@ final class RegionSablePurger implements SablePurgeBridge {
             ServerSubLevelContainer container,
             LongSet terrainRegionsOnDisk,
             LongPredicate inPlotGrid,
+            boolean scanForAbandoned,
             Map<UUID, HoldingEntry> entriesByUuid) {
         List<Path> regionFiles = new ArrayList<>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(
@@ -507,7 +532,7 @@ final class RegionSablePurger implements SablePurgeBridge {
         }
         regionFiles.sort(Comparator.comparing(path -> path.getFileName().toString()));
         int size = regionFiles.size();
-        int start = Math.floorMod(this.orphanRegionCursor, size);
+        int start = Math.floorMod(this.holdingRegionCursor, size);
         int examined = 0;
         int scanned = 0;
         for (int step = 0; step < size && scanned < MAX_ORPHAN_REGION_FILES_PER_SCAN; step++) {
@@ -518,7 +543,7 @@ final class RegionSablePurger implements SablePurgeBridge {
                 continue;
             }
             long regionKey = RegionPurgePlanner.key(region[0], region[1]);
-            if (terrainRegionsOnDisk.contains(regionKey) || inPlotGrid.test(regionKey)) {
+            if ((!scanForAbandoned && terrainRegionsOnDisk.contains(regionKey)) || inPlotGrid.test(regionKey)) {
                 continue;
             }
             scanned++;
@@ -539,7 +564,7 @@ final class RegionSablePurger implements SablePurgeBridge {
                 }
             }
         }
-        this.orphanRegionCursor = (start + examined) % size;
+        this.holdingRegionCursor = (start + examined) % size;
     }
 
     /**
@@ -547,7 +572,7 @@ final class RegionSablePurger implements SablePurgeBridge {
      * {@code budget}. Component-atomic matches {@link #selectEntriesForPurge}: a car and its
      * loading dependencies disappear together or not at all.
      */
-    private static Set<HoldingEntry> selectOrphanEntries(
+    private static HoldingSweep selectHoldingEntries(
             ServerLevel level,
             Map<UUID, HoldingEntry> entriesByUuid,
             ServerSubLevelContainer container,
@@ -556,9 +581,11 @@ final class RegionSablePurger implements SablePurgeBridge {
             Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets,
             LongPredicate inPlotGrid,
             LongPredicate protectedRegion,
+            SableAbandonment.Scan abandonment,
+            @Nullable SableAbandonment liveProtection,
             int budget) {
         if (entriesByUuid.isEmpty() || budget <= 0) {
-            return Set.of();
+            return new HoldingSweep(Set.of(), 0);
         }
         Map<UUID, Set<UUID>> adjacency = new HashMap<>();
         for (HoldingEntry entry : entriesByUuid.values()) {
@@ -572,13 +599,17 @@ final class RegionSablePurger implements SablePurgeBridge {
 
         Set<UUID> visited = new HashSet<>();
         Set<HoldingEntry> selected = new LinkedHashSet<>();
+        LongSet selectedAbandonedRegions = new LongOpenHashSet();
+        LongPredicate orphanRegion = key -> SableRegionPurgeMath.isTerrainRegionGone(key, terrainRegionsOnDisk)
+                && !protectedRegion.test(key);
+        int abandonedCount = 0;
         for (UUID start : entriesByUuid.keySet()) {
             if (!visited.add(start)) {
                 continue;
             }
             List<HoldingEntry> component = new ArrayList<>();
             boolean blocked = false;
-            boolean notOrphan = false;
+            boolean missingMember = false;
             ArrayDeque<UUID> queue = new ArrayDeque<>();
             queue.add(start);
             while (!queue.isEmpty()) {
@@ -589,9 +620,8 @@ final class RegionSablePurger implements SablePurgeBridge {
                 HoldingEntry entry = entriesByUuid.get(cur);
                 if (entry != null) {
                     component.add(entry);
-                    if (!isOrphanEntry(level, entry, terrainRegionsOnDisk, vanillaTickets, inPlotGrid, protectedRegion)) {
-                        notOrphan = true;
-                    }
+                } else {
+                    missingMember = true;
                 }
                 Set<UUID> neighbors = adjacency.get(cur);
                 if (neighbors != null) {
@@ -602,38 +632,55 @@ final class RegionSablePurger implements SablePurgeBridge {
                     }
                 }
             }
-            if (blocked || notOrphan || component.isEmpty()) {
+            if (blocked || component.isEmpty() || selected.size() + component.size() > budget) {
                 continue;
             }
-            if (selected.size() + component.size() > budget) {
+
+            LongSet abandonedRegions = LongSet.of();
+            if (liveProtection != null) {
+                LongSet poses = new LongOpenHashSet();
+                for (HoldingEntry entry : component) {
+                    poses.add(entry.poseRegionKey());
+                }
+                abandonedRegions = abandonment.abandonedPoseRegions(poses, liveProtection, orphanRegion);
+            }
+            boolean abandoning = !abandonedRegions.isEmpty();
+            // A region spends one slot to start a deletion; a complete chain can extend beyond it.
+            OptionalLong chargedRegion = abandonedRegions.longStream()
+                    .filter(selectedAbandonedRegions::contains).findFirst();
+            if (abandoning && (missingMember
+                    || (chargedRegion.isEmpty() && selectedAbandonedRegions.size() >= abandonment.regionBudget()))) {
                 continue;
+            }
+            if (!abandoning && component.stream().anyMatch(entry -> !orphanRegion.test(entry.poseRegionKey()))) {
+                continue;
+            }
+            if (component.stream().anyMatch(entry -> !isUnprotectedHoldingEntry(
+                    level, entry, vanillaTickets, inPlotGrid, abandoning ? liveProtection : null))) {
+                continue;
+            }
+            if (abandoning) {
+                selectedAbandonedRegions.add(chargedRegion.orElse(abandonedRegions.iterator().nextLong()));
+                abandonedCount += component.size();
             }
             selected.addAll(component);
             if (selected.size() >= budget) {
                 break;
             }
         }
-        return selected;
+        return new HoldingSweep(selected, abandonedCount);
     }
 
-    /** An unloaded holding entry whose pose region is gone and that no protection claims. */
-    private static boolean isOrphanEntry(
+    /** The common protections for an unloaded holding entry. */
+    private static boolean isUnprotectedHoldingEntry(
             ServerLevel level,
             HoldingEntry entry,
-            LongSet terrainRegionsOnDisk,
             Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets,
             LongPredicate inPlotGrid,
-            LongPredicate protectedRegion) {
-        Vector3dc posePos = entry.data().pose().position();
-        long poseKey = SableRegionPurgeMath.poseRegionKey(posePos.x(), posePos.z());
-        if (!SableRegionPurgeMath.isTerrainRegionGone(poseKey, terrainRegionsOnDisk)
-                || protectedRegion.test(poseKey)) {
-            return false;
-        }
-        if (NonCrewCarriages.isForceLoadProtected(level, entry.uuid())) {
-            return false;
-        }
-        if (inPlotGrid.test(poseKey)) {
+            @Nullable SableAbandonment liveProtection) {
+        long poseKey = entry.poseRegionKey();
+        if (NonCrewCarriages.isForceLoadProtected(level, entry.uuid()) || inPlotGrid.test(poseKey)
+                || (liveProtection != null && liveProtection.isProtected(poseKey))) {
             return false;
         }
         BoundingBox3d expanded = new BoundingBox3d(entry.data().bounds()).expand(BOUNDING_BOX_MARGIN);
@@ -643,6 +690,10 @@ final class RegionSablePurger implements SablePurgeBridge {
         int maxChunkZ = Mth.floor(expanded.maxZ()) >> 4;
         for (int cx = minChunkX; cx <= maxChunkX; cx++) {
             for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
+                if (liveProtection != null && liveProtection.isProtected(RegionPurgePlanner.key(
+                        RegionPurgePlanner.regionOfChunk(cx), RegionPurgePlanner.regionOfChunk(cz)))) {
+                    return false;
+                }
                 SortedArraySet<Ticket<?>> chunkTickets = vanillaTickets.get(ChunkPos.asLong(cx, cz));
                 if (chunkTickets != null) {
                     for (Ticket<?> ticket : chunkTickets) {
@@ -656,6 +707,13 @@ final class RegionSablePurger implements SablePurgeBridge {
         BoundingBox3d playerSafetyBox = new BoundingBox3d(entry.data().bounds()).expand(PLAYER_SAFETY_MARGIN);
         for (ServerPlayer player : level.players()) {
             Vec3 center = player.getBoundingBox().getCenter();
+            if (liveProtection != null) {
+                if (SableCompanion.INSTANCE.getTrackingOrVehicleSubLevel(player) instanceof ServerSubLevel attached
+                        && entry.uuid().equals(attached.getUniqueId())) {
+                    return false;
+                }
+                center = SableCompanion.INSTANCE.projectOutOfSubLevel(level, center);
+            }
             if (playerSafetyBox.contains(center.x, center.y, center.z)) {
                 return false;
             }
@@ -693,7 +751,7 @@ final class RegionSablePurger implements SablePurgeBridge {
     @Override
     public void clear() {
         this.idleTracker.clear();
-        this.orphanRegionCursor = 0;
+        this.holdingRegionCursor = 0;
     }
 
     private static UUID canonicalRoot(Collection<ServerSubLevel> chain, Set<UUID> visitedIds) {
@@ -711,28 +769,16 @@ final class RegionSablePurger implements SablePurgeBridge {
     /**
      * Whether every member of a loading-dependency chain may lose its force-load tickets.
      *
-     * <p>There is deliberately <b>no keep-distance term</b> here. The old check compared the pose
-     * and every covered chunk against the persisted player anchors, but those anchors are every
-     * spot a player has ever visited — the whole travelled corridor — so a car parked anywhere on
-     * the line was permanently "inside the keep window" and never unticketed, which in turn kept
-     * it force-loaded and counted against the depot carriage budget. Unticketing only unloads the
-     * car (it reloads from its holding chunk when a player returns); the irreversible deletion is
-     * the region purge's job, and that still uses the keep window.
-     *
-     * <p>Protections that stay: the owning mod's force-load guard (dragon-chase nest), Sable's plot
-     * grid, persistent (non-transient) chunk tickets, the player tracking check and the +-4 block
-     * player safety box.
-     *
-     * @param terrainRegionsToKeep when non-null, only sub-levels whose pose region is <em>gone</em>
-     *                             from this set are eligible (the orphan sweep); {@code null} is
-     *                             the ordinary "unmanned, anywhere" pass
+     * <p>The ordinary pass uses the online X window. The orphan sweep supplies the remaining
+     * terrain regions and allows unticketing only if every member's pose region is gone.
      */
     private static boolean isChainEligibleForUnticket(
             ServerLevel level,
             Collection<ServerSubLevel> chain,
             LongPredicate inPlotGrid,
             Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets,
-            @Nullable LongSet terrainRegionsToKeep) {
+            @Nullable LongSet terrainRegionsToKeep,
+            @Nullable SableTravelWindow travelWindow) {
         for (ServerSubLevel subLevel : chain) {
             if (subLevel.isRemoved()) {
                 return false;
@@ -793,24 +839,26 @@ final class RegionSablePurger implements SablePurgeBridge {
                 }
             }
 
-            if (!SableUnticketRules.eligible(
-                    forceLoadProtected, inPlotGridRegion, persistentTicket, playerNearby, playerTracking)) {
+            boolean withinTravelKeepWindow = terrainRegionsToKeep == null && travelWindow != null
+                    && isWithinTravelWindow(subLevel, travelWindow);
+            if (!SableUnticketRules.eligible(forceLoadProtected, inPlotGridRegion, persistentTicket,
+                    playerNearby, playerTracking, withinTravelKeepWindow)) {
                 return false;
             }
         }
         return true;
     }
 
+    static boolean isWithinTravelWindow(ServerSubLevel subLevel, SableTravelWindow travelWindow) {
+        var bounds = subLevel.boundingBox();
+        return travelWindow.intersects(Mth.floor(subLevel.logicalPose().position().x()) >> 4,
+                Mth.floor(bounds.minX()) >> 4, Mth.floor(bounds.maxX()) >> 4);
+    }
+
     private static boolean isTransientOrSableChunkTicket(TicketType<?> type) {
         return type == PhysicsChunkTicketManager.SUB_LEVEL_LOADED_TICKET_TYPE
                 || type == TicketType.UNKNOWN
                 || type == TicketType.POST_TELEPORT;
-    }
-
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    private static boolean removeTicketUnchecked(
-            ServerSubLevelContainer container, ServerSubLevel subLevel, SubLevelLoadingTicket ticket) {
-        return container.removeForceLoadTicket(subLevel, ticket.type(), ticket.key());
     }
 
     /**
@@ -1119,6 +1167,10 @@ final class RegionSablePurger implements SablePurgeBridge {
                 ChunkPos globalPlotChunk = new ChunkPos(
                         ChunkPos.getX(packedLocal) + (globalPlotX << logPlotSize),
                         ChunkPos.getZ(packedLocal) + (globalPlotZ << logPlotSize));
+                // Stored plot offsets must never authorize writes into world terrain.
+                if (!SableCompanion.INSTANCE.isInPlotGrid(level, globalPlotChunk.x, globalPlotChunk.z)) {
+                    continue;
+                }
                 if (entityWorker != null) {
                     entityWorker.store(globalPlotChunk, null);
                 }

@@ -7,6 +7,8 @@ import dimblend.band.BandInfoPayload;
 import dimblend.band.BandLanePayload;
 import dimblend.band.BandTrainPayload;
 import dimblend.command.DimBlendCommands;
+import dimblend.coop.CoopPlayerSpawning;
+import dimblend.coop.WarpGateReturnHandler;
 import dimblend.diagnostics.HangWatchdog;
 import dimblend.mirage.BandSeamInfoPayload;
 import dimblend.mirage.MirageChunkPayload;
@@ -78,6 +80,8 @@ public final class DimBlend {
         modBus.addListener(DimBlend::onRegisterPayloads);
         modBus.addListener(DimBlend::onRegisterGameTests);
         CorePlayerSync.register(NeoForge.EVENT_BUS);
+        CoopPlayerSpawning.register(NeoForge.EVENT_BUS);
+        WarpGateReturnHandler.register(NeoForge.EVENT_BUS);
         NeoForge.EVENT_BUS.addListener(ServerGlobalWeatherLock::onLevelTick);
         if (FMLEnvironment.dist == Dist.CLIENT) {
             dimblend.client.DimBlendClient.register(modBus);

@@ -11,7 +11,7 @@ import com.simibubi.create.content.fluids.drain.ItemDrainBlockEntity;
 import dimblend.experience.Config;
 import dimblend.experience.compat.create.ItemDrainGrowthBoost;
 import dimblend.experience.compat.create.ItemDrainNetherEvaporation;
-import dimblend.experience.compat.create.ItemDrainNetherHeat;
+import dimblend.experience.compat.create.ItemDrainOcclusion;
 import net.minecraft.server.level.ServerLevel;
 
 /**
@@ -26,7 +26,7 @@ import net.minecraft.server.level.ServerLevel;
  * 倒计时复位（防止护目镜/Jade 的「下次催熟」停在旧值）。注意这里和
  * {@code ItemDrainNetherEvaporation} 不冲突：蒸发是「下界里水会烧掉」，
  * 催熟是「池子把周围烤到不长」；下界里两者同时成立时，本规则让 N2 不再
- * 抵消 ② 的封禁。</p>
+ * 抵消 ② 的封禁。下界以外遮挡时暂停倒计时，解除遮挡时继续计时并刷新 HUD。</p>
  */
 @Mixin(ItemDrainBlockEntity.class)
 public abstract class ItemDrainGrowthBoostMixin implements ItemDrainGrowthBoost.HasState {
@@ -34,22 +34,30 @@ public abstract class ItemDrainGrowthBoostMixin implements ItemDrainGrowthBoost.
     @Unique
     private final ItemDrainGrowthBoost.State dimblend$growth = new ItemDrainGrowthBoost.State();
 
+    @Unique
+    private boolean dimblend$growthPausedByCover;
+
     @Override
     public ItemDrainGrowthBoost.State dimblend$growthState() {
         return this.dimblend$growth;
     }
 
-    @Inject(method = "tick()V", at = @At("HEAD"))
+    @Inject(method = "tick()V", at = @At("HEAD"), require = 1, allow = 1)
     private void dimblend$growPlants(CallbackInfo ci) {
         ItemDrainBlockEntity self = (ItemDrainBlockEntity) (Object) this;
         // HEAD 双端都会进：SERVER 配置只在服务端可读，客户端守卫必须在 Config 读取之前
         if (!(self.getLevel() instanceof ServerLevel serverLevel)) {
             return;
         }
-        if (!Config.ITEM_DRAIN_GROWTH.get()) {
-            // 热关闭时若曾在计时，补一次 sendData 把客户端 HUD 的下次击发时刻刷成 -1
-            // （客户端 ConfigSync 副本热改不同步，否则倒计时到期后会滞留显示"0 秒"）；
-            // 仅在 计时→复位 转移时发，常态关闭下逐拍 reset 不发包
+        boolean enabled = Config.ITEM_DRAIN_GROWTH.get();
+        boolean nether = enabled && ItemDrainNetherEvaporation.isNetherBiome(serverLevel, self.getBlockPos());
+        boolean occluded = enabled && !nether && ItemDrainOcclusion.isOccluded(serverLevel, self.getBlockPos());
+        if (!enabled || !ItemDrainOcclusion.allowsGrowthBoost(nether, occluded)) {
+            if (occluded) {
+                this.dimblend$growthPausedByCover = this.dimblend$growth.countdown > 0;
+                return;
+            }
+            this.dimblend$growthPausedByCover = false;
             boolean wasArmed = this.dimblend$growth.countdown > 0;
             ItemDrainGrowthBoost.reset(this.dimblend$growth);
             if (wasArmed) {
@@ -57,25 +65,22 @@ public abstract class ItemDrainGrowthBoostMixin implements ItemDrainGrowthBoost.
             }
             return;
         }
-        // 「下界太热」②：下界群系里池子不再骨粉催熟，也不再抽水；复位口径同关开关
-        if (!ItemDrainNetherHeat.growthBoostAllowed(
-                ItemDrainNetherEvaporation.isNetherBiome(serverLevel, self.getBlockPos()))) {
-            boolean wasArmed = this.dimblend$growth.countdown > 0;
-            ItemDrainGrowthBoost.reset(this.dimblend$growth);
-            if (wasArmed) {
-                self.sendData();
-            }
-            return;
+        boolean beat = serverLevel.getGameTime() % 10 == 0;
+        // 本拍击发时 tick 自己会同步；其余恢复场景重发新的绝对击发时刻。
+        boolean syncOnResume = this.dimblend$growthPausedByCover && (!beat || this.dimblend$growth.countdown > 1);
+        this.dimblend$growthPausedByCover = false;
+        if (beat) {
+            ItemDrainGrowthBoost.tick(serverLevel, self, this.dimblend$growth);
         }
-        if (serverLevel.getGameTime() % 10 != 0) {
-            return;
+        if (syncOnResume) {
+            self.sendData();
         }
-        ItemDrainGrowthBoost.tick(serverLevel, self, this.dimblend$growth);
     }
 
-    @Inject(method = "invalidate()V", at = @At("TAIL"))
+    @Inject(method = "invalidate()V", at = @At("TAIL"), require = 1, allow = 1)
     private void dimblend$resetGrowthOnInvalidate(CallbackInfo ci) {
         // 双端可跑：只碰自身字段，不读 SERVER 配置
+        this.dimblend$growthPausedByCover = false;
         ItemDrainGrowthBoost.reset(this.dimblend$growth);
     }
 }

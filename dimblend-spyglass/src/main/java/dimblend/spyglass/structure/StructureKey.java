@@ -1,6 +1,10 @@
 package dimblend.spyglass.structure;
 
+import io.netty.buffer.ByteBuf;
+import io.netty.handler.codec.DecoderException;
 import java.util.Objects;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.resources.ResourceLocation;
 
 /**
@@ -21,11 +25,24 @@ import net.minecraft.resources.ResourceLocation;
 public record StructureKey(ResourceLocation id, int startChunkX, int startChunkZ) {
     /** Largest supported chunk coordinate; keeps block coordinates inside an {@code int}. */
     public static final int MAX_CHUNK_COORDINATE = OutlineBox.MAX_COORDINATE >> 4;
+    public static final StreamCodec<ByteBuf, StructureKey> STREAM_CODEC = StreamCodec.composite(
+            ResourceLocation.STREAM_CODEC, StructureKey::id,
+            ByteBufCodecs.INT, StructureKey::startChunkX,
+            ByteBufCodecs.INT, StructureKey::startChunkZ,
+            StructureKey::decode);
 
     public StructureKey {
         Objects.requireNonNull(id, "id");
         requireChunkCoordinate(startChunkX);
         requireChunkCoordinate(startChunkZ);
+    }
+
+    private static StructureKey decode(ResourceLocation id, int startChunkX, int startChunkZ) {
+        try {
+            return new StructureKey(id, startChunkX, startChunkZ);
+        } catch (IllegalArgumentException exception) {
+            throw new DecoderException("Invalid structure key: " + exception.getMessage(), exception);
+        }
     }
 
     private static void requireChunkCoordinate(int chunk) {

@@ -130,25 +130,9 @@ public final class StationDepotCarriageBudget {
         return BandIndex.DEFAULT_BAND_SIZE;
     }
 
-    /** Reserve at least half the global capacity for cars outside the requesting band. */
-    static boolean admits(int globalCars, int bandCars, int limit) {
-        return admits(globalCars, limit) && bandCars < limit / 2;
-    }
-
-    /** Spatial band along X, including repeated occurrences of the same generator delegate. */
-    static int spatialBand(double x, int bandSize) {
-        return (int) Math.floor(x / bandSize);
-    }
-
-    record Counts(int global, int band) {
-    }
-
-    static Counts countCars(ServerLevel siteLevel, BlockPos center,
-                            List<StationDepotAssemblyData.Site> pendingSites) {
+    static int countCars(ServerLevel siteLevel, List<StationDepotAssemblyData.Site> pendingSites) {
         int bandSize = bandSize(siteLevel);
-        int targetBand = spatialBand(center.getX(), bandSize);
         int globalCars = 0;
-        int bandCars = 0;
         for (ServerLevel level : siteLevel.getServer().getAllLevels()) {
             double[] playerXs = level.players().stream()
                     .filter(player -> player.isAlive() && !player.isSpectator())
@@ -167,9 +151,6 @@ public final class StationDepotCarriageBudget {
                 double x = subLevel.logicalPose().position().x();
                 if (nearPlayer(x, playerXs, bandSize) && carriesFrame(subLevel)) {
                     globalCars++;
-                    if (level == siteLevel && spatialBand(x, bandSize) == targetBand) {
-                        bandCars++;
-                    }
                 }
             }
             if (level == siteLevel) {
@@ -179,14 +160,11 @@ public final class StationDepotCarriageBudget {
                             && pending.attempts < StationDepotAssemblyRule.MAX_ATTEMPTS
                             && nearPlayer(x, playerXs, bandSize)) {
                         globalCars++;
-                        if (spatialBand(x, bandSize) == targetBand) {
-                            bandCars++;
-                        }
                     }
                 }
             }
         }
-        return new Counts(globalCars, bandCars);
+        return globalCars;
     }
 
     private static boolean nearPlayer(double carX, double[] playerXs, int bandSize) {

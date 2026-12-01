@@ -2,7 +2,9 @@ package dimblend.worldgen;
 
 import dimblend.DimBlendRegistries;
 import dimblend.block.WarpGateBlock;
+import dimblend.coop.WarpGateReturnHandler;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.phys.AABB;
@@ -12,11 +14,8 @@ import net.neoforged.neoforge.event.tick.EntityTickEvent;
 /**
  * Clip/teleport safety net for band seams (see {@link BandSeam}).
  *
- * <p>W2 made this the <b>only</b> walking block on new chunks: the vault is carved straight
- * through the seam, so there is no {@link WarpGateBlock#getCollisionShape} wall any more. Legacy
- * saves keep a residual wall/gate; the guard covers both because it works on
- * {@link BandSeam#overlappedSeamColumn}, never on blocks. Passage policy is
- * {@link WarpGateBlock#mayPass} (Create carriages / Sable riders pass, other entities do not).
+ * <p>The logical seam also catches contacts in frameless chunks. Pedestrian players queue a
+ * return to spawn. Entities blocked by the gate collision shape are pushed back out.
  */
 public final class WarpGatePassageGuard {
     private WarpGatePassageGuard() {
@@ -45,12 +44,16 @@ public final class WarpGatePassageGuard {
         if (!(generator instanceof RotatingChunkGenerator rotating)) {
             return;
         }
-        int slabX = RegionBoundaryWall.overlappedBoundaryColumn(
+        int slabX = BandSeam.findOverlappedSeamColumn(
                 rotating, box.minX, box.maxX, box.minY, box.maxY, box.minZ, box.maxZ);
-        if (slabX < 0 || WarpGateBlock.mayPass(entity)) {
+        if (slabX == BandSeam.NO_SEAM) {
             return;
         }
-        revert(entity, slabX);
+        if (entity instanceof ServerPlayer player) {
+            WarpGateReturnHandler.onPlayerTouchGate(player);
+        } else if (!WarpGateBlock.mayPass(entity)) {
+            revert(entity, slabX);
+        }
     }
 
     /**

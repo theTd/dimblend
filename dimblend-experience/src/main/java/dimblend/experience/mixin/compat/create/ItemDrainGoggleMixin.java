@@ -9,7 +9,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import com.simibubi.create.content.fluids.drain.ItemDrainBlockEntity;
 
-import dimblend.experience.Config;
 import dimblend.experience.compat.create.ItemDrainHud;
 import dimblend.experience.compat.create.ItemDrainNetherEvaporation;
 import net.minecraft.network.chat.Component;
@@ -26,7 +25,7 @@ import net.neoforged.neoforge.fluids.capability.IFluidHandler;
  * <p>数据来源全为客户端可得：水量读客户端水箱 capability（与 Create 原行同路径，
  * null 面 = 内部水箱）；催熟剩余时间 = {@link ItemDrainHudSyncMixin} 同步的绝对
  * 击发时刻 − 客户端 gameTime（两端 gameTime 同步推进，显示平滑递减）；「蒸发中」
- * 由客户端自己按"有水 + 下界群系 + 开关 + 速率 &gt; 0"判（群系判定走 Sable 世界
+ * 由客户端自己按"有水 + 下界群系 + 未遮挡 + 开关 + 速率 &gt; 0"判（群系判定走 Sable 世界
  * 坐标投影，见 {@link ItemDrainNetherEvaporation#isNetherBiome(Level,
  * net.minecraft.core.BlockPos)}）。本方法仅护目镜渲染（客户端）调用，读的是
  * ConfigSync 副本，无服务端守卫问题。</p>
@@ -56,14 +55,8 @@ public abstract class ItemDrainGoggleMixin {
         }
         long nextBoostAt = ((ItemDrainHud.HasSync) this).dimblend$nextBoostAt();
         long boostTicksLeft = nextBoostAt >= 0 ? Math.max(0, nextBoostAt - level.getGameTime()) : -1;
-        boolean evaporating = Config.isLoaded()
-                && ItemDrainHud.shouldShowEvaporating(waterMb,
-                        ItemDrainNetherEvaporation.isNetherBiome(level, self.getBlockPos()),
-                        Config.ITEM_DRAIN_NETHER_EVAPORATION.get(),
-                        Config.ITEM_DRAIN_NETHER_EVAPORATION_RATE_MB_PER_SECOND.get());
-        int diameter = 2 * Config.ITEM_DRAIN_COVERAGE_RADIUS.get() + 1;
         List<Component> lines = ItemDrainHud.hudLines(
-                new ItemDrainHud.Snapshot(waterMb, boostTicksLeft, evaporating, diameter));
+                ItemDrainHud.snapshot(level, self.getBlockPos(), waterMb, boostTicksLeft));
         if (lines.isEmpty()) {
             return;
         }

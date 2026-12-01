@@ -61,6 +61,7 @@ public final class MarkFramePublisher {
         // behind the player now (see StructureSelection#pruneOutOfRegion).
         StructureSelection.pruneOutOfRegion(
                 RegionLanes.regionBandSize(minecraft.level), Mth.floor(minecraft.player.getX()));
+        SpyglassClientState.publishSelection();
         List<StructureOutline> structures =
                 scoping ? SpyglassClientState.currentStructures() : List.of();
 
