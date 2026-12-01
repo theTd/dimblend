@@ -160,6 +160,37 @@ class HornPlaybackMathTest {
     }
 
     @Test
+    void specialHornScalesDistanceAndEnvelopeVolume() {
+        assertEquals(1.5F, HornPlaybackMath.SPECIAL_HORN_VOLUME_SCALE);
+        assertEquals(1.5F, HornPlaybackMath.scaledVolume(1.0F));
+
+        float fullDistanceVolume = HornPlaybackMath.distanceVolume(false, HornPlaybackMath.FLAT_RADIUS);
+        float halfwayFadeIn = HornPlaybackMath.envelope(20, 40, -1);
+        assertEquals(0.75F, HornPlaybackMath.scaledVolume(fullDistanceVolume * halfwayFadeIn));
+
+        float halfwayDistanceVolume = HornPlaybackMath.distanceVolume(false, 384.0D);
+        float halfwayFadeOut = HornPlaybackMath.envelope(42, 40, 40);
+        assertEquals(0.375F, HornPlaybackMath.scaledVolume(halfwayDistanceVolume * halfwayFadeOut));
+    }
+
+    @Test
+    void engineVolumeFollowsCategorySliderUpToSpecialHornLimit() {
+        assertEquals(0.0F, HornPlaybackMath.engineVolume(1.5F, 0.0F));
+        assertEquals(0.75F, HornPlaybackMath.engineVolume(1.5F, 0.5F));
+        assertEquals(1.5F, HornPlaybackMath.engineVolume(1.5F, 1.0F));
+        assertEquals(1.5F, HornPlaybackMath.engineVolume(2.0F, 1.0F));
+    }
+
+    @Test
+    void negativeAndNonFiniteVolumesAreSilent() {
+        for (float invalidVolume : new float[]{-1.0F, Float.NaN, Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY}) {
+            assertEquals(0.0F, HornPlaybackMath.scaledVolume(invalidVolume));
+            assertEquals(0.0F, HornPlaybackMath.engineVolume(invalidVolume, 1.0F));
+            assertEquals(0.0F, HornPlaybackMath.engineVolume(1.5F, invalidVolume));
+        }
+    }
+
+    @Test
     void dimensionWidePlaybackBypassesDistanceRules() {
         assertEquals(528.0D, HornPlaybackMath.BROADCAST_RADIUS);
         assertTrue(HornPlaybackMath.canStartAtDistance(false, 511.99D));

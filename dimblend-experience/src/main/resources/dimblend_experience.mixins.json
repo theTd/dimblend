@@ -144,10 +144,12 @@
 		"compat.simurail.PhysicsBogeyChaseBrakeMarkerMixin",
 		"ShulkerClosedImmunityMixin",
 		"ShulkerPeekAccess",
+		"compat.tacz.TaczBulletClosedShulkerMixin",
 		"PlayerLadderClimbMixin",
 		"HopperBlockEntitySpeedMixin",
 		"HopperBlockEntityTransferMixin",
 		"BaseSpawnerWaveLimitMixin",
+		"BaseSpawnerNearPlayerAccess",
 		"TrialSpawnerRetireMixin",
 		"FarmBlockMaintainMixin",
 		"VanillaInventoryCodeHooksSpeedMixin",
@@ -283,7 +285,10 @@
 		"compat.gunsmith.GunsmithGunLevelTooltipMixin",
 		"compat.gunsmith.GunsmithSoundPitchMixin",
 		"compat.gunsmith.GunsmithUnjamSpeedMixin",
-		"compat.gunsmith.JeiGunsmithRepairPluginMixin"
+		"compat.gunsmith.JeiGunsmithRepairPluginMixin",
+		"client.SpawnerWaveCountRendererMixin",
+		"client.TrainHornSoundEngineVolumeMixin",
+		"client.TrainHornChannelGainMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

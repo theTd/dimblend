@@ -18,8 +18,10 @@ import net.minecraft.world.phys.Vec3;
  * <li><b>距离曲线</b>：{@code Attenuation.NONE} 关闭 OpenAL 距离衰减（
  * {@code Channel.disableAttenuation} 把距离模型设为 AL_NONE），每 tick 由本类手算
  * 音量：256 格内全音量，256→512 线性衰减至零，512 以外静音——原版 LINEAR 从 0 格
- * 就开始衰减，表达不了「256 才开始」。全维度鸣笛跳过距离曲线；音量字段被引擎钳到 [0,1]
- * （{@code SoundEngine.calculateVolume}），曲线值域本身不超 1，无钳制失真。</li>
+ * 就开始衰减，表达不了「256 才开始」。全维度鸣笛跳过距离曲线。</li>
+ * <li><b>增益</b>：蒸汽、柴油、电力汽笛的距离音量与淡入淡出包络相乘后放大 1.5 倍。
+ * {@code SoundEngine} 对这些实例将分类音量计算的上限放宽至 1.5，OpenAL 通道同步抬高
+ * {@code AL_MAX_GAIN}。主音量继续由 OpenAL 听者增益控制。</li>
  * <li><b>方向性（立体声）</b>：非 relative 的世界坐标声源 + 单声道素材，OpenAL 按
  * 听者朝向实时声像（立体声素材不做空间化，素材已转单声道）。无视遮挡（原版无遮挡机制）。</li>
  * <li><b>Sable</b>：存 plot 坐标，每 tick 经 {@link SableWorldPosition} 投影到结构当前
@@ -60,7 +62,8 @@ public class TrainHornSoundInstance extends AbstractTickableSoundInstance {
         this.x = world.x;
         this.y = world.y;
         this.z = world.z;
-        this.volume = volumeAt(world) * HornPlaybackMath.envelope(0, fadeInTicks, fadeOutStartAge);
+        float envelope = HornPlaybackMath.envelope(0, fadeInTicks, fadeOutStartAge);
+        this.volume = HornPlaybackMath.scaledVolume(volumeAt(world) * envelope);
     }
 
     void fadeOut() {
@@ -85,7 +88,7 @@ public class TrainHornSoundInstance extends AbstractTickableSoundInstance {
         this.y = world.y;
         this.z = world.z;
         float envelope = HornPlaybackMath.envelope(++age, fadeInTicks, fadeOutStartAge);
-        this.volume = volumeAt(world) * envelope;
+        this.volume = HornPlaybackMath.scaledVolume(volumeAt(world) * envelope);
         if ((fadeOutStartAge >= 0 && envelope == 0.0F) || age > maxAge) {
             this.stop();
         }

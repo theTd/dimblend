@@ -32,6 +32,29 @@ class SpawnerWaveRulesTest {
     }
 
     @Test
+    void remainingWavesStayWithinTheWaveLimit() {
+        assertEquals(8, SpawnerWaveRules.remainingWaves(-1));
+        assertEquals(8, SpawnerWaveRules.remainingWaves(0));
+        assertEquals(7, SpawnerWaveRules.remainingWaves(1));
+        assertEquals(1, SpawnerWaveRules.remainingWaves(7));
+        assertEquals(0, SpawnerWaveRules.remainingWaves(8));
+        assertEquals(0, SpawnerWaveRules.remainingWaves(10));
+    }
+
+    @Test
+    void remainingWavesAreVisibleWithANearbyPlayerAndWavesLeft() {
+        assertTrue(SpawnerWaveRules.shouldShowRemainingWaves(true, 0));
+        assertTrue(SpawnerWaveRules.shouldShowRemainingWaves(true, 7));
+        assertFalse(SpawnerWaveRules.shouldShowRemainingWaves(false, 7));
+        assertFalse(SpawnerWaveRules.shouldShowRemainingWaves(true, 8));
+    }
+
+    @Test
+    void retirementSoundVolumeIsHalved() {
+        assertEquals(0.5F, TotemBurst.SOUND_VOLUME);
+    }
+
+    @Test
     void countingEightWavesEndsTheSpawner() {
         int waves = 0;
         int produced = 0;

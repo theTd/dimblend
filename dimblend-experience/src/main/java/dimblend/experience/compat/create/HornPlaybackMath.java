@@ -33,6 +33,7 @@ public final class HornPlaybackMath {
     public static final double FLAT_RADIUS = 256.0D;
     public static final double MAX_RADIUS = 512.0D;
     public static final double BROADCAST_RADIUS = MAX_RADIUS + 16.0D;
+    public static final float SPECIAL_HORN_VOLUME_SCALE = 1.5F;
     private static final long QUIET_TICKS = 160L;
     private static final int FADE_IN_TICKS = 40;
     private static final int FADE_OUT_TICKS = 4;
@@ -57,6 +58,18 @@ public final class HornPlaybackMath {
             return 1.0F;
         }
         return (float) Math.max(0.0D, (MAX_RADIUS - distance) / (MAX_RADIUS - FLAT_RADIUS));
+    }
+
+    public static float scaledVolume(float baseVolume) {
+        return Float.isFinite(baseVolume) ? Math.max(0.0F, baseVolume) * SPECIAL_HORN_VOLUME_SCALE : 0.0F;
+    }
+
+    public static float engineVolume(float soundVolume, float categoryVolume) {
+        if (!Float.isFinite(soundVolume) || !Float.isFinite(categoryVolume)
+                || soundVolume <= 0.0F || categoryVolume <= 0.0F) {
+            return 0.0F;
+        }
+        return Math.min(soundVolume * categoryVolume, SPECIAL_HORN_VOLUME_SCALE);
     }
 
     /** 淡出开始时冻结淡入进度，使断电后包络只会下降。 */
