@@ -68,6 +68,12 @@ interface SablePurgeBridge {
     /** Whether a live Sable sub-level occupies the terrain region. */
     boolean hasActiveSubLevel(ServerLevel level, int regionX, int regionZ);
 
+    /** Advances the persisted legacy protection index by one bounded slice. */
+    void backfillStructureProtection(ServerLevel level, PurgeAction action);
+
+    /** Checks nearby stored roots before mutating terrain. */
+    boolean protectTerrainBeforePurge(ServerLevel level, int regionX, int regionZ, PurgeAction action);
+
     /** Clears continuous idle state on server stop, disable, or {@code /save-off}. */
     void clear();
 }

@@ -386,5 +386,7 @@
   "tooltip.dimblend_experience.diesel_engine_piston_damaged": "Damaged – replace the engine piston",
   "tooltip.dimblend_experience.diesel_engine_piston_repaired": "Piston replaced – the engine can be relit",
   "tooltip.dimblend_experience.diesel_engine_piston_wrench_denied": "Broken — repair it first",
-  "tooltip.dimblend_experience.nvg.handcrafted": "Handcrafted - requires periodic lens replacement"
+  "tooltip.dimblend_experience.nvg.handcrafted": "Handcrafted - requires periodic lens replacement",
+  "tooltip.tacz.attachment.ammo_mod": "Ammo Type",
+  "tooltip.dimblend_experience.ammo_mod.slot_hint": "Fits the leftmost \"Ammo Type\" slot; changes ballistic properties without using the magazine slot"
 }

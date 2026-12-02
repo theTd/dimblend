@@ -48,6 +48,7 @@ public final class GunsmithAccess {
     private static Method getIGunOrNull;
     private static Method getGunId;
     private static Method getAttachment;
+    private static Method getAttachmentId;
     private static Method unloadAttachment;
     private static Method dropAllAmmo;
     private static Method postChangeEvent;
@@ -101,6 +102,8 @@ public final class GunsmithAccess {
             if (attachmentTypeClass != null) {
                 getAttachment = method(gunInterface, "getAttachment",
                         HolderLookup.Provider.class, ItemStack.class, attachmentTypeClass);
+                getAttachmentId = method(gunInterface, "getAttachmentId",
+                        ItemStack.class, attachmentTypeClass);
                 unloadAttachment = method(gunInterface, "unloadAttachment",
                         HolderLookup.Provider.class, ItemStack.class, attachmentTypeClass);
             }
@@ -201,6 +204,42 @@ public final class GunsmithAccess {
     public static Object extendedMagType() {
         resolve();
         return extendedMagType;
+    }
+
+    /** 按常量名（{@code EXTENDED_MAG}/{@code NONE}/…）取 {@code AttachmentType}；缺席时 {@code null}。 */
+    public static Object attachmentType(String constantName) {
+        resolve();
+        if (constantName == null) {
+            return null;
+        }
+        for (Object constant : attachmentTypes) {
+            if (constantName.equalsIgnoreCase(String.valueOf(constant))) {
+                return constant;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 某槽位 {@code AttachmentId}（纯 NBT 读取，不需要 provider）。
+     *
+     * <p>注意它走 TaCZ 的 {@code allowAttachmentType} 前置判定：枪不支持该槽位类型时
+     * 即使 NBT 里躺着东西也返回 {@code null}（P90 的 {@code EXTENDED_MAG} 就是这样）。</p>
+     */
+    public static ResourceLocation attachmentId(ItemStack gun, Object attachmentType) {
+        resolve();
+        Object igun = iGun(gun);
+        if (igun == null || getAttachmentId == null || attachmentType == null) {
+            return null;
+        }
+        try {
+            Object id = getAttachmentId.invoke(igun, gun, attachmentType);
+            return id instanceof ResourceLocation resourceLocation && !resourceLocation.getPath().isEmpty()
+                    ? resourceLocation
+                    : null;
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            return null;
+        }
     }
 
     /** 该枚举常量是否是扩展弹匣。 */

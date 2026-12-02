@@ -1,5 +1,6 @@
 package dimblend.experience.compat.gunsmith;
 
+import dimblend.experience.compat.tacz.ammomod.AmmoModStorage;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
@@ -47,6 +48,11 @@ public final class GunsmithRuntime {
             if (attachment.isEmpty()) {
                 continue;
             }
+            if (AmmoModStorage.isAmmoMod(attachment)) {
+                // 弹种（旧键遗留）的损毁只由 AmmoModServerActions 的开火路径处理：
+                // 这里若也走 destroyOne 会调 dropAllAmmo，正是「绝不倒空子弹」要避免的。
+                continue;
+            }
             int maxDamage = attachment.getMaxDamage();
             if (maxDamage <= 0 || attachment.getDamageValue() < maxDamage) {
                 continue;
@@ -76,7 +82,7 @@ public final class GunsmithRuntime {
             return false;
         }
         ItemStack mag = GunsmithAccess.attachment(gun, extMagType, lookup);
-        if (mag.isEmpty()) {
+        if (mag.isEmpty() || AmmoModStorage.isAmmoMod(mag)) {
             return false;
         }
         int maxDamage = mag.getMaxDamage();
@@ -108,7 +114,8 @@ public final class GunsmithRuntime {
             return;
         }
         ItemStack mag = GunsmithAccess.attachment(gun, extMagType, lookup);
-        if (mag.isEmpty()) {
+        if (mag.isEmpty() || AmmoModStorage.isAmmoMod(mag)) {
+            // 弹种只在开火时磨损（fire_only），换弹不扣耐久。
             return;
         }
         int maxDamage = mag.getMaxDamage();
@@ -148,7 +155,7 @@ public final class GunsmithRuntime {
         }
         for (Object type : types) {
             ItemStack attachment = GunsmithAccess.attachment(gun, type, lookup);
-            if (attachment.isEmpty()) {
+            if (attachment.isEmpty() || AmmoModStorage.isAmmoMod(attachment)) {
                 continue;
             }
             int maxDamage = attachment.getMaxDamage();

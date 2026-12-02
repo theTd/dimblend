@@ -4,13 +4,16 @@ import com.mojang.logging.LogUtils;
 import dev.ryanhcode.sable.api.SubLevelHelper;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.api.sublevel.SubLevelObserver;
 import dev.ryanhcode.sable.api.sublevel.ticket.SubLevelLoadingTicket;
 import dev.ryanhcode.sable.api.sublevel.ticket.SubLevelTicketInfo;
 import dev.ryanhcode.sable.companion.SableCompanion;
 import dev.ryanhcode.sable.companion.math.BoundingBox3d;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.SubLevel;
 import dev.ryanhcode.sable.sublevel.storage.HoldingSubLevel;
 import dev.ryanhcode.sable.sublevel.storage.SubLevelOccupancySavedData;
+import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
 import dev.ryanhcode.sable.sublevel.storage.SubLevelTicketsSavedData;
 import dev.ryanhcode.sable.sublevel.storage.holding.GlobalSavedSubLevelPointer;
 import dev.ryanhcode.sable.sublevel.storage.holding.SavedSubLevelPointer;
@@ -25,6 +28,8 @@ import dev.ryanhcode.sable.sublevel.system.ticket.PhysicsChunkTicketManager;
 import dev.ryanhcode.sable.sublevel.tracking_points.SubLevelTrackingPointSavedData;
 import dev.ryanhcode.sable.sublevel.tracking_points.TrackingPoint;
 import dimblend.api.NonCrewCarriages;
+import dimblend.purge.SableStructureProtectionData.StoredMember;
+import dimblend.purge.SableStructureProtectionRules.RegionRectangle;
 import dimblend.api.purge.SableSubLevelsPurgedEvent;
 import dimblend.mixin.DistanceManagerAccessor;
 import dimblend.mixin.sable.ServerSubLevelContainerAccessor;
@@ -39,8 +44,10 @@ import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -55,6 +62,8 @@ import java.util.Map;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
+import java.util.function.Predicate;
 import java.util.function.LongPredicate;
 import javax.annotation.Nullable;
 import net.minecraft.core.SectionPos;
@@ -94,11 +103,13 @@ final class RegionSablePurger implements SablePurgeBridge {
     private final SableForceLoadIdleTracker idleTracker = new SableForceLoadIdleTracker();
     /** Rotates the bounded file scan so every eligible storage region is eventually inspected. */
     private int holdingRegionCursor;
+    private static final Map<SubLevelContainer, Boolean> OBSERVED_CONTAINERS = new WeakHashMap<>();
+    private static final int BACKFILL_HOLDING_CHUNKS_PER_SCAN = 32;
 
     private record HoldingCandidateChunk(SubLevelHoldingChunk chunk, boolean inMemory) {
     }
 
-    private record HoldingEntry(
+    record HoldingEntry(
             UUID uuid,
             SubLevelData data,
             @Nullable GlobalSavedSubLevelPointer pointer,
@@ -110,7 +121,7 @@ final class RegionSablePurger implements SablePurgeBridge {
         }
     }
 
-    private record HoldingSweep(Set<HoldingEntry> entries, int abandonedCount) {
+    record HoldingSweep(Set<HoldingEntry> entries, int abandonedCount) {
     }
 
     @Override
@@ -214,17 +225,20 @@ final class RegionSablePurger implements SablePurgeBridge {
         SubLevelStorage storage = holdingMap.getStorage();
         SubLevelStorageAccessor storageAcc = (SubLevelStorageAccessor) storage;
         Path storageFolder = storage.getFolder();
+        ensureStructureObserver(level, container);
+        SableStructureProtection.View protection = SableStructureProtection.view(level);
+        boolean recordProtection = !action.dryRun() && action.stillActive().getAsBoolean();
 
         Map<ChunkPos, HoldingCandidateChunk> candidateChunks = collectCandidateChunks(
                 regionX, regionZ, mapAcc, storage, storageAcc, storageFolder);
         Set<HoldingCandidateChunk> modifiedChunks = new LinkedHashSet<>();
         Map<UUID, HoldingEntry> entriesByUuid = collectEntries(
-                candidateChunks, storageAcc, storageFolder, containerAcc.dimblend$getAllTickets(),
-                container, regionX, regionZ, modifiedChunks, !action.dryRun() && action.stillActive().getAsBoolean());
+                candidateChunks, storageAcc, storageFolder, regionX, regionZ, modifiedChunks, recordProtection);
 
         Set<HoldingEntry> toDelete = selectEntriesForPurge(
-                entriesByUuid, container, containerAcc.dimblend$getAllTickets(),
-                regionX, regionZ, terrainRegionsRemaining, protectedRegion);
+                entriesByUuid, id -> container.getSubLevel(id) != null || containerAcc.dimblend$getAllTickets().containsKey(id),
+                regionX, regionZ, terrainRegionsRemaining, protectedRegion,
+                protection);
         if (!action.permitsMutation(() -> {
             if (!toDelete.isEmpty()) {
                 LOGGER.info("[purge][dry-run] would delete {} Sable sub-level(s) for r.{}.{}",
@@ -361,24 +375,27 @@ final class RegionSablePurger implements SablePurgeBridge {
         Path storageFolder = storage.getFolder();
         Map<UUID, SubLevelTicketInfo> allTickets = containerAcc.dimblend$getAllTickets();
         Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets = vanillaTickets(level);
-
+        ensureStructureObserver(level, container);
+        SableStructureProtection.View protection = SableStructureProtection.view(level);
         int unticketed = unticketOrphanChains(level, container, containerAcc, terrainRegionsOnDisk,
                 inPlotGrid, vanillaTickets, action);
 
         Map<UUID, HoldingEntry> entriesByUuid = new LinkedHashMap<>();
         for (SubLevelHoldingChunk chunk : mapAcc.dimblend$getLoadedHoldingChunks().values()) {
-            collectChunkEntries(chunk, true, storageAcc, storageFolder, allTickets, container,
+            collectChunkEntries(chunk, true, storageAcc, storageFolder,
                     false, 0, 0, entriesByUuid);
         }
         boolean scanForAbandoned = abandonment.regionBudget() > 0 && !abandonment.readyRegions().isEmpty();
-        collectDiskHoldingChunks(mapAcc, storage, storageAcc, storageFolder, allTickets, container,
+        collectDiskHoldingChunks(mapAcc, storage, storageAcc, storageFolder,
                 terrainRegionsOnDisk, inPlotGrid, scanForAbandoned, entriesByUuid);
 
         // Refresh after opening the holding files. Selection and deletion run synchronously on
         // the server thread, with the plot, ticket, and player checks applied to every member.
-        HoldingSweep sweep = selectHoldingEntries(level, entriesByUuid, container, allTickets,
+        HoldingSweep sweep = selectHoldingEntries(level, entriesByUuid,
+                id -> container.getSubLevel(id) != null || allTickets.containsKey(id),
                 terrainRegionsOnDisk, vanillaTickets, inPlotGrid, protectedRegion, abandonment,
-                scanForAbandoned ? abandonment.refresh().get() : null, MAX_ORPHAN_PURGES_PER_SCAN);
+                scanForAbandoned ? abandonment.refresh().get() : null, MAX_ORPHAN_PURGES_PER_SCAN,
+                protection);
         Set<HoldingEntry> toDelete = sweep.entries();
         if (toDelete.isEmpty() || !action.permitsMutation(() ->
                 LOGGER.info("[purge][dry-run] would delete {} orphan and {} abandoned Sable sub-level(s)",
@@ -509,28 +526,14 @@ final class RegionSablePurger implements SablePurgeBridge {
             SubLevelStorage storage,
             SubLevelStorageAccessor storageAcc,
             Path storageFolder,
-            Map<UUID, SubLevelTicketInfo> allTickets,
-            ServerSubLevelContainer container,
             LongSet terrainRegionsOnDisk,
             LongPredicate inPlotGrid,
             boolean scanForAbandoned,
             Map<UUID, HoldingEntry> entriesByUuid) {
-        List<Path> regionFiles = new ArrayList<>();
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(
-                storageFolder, "r.*.*" + SubLevelRegionFile.FILE_EXTENSION)) {
-            for (Path path : stream) {
-                if (parseStorageRegionName(path.getFileName().toString()) != null) {
-                    regionFiles.add(path);
-                }
-            }
-        } catch (IOException e) {
-            LOGGER.warn("dimblend purge: failed listing Sable storage for the orphan sweep", e);
-            return;
-        }
+        List<Path> regionFiles = listStorageRegionFiles(storageFolder);
         if (regionFiles.isEmpty()) {
             return;
         }
-        regionFiles.sort(Comparator.comparing(path -> path.getFileName().toString()));
         int size = regionFiles.size();
         int start = Math.floorMod(this.holdingRegionCursor, size);
         int examined = 0;
@@ -559,7 +562,7 @@ final class RegionSablePurger implements SablePurgeBridge {
                     if (chunk == null || chunk.isEmpty()) {
                         continue;
                     }
-                    collectChunkEntries(chunk, false, storageAcc, storageFolder, allTickets, container,
+                    collectChunkEntries(chunk, false, storageAcc, storageFolder,
                             false, 0, 0, entriesByUuid);
                 }
             }
@@ -567,35 +570,321 @@ final class RegionSablePurger implements SablePurgeBridge {
         this.holdingRegionCursor = (start + examined) % size;
     }
 
+    /** Sorted storage files for the orphan sweep's rotating cursor. */
+    private static List<Path> listStorageRegionFiles(Path storageFolder) {
+        try {
+            return readStorageRegionFiles(storageFolder);
+        } catch (IOException e) {
+            LOGGER.warn("dimblend purge: failed listing Sable storage files", e);
+            return List.of();
+        }
+    }
+
+    private static List<Path> readStorageRegionFiles(Path storageFolder) throws IOException {
+        List<Path> regionFiles = new ArrayList<>();
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(
+                storageFolder, "r.*.*" + SubLevelRegionFile.FILE_EXTENSION)) {
+            for (Path path : stream) {
+                if (parseStorageRegionName(path.getFileName().toString()) != null) {
+                    regionFiles.add(path);
+                }
+            }
+        } catch (NoSuchFileException e) {
+            return List.of();
+        }
+        regionFiles.sort(Comparator.comparing(path -> path.getFileName().toString()));
+        return regionFiles;
+    }
+
+    /** Reads a bounded slice of holding chunks and persists the graph needed to resume it. */
+    @Override
+    public void backfillStructureProtection(ServerLevel level, PurgeAction action) {
+        if (action.dryRun() || !action.stillActive().getAsBoolean()
+                || !(SubLevelContainer.getContainer(level) instanceof ServerSubLevelContainer container)) {
+            return;
+        }
+        SubLevelHoldingChunkMap holdingMap = container.getHoldingChunkMap();
+        if (holdingMap == null) {
+            return;
+        }
+        ensureStructureObserver(level, container);
+        SableStructureProtectionData protection = SableStructureProtection.data(level);
+        if (protection.backfillComplete()) {
+            return;
+        }
+        SubLevelStorage storage = holdingMap.getStorage();
+        SubLevelStorageAccessor storageAcc = (SubLevelStorageAccessor) storage;
+        SubLevelHoldingChunkMapAccessor mapAcc = (SubLevelHoldingChunkMapAccessor) holdingMap;
+        Path folder = storage.getFolder();
+        try {
+            Set<Long> regionKeys = new HashSet<>();
+            for (Path path : readStorageRegionFiles(folder)) {
+                int[] region = parseStorageRegionName(path.getFileName().toString());
+                regionKeys.add(RegionPurgePlanner.key(region[0], region[1]));
+            }
+            for (SubLevelHoldingChunk chunk : mapAcc.dimblend$getLoadedHoldingChunks().values()) {
+                ChunkPos pos = chunk.getChunkPos();
+                regionKeys.add(RegionPurgePlanner.key(pos.getRegionX(), pos.getRegionZ()));
+            }
+            List<Long> regions = regionKeys.stream().sorted().toList();
+            protection.startBackfill(UUID.nameUUIDFromBytes(
+                    regions.toString().getBytes(StandardCharsets.UTF_8)).toString());
+            int chunksPerRegion = SubLevelRegionFile.SIDE_LENGTH * SubLevelRegionFile.SIDE_LENGTH;
+            int cursor = protection.backfillCursor();
+            int total = Math.multiplyExact(regions.size(), chunksPerRegion);
+            Map<UUID, StoredMember> batch = new LinkedHashMap<>();
+            if (cursor < total) {
+                long region = regions.get(cursor / chunksPerRegion);
+                int local = readProtectionRegion(level, mapAcc, storageAcc, folder, region,
+                        cursor % chunksPerRegion, BACKFILL_HOLDING_CHUNKS_PER_SCAN, batch);
+                cursor = (cursor / chunksPerRegion) * chunksPerRegion + local;
+            }
+            protection.stageBackfill(batch.values(), cursor);
+            if (cursor == total) {
+                // Sable only accepts a loaded ServerSubLevel for COMMAND_FORCED. Keep disk roots
+                // protected here; the first plot-ready reconcile restores their force-load ticket.
+                recordStoredStructures(protection, protection.backfillMembers(),
+                        id -> container.getSubLevel(id) != null, true, level.getGameTime());
+                protection.finishBackfill();
+            }
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("dimblend purge: could not finish this Sable protection backfill slice", e);
+        }
+    }
+
+    /**
+     * Reads up to {@code chunkBudget} nonempty holding chunks. Empty slots are checked against
+     * the file header already in memory. At most one holding-region file is opened per call.
+     */
+    private static int readProtectionRegion(ServerLevel level, SubLevelHoldingChunkMapAccessor mapAcc,
+            SubLevelStorageAccessor storageAcc, Path folder, long region, int start, int chunkBudget,
+            Map<UUID, StoredMember> members) throws IOException {
+        int rx = RegionPurgePlanner.keyX(region);
+        int rz = RegionPurgePlanner.keyZ(region);
+        SubLevelRegionFile cached = storageAcc.dimblend$getRegionCache().get(ChunkPos.asLong(rx, rz));
+        Path path = folder.resolve("r." + rx + "." + rz + SubLevelRegionFile.FILE_EXTENSION);
+        int side = SubLevelRegionFile.SIDE_LENGTH;
+        LongPredicate inPlotGrid = key -> RegionPurgeController.inSablePlotGrid(level, key);
+        int local = start;
+        try (SubLevelRegionFile opened = cached == null && !Files.notExists(path)
+                ? new SubLevelRegionFile(path, externalDirectory(folder, rx, rz)) : null) {
+            SubLevelRegionFile file = cached != null ? cached : opened;
+            int visited = 0;
+            for (; local < side * side && visited < chunkBudget; local++) {
+                ChunkPos pos = new ChunkPos(rx * side + local % side, rz * side + local / side);
+                SubLevelHoldingChunk chunk = mapAcc.dimblend$getLoadedHoldingChunks().get(pos.toLong());
+                if (chunk == null && file != null) {
+                    CompoundTag tag = file.read(file.getIndex(pos.getRegionLocalX(), pos.getRegionLocalZ()));
+                    if (tag != null) {
+                        chunk = SubLevelHoldingChunk.from(pos, tag);
+                    }
+                }
+                if (chunk == null || chunk.isEmpty()) {
+                    continue;
+                }
+                visited++;
+                for (SavedSubLevelPointer pointer : chunk.getSubLevelPointers()) {
+                    SubLevelData data = readStoredSubLevel(storageAcc, folder, pos, pointer);
+                    if (data != null) {
+                        members.put(data.uuid(), storedMember(data, inPlotGrid));
+                    }
+                }
+                for (HoldingSubLevel holding : chunk.getLoadedHoldingSubLevels()) {
+                    SubLevelData data = holding.data();
+                    members.put(data.uuid(), storedMember(data, inPlotGrid));
+                }
+            }
+        }
+        return local;
+    }
+
+    /** Read-only storage preflight, before terrain memory or files can be modified. */
+    @Override
+    public boolean protectTerrainBeforePurge(ServerLevel level, int regionX, int regionZ, PurgeAction action) {
+        if (!(SubLevelContainer.getContainer(level) instanceof ServerSubLevelContainer container)
+                || container.getHoldingChunkMap() == null) {
+            return true;
+        }
+        SubLevelHoldingChunkMap holding = container.getHoldingChunkMap();
+        SubLevelHoldingChunkMapAccessor mapAcc = (SubLevelHoldingChunkMapAccessor) holding;
+        SubLevelStorage storage = holding.getStorage();
+        SubLevelStorageAccessor storageAcc = (SubLevelStorageAccessor) storage;
+        Path folder = storage.getFolder();
+        Map<UUID, StoredMember> members = new LinkedHashMap<>();
+        try {
+            for (int x = regionX - 1; x <= regionX + 1; x++) {
+                for (int z = regionZ - 1; z <= regionZ + 1; z++) {
+                    readProtectionRegion(level, mapAcc, storageAcc, folder, RegionPurgePlanner.key(x, z),
+                            0, Integer.MAX_VALUE, members);
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("dimblend purge: could not verify Sable protection near r.{}.{}", regionX, regionZ, e);
+            return true;
+        }
+        return protectStoredTerrain(SableStructureProtection.data(level), members.values(),
+                id -> container.getSubLevel(id) != null, RegionPurgePlanner.key(regionX, regionZ),
+                action, level.getGameTime());
+    }
+
+    static boolean protectStoredTerrain(SableStructureProtectionData protection, Collection<StoredMember> members,
+            Predicate<UUID> loaded, long key, PurgeAction action, long gameTime) {
+        boolean discovered = members.stream().anyMatch(member ->
+                SableStructureProtectionRules.isProtectedRoot(member.bogeys()) && !protection.protectsRoot(member.id()));
+        if (!action.dryRun() && action.stillActive().getAsBoolean()) {
+            recordStoredStructures(protection, members, loaded, false, gameTime);
+        }
+        return discovered || protection.protectsRegion(key);
+    }
+
+    static StoredMember storedMember(SubLevelData data, LongPredicate inPlotGrid) {
+        LongSet regions = new LongOpenHashSet();
+        Set<RegionRectangle> rectangles = new LinkedHashSet<>();
+        Vector3dc pose = data.pose().position();
+        BoundingBox3d bounds = data.bounds();
+        SableStructureProtectionRules.addCoveredRegions(regions, rectangles, pose.x(), pose.z(),
+                bounds.minX(), bounds.minZ(), bounds.maxX(), bounds.maxZ());
+        SableStructureProtection.prunePlotGridRegions(regions, inPlotGrid);
+        return new StoredMember(data.uuid(), SableStructureProtectionRules.storedConnections(data.fullTag()),
+                regions, rectangles, SableStructureProtectionRules.countPhysicsBogeys(
+                        data.fullTag(), SableStructureProtectionRules.MIN_STRUCTURE_PHYSICS_BOGEYS));
+    }
+
+    static void recordStoredStructures(SableStructureProtectionData protection, Collection<StoredMember> members,
+            Predicate<UUID> loaded, boolean fullScan, long gameTime) {
+        Map<UUID, StoredMember> byId = new HashMap<>();
+        Map<UUID, Set<UUID>> edges = new HashMap<>();
+        for (StoredMember member : members) {
+            byId.put(member.id(), member);
+            Set<UUID> neighbors = edges.computeIfAbsent(member.id(), ignored -> new LinkedHashSet<>());
+            for (UUID link : member.links()) {
+                neighbors.add(link);
+                edges.computeIfAbsent(link, ignored -> new LinkedHashSet<>()).add(member.id());
+            }
+        }
+        Set<UUID> visited = new HashSet<>();
+        for (StoredMember candidate : members) {
+            if (!SableStructureProtectionRules.isProtectedRoot(candidate.bogeys()) || !visited.add(candidate.id())) {
+                continue;
+            }
+            Set<UUID> component = new LinkedHashSet<>();
+            List<StoredMember> roots = new ArrayList<>();
+            LongSet regions = new LongOpenHashSet();
+            Set<RegionRectangle> rectangles = new LinkedHashSet<>();
+            boolean missingMember = false;
+            ArrayDeque<UUID> queue = new ArrayDeque<>();
+            queue.add(candidate.id());
+            while (!queue.isEmpty()) {
+                UUID id = queue.remove();
+                component.add(id);
+                StoredMember member = byId.get(id);
+                if (member == null) {
+                    missingMember = true;
+                } else {
+                    regions.addAll(member.regions());
+                    rectangles.addAll(member.rectangles());
+                    if (SableStructureProtectionRules.isProtectedRoot(member.bogeys())) {
+                        roots.add(member);
+                    }
+                }
+                for (UUID next : edges.getOrDefault(id, Set.of())) {
+                    if (visited.add(next)) {
+                        queue.add(next);
+                    }
+                }
+            }
+            for (StoredMember root : roots) {
+                var previous = protection.consist(root.id());
+                if (previous != null && (!fullScan || missingMember || loaded.test(root.id()))) {
+                    Set<UUID> mergedMembers = new LinkedHashSet<>(component);
+                    mergedMembers.addAll(previous.members());
+                    LongSet mergedRegions = new LongOpenHashSet(regions);
+                    mergedRegions.addAll(previous.regions());
+                    Set<RegionRectangle> mergedRectangles = new LinkedHashSet<>(rectangles);
+                    mergedRectangles.addAll(previous.rectangles());
+                    protection.upsert(root.id(), mergedMembers, mergedRegions, mergedRectangles, root.bogeys(), gameTime);
+                } else {
+                    protection.upsert(root.id(), component, regions, rectangles, root.bogeys(), gameTime);
+                }
+            }
+        }
+    }
+
+    /** The container owns its listener. Weak keys keep the deduplication map from retaining worlds. */
+    static void ensureStructureObserver(ServerLevel level, ServerSubLevelContainer container) {
+        synchronized (OBSERVED_CONTAINERS) {
+            if (OBSERVED_CONTAINERS.putIfAbsent(container, Boolean.TRUE) == null) {
+                container.addObserver(new StructureObserver(level));
+            }
+        }
+    }
+
+    static void logProtectedStructure(UUID root, int members, int regions, int bogeys) {
+        LOGGER.info("dimblend purge: Sable structure {} is protected ({} bogey(s), {} member(s), {} region(s))",
+                root, bogeys, members, regions);
+    }
+
+    /**
+     * Structure lifecycle listener. An {@code UNLOADED} sub-level keeps its record — that is the
+     * point of the feature. A {@code REMOVED} root drops its record so a dismantled structure no
+     * longer pins terrain; a removed member is simply refreshed by the next reconcile.
+     */
+    private static final class StructureObserver implements SubLevelObserver {
+        private final ServerLevel level;
+        StructureObserver(ServerLevel level) {
+            this.level = level;
+        }
+
+        @Override
+        public void onSubLevelRemoved(SubLevel subLevel, SubLevelRemovalReason reason) {
+            if (reason != SubLevelRemovalReason.REMOVED || subLevel.getUniqueId() == null) {
+                return;
+            }
+            try {
+                SableStructureProtection.data(this.level).removeStructure(subLevel.getUniqueId());
+            } catch (RuntimeException e) {
+                // The level's data storage may already be closing during a shutdown unload; keeping
+                // the record is harmless and the next load reconciles it.
+                LOGGER.debug("dimblend purge: could not drop a structure record during removal", e);
+            }
+        }
+    }
+
+    private static Map<UUID, Set<UUID>> holdingAdjacency(Collection<HoldingEntry> entries) {
+        Map<UUID, Set<UUID>> adjacency = new HashMap<>();
+        for (HoldingEntry entry : entries) {
+            Set<UUID> dependencies = new LinkedHashSet<>(entry.data().dependencies());
+            dependencies.addAll(SableStructureProtectionRules.storedConnections(entry.data().fullTag()));
+            Set<UUID> neighbors = adjacency.computeIfAbsent(entry.uuid(), ignored -> new LinkedHashSet<>());
+            for (UUID dependency : dependencies) {
+                neighbors.add(dependency);
+                adjacency.computeIfAbsent(dependency, ignored -> new LinkedHashSet<>()).add(entry.uuid());
+            }
+        }
+        return adjacency;
+    }
+
     /**
      * Picks whole dependency components that are orphaned and unprotected, capped by
      * {@code budget}. Component-atomic matches {@link #selectEntriesForPurge}: a car and its
      * loading dependencies disappear together or not at all.
      */
-    private static HoldingSweep selectHoldingEntries(
+    static HoldingSweep selectHoldingEntries(
             ServerLevel level,
             Map<UUID, HoldingEntry> entriesByUuid,
-            ServerSubLevelContainer container,
-            Map<UUID, SubLevelTicketInfo> allTickets,
+            Predicate<UUID> loadedOrTicketed,
             LongSet terrainRegionsOnDisk,
             Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets,
             LongPredicate inPlotGrid,
             LongPredicate protectedRegion,
             SableAbandonment.Scan abandonment,
             @Nullable SableAbandonment liveProtection,
-            int budget) {
+            int budget,
+            SableStructureProtection.View protection) {
         if (entriesByUuid.isEmpty() || budget <= 0) {
             return new HoldingSweep(Set.of(), 0);
         }
-        Map<UUID, Set<UUID>> adjacency = new HashMap<>();
-        for (HoldingEntry entry : entriesByUuid.values()) {
-            UUID id = entry.uuid();
-            Set<UUID> neighbors = adjacency.computeIfAbsent(id, ignored -> new LinkedHashSet<>());
-            for (UUID dep : entry.data().dependencies()) {
-                neighbors.add(dep);
-                adjacency.computeIfAbsent(dep, ignored -> new LinkedHashSet<>()).add(id);
-            }
-        }
+        Map<UUID, Set<UUID>> adjacency = holdingAdjacency(entriesByUuid.values());
 
         Set<UUID> visited = new HashSet<>();
         Set<HoldingEntry> selected = new LinkedHashSet<>();
@@ -614,7 +903,7 @@ final class RegionSablePurger implements SablePurgeBridge {
             queue.add(start);
             while (!queue.isEmpty()) {
                 UUID cur = queue.poll();
-                if (container.getSubLevel(cur) != null || allTickets.containsKey(cur)) {
+                if (loadedOrTicketed.test(cur) || protection.protectsMember(cur)) {
                     blocked = true;
                 }
                 HoldingEntry entry = entriesByUuid.get(cur);
@@ -632,7 +921,12 @@ final class RegionSablePurger implements SablePurgeBridge {
                     }
                 }
             }
-            if (blocked || component.isEmpty() || selected.size() + component.size() > budget) {
+            if (missingMember || blocked || component.isEmpty() || selected.size() + component.size() > budget) {
+                continue;
+            }
+            // Structure protection is component-atomic: a 4+ bogey root plus every coupled member
+            // survives as one unit, in the abandoned and the orphan branch alike.
+            if (isProtectedComponent(protection, component)) {
                 continue;
             }
 
@@ -648,15 +942,15 @@ final class RegionSablePurger implements SablePurgeBridge {
             // A region spends one slot to start a deletion; a complete chain can extend beyond it.
             OptionalLong chargedRegion = abandonedRegions.longStream()
                     .filter(selectedAbandonedRegions::contains).findFirst();
-            if (abandoning && (missingMember
-                    || (chargedRegion.isEmpty() && selectedAbandonedRegions.size() >= abandonment.regionBudget()))) {
+            if (abandoning && chargedRegion.isEmpty() && selectedAbandonedRegions.size() >= abandonment.regionBudget()) {
                 continue;
             }
             if (!abandoning && component.stream().anyMatch(entry -> !orphanRegion.test(entry.poseRegionKey()))) {
                 continue;
             }
             if (component.stream().anyMatch(entry -> !isUnprotectedHoldingEntry(
-                    level, entry, vanillaTickets, inPlotGrid, abandoning ? liveProtection : null))) {
+                    level, entry, vanillaTickets, inPlotGrid, abandoning ? liveProtection : null,
+                    protection))) {
                 continue;
             }
             if (abandoning) {
@@ -677,8 +971,12 @@ final class RegionSablePurger implements SablePurgeBridge {
             HoldingEntry entry,
             Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets,
             LongPredicate inPlotGrid,
-            @Nullable SableAbandonment liveProtection) {
+            @Nullable SableAbandonment liveProtection,
+            SableStructureProtection.View protection) {
         long poseKey = entry.poseRegionKey();
+        if (protection.protectsMember(entry.uuid()) || protection.protectsRegion(poseKey)) {
+            return false;
+        }
         if (NonCrewCarriages.isForceLoadProtected(level, entry.uuid()) || inPlotGrid.test(poseKey)
                 || (liveProtection != null && liveProtection.isProtected(poseKey))) {
             return false;
@@ -719,6 +1017,13 @@ final class RegionSablePurger implements SablePurgeBridge {
             }
         }
         return true;
+    }
+
+    /** A stored root or protected pose keeps its whole holding component. */
+    private static boolean isProtectedComponent(SableStructureProtection.View protection,
+            Collection<HoldingEntry> component) {
+        return component.stream().anyMatch(entry -> protection.protectsRegion(entry.poseRegionKey())
+                || protection.storedStructure(entry.uuid(), entry.data().fullTag()));
     }
 
     /** Parses {@code r.<regionX>.<regionZ>.slvlr}; null for any other file. */
@@ -779,6 +1084,7 @@ final class RegionSablePurger implements SablePurgeBridge {
             Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets,
             @Nullable LongSet terrainRegionsToKeep,
             @Nullable SableTravelWindow travelWindow) {
+        SableStructureProtectionData protection = SableStructureProtection.data(level);
         for (ServerSubLevel subLevel : chain) {
             if (subLevel.isRemoved()) {
                 return false;
@@ -786,7 +1092,10 @@ final class RegionSablePurger implements SablePurgeBridge {
             // A car whose owning mod says it must stay loaded (the chase's WAITING/ACTIVE nest) is
             // not "unmanned": unticketing it would unload the car, make the director abandon the
             // chase and burn that End region. WON nests answer false and stay purgeable.
-            boolean forceLoadProtected = NonCrewCarriages.isForceLoadProtected(level, subLevel.getUniqueId());
+            // A member of a 4+ bogey structure is likewise never unticketed: the structure keeps
+            // its force-load ticket forever, and one protected member protects the whole chain.
+            boolean forceLoadProtected = NonCrewCarriages.isForceLoadProtected(level, subLevel.getUniqueId())
+                    || protection.protectsMember(subLevel.getUniqueId());
             Vector3dc posePos = subLevel.logicalPose().position();
             int poseRx = SableRegionPurgeMath.regionCoordOfBlock(posePos.x());
             int poseRz = SableRegionPurgeMath.regionCoordOfBlock(posePos.z());
@@ -919,8 +1228,6 @@ final class RegionSablePurger implements SablePurgeBridge {
             Map<ChunkPos, HoldingCandidateChunk> candidateChunks,
             SubLevelStorageAccessor storageAcc,
             Path storageFolder,
-            Map<UUID, SubLevelTicketInfo> allTickets,
-            ServerSubLevelContainer container,
             int targetRegionX,
             int targetRegionZ,
             Set<HoldingCandidateChunk> modifiedChunks,
@@ -928,7 +1235,7 @@ final class RegionSablePurger implements SablePurgeBridge {
         Map<UUID, HoldingEntry> entriesByUuid = new LinkedHashMap<>();
         for (HoldingCandidateChunk candidate : candidateChunks.values()) {
             boolean scrubbed = collectChunkEntries(candidate.chunk(), candidate.inMemory(), storageAcc,
-                    storageFolder, allTickets, container, scrubDangling, targetRegionX, targetRegionZ, entriesByUuid);
+                    storageFolder, scrubDangling, targetRegionX, targetRegionZ, entriesByUuid);
             if (scrubbed) {
                 modifiedChunks.add(candidate);
             }
@@ -952,8 +1259,6 @@ final class RegionSablePurger implements SablePurgeBridge {
             boolean inMemory,
             SubLevelStorageAccessor storageAcc,
             Path storageFolder,
-            Map<UUID, SubLevelTicketInfo> allTickets,
-            ServerSubLevelContainer container,
             boolean scrubDangling,
             int scrubRegionX,
             int scrubRegionZ,
@@ -977,9 +1282,6 @@ final class RegionSablePurger implements SablePurgeBridge {
                         && chunk.getSubLevelPointers().remove(localPtr)) {
                     scrubbed = true;
                 }
-                continue;
-            }
-            if (container.getSubLevel(data.uuid()) != null || allTickets.containsKey(data.uuid())) {
                 continue;
             }
             GlobalSavedSubLevelPointer globalPtr =
@@ -1007,27 +1309,32 @@ final class RegionSablePurger implements SablePurgeBridge {
             Path storageFolder,
             ChunkPos chunkPos,
             SavedSubLevelPointer pointer) {
-        int regionX = chunkPos.getRegionX();
-        int regionZ = chunkPos.getRegionZ();
-        CompoundTag tag = null;
         try {
-            SubLevelStorageFile cached = storageAcc.dimblend$getStorageCache()
-                    .get(SectionPos.asLong(regionX, pointer.storageIndex(), regionZ));
-            if (cached != null) {
-                tag = cached.read(pointer.subLevelIndex());
-            } else {
-                Path slvlsPath = storageFolder.resolve(storageFileName(regionX, regionZ, pointer.storageIndex())
-                        + SubLevelStorageFile.FILE_EXTENSION);
-                if (!Files.exists(slvlsPath)) {
-                    return null;
-                }
-                try (SubLevelStorageFile file =
-                             new SubLevelStorageFile(slvlsPath, externalDirectory(storageFolder, regionX, regionZ))) {
-                    tag = file.read(pointer.subLevelIndex());
-                }
-            }
+            return readStoredSubLevel(storageAcc, storageFolder, chunkPos, pointer);
         } catch (IOException e) {
             return null;
+        }
+    }
+
+    private static @Nullable SubLevelData readStoredSubLevel(SubLevelStorageAccessor storageAcc,
+            Path storageFolder, ChunkPos chunkPos, SavedSubLevelPointer pointer) throws IOException {
+        int regionX = chunkPos.getRegionX();
+        int regionZ = chunkPos.getRegionZ();
+        CompoundTag tag;
+        SubLevelStorageFile cached = storageAcc.dimblend$getStorageCache()
+                .get(SectionPos.asLong(regionX, pointer.storageIndex(), regionZ));
+        if (cached != null) {
+            tag = cached.read(pointer.subLevelIndex());
+        } else {
+            Path slvlsPath = storageFolder.resolve(storageFileName(regionX, regionZ, pointer.storageIndex())
+                    + SubLevelStorageFile.FILE_EXTENSION);
+            if (Files.notExists(slvlsPath)) {
+                return null;
+            }
+            try (SubLevelStorageFile file =
+                         new SubLevelStorageFile(slvlsPath, externalDirectory(storageFolder, regionX, regionZ))) {
+                tag = file.read(pointer.subLevelIndex());
+            }
         }
         if (tag == null) {
             return null;
@@ -1058,26 +1365,18 @@ final class RegionSablePurger implements SablePurgeBridge {
         return storageFolder.resolve("r." + regionX + "." + regionZ + ".r");
     }
 
-    private static Set<HoldingEntry> selectEntriesForPurge(
+    static Set<HoldingEntry> selectEntriesForPurge(
             Map<UUID, HoldingEntry> entriesByUuid,
-            ServerSubLevelContainer container,
-            Map<UUID, SubLevelTicketInfo> allTickets,
+            Predicate<UUID> loadedOrTicketed,
             int targetRegionX,
             int targetRegionZ,
             LongSet terrainRegionsRemaining,
-            LongPredicate protectedRegion) {
+            LongPredicate protectedRegion,
+            SableStructureProtection.View protection) {
         if (entriesByUuid.isEmpty()) {
             return Set.of();
         }
-        Map<UUID, Set<UUID>> adjacency = new HashMap<>();
-        for (HoldingEntry entry : entriesByUuid.values()) {
-            UUID id = entry.uuid();
-            Set<UUID> neighbors = adjacency.computeIfAbsent(id, k -> new LinkedHashSet<>());
-            for (UUID dep : entry.data().dependencies()) {
-                neighbors.add(dep);
-                adjacency.computeIfAbsent(dep, k -> new LinkedHashSet<>()).add(id);
-            }
-        }
+        Map<UUID, Set<UUID>> adjacency = holdingAdjacency(entriesByUuid.values());
 
         long targetRegionKey = RegionPurgePlanner.key(targetRegionX, targetRegionZ);
         Set<UUID> visited = new HashSet<>();
@@ -1088,17 +1387,20 @@ final class RegionSablePurger implements SablePurgeBridge {
                 continue;
             }
             List<HoldingEntry> component = new ArrayList<>();
-            boolean blockedByLoadedOrTicket = false;
+            boolean blocked = false;
+            boolean missingMember = false;
             ArrayDeque<UUID> queue = new ArrayDeque<>();
             queue.add(start);
             while (!queue.isEmpty()) {
                 UUID cur = queue.poll();
-                if (container.getSubLevel(cur) != null || allTickets.containsKey(cur)) {
-                    blockedByLoadedOrTicket = true;
+                if (loadedOrTicketed.test(cur) || protection.protectsMember(cur)) {
+                    blocked = true;
                 }
                 HoldingEntry entry = entriesByUuid.get(cur);
                 if (entry != null) {
                     component.add(entry);
+                } else {
+                    missingMember = true;
                 }
                 Set<UUID> neighbors = adjacency.get(cur);
                 if (neighbors != null) {
@@ -1109,7 +1411,11 @@ final class RegionSablePurger implements SablePurgeBridge {
                     }
                 }
             }
-            if (blockedByLoadedOrTicket || component.isEmpty()) {
+            if (missingMember || blocked || component.isEmpty()) {
+                continue;
+            }
+            // Retest the stored tag before modifying holding storage.
+            if (isProtectedComponent(protection, component)) {
                 continue;
             }
 
