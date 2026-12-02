@@ -460,6 +460,24 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             return isLoaded("curios")
                     && classPresent("top.theillusivec4.curios.client.gui.CuriosScreen");
         }
+        if (mixinClassName.contains(".compat.tacz.AmmoMod")
+                || mixinClassName.endsWith(".compat.gunsmith.AmmoModGunDurabilityMixin")) {
+            if (!isLoaded("tacz") || !classPresent(targetClassName)) {
+                return false;
+            }
+            if (mixinClassName.endsWith(".AmmoModAttachmentItemMixin")) {
+                return isLoaded("gundb") && classPresent("mod.cdv.gdb.mixin.AttachmentItemMixin");
+            }
+            if (mixinClassName.endsWith(".AmmoModShotMixin")
+                    || mixinClassName.endsWith(".AmmoModGunDurabilityMixin")) {
+                return isLoaded("gundb") && classPresent("mod.cdv.gdb.GunDurability")
+                        && classPresent("com.tacz.guns.item.ModernKineticGunScriptAPI");
+            }
+            if (mixinClassName.endsWith(".AmmoModAddonRefitMixin")) {
+                return isLoaded("taczaddon");
+            }
+            return true;
+        }
         if (mixinClassName.contains(".compat.gunsmith.")) {
             if (!isLoaded("tacz") || !isLoaded("gundb")) {
                 return false;

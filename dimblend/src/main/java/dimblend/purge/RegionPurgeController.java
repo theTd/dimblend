@@ -25,6 +25,7 @@ import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongPredicate;
 import javax.annotation.Nullable;
 import net.minecraft.Util;
@@ -124,6 +125,11 @@ public final class RegionPurgeController {
     private final LongOpenHashSet inFlight = new LongOpenHashSet();
     /** Region key to the tick before which a failed delete is not retried. */
     private final Long2LongOpenHashMap retryAfter = new Long2LongOpenHashMap();
+    /**
+     * This scan's snapshot of the Sable structure protection regions. Taken once per scan so
+     * neither the per-region predicate nor the abandonment predicate re-reads the SavedData.
+     */
+    private LongPredicate structureRegions = key -> false;
     /** Bumped on stop/unload so scans from a previous level are ignored. */
     private volatile int epoch;
     /** A scan's region-file listing runs off-thread; set until its finishScan lands. */
@@ -175,6 +181,7 @@ public final class RegionPurgeController {
             }
             this.followUpScanTicks = 0;
             this.followUpKeepChunkX = null;
+            this.structureRegions = key -> false;
             this.lastState = "disabled";
             return;
         }
@@ -218,6 +225,7 @@ public final class RegionPurgeController {
         this.ticksUntilScan = 0;
         this.followUpScanTicks = 0;
         this.followUpKeepChunkX = null;
+        this.structureRegions = key -> false;
         this.lastState = "not scanned";
         this.lastRegionsOnDisk = 0;
         this.lastBusyRegions = 0;
@@ -366,6 +374,7 @@ public final class RegionPurgeController {
             if (this.sablePurge != null) {
                 this.sablePurge.clear();
             }
+            this.structureRegions = key -> false;
             this.lastState = "disabled";
             return;
         }
@@ -375,6 +384,7 @@ public final class RegionPurgeController {
             if (this.sablePurge != null) {
                 this.sablePurge.clear();
             }
+            this.structureRegions = key -> false;
             this.lastState = "paused by save-off";
             return;
         }
@@ -390,6 +400,7 @@ public final class RegionPurgeController {
             if (this.sablePurge != null) {
                 this.sablePurge.clear();
             }
+            this.structureRegions = key -> false;
             this.lastState = "no keep center";
             return;
         }
@@ -403,6 +414,13 @@ public final class RegionPurgeController {
                 && RegionPurgeConfig.ENABLED.get() && RegionPurgeConfig.PURGE_DRY_RUN.get() == dryRun
                 && !level.noSave());
         if (this.sablePurge != null) {
+            this.sablePurge.backfillStructureProtection(level, action);
+            SableStructureProtectionData protection = SableStructureProtection.data(level);
+            this.structureRegions = protection.regionsSnapshot();
+            if (!protection.backfillComplete()) {
+                this.lastState = dryRun ? "dry-run (Sable backfill pending)" : "Sable backfill pending";
+                return;
+            }
             int unticketed = this.sablePurge.releaseRemoteForceLoads(
                     level,
                     now,
@@ -414,6 +432,8 @@ public final class RegionPurgeController {
                 this.followUpScanTicks = FORCE_LOAD_FOLLOWUP_TICKS;
                 this.followUpKeepChunkX = extraKeepChunkX;
             }
+        } else {
+            this.structureRegions = key -> false;
         }
         LongPredicate eligible = key -> !busy.contains(key)
                 && !this.inFlight.contains(key)
@@ -494,6 +514,28 @@ public final class RegionPurgeController {
             this.planner.forget(key);
             return false;
         }
+        return runTerrainDeletionIfSafe(
+                this.sablePurge == null || SableStructureProtection.data(level).backfillComplete(),
+                () -> {
+                    if (this.sablePurge == null) {
+                        return false;
+                    }
+                    boolean keep = this.sablePurge.protectTerrainBeforePurge(
+                            level, RegionPurgePlanner.keyX(key), RegionPurgePlanner.keyZ(key), action);
+                    this.structureRegions = SableStructureProtection.data(level).regionsSnapshot();
+                    return keep;
+                },
+                () -> this.deleteTerrain(server, level, stores, key, headerOnly, remainingTerrainRegions,
+                        extraKeepChunkX, action));
+    }
+
+    static boolean runTerrainDeletionIfSafe(boolean backfillComplete, BooleanSupplier protectedByHoldingEntries,
+            BooleanSupplier deleteTerrain) {
+        return backfillComplete && !protectedByHoldingEntries.getAsBoolean() && deleteTerrain.getAsBoolean();
+    }
+
+    private boolean deleteTerrain(MinecraftServer server, ServerLevel level, List<Store> stores, long key,
+            boolean headerOnly, LongSet remainingTerrainRegions, OptionalInt extraKeepChunkX, PurgeAction action) {
         int regionX = RegionPurgePlanner.keyX(key);
         int regionZ = RegionPurgePlanner.keyZ(key);
         if (!action.permitsMutation(() -> LOGGER.info("[purge][dry-run] would delete region r.{}.{}",
@@ -547,6 +589,7 @@ public final class RegionPurgeController {
         return key -> centers.length == 0 || busy.contains(key)
                 || RegionPurgePlanner.nearestCenterDistance(RegionPurgePlanner.keyX(key), centers) <= keep
                 || inSablePlotGrid(level, key)
+                || this.structureRegions.test(key)
                 || (this.sablePurge != null
                         && this.sablePurge.hasActiveSubLevel(level, RegionPurgePlanner.keyX(key),
                                 RegionPurgePlanner.keyZ(key)));
@@ -573,7 +616,7 @@ public final class RegionPurgeController {
         return new SableAbandonment(effectiveKeepChunks(level.getServer()), travelCenters(level, extraKeepChunkX),
                 RegionPurgeAnchors.get(level).offlineChunkXs(online),
                 key -> busy.contains(key) || this.inFlight.contains(key) || this.retryAfter.containsKey(key)
-                        || inSablePlotGrid(level, key));
+                        || inSablePlotGrid(level, key) || this.structureRegions.test(key));
     }
 
     private void onDeleted(
@@ -747,7 +790,7 @@ public final class RegionPurgeController {
     }
 
     /** Sable keeps sub-level blocks in a far-away plot grid; those regions are not terrain. */
-    private static boolean inSablePlotGrid(ServerLevel level, long key) {
+    static boolean inSablePlotGrid(ServerLevel level, long key) {
         int minX = RegionPurgePlanner.keyX(key) << RegionPurgePlanner.CHUNKS_PER_REGION_SHIFT;
         int minZ = RegionPurgePlanner.keyZ(key) << RegionPurgePlanner.CHUNKS_PER_REGION_SHIFT;
         int maxX = minX + RegionPurgePlanner.CHUNKS_PER_REGION - 1;

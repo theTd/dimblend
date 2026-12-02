@@ -386,5 +386,7 @@
 	"tooltip.dimblend_experience.diesel_engine_piston_damaged": "已损坏 需更换活塞",
 	"tooltip.dimblend_experience.diesel_engine_piston_repaired": "已更换活塞，引擎可重新点火",
 	"tooltip.dimblend_experience.diesel_engine_piston_wrench_denied": "坏掉了 要先修好",
-	"tooltip.dimblend_experience.nvg.handcrafted": "纯手搓 需要定期更换镜片"
+	"tooltip.dimblend_experience.nvg.handcrafted": "纯手搓 需要定期更换镜片",
+	"tooltip.tacz.attachment.ammo_mod": "弹种",
+	"tooltip.dimblend_experience.ammo_mod.slot_hint": "装在最左端的「弹种」槽，只改弹道特性，不占弹匣槽"
 }
