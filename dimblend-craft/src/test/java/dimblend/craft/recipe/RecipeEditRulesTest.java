@@ -1023,6 +1023,269 @@ class RecipeEditRulesTest {
         assertFalse(deleteRule.recipeIds().contains(chain), "不得误删链条有序合成配方");
     }
 
+    // —— 2026-12-03 批次（需求 2 / 4 / 5 / 6 / 10） ——
+
+    private static final ResourceLocation CABLE = ResourceLocation.parse("createpropulsion:crafting/cable");
+    private static final ResourceLocation THRUSTER = ResourceLocation.parse("createpropulsion:crafting/thruster");
+    private static final ResourceLocation THRUSTER_TANK =
+            ResourceLocation.parse("createpropulsion:platinum_fluid_tank");
+    private static final ResourceLocation SPIDER_EYE_1 =
+            ResourceLocation.parse("kaleidoscope_chinesefood:pickle_jar/fermented_spider_eye");
+    private static final ResourceLocation SPIDER_EYE_2 =
+            ResourceLocation.parse("kaleidoscope_chinesefood:pickle_jar/fermented_spider_eye1");
+    private static final ResourceLocation SPIDER_EYE_3 =
+            ResourceLocation.parse("kaleidoscope_chinesefood:pickle_jar/fermented_spider_eye2");
+    private static final ResourceLocation SPIDER_EYE_16 =
+            ResourceLocation.parse("kaleidoscope_chinesefood:pickle_jar/fermented_spider_eye3");
+    private static final Set<ResourceLocation> PICKLE_TIME_ONLY = Set.of(
+            ResourceLocation.parse("kaleidoscope_chinesefood:pickle_jar/century_egg"),
+            ResourceLocation.parse("kaleidoscope_chinesefood:pickle_jar/chinese_sauerkraut"),
+            ResourceLocation.parse("kaleidoscope_chinesefood:pickle_jar/salted_egg"));
+    private static final ResourceLocation LAVA_FROM_COBBLE =
+            ResourceLocation.parse("create:mixing/lava_from_cobble");
+
+    /** 上游 createpropulsion-1.1.4 的 cable 配方原文（R1 §3.2 逐字）。 */
+    private static final String CABLE_JSON = """
+            {
+              "type": "minecraft:crafting_shaped",
+              "pattern": ["PR", "DN"],
+              "key": {
+                "P": {"item": "createpropulsion:platinum_sheet"},
+                "R": {"item": "minecraft:redstone"},
+                "D": {"item": "minecraft:black_dye"},
+                "N": {"item": "createpropulsion:platinum_nugget"}
+              },
+              "result": {"id": "createpropulsion:cable", "count": 4}
+            }
+            """;
+
+    /** 上游 thruster 配方原文：result 不写 count（隐式 1）。 */
+    private static final String THRUSTER_JSON = """
+            {
+              "type": "minecraft:crafting_shaped",
+              "pattern": ["IFI", "PBP", "ICI"],
+              "key": {
+                "I": {"item": "create:iron_sheet"},
+                "F": {"item": "create:fluid_pipe"},
+                "P": {"item": "create:mechanical_pump"},
+                "B": {"item": "create:brass_casing"},
+                "C": {"item": "create:copper_sheet"}
+              },
+              "result": {"id": "createpropulsion:thruster"}
+            }
+            """;
+
+    /** 上游 create:mixing/lava_from_cobble 原文（R1 §8.1 逐字）。 */
+    private static final String LAVA_MIXING_JSON = """
+            {
+              "type": "create:mixing",
+              "heat_requirement": "superheated",
+              "ingredients": [{"tag": "c:cobblestones"}],
+              "results": [{"amount": 50, "id": "minecraft:lava"}]
+            }
+            """;
+
+    /**
+     * 需求 2：线缆的铂板位改琥珀金粒、产量 4 -> 8。
+     *
+     * <p>材料与产量必须在同一条 {@code FieldModify}：执行器命中第一条字段规则后直接
+     * continue，若产量交给网格规则，网格规则永远看不到这条配方。</p>
+     */
+    @Test
+    void cableUsesElectrumNuggetAndYieldsEight() {
+        RecipeEdit.ModifyRecipeFields rule = fieldRuleById(CABLE);
+        assertNotNull(rule, "缺少对 createpropulsion:crafting/cable 的字段改写规则");
+        assertEquals("线缆改琥珀金粒并增产", rule.label(), "规则名必须与需求一致");
+        assertEquals(Set.of(CABLE), rule.recipeIds(), "规则只能命中线缆一条配方，实际 " + rule.recipeIds());
+        assertEquals(Set.of("key.P", "result.count"), rule.fieldEdits().keySet(),
+                "材料与产量必须写在同一条字段规则里，实际 " + rule.fieldEdits().keySet());
+
+        JsonObject before = json(CABLE_JSON).getAsJsonObject();
+        JsonObject edited = applyFieldEdits(before, rule.fieldEdits());
+        assertEquals("createaddition:electrum_nugget",
+                edited.getAsJsonObject("key").getAsJsonObject("P").get("item").getAsString(),
+                "铂板位 key.P 必须改成琥珀金粒");
+        assertEquals(8, edited.getAsJsonObject("result").get("count").getAsInt(), "产量 4 -> 8");
+        assertEquals("createpropulsion:cable", edited.getAsJsonObject("result").get("id").getAsString(),
+                "产物 ID 不变");
+        assertOtherKeysUnchanged(before, edited, "R", "D", "N");
+        assertEquals(before.get("pattern"), edited.get("pattern"), "图案 PR/DN 不变");
+
+        for (RecipeEdit edit : RecipeEditRules.edits()) {
+            if (edit instanceof RecipeEdit.ModifyShapedGrid grid) {
+                assertFalse(grid.resultTargets().contains(CABLE),
+                        "线缆产量不得交给网格规则：字段规则命中后会 continue，网格规则永远看不到它");
+            }
+        }
+    }
+
+    /** 需求 4：推进器只把黄铜机壳位换成铂流体储罐，产物与其余材料不动。 */
+    @Test
+    void thrusterUsesPlatinumFluidTank() {
+        RecipeEdit.ModifyRecipeFields rule = fieldRuleById(THRUSTER);
+        assertNotNull(rule, "缺少对 createpropulsion:crafting/thruster 的字段改写规则");
+        assertEquals("推进器黄铜机壳改铂流体储罐", rule.label(), "规则名必须与需求一致");
+        assertEquals(Set.of(THRUSTER), rule.recipeIds(), "规则只能命中推进器一条配方");
+        assertEquals(Set.of("key.B"), rule.fieldEdits().keySet(),
+                "只改黄铜机壳位（create:brass_casing 全包 38 条配方在用，禁止全局替换），实际 "
+                        + rule.fieldEdits().keySet());
+
+        JsonObject before = json(THRUSTER_JSON).getAsJsonObject();
+        JsonObject edited = applyFieldEdits(before, rule.fieldEdits());
+        assertEquals(THRUSTER_TANK.toString(),
+                edited.getAsJsonObject("key").getAsJsonObject("B").get("item").getAsString(),
+                "key.B 必须改成铂流体储罐");
+        assertResultUnchanged(before, edited);
+        assertOtherKeysUnchanged(before, edited, "I", "F", "P", "C");
+        assertEquals(before.get("pattern"), edited.get("pattern"), "图案 IFI/PBP/ICI 不变");
+    }
+
+    /** 需求 5：4 槽 × 4 蜘蛛眼的 16 连配方整条删除，且不得再被任何字段规则改写。 */
+    @Test
+    void pickleJarDropsTheSixteenSpiderEyeRecipe() {
+        RecipeEdit.DeleteByRecipeId rule = deleteRuleByLabel("腌菜罐蜘蛛眼16连配方");
+        assertNotNull(rule, "缺少删除 16 连蜘蛛眼配方的规则");
+        assertEquals(Set.of(SPIDER_EYE_16), rule.recipeIds(), "只删 fermented_spider_eye3，实际 " + rule.recipeIds());
+        assertFalse(rule.defensive(), "国味 1.1.10 随包提供，非防御性规则");
+        for (RecipeEdit edit : RecipeEditRules.edits()) {
+            if (edit instanceof RecipeEdit.FieldModify fields) {
+                assertFalse(fields.matchesId(SPIDER_EYE_16),
+                        "规则「" + fields.label() + "」还在改写被删除的 16 连配方，该改写永远空转");
+            }
+            if (edit instanceof RecipeEdit.MoveRecipeBefore move) {
+                assertFalse(move.recipeId().equals(SPIDER_EYE_16), "被删除的配方不能当排序目标");
+                assertFalse(move.anchorId().equals(SPIDER_EYE_16), "被删除的配方不能当排序锚点");
+            }
+        }
+        for (ResourceLocation kept : List.of(SPIDER_EYE_1, SPIDER_EYE_2, SPIDER_EYE_3)) {
+            assertFalse(deliberatelyDeleted(RecipeEditRules.edits()).contains(kept),
+                    kept + " 必须保留（只删 4 槽 16 连那条）");
+        }
+    }
+
+    /** 需求 5 + 6：三条蜘蛛眼配方各加一格盐，并在同一条规则里把发酵时间改成 600 秒。 */
+    @Test
+    void spiderEyeRecipesAddSaltAndFermentTenMinutes() {
+        assertPickleSaltRule(SPIDER_EYE_1, 1);
+        assertPickleSaltRule(SPIDER_EYE_2, 2);
+        assertPickleSaltRule(SPIDER_EYE_3, 3);
+
+        for (ResourceLocation recipeId : PICKLE_TIME_ONLY) {
+            RecipeEdit.ModifyRecipeFields rule = fieldRuleById(recipeId);
+            assertNotNull(rule, "缺少对 " + recipeId + " 的发酵时间改写");
+            assertEquals(Set.of("fermentTime"), rule.fieldEdits().keySet(),
+                    "只有时间目标不得改材料，实际 " + rule.fieldEdits().keySet());
+            assertEquals(12000, rule.fieldEdits().get("fermentTime").getAsInt(), "600 秒 = 12000 tick");
+        }
+        RecipeEdit.ModifyRecipeFields timeRule = fieldRuleById(PICKLE_TIME_ONLY.iterator().next());
+        assertEquals(PICKLE_TIME_ONLY, timeRule.recipeIds(),
+                "世纪蛋 / 酸菜 / 咸蛋必须由同一条规则一起改，实际 " + timeRule.recipeIds());
+    }
+
+    /** 加盐规则写进真实配方 JSON 后，产物与数量原样保留，材料数组长度 = 眼数 + 1。 */
+    @Test
+    void spiderEyeFixturesKeepTheirResultsWhileSaltIsAppended() {
+        assertSpiderFixture(SPIDER_EYE_1, 1);
+        assertSpiderFixture(SPIDER_EYE_2, 2);
+        assertSpiderFixture(SPIDER_EYE_3, 3);
+    }
+
+    /** 需求 10：圆石搅拌岩浆 50 -> 100 mB；热度、材料标签与 CDG 发酵桶都不动。 */
+    @Test
+    void cobbleMixingYieldsOneHundredMillibucketsOfLava() {
+        RecipeEdit.ModifyRecipeFields rule = fieldRuleById(LAVA_FROM_COBBLE);
+        assertNotNull(rule, "缺少对 create:mixing/lava_from_cobble 的字段改写规则");
+        assertEquals("圆石搅拌岩浆产量", rule.label(), "规则名必须与需求一致");
+        assertEquals(Set.of(LAVA_FROM_COBBLE), rule.recipeIds(), "规则只能命中这一条搅拌配方");
+        assertEquals(Set.of("results.0.amount"), rule.fieldEdits().keySet(),
+                "只改第一份流体产量，实际 " + rule.fieldEdits().keySet());
+
+        JsonObject before = json(LAVA_MIXING_JSON).getAsJsonObject();
+        JsonObject edited = applyFieldEdits(before, rule.fieldEdits());
+        JsonObject lava = edited.getAsJsonArray("results").get(0).getAsJsonObject();
+        assertEquals(100, lava.get("amount").getAsInt(), "岩浆产量 50 -> 100 mB");
+        assertEquals("minecraft:lava", lava.get("id").getAsString(), "产物仍是岩浆");
+        assertEquals("superheated", edited.get("heat_requirement").getAsString(), "必须是超级加热档");
+        assertEquals(before.get("ingredients"), edited.get("ingredients"),
+                "材料仍是 #c:cobblestones（7 个成员），不得写死 minecraft:cobblestone");
+
+        for (RecipeEdit edit : RecipeEditRules.edits()) {
+            if (edit instanceof RecipeEdit.FieldModify fields) {
+                assertFalse(fields.matchesId(ResourceLocation.parse("createdieselgenerators:bulk_fermenting/lava")),
+                        "CDG 发酵桶是另一台机器（加热 / 900 tick），不在需求 10 内");
+            }
+        }
+    }
+
+    /**
+     * 硬不变量：同一条配方最多被一条精确字段规则命中。
+     *
+     * <p>执行器 {@code matchingFieldModify} 返回第一条命中的规则并直接 continue；
+     * 两条规则列同一配方时，第二条永远空转，而且如果它还有别的目标，连「未命中」WARN
+     * 都不会出 —— 属于静默漏改。盐与发酵时间合并在一条规则里就是靠这条约束。</p>
+     */
+    @Test
+    void atMostOneFieldRuleMatchesEachRecipe() {
+        Set<ResourceLocation> seen = new LinkedHashSet<>();
+        for (RecipeEdit edit : RecipeEditRules.edits()) {
+            if (edit instanceof RecipeEdit.ModifyRecipeFields fields) {
+                for (ResourceLocation id : fields.recipeIds()) {
+                    assertTrue(seen.add(id), "配方 " + id + " 被两条字段规则同时命中（后一条「"
+                            + fields.label() + "」会静默漏改）");
+                }
+            }
+        }
+    }
+
+    /** 断言一条蜘蛛眼加盐规则：材料 = eyes 个蜘蛛眼 + 1 格盐，时间 12000 tick，字段恰两个。 */
+    private static void assertPickleSaltRule(ResourceLocation recipeId, int eyes) {
+        RecipeEdit.ModifyRecipeFields rule = fieldRuleById(recipeId);
+        assertNotNull(rule, "缺少对 " + recipeId + " 的字段改写规则");
+        assertEquals(Set.of("ingredients", "fermentTime"), rule.fieldEdits().keySet(),
+                "盐与时间必须在同一条规则里（拆开会让第二条静默漏改），实际 " + rule.fieldEdits().keySet());
+        JsonArray ingredients = ingredientsOf(rule, recipeId).getAsJsonArray("__list");
+        assertEquals(eyes + 1, ingredients.size(), "材料 = " + eyes + " 个蜘蛛眼 + 1 格盐，实际 " + ingredients);
+        for (int index = 0; index < eyes; index++) {
+            assertEquals("minecraft:spider_eye",
+                    ingredients.get(index).getAsJsonObject().get("item").getAsString(),
+                    "第 " + index + " 条材料必须仍是蜘蛛眼");
+        }
+        JsonObject salt = ingredients.get(eyes).getAsJsonObject();
+        assertEquals("c:salt", salt.get("tag").getAsString(), "最后一格必须是盐标签 c:salt");
+        assertFalse(salt.has("item"), "盐只能写 tag，不得再写 item");
+        assertFalse(salt.has("count"), "盐条目不带数量：每个占用槽恰好 4 个由 PickleJarRecipe.matches 保证");
+        assertEquals(12000, rule.fieldEdits().get("fermentTime").getAsInt(), "600 秒 = 12000 tick");
+    }
+
+    /** 用真实配方形状验证加盐规则：产物 id / 数量、type 与时间字段都正确。 */
+    private static void assertSpiderFixture(ResourceLocation recipeId, int count) {
+        RecipeEdit.ModifyRecipeFields rule = fieldRuleById(recipeId);
+        JsonObject before = pickleFixture(count);
+        JsonObject edited = applyFieldEdits(before, rule.fieldEdits());
+        assertEquals("minecraft:fermented_spider_eye", edited.getAsJsonObject("result").get("id").getAsString(),
+                "产物仍是发酵蜘蛛眼");
+        assertEquals(count, edited.getAsJsonObject("result").get("count").getAsInt(),
+                "产物数量保持原样（count = 眼数）");
+        assertEquals("kaleidoscope_chinesefood:pickle_jar", edited.get("type").getAsString(), "配方类型不变");
+        assertEquals(count + 1, edited.getAsJsonArray("ingredients").size(), "材料数组 = 眼数 + 1");
+        assertEquals(12000, edited.get("fermentTime").getAsInt(), "发酵时间 3600 -> 12000 tick");
+    }
+
+    /** 上游蜘蛛眼腌菜配方的 JSON 形状：count 个蜘蛛眼槽 + fermentTime 3600。 */
+    private static JsonObject pickleFixture(int eyes) {
+        StringBuilder ingredients = new StringBuilder();
+        for (int index = 0; index < eyes; index++) {
+            if (index > 0) {
+                ingredients.append(',');
+            }
+            ingredients.append("{\"item\": \"minecraft:spider_eye\"}");
+        }
+        return json("{\"type\": \"kaleidoscope_chinesefood:pickle_jar\","
+                + "\"ingredients\": [" + ingredients + "],"
+                + "\"result\": {\"id\": \"minecraft:fermented_spider_eye\", \"count\": " + eyes + "},"
+                + "\"fermentTime\": 3600}").getAsJsonObject();
+    }
+
     /**
      * 重载阶段的规则集里不得出现「材料级删除」。
      *

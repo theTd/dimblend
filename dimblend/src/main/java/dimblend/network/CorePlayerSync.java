@@ -7,6 +7,7 @@ import dimblend.band.BandInfoSync;
 import dimblend.band.BandLaneSync;
 import dimblend.band.BandTrainSync;
 import dimblend.bandrift.ForceLoadedSableSync;
+import dimblend.compat.starlight.StarlightWeatherController;
 import dimblend.time.TimeLockSync;
 import java.util.List;
 import java.util.UUID;
@@ -94,6 +95,27 @@ public final class CorePlayerSync {
             TIME_LOCK.pushBaseline(player);
             BandTrainSync.pushBaseline(player);
             ForceLoadedSableSync.pushBaseline(player);
+            pushStarlightWeatherBaseline(player);
+        }
+    }
+
+    /**
+     * The starlight weather flag is only meaningful where ES drives it. The controller's own class
+     * literal names ES types, so it must not even be linked when the mod is absent — same rule the
+     * Sable baseline above follows with {@link LoginSableSource}.
+     */
+    private static void pushStarlightWeatherBaseline(ServerPlayer player) {
+        ModList mods = ModList.get();
+        if (mods == null || !mods.isLoaded("eternal_starlight")) {
+            return;
+        }
+        StarlightWeatherSource.pushBaseline(player);
+    }
+
+    /** Keeps ES classes out of this class's own constant pool until the mod-loaded check passes. */
+    private static final class StarlightWeatherSource {
+        static void pushBaseline(ServerPlayer player) {
+            StarlightWeatherController.pushBaseline(player);
         }
     }
 

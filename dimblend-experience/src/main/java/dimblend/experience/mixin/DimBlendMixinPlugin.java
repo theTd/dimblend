@@ -80,6 +80,16 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                     && isLoaded("sophisticatedbackpacks")
                     && classPresent("net.p3pp3rf1y.sophisticatedbackpacks.upgrades.anvil.AnvilUpgradeContainer$PersistableAnvilMenu$1");
         }
+        if (mixinClassName.endsWith(".compat.sophisticated.AnvilUpgradeNameSyncMixin")) {
+            return isLoaded("sophisticatedcore")
+                    && isLoaded("sophisticatedbackpacks")
+                    && classPresent("net.p3pp3rf1y.sophisticatedbackpacks.upgrades.anvil.AnvilUpgradeContainer");
+        }
+        if (mixinClassName.endsWith(".compat.sophisticated.AnvilUpgradeTabNameMixin")) {
+            return isLoaded("sophisticatedcore")
+                    && isLoaded("sophisticatedbackpacks")
+                    && classPresent("net.p3pp3rf1y.sophisticatedbackpacks.upgrades.anvil.AnvilUpgradeTab");
+        }
         if (mixinClassName.contains(".compat.sophisticated.")) {
             return isLoaded("sophisticatedcore")
                     && classPresent("net.p3pp3rf1y.sophisticatedcore.common.gui.StorageContainerMenuBase");

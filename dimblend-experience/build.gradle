@@ -326,9 +326,18 @@ dependencies {
     testImplementation 'com.google.code.gson:gson:2.10.1'
     testRuntimeOnly 'com.mojang:datafixerupper:8.0.16'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+
+    // 1203 批次兼容 GameTest 的实装依赖：只在 -PwithBatch1203Experience 时进 localRuntime，
+    // 常规构建与发布 jar 都不带。两个 mod 的 mods.toml 只强依赖 Minecraft/NeoForge，
+    // 因此 transitive = false，不替它们再拉一票传递依赖。
+    if (project.hasProperty('withBatch1203Experience')) {
+        localRuntime("maven.modrinth:eternal-starlight:0.9.0+1.21.1+neoforge") { transitive = false }
+        localRuntime("maven.modrinth:kaleidoscope-cookery:TqaHu4Ma") { transitive = false }
+    }
 }
 
-if (project.hasProperty('withBatchCompat') || project.hasProperty('withLinkedTransmitter')) {
+if (project.hasProperty('withBatchCompat') || project.hasProperty('withLinkedTransmitter')
+        || project.hasProperty('withBatch1203Experience')) {
     neoForge.runs.gameTestServer.systemProperty 'neoforge.enabledGameTestNamespaces', 'dimblend_compat_batch'
 }
 if (project.hasProperty('withSleepRest')) {

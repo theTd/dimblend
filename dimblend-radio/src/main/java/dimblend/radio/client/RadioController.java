@@ -1,39 +1,47 @@
 package dimblend.radio.client;
 
+import dimblend.radio.DimBlendRadio;
 import dimblend.radio.RadioLiveSettings;
 import dimblend.radio.RadioSignals;
 import dimblend.radio.SubLevelProjection;
-import dimblend.radio.acoustics.AcousticAvailability;
 import dimblend.radio.acoustics.AcousticSurfaceKinds;
+import dimblend.radio.mixin.client.SoundEngineAccessor;
+import dimblend.radio.mixin.client.SoundManagerAccessor;
 import dimblend.radio.net.ClientRadioState;
 import dimblend.radio.net.RadioHelloPayload;
 import dimblend.radio.net.RadioStatePayload;
-import dimblend.radio.mixin.client.SoundEngineAccessor;
-import dimblend.radio.mixin.client.SoundManagerAccessor;
+import dev.ryanhcode.sable.companion.SableCompanion;
+import dev.ryanhcode.sable.companion.SubLevelAccess;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.Level;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.event.TagsUpdatedEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
-import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-
-import dimblend.radio.DimBlendRadio;
-
 /**
  * Server state selects the track; one local monotonic clock drives resume offsets and goggles.
  * That clock survives mute/device restarts and is discarded only when the play-through changes.
- * The loudest received station gets a channel with its own PCM feed.
+ * Every channel gets a unique PCM feed, even when several radios play the same file.
+ *
+ * <p>While the player stands on a Sable sub-level that has any jukebox, only that sub-level's
+ * radios are received (see {@link SableRadioReception}); everywhere else every radio plays as
+ * before. The decision is client-only and needs no protocol change.</p>
  */
 @EventBusSubscriber(modid = DimBlendRadio.MODID, value = Dist.CLIENT)
 public final class RadioController {
@@ -50,8 +58,9 @@ public final class RadioController {
     private record CachedPcm(javax.sound.sampled.AudioFormat format, byte[] pcm, float boost) {
     }
 
-    /** The previous track at a station can still play out its reverb and delayed direct sound. */
+    /** A radio that stopped or changed track; its channel still plays out the reverb and delayed direct sound. */
     private static final class Releasing {
+        /** 源电台的 LiveKey：隔离判定要按它自己的 dimension/pos 找所属 Sable。 */
         final LiveKey key;
         final RadioInstance instance;
         final RadioPcmFeed.Handle feed;
@@ -85,8 +94,24 @@ public final class RadioController {
             java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
 
     private static boolean helloSent;
-    private static LiveKey currentWinner;
     private static final Map<String, Boolean> MISSING_WARNED = new HashMap<>();
+
+    /** 客户端自增 tick：保持窗口只认这个序号，和雨天/掉刻/暂停无关。 */
+    private static long clientTick;
+    /** 本 tick 算出的接收面；scopeTick 保证同一 tick 只算一次、异步完成复用这一轮结果。 */
+    private static ReceptionScope scope = ReceptionScope.OPEN;
+    private static long scopeTick = Long.MIN_VALUE;
+    /** 玩家所在的 Sable（跳跃/落地有 20 tick 保持窗口）；id 为 null = 不在任何 Sable 上。 */
+    private static SableOnboardTracker.State onboard = SableOnboardTracker.State.EMPTY;
+    /** 当前 ClientLevel / LocalPlayer 对象：换世界/重生就清空观察，从空重新开始。 */
+    private static ClientLevel scopeLevel;
+    private static LocalPlayer scopePlayer;
+    /** 每 tick 至多一次唱片机扫描的 memo（reconcile 与异步完成共用）。 */
+    private static long jukeboxTick = Long.MIN_VALUE;
+    private static UUID jukeboxSubLevelId;
+    private static boolean jukeboxPresent;
+    /** 连接/会话代数：注销、清空时 +1，异步解码落地前比对，旧会话的请求复活不了。 */
+    private static int session;
 
     /** A device/resource reload is an interruption, even if OpenAL had buffered the final seconds. */
     public static void onSoundReload() {
@@ -97,7 +122,6 @@ public final class RadioController {
         RELEASING.forEach(releasing -> releasing.feed.release());
         RELEASING.clear();
         REQUESTS.clear();
-        currentWinner = null;
         // PLAYBACKS survives so the replacement channels resume without consulting gameTime.
     }
 
@@ -115,17 +139,29 @@ public final class RadioController {
     private static void resetSession() {
         stopAll();
         PLAYBACKS.clear();
+        REQUESTS.clear();
         MISSING_WARNED.clear();
         ClientRadioState.clear();
         helloSent = false;
+        session++;
+        scopeLevel = null;
+        scopePlayer = null;
+        clearReception();
     }
 
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {
+        clientTick++;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) {
             resetSession();
             return;
+        }
+        if (mc.level != scopeLevel || mc.player != scopePlayer) {
+            scopeLevel = mc.level;
+            scopePlayer = mc.player;
+            clearReception(); // 换世界/重生：不沿用旧 Sable，从空重新观察
+            REQUESTS.clear(); // 旧世界/旧玩家的解码落地一律作废，已解码缓存保留
         }
         ClientPacketListener connection = mc.getConnection();
         if (!helloSent && connection != null) {
@@ -182,71 +218,46 @@ public final class RadioController {
             stopAll(); // Keep the local clock: mute must not rewind a lagging server's track.
             return;
         }
-        long now = System.nanoTime();
-        // Record completed channels before selecting, so a finished station frees the slot this tick.
-        LIVE.entrySet().removeIf(entry -> {
-            Live live = entry.getValue();
-            if (mc.getSoundManager().isActive(live.instance())) {
-                return false;
-            }
-            boolean exhausted = live.feed().exhausted();
-            live.playback().channelEnded(exhausted);
-            var state = stateOf(entry.getKey());
-            if (exhausted && matches(live.playback(), state)) {
-                DimBlendRadio.LOGGER.info(
-                        "[radio] local finished, waiting for server advance: pos={} hash={} nonce={} start={}",
-                        entry.getKey().pos(), shortHash(state.trackHash()), state.nonce(), state.startMillis());
-            }
-            mc.getSoundManager().stop(live.instance());
-            live.feed().release();
-            return true;
-        });
-
+        // 本轮唯一的接收面：LIVE、尾音、候选与异步复核都按这一个口径判定。
+        ReceptionScope reception = currentScope(mc);
+        tickReleasing(mc, reception);
         String dim = mc.level.dimension().location().toString();
-        var listener = mc.getSoundManager().getListenerTransform().position();
-        double range = AcousticAvailability.possible() ? RadioAcousticController.AUDIBLE_RANGE
-                : RadioInjector.RANGE_BLOCKS;
-        List<RadioLoudestSelection.Candidate<LiveKey>> candidates = new ArrayList<>();
-        for (var stateEntry : ClientRadioState.view().entrySet()) {
-            var key = stateEntry.getKey();
-            var state = stateEntry.getValue();
-            if (!key.dimension().equals(dim) || !state.playing()
-                    || !RadioAudibilityRules.validSignal(state.station(), state.side())) {
-                continue;
-            }
-            if (RadioLibrary.fileOf(state.trackHash()) == null) {
-                warnMissing(state);
-                continue;
-            }
-            LiveKey liveKey = new LiveKey(key.dimension(), key.pos());
-            RadioPlayback playback = PLAYBACKS.get(liveKey);
-            if (playback != null && playback.finished(now)) {
-                continue;
-            }
-            double distance = listener.distanceTo(SubLevelProjection.worldCenter(mc.level, key.pos()));
-            double receivedVolume = RadioLoudestSelection.receivedVolume(state.volumePercent(), distance, range);
-            if (receivedVolume > 0.0) {
-                candidates.add(new RadioLoudestSelection.Candidate<>(liveKey, receivedVolume, distance, key.pos().asLong()));
-            }
-        }
-        LiveKey winner = RadioLoudestSelection.select(candidates, currentWinner);
-        currentWinner = winner;
-        REQUESTS.keySet().removeIf(key -> !key.equals(winner));
-
         var it = LIVE.entrySet().iterator();
         while (it.hasNext()) {
             var entry = it.next();
             LiveKey key = entry.getKey();
             Live live = entry.getValue();
             var state = stateOf(key);
-            if (!key.equals(winner) || !matches(live.playback(), state) || live.instance().isStopped()) {
-                if (key.equals(winner) && !live.instance().isStopped() && live.feed().endInput()) {
-                    // A track change at the winning station can keep that station's room tail.
+            boolean sameDimension = key.dimension().equals(dim);
+            if (sameDimension && !reception.allowsSource(key.pos())) {
+                // 隔离命中：先停通道再释放 PCM，立即硬停。不进 RELEASING、不记播完，已有尾音也不留。
+                mc.getSoundManager().stop(live.instance());
+                live.feed().release();
+                it.remove();
+                continue;
+            }
+            boolean active = mc.getSoundManager().isActive(live.instance());
+            if (!matches(live.playback(), state) || !sameDimension
+                    || live.instance().isStopped() || !active) {
+                // Read-ahead alone is NOT completion. The channel must have ended too.
+                if (!active) {
+                    live.playback().channelEnded(live.feed().exhausted());
+                    if (live.feed().exhausted() && live.playback().finished(System.nanoTime())
+                            && matches(live.playback(), state)) {
+                        // 本地播完且服务端仍指当前曲：进入静默等待，下一首起播见 [radio] playing
+                        DimBlendRadio.LOGGER.info(
+                                "[radio] local finished, waiting for server advance: pos={} hash={} nonce={} start={}",
+                                key.pos(), shortHash(state.trackHash()), state.nonce(), state.startMillis());
+                    }
+                } else if (sameDimension && !live.instance().isStopped() && live.feed().endInput()) {
+                    // Stopped or switched by the server: what still sounds in the room rings out,
+                    // alongside the next track if one starts.
                     RELEASING.add(new Releasing(key, live.instance(), live.feed()));
-                } else {
-                    mc.getSoundManager().stop(live.instance());
-                    live.feed().release();
+                    it.remove();
+                    continue;
                 }
+                mc.getSoundManager().stop(live.instance());
+                live.feed().release();
                 it.remove();
                 continue;
             }
@@ -261,12 +272,18 @@ public final class RadioController {
             // Every tick too: a radio on a structure can carry it into another place.
             followReception(mc, key.pos(), live.feed());
         }
-        tickReleasing(mc, winner);
-        if (winner != null && !LIVE.containsKey(winner)) {
-            var state = stateOf(winner);
-            if (state != null) {
-                startInstance(mc, winner, state);
+        for (var stateEntry : ClientRadioState.view().entrySet()) {
+            var key = stateEntry.getKey();
+            var state = stateEntry.getValue();
+            if (!key.dimension().equals(dim) || !state.playing()
+                    || !RadioAudibilityRules.validSignal(state.station(), state.side())) {
+                continue;
             }
+            LiveKey liveKey = new LiveKey(key.dimension(), key.pos());
+            if (LIVE.containsKey(liveKey) || !reception.allowsSource(key.pos())) {
+                continue; // 已经在播，或被隔离拦下：不建新通道
+            }
+            startInstance(mc, liveKey, state);
         }
     }
 
@@ -329,6 +346,21 @@ public final class RadioController {
     }
 
     private static void startInstance(Minecraft mc, LiveKey key, RadioStatePayload state) {
+        RadioPlayback playback = PLAYBACKS.get(key);
+        if (playback != null && playback.finished(System.nanoTime())) {
+            // A "finished" playback while the server is still mid-track is a stale record
+            // (e.g. from a startup-race offset), not a song that truly ended — drop it so the
+            // fresh server-clock offset below can rebuild playback instead of latching silence
+            // until the server advances the track. Tradeoff: if the local clock legitimately
+            // finished but the server estimate lags, the tail replays once (seconds, self-terminating).
+            double serverSeconds = Math.max(0, ClientRadioState.estimateServerNow(
+                    new ClientRadioState.Key(key.dimension(), key.pos()), state) - state.startMillis()) / 1000.0;
+            if (serverSeconds >= playback.duration()) {
+                return;
+            }
+            PLAYBACKS.remove(key);
+            playback = null;
+        }
         if (REQUESTS.containsKey(key)) {
             return;
         }
@@ -343,6 +375,8 @@ public final class RadioController {
         Object request = new Object();
         REQUESTS.put(key, request);
         var requestedLevel = mc.level;
+        var requestedPlayer = mc.player;
+        int requestedSession = session;
         long prepNanos = System.nanoTime();
         double prepSec = trackSecondsNow(mc, state);
         Util.ioPool().execute(() -> {
@@ -374,16 +408,21 @@ public final class RadioController {
             CachedPcm pcm = decodedPcm;
             mc.execute(() -> {
                 if (REQUESTS.get(key) != request) {
-                    return; // The request was discarded while decoding.
+                    return; // disconnected/reconnected while decoding
                 }
                 try {
                     var current = stateOf(key);
-                    if (!key.equals(currentWinner) || pcm == null || mc.level != requestedLevel
-                            || current == null || !current.playing()
+                    if (pcm == null || mc.level != requestedLevel || mc.player != requestedPlayer
+                            || session != requestedSession || current == null || !current.playing()
                             || !RadioAudibilityRules.validSignal(current.station(), current.side())
                             || current.nonce() != state.nonce() || current.startMillis() != state.startMillis()
                             || !current.trackHash().equals(state.trackHash())
                             || LIVE.containsKey(key) || mc.isPaused() || RadioAudibility.categoryMuted(mc)) {
+                        return;
+                    }
+                    // 隔离状态可能在解码期间变化：创建 feed 前按当下最新接收面复核，不沿用提交 IO 时的旧 scope。
+                    // currentScope 同一 tick 复用本轮结果，跨 tick 会重新观察车辆与最后唱片机（同 tick 序号计窗口）。
+                    if (!currentScope(mc).allowsSource(key.pos())) {
                         return;
                     }
                     long now = System.nanoTime();
@@ -451,11 +490,17 @@ public final class RadioController {
         return hash.length() <= 8 ? hash : hash.substring(0, 8);
     }
 
-    /** Ends play-outs on station takeover, channel completion or timeout. */
-    private static void tickReleasing(Minecraft mc, LiveKey winner) {
+    /** Ends play-outs whose channel finished, or that ran past {@link #RELEASE_TICKS}; blocked ones stop at once. */
+    private static void tickReleasing(Minecraft mc, ReceptionScope reception) {
+        String dim = mc.level.dimension().location().toString();
         RELEASING.removeIf(releasing -> {
-            if ((winner == null || winner.equals(releasing.key))
-                    && mc.getSoundManager().isActive(releasing.instance) && --releasing.ticksLeft > 0) {
+            if (releasing.key.dimension().equals(dim) && !reception.allowsSource(releasing.key.pos())) {
+                // 已在播放的 6 秒混响尾音也必须立即硬停，否则隔离会被尾音击穿。
+                mc.getSoundManager().stop(releasing.instance);
+                releasing.feed.release();
+                return true;
+            }
+            if (mc.getSoundManager().isActive(releasing.instance) && --releasing.ticksLeft > 0) {
                 return false;
             }
             mc.getSoundManager().stop(releasing.instance);
@@ -465,8 +510,6 @@ public final class RadioController {
     }
 
     private static void stopAll() {
-        currentWinner = null;
-        REQUESTS.clear();
         RadioAcousticController.reset();
         Minecraft mc = Minecraft.getInstance();
         for (Releasing releasing : RELEASING) {
@@ -485,6 +528,109 @@ public final class RadioController {
             }
         }
         LIVE.clear();
+    }
+
+    /**
+     * 当下最新的接收面：同一 tick 复用（异步完成也看这一轮的结果）；跨 tick 重新观察一次，
+     * 保持窗口仍以同一个自增 tick 序号计算。
+     */
+    private static ReceptionScope currentScope(Minecraft mc) {
+        if (scopeTick != clientTick) {
+            scope = resolveScope(mc);
+            scopeTick = clientTick;
+        }
+        return scope;
+    }
+
+    /**
+     * 本轮接收面：玩家 tracking/vehicle 子层级（带保持窗口）+ 该子层级有没有唱片机。
+     * 未装 Sable 时整条链路退回「不限制」的旧路径。
+     */
+    private static ReceptionScope resolveScope(Minecraft mc) {
+        if (mc.level == null || mc.player == null) {
+            clearReception();
+            return ReceptionScope.OPEN;
+        }
+        boolean sablePresent = sableLoaded();
+        boolean eligible = mc.player.isAlive() && !mc.player.isSpectator();
+        UUID observed = null;
+        if (sablePresent && eligible) {
+            // 接口口径（companion shim）：不绑定 ActiveSableCompanion 的协变重载。
+            SubLevelAccess riding = SableCompanion.INSTANCE.getTrackingOrVehicleSubLevel(mc.player);
+            observed = riding == null ? null : riding.getUniqueId();
+        }
+        boolean previousInBounds = false;
+        if (observed == null && sablePresent && onboard.id() != null) {
+            previousInBounds = SableJukeboxProbe.containsPlayer(mc.level, onboard.id(), mc.player.position());
+        }
+        onboard = SableOnboardTracker.observe(onboard, clientTick, observed, previousInBounds, eligible);
+        return new ReceptionScope(mc.level, onboard.id());
+    }
+
+    /** 换世界/重生/断线清空观察：不保留旧 Sable，也不保留旧唱片机扫描结果。 */
+    private static void clearReception() {
+        onboard = SableOnboardTracker.State.EMPTY;
+        scope = ReceptionScope.OPEN;
+        scopeTick = Long.MIN_VALUE;
+        jukeboxTick = Long.MIN_VALUE;
+        jukeboxSubLevelId = null;
+        jukeboxPresent = false;
+    }
+
+    /** 未装 Sable 时 companion shim 全是 no-op；实现层类必须在这个判断之后才碰。 */
+    private static boolean sableLoaded() {
+        ModList mods = ModList.get();
+        return mods != null && mods.isLoaded("sable");
+    }
+
+    /** 每 tick 至多扫一次：同一 tick 的异步复核与 reconcile 共用，下一轮 reconcile 才重扫。 */
+    private static boolean hasJukeboxThisTick(Level level, UUID subLevelId) {
+        if (jukeboxTick == clientTick && jukeboxSubLevelId != null
+                && jukeboxSubLevelId.equals(subLevelId)) {
+            return jukeboxPresent;
+        }
+        boolean present = SableJukeboxProbe.hasJukebox(level, subLevelId);
+        jukeboxTick = clientTick;
+        jukeboxSubLevelId = subLevelId;
+        jukeboxPresent = present;
+        return present;
+    }
+
+    /** 本轮接收面：玩家所在的 Sable 与它是否有唱片机（探测惰性求值，出现异源才扫）。 */
+    private static final class ReceptionScope {
+        static final ReceptionScope OPEN = new ReceptionScope(null, null);
+
+        private final Level level;
+        private final UUID playerSubLevelId;
+        private boolean restrictedResolved;
+        private boolean restricted;
+
+        private ReceptionScope(Level level, UUID playerSubLevelId) {
+            this.level = level;
+            this.playerSubLevelId = playerSubLevelId;
+        }
+
+        /** 该声源是否放行：不在 Sable 上、或与玩家同 Sable 时直接放行；异源才查唱片机。 */
+        boolean allowsSource(BlockPos pos) {
+            if (this.playerSubLevelId == null) {
+                return true;
+            }
+            UUID sourceSubLevelId = SubLevelProjection.subLevelId(this.level, pos);
+            if (this.playerSubLevelId.equals(sourceSubLevelId)) {
+                return true;
+            }
+            return !this.restricted();
+        }
+
+        private boolean restricted() {
+            if (!this.restrictedResolved) {
+                this.restrictedResolved = true;
+                this.restricted = sableLoaded() && this.playerSubLevelId != null
+                        && SableRadioReception.restricts(this.playerSubLevelId,
+                                hasJukeboxThisTick(this.level, this.playerSubLevelId));
+            }
+            return this.restricted;
+        }
     }
 
     private RadioController() {

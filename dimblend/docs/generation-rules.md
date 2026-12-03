@@ -66,6 +66,7 @@
 - [x] rotating 的生物群系装饰不因特征索引 `-1` 中断区块（`ChunkGeneratorDecorationMixin` → `BiomeDecoration`：3×3 只采样本 band 的群系；`FeatureSorter` 按 equals 去重、原版按引用查表，对不上时 `FeatureIndex` 用 equals 回退，仍没有则跳过该特征。其它维度仍走原版方法）
 - [x] 轨道洞穴大小的区域填充「折越门」方块，覆盖铁轨和地基（`WarpGateBlock` 填充走廊截面，含轨道与路基格）
 - [x] 折越门对未授权实体是墙、对 Sable（含列车）是空气（`WarpGateBlock.getCollisionShape` 按 CollisionContext 分流；生存玩家需站在 Sable 结构上，创造/旁观/Create 车厢放行；`WarpGatePassageGuard` 只处理卡进门板）
+- [x] 折越门不生成光柱、不跑方块实体 ticker（2026-12-03）：`WarpGateBlock#getTicker` 两端恒 `null`，`WarpGateBlockEntity#isSpawning/isCoolingDown` 恒 `false`。原版谓词是 `age < 200`，停掉 ticker 后 `age` 永远冻结在 0，只在 ticker 上改会变成永久品红光柱；所以两个谓词必须硬返回 false。星空方块实体渲染/面剔除/粒子/亮度/门体碰撞/传送入口/旧 NBT 全保留，原版末地折跃门照旧走 `EndGatewayBlock#getTicker`。回归 `WarpGateBlockTest`
 - [x] 走廊拱洞外 1 格壳内流体替换为玻璃（`OakTrackCorridor.sealVaultShell` / `glassForFluid`：与拱洞空气相邻的流体格全部玻璃化，含顶部 dy=maxDy+1；水/岩浆用蓝/红染色玻璃，其余流体用普通玻璃；不替换路基（Y=63）及以下）
 - [x] 起始站场（`StationDepot`）延后到全部 3×3 邻区 `FEATURES` 完成后于 `INITIALIZE_LIGHT` 头部再次清腔与复写（`StationDepotChunkStatusTasksMixin` + `StationDepot.placeLoadedDepotNeighbors`），并在 `ConfiguredFeature.place` 对 `|z| ≤ 15` 站场全宽退让树/巨型菌类起点、清理残余方块实体及顶棚上方失去支撑的竹子等竖直茎秆类植物，杜绝邻区装饰回写站场内部（仅影响新生成区块）
 - [x] 左下角物品栏左侧显示当前区域序号 + 以玩家当前位置为准的行进进度（`BandProgressHud`：护甲行上方的进度条，区域序号居中，`BandInfoSync` 推送 band_size；生存/冒险/创造显示，旁观隐藏）
@@ -121,8 +122,11 @@
 
 - [x] 生成轨道：**标准宽轨**，1 格宽路基（`CorridorTrackProfile.STARLIGHT` = `eternal_starlight:polished_voidstone` + 宽度 1，只写 Y=63、z=0 一格；2026-11-02 用户口径，此前为「无路基」，仅影响新生成区块）
 - [x] 时间锁定 14000（取「时间锁定」备选；只管昼夜读数，不管天体位置）
-- [x] 天气锁定晴
+- [x] 天气锁定晴（只锁原版雨/雷；ES 自有 `Weathers` 由 `StarlightWeatherController` 单独驱动，两者不互写状态）
 - [x] 恢复星光天空（`RotatingDimensionEffects`：相机所在群系属于 eternal_starlight 时委托 `ESSkyRenderer`——死星/自定义星场/`SkyType.NONE`/云高 160；ES 天空把死星钉在 12500，与 14000 时间锁解耦）
+- [x] 死星（大月亮）不被 ES 天气遮挡（2026-12-03）：`ESSkyRendererMixin` 只包 `ESSkyRenderer#renderSky` 的第 3 次 `RenderSystem.setShaderColor`（ordinal 2，0.9.0 jar 字节码 525，紧接 `DEAD_STAR_LOCATION` 绑定；前两次分别是天空底色和日出光晕颜色），rotating 强制 alpha=1.0，其它维度原样透传，结束处的亮度恢复仍走原逻辑。ES 把天气当天空遮挡：`ClientWeatherState.weather != null` 时 `levelTarget` 被拉到 1，死星 alpha 取 `1 - rainLevel` 变 0；星场 alpha 固定 1 所以「星星还在、月亮没了」。不再从 rotating 写 `ClientWeatherState`，也不依赖改原版雨量（它会随其它维度的雨/晴包变化，不能作为判据）。`require=1/allow=1`，ES 方法签名变了会直接加载失败而不是静默失效
+- [x] 星光流星雨改走独立可选 payload（2026-12-03）：`StarlightWeatherPayload`（`dimblend:starlight_weather`，单 BOOL `meteorActive`，`registrar.optional()` 注册，核心注册版本仍 4）。服务端 `StarlightWeatherController` 用 `WeakHashMap<ServerLevel, Boolean>` 去重，首 tick/值变化/每 200 tick 发本维度 `players()`，登录/换维度/重生由 `CorePlayerSync` 在 `ModList` ES 守卫下 `pushBaseline`（晴天也发显式 false）；`NetworkRegistry.hasChannel` 跳过没协商该通道的客户端。客户端 `StarlightWeatherClient` 只把 flag 绑当前 rotating `ClientLevel` 对象（换对象即失效），`tick()` 在正常 tick/未暂停/`StarlightBand.isStarlightPos` 门后调 `EternalStarlight.getClientHelper().handleMeteorShowerClientTick()`（0.9.0 jar 的虚方法名，源码 HEAD 已改名 `meteorShowerClientTick`；落到 `ClientSideHelper` 实现，仍是每 20 tick 在相机旁生成 METEOR 粒子），不再碰 `ClientWeatherState`。离开 rotating 或真实星光维度（以及断线）才清 `ClientWeatherState.weather/oldLevel/level/levelTarget`，进场的新原生包不会被误清
+- [x] ES 天气存档按维度天然独立（2026-12-03 取证，纠正 R5 的 D-1 结论）：1.21.1 `ServerLevel#getDataStorage()` 返回本维度 `ServerChunkCache#getDataStorage()`，`DimensionDataStorage` 由 `getDimensionPath(level.dimension()).resolve("data")` 构造（`ServerLevel.java:1305-1307`、`ServerChunkCache.java:85-87`），而 `DimensionType#getStorageFolder` 把 mod 维度映射到 `dimensions/<namespace>/<path>`（`DimensionType.java:152-160`）——rotating 的 `weathers.dat` 在 `dimensions/dimblend/rotating/data/`，真实星光在 `dimensions/eternal_starlight/starlight/data/`，互不覆盖；`"weathers"` 键与旧存档继续沿用（`ESWeatherUtil.getOrCreateWeathers` 的 `computeIfAbsent(..., "weathers")`）
 - [x] 阻止星光传送门结构生成（覆写 5 个 `eternal_starlight:has_portal_ruins_*` 群系 tag 为空，见 `docs/starlight-portal-structure.md`）
 
 ### 深暗（Deeper & Darker Otherside）

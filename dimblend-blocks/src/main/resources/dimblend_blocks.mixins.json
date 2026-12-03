@@ -9,7 +9,10 @@
 		"BlockPropertiesAccessor",
 		"compat.copycats.CopycatsObsidianHardnessMixin",
 		"compat.create.CreateCopycatObsidianHardnessMixin",
-		"compat.create.DumpPanelConfigurationMixin"
+		"compat.create.DumpPanelConfigurationMixin",
+		"compat.createpropulsion.FeCableBlockEntityMixin",
+		"compat.createpropulsion.FeCableWrenchMixin",
+		"compat.createpropulsion.CableBlockOnRemoveMixin"
 	],
 	"client": [
 		"compat.create.CreateCopycatLoadRenderMixin",

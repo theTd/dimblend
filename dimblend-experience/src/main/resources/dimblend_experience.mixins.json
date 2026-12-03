@@ -141,6 +141,7 @@
 		"compat.sophisticated.BlockConverterUpgradeContainerMixin",
 		"compat.sophisticated.SmithingUpgradeContainerMixin",
 		"compat.sophisticated.AnvilUpgradeInputSlotMixin",
+		"compat.sophisticated.AnvilUpgradeNameSyncMixin",
 		"compat.simurail.PhysicsBogeyChaseBrakeMarkerMixin",
 		"ShulkerClosedImmunityMixin",
 		"ShulkerPeekAccess",
@@ -230,6 +231,7 @@
 	],
 	"client": [
 		"compat.sophisticated.RecipeHelperClientLevelMixin",
+		"compat.sophisticated.AnvilUpgradeTabNameMixin",
 		"client.InBedChatScreenMixin",
 		"client.LocalPlayerMidAirJumpMixin",
 		"client.FrontlightBlockChangeMixin",

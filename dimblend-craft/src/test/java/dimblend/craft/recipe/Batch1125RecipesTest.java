@@ -139,7 +139,7 @@ class Batch1125RecipesTest {
         JsonObject lava = recipe.getAsJsonArray("ingredients").get(0).getAsJsonObject();
         assertEquals("neoforge:single", lava.get("type").getAsString());
         assertEquals("minecraft:lava", lava.get("fluid").getAsString());
-        assertEquals(75, lava.get("amount").getAsInt(), "75mB 岩浆 = 1 个圆石");
+        assertEquals(100, lava.get("amount").getAsInt(), "100mB 岩浆 = 1 个圆石（2026-12-03 由 75 上调）");
 
         assertEquals("minecraft:cobblestone", result(recipe, 0).get("id").getAsString());
         assertEquals(Set.of("create"), requiredMods(recipe));

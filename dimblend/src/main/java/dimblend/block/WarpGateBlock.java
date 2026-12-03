@@ -1,7 +1,6 @@
 package dimblend.block;
 
 import com.simibubi.create.content.contraptions.AbstractContraptionEntity;
-import dimblend.DimBlendRegistries;
 import dimblend.coop.WarpGateReturnHandler;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
@@ -14,7 +13,6 @@ import net.minecraft.world.level.block.EndGatewayBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityTicker;
 import net.minecraft.world.level.block.entity.BlockEntityType;
-import net.minecraft.world.level.block.entity.TheEndGatewayBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.material.MapColor;
@@ -31,6 +29,13 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * Extends the vanilla end gateway, so it inherits the starfield block-entity look, the
  * portal particles, the light, and the unbreakable/no-drop properties. Players can
  * enter the block, and pedestrians return to their spawn using the server-side handler.
+ *
+ * <p>No beam and no block-entity ticker (2026-12-03): the gate is a static cross-section,
+ * not a gateway that is "opening". {@link #getTicker} returns {@code null} on both sides and
+ * {@link WarpGateBlockEntity} reports {@code isSpawning()/isCoolingDown() == false}, so the
+ * renderer draws no spawn/cooldown beam. Starfield rendering, face culling, particles, light,
+ * collision, the teleport entry point and old NBT all stay as they were, and vanilla end
+ * gateways keep their own beam.
  *
  * Collision is split by the entity on {@link CollisionContext}, the same pattern as
  * scaffolding. Vanilla {@code CollisionContext.empty()} <em>is</em> an
@@ -93,15 +98,18 @@ public final class WarpGateBlock extends EndGatewayBlock {
         return new WarpGateBlockEntity(pos, state);
     }
 
+    /**
+     * No ticker on either physical side. {@code portalTick} would advance {@code age} and the
+     * 2400-tick cooldown block event, and {@code beamAnimationTick} would advance {@code age} on
+     * the client — all three exist only to animate the gate beam, which this block must not draw
+     * (see {@link WarpGateBlockEntity#isSpawning}). The entity traversal is handled by
+     * {@link WarpGateReturnHandler} from {@link #entityInside}, not by the ticker.
+     */
     @Nullable
     @Override
     public <T extends BlockEntity> BlockEntityTicker<T> getTicker(
             Level level, BlockState state, BlockEntityType<T> blockEntityType) {
-        return createTickerHelper(
-                blockEntityType,
-                DimBlendRegistries.WARP_GATE_BE.get(),
-                level.isClientSide ? TheEndGatewayBlockEntity::beamAnimationTick : TheEndGatewayBlockEntity::portalTick
-        );
+        return null;
     }
 
     @Override

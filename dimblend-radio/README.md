@@ -250,7 +250,8 @@
   → `RadioInstance`（Tickable，resolve 旁路 registry，免 reload）。
 - 每次起播分配独立 feed ID 和 PCM 游标，同文件不同起点的电台互不覆盖；缓存 PCM 只读。
   通道退出且 PCM 已读尽时记录完成；读尽但通道还在播放时不提前结束（OpenAL 有预读队列）。
-  异步解码请求持续占位到主线程落地，并复核维度、nonce、hash、startTick 和完成状态。
+  异步解码请求持续占位到主线程落地，并复核维度、nonce、hash、startTick、会话与当轮 Sable 接收面
+  （隔离状态在解码期间可能变化，绝不沿用提交时的旧 scope）。
 - 回归单测：`RadioPlaybackTest`（低 TPS/重建/曲终/暂停/换曲）、`RadioPcmFeedTest`（同曲多实例/
   EOF/淡入/释放）、`RadioMusicFadeTest`（淡出/中断恢复）。根目录执行 `gradlew :dimblend-radio:test`。
 - 可听性回归：`RadioAudibilityRulesTest`（顶部旁路/侧面静音、无播放通道、零音量、64/96 格边界、多电台）。
@@ -259,5 +260,11 @@
   客户端建实例/保活/压背景音乐的距离判定、`RadioInstance` 声源位置（逐 tick 跟结构位姿；
   起播前即为世界坐标，避免 Sable 把实例包成 delegate 导致 `isActive` 查不到而反复重建），
   服务端进服/走近自动发现（玩家位置反投影进附近结构的 plot 再扫）。
+- 接收限制（客户端判定，无协议变更）：玩家站在某个 Sable 结构上、且该结构里有任意唱片机
+  （空盘、普通唱片、电台模式、停播都算一个）时，只接收同一个子层级 UUID 的电台；地面台与
+  挂在一起但 UUID 不同的另一节车厢都立即硬停，连已经进入 6 秒混响尾音的也停，不留尾音。
+  玩家不在任何 Sable 上、或所在 Sable 一个唱片机都没有时不限制；跳跃/落地/跨台阶有 20 tick
+  保持窗口，第 21 tick 或越出包围盒（XZ 投影外、盒底以下；盒顶留 1.5 格余量覆盖跳起）立即释放；
+  未装 Sable 时与以前完全一致。解禁后若本地播放记录仍匹配，按本地时钟从曲中接回，不从头重播。
 - 解码依赖 JiJ 进 jar（`META-INF/jarjar`）：JLayer 1.0.1.4（LGPL-ish）、
   jFLAC 1.5.2（BSD-ish），发布时在更新页注明来源；sable-companion 1.6.0 同样 JiJ。

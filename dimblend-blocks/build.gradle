@@ -159,6 +159,20 @@ dependencies {
     compileOnly "maven.modrinth:create-firefighting-additions:s0eGgxnc"
     compileOnly files(rootProject.file("dimblend/libs/simurail-1.21.1-0.0.0-a+ecd2dd3.jar"))
 
+    // Create Propulsion（createpropulsion）：cable 木制/金属支架兼容（cable 本体 / BE / 6+6 个
+    // BooleanProperty 的编译类型）。Modrinth Maven 用 project-id + version-id 定点（POM 无 dependencies，
+    // 仍显式关闭传递依赖，约束将来元数据变化）；运行期一律 ModList 守卫，单独安装本模组不崩。
+    compileOnly("maven.modrinth:ApkoHNO9:hTnJ29I0") { transitive = false }
+    // -PwithPropulsion 时把 Create Propulsion 提升进 dev GameTest 运行：
+    // 其 mods.toml 强依赖 create / sable / sablecompanion（CDG 等为 optional），
+    // 因此同一块里补齐入库 sable jar 与 companion 坐标（与 -PwithEnderStorage 同开时依赖去重）。
+    // 用法：./gradlew :dimblend-blocks:runGameTestServer -PwithPropulsion
+    if (project.hasProperty('withPropulsion')) {
+        localRuntime("maven.modrinth:ApkoHNO9:hTnJ29I0") { transitive = false }
+        localRuntime "dev.ryanhcode.sable-companion:sable-companion-common-1.21.1:${project.sable_companion_version}"
+        localRuntime files(rootProject.file("dimblend/libs/sable-neoforge-1.21.1-2.0.5_cui-modded.jar"))
+    }
+
     // 水桶浇岩浆的 5x5 判定表自检单测（纯 Java，BlockPos 来自 main 的编译类路径）。
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
