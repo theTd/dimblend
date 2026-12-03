@@ -2,6 +2,7 @@ package dimblend.radio;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 import dev.ryanhcode.sable.companion.ClientSubLevelAccess;
 import dev.ryanhcode.sable.companion.SableCompanion;
@@ -52,6 +53,18 @@ public final class SubLevelProjection {
      */
     public static Pose3dc framePose(SubLevelAccess subLevel, float partialTick) {
         return subLevel instanceof ClientSubLevelAccess client ? client.renderPose(partialTick) : subLevel.logicalPose();
+    }
+
+    /**
+     * 该方块位置所属的子层级 UUID；不在任何 Sable 的 plot 上（地面方块、未装 Sable）时返回 null。
+     *
+     * <p>1.21.1 的 {@link BlockPos} 只 extends {@code Vec3i}（不实现 {@code Position}），所以这里
+     * 只会命中 companion 的 {@code getContaining(Level, Vec3i)} 默认重载：块坐标 → 区块坐标后
+     * 纯 plot 网格查表，不读区块、不触发加载。</p>
+     */
+    public static UUID subLevelId(Level level, BlockPos pos) {
+        SubLevelAccess subLevel = SableCompanion.INSTANCE.getContaining(level, pos);
+        return subLevel == null ? null : subLevel.getUniqueId();
     }
 
     /**

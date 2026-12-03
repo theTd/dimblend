@@ -1884,3 +1884,32 @@ localRuntime，默认不加，dev 运行仍与实例对齐）。
   - `dndecor:container`（集装箱，`dndecor` 在场时）
   - `simurail:physics_bogey`（原有转向架条目，改为 `simurail` 在场时按需加入）
 - 验证：`VaultStorageMathTest` 6 项 JUnit 单测 + `VaultDisplaySourceGameTests` 2 项 GameTest（含 1×1×2 双段保险库贴非主控段读取整仓 64/16/1 三种堆叠口径与 `DisplaySource.getAll` 关联断言）通过。
+
+## 21. 2026-12-04 批次：铁砧升级名称所有权、粗深银块石镐档、森罗厨房米饭返碗
+
+实装口径：Sophisticated Backpacks `3.25.44.1736` / Core `1.4.38.1847`，Eternal Starlight `0.9.0+1.21.1`，Kaleidoscope Cookery `1.4.1`。
+
+### 21.1 精妙背包铁砧升级：名称输入不再被服务端回包回滚（`anvil-name-ownership`）
+- 现象：连续输入时每个服务端回包都把输入框覆盖成"发包那一刻"的旧名称，光标每 tick 跳到末尾；把名称删空后又被立刻填回物品名。
+- 归属：`AnvilUpgradeTab#onNameChanged` 每次真实输入直接 `container.setItemName`（客户端先改 delegate 与 wrapper 的 ITEM_NAME，再发 C2S）。S2C 槽包经 `StorageUpgradeSlot#setChanged` 换 wrapper；`AnvilUpgradeContainer#setUpgradeWrapper` 把新 wrapper 里的名称写进 `PersistableAnvilMenu#setItemName` 并重算结果、跑 listener，listener 再 `TextBox#setValue` 覆盖输入框（`EditBox#setValue` 顺带移光标、触发 responder）。此处没有逐键 ACK，也无法用字符串相等判定修订（A→B→A、空串、中间回包被跳过），所以不做超时/焦点/FIFO 猜测，改为把客户端本地草稿当作显示权威。
+- 修法（三处接线 + 一处理槽判定）：
+  1. `AnvilNameSync`（普通包，每个客户端 `AnvilUpgradeContainer` 一份）：保存第一槽 `ItemStack` 副本与 nullable 本地草稿（空串是合法草稿）；`recordLocalEdit` 先判槽变更、只有槽非空才记草稿；`effectiveName` 共用于 delegate 与界面——无草稿时采用服务端值，同槽有草稿时永远返回草稿，槽变更（物品/组件变动、空↔非空）清草稿，空槽返回空串。
+  2. `AnvilUpgradeNameSyncMixin`：只在 `getPlayer().level().isClientSide` 生效，`setItemName(String)` HEAD 记草稿、`setUpgradeWrapper` 里唯一那处 `PersistableAnvilMenu#setItemName(String)Z` 的入参换成草稿、`getItemName()` RETURN 返回有效名称。服务端菜单实例（含集成服同一进程）完全走上游。
+  3. `AnvilUpgradeInputSlotMixin`：上游 `setChanged()` 用 `wrapper.getItemName().isEmpty() != input.isEmpty()` 判"要不要重置成物品名"，分不出"非空直接换"与"同槽手工清空"，于是同槽任何一次 `setChanged` 都会把玩家删空的名字填回来。改为按本 mixin 记录的槽快照（`<init>` TAIL 初始化）判真实变更：同槽不重置，真换槽才走原有 hoverName/清槽与 listener 路径。
+  4. `AnvilUpgradeTabNameMixin`（client 列表）：构造器与 `lambda$new$0()` 里各唯一的 `TextBox#setValue` 改为"同值跳过（光标/选区不动），变值走 `setValueWithoutNotification`（正常重置游标但不触发 responder）"。不改 `TextBox` 全局语义。
+- 玩家可见口径：连续输入不回滚、光标不跳；每个按键仍只发一次 C2S，程序回填零发送；等价栈的新副本与数量变动保留编辑；换物品/组件变动/空↔非空开新一轮并采用新槽默认名；空槽显示空串；从未手改过名字时仍跟随服务端（别人改名、重连同步照常生效）；同一菜单临时关页再打开沿用该容器的有效名称。
+- 验证：`AnvilNameSyncTest` 11 项（陈旧/重复/同值回包保持本地、快速退格到空、ABA、跳过中间快照、失焦不丢、无草稿跟随服务端、等价副本与计数、换物品/组件、清空槽、空槽不记草稿、两菜单不串）通过；实机待验：双端人为延迟下逐字输入、光标与高亮、空→插入、非空→换件、取出→不可编辑、result 取出原样、关开页与换包、点击第二槽。
+
+### 21.2 粗深银块与五种深银矿同档：石镐（`raw-deepsilver-stone-tier`）
+- 根因：ES `eternal_starlight:raw_deepsilver_block` 由 `ofFullCopy(Blocks.RAW_IRON_BLOCK).strength(5.0F, 3.5F)` 构造、带 `requiresCorrectToolForDrops`，但实装 jar 的原版 `mineable/pickaxe` 与 `needs_stone_tool` 两个标签都缺它（只有 `c:storage_blocks/raw_deepsilver`），于是"需要正确工具"却没有任何原版镐能挖出掉落。
+- 档位依据：石镐对标的五种深银矿 `grimstone/voidstone/eternal_ice/haze_ice/packed_nightfall_mud_deepsilver_ore` 同在这两个标签；成品 `deepsilver_block` 属铁镐档、普通泥沼寄主矿例外为铲子，二者都不随本改动迁移。
+- 修法：`data/minecraft/tags/block/mineable/pickaxe.json` 追加 `{"id":"eternal_starlight:raw_deepsilver_block","required":false}`，新增 `data/minecraft/tags/block/needs_stone_tool.json` 只含这一条 optional entry；两文件均 `replace=false`，保留原有 `yet_another_thirst:filter_frame` 与 `dimblend_experience:mob_display_catalyst`。
+- 验证：`RawDeepsilverTagsTest` 3 项（原条目仍在、pickaxe optional 新增、needs_stone_tool 唯一且 optional）与 `Batch1203CompatibilityGameTests.RawDeepsilver` 2 项 GameTest（两个标签 + 木/石/铁镐 `isCorrectToolForDrops` 三档 + 五种矿对照；木镐/空手零掉落、石镐恰好一块粗深银块）通过。注：工具档位不在战利品表里——`ServerPlayerGameMode#destroyBlock` 先按选中槽的 `Player#hasCorrectToolForDrops` 判一次，够了才 `Block#playerDestroy` 掉东西；因此掉落断言走真实挖掘路径（工具塞进选中槽后 `player.gameMode.destroyBlock`，数落地 `ItemEntity`）。`Block#getDrops` 不看工具，`Level#destroyBlock` 又把 `ItemStack.EMPTY` 写死成 `LootContextParams.TOOL`，两者都区分不了档位。
+
+### 21.3 森罗厨房米饭吃完还一只碗（`cooked-rice-bowl-return`）
+- 根因：`kaleidoscopecookery 1.4.1` 里只有 `kaleidoscope_cookery:cooked_rice` 走 `new BowlFoodOnlyItem(food, Items.BOWL)` 双参构造；该重载只给 `Item.Properties#craftRemainder` 加了碗（合成用），没写 `FOOD.usingConvertsTo`。原版 `Player#eat` 只认 `FoodProperties#usingConvertsTo`，于是碗被一起吃掉了。蛋炒饭等单参构造的同族食物早已自带转换物，不受影响。
+- 修法：`CookedRiceBowlReturn#modifyDefaultComponents`（`ModifyDefaultComponentsEvent`，`EventPriority.LOWEST`，`kaleidoscope_cookery` 在场才注册，无 Mixin）：`BuiltInRegistries.ITEM.getOptional` 取米饭，读 `getDefaultInstance()` 的 `FOOD`；缺物品 / 缺 FOOD / 已有 `usingConvertsTo` 一律跳过；否则重建 `FoodProperties`，营养 6、饱和度 12.0、`canAlwaysEat`、`eatSeconds`、概率效果原样保留，只把 `usingConvertsTo` 换成一只空碗（count 1）。`craftRemainder` 不动，重复调用幂等。
+- 玩家可见口径：普通与品质米饭吃完都只多一只碗；只剩最后一个时手里那格直接变成碗，余栈时碗进背包；创造模式不额外给碗（原版 `hasInfiniteMaterials` 分支）。改的是物品默认组件，老存档里没写过 `FOOD` override 的旧堆即刻生效；管理员/datapack 显式覆盖过 `FOOD` 的堆仍遵循自己的转换物。
+- 验证：`CookedRiceBowlReturnTest` 2 项（`needsBowlPatch` 判定：有物品 + 有 FOOD + 无转换物才补，已有转换物不改，缺物品 / 缺 FOOD 不凭空造；字段拷贝需要 `FoodProperties.<clinit>` → `ItemStack` → `BuiltInRegistries`，纯 JUnit 未 bootstrap（"Not bootstrapped"）跑不了，因此字段保留改由 GameTest 断）与 `Batch1203CompatibilityGameTests.CookedRice` 2 项 GameTest（组件是 count 1 的碗且 6/12.0 不变；生存玩家空手单件与余栈各只多一只碗）通过。
+
+**GameTest 接线。** 新增测试专用 `-PwithBatch1203Experience`：仅在 `:dimblend-experience` 的 `localRuntime` 纳入 `eternal-starlight 0.9.0+1.21.1+neoforge` 与 `kaleidoscope-cookery`（均 `transitive = false`），并让 `runGameTestServer` 只加载 `dimblend_compat_batch` 命名空间。命令：`./gradlew :dimblend-experience:test :dimblend-experience:jar`、`./gradlew :dimblend-experience:runGameTestServer -PwithBatch1203Experience`；新增两例须单独通过，sable void-fit/lava-melt 既有整轮时序抖动按 `8278e40` 对照。

@@ -17,6 +17,7 @@ import dimblend.blocks.compat.create.CreativeKinetics;
 import dimblend.blocks.compat.enderstorage.TrainEnderChests;
 import dimblend.blocks.compat.enderstorage.client.TrainEnderChestClient;
 import dimblend.blocks.fragile.FragileStones;
+import dimblend.blocks.gametest.CableBracketGameTest;
 import dimblend.blocks.gametest.CreativeCopycatHidingGameTest;
 import dimblend.blocks.gametest.TrainEnderChestGameTest;
 import dimblend.blocks.gametest.TrainPressuredTubeGameTest;
@@ -100,6 +101,15 @@ public class DimBlendBlocks {
             }
         }
 
+        // Create Propulsion 的 cable 木制/金属支架：需要 Create（支架物品/行为/模型包装）与
+        // Create Propulsion（cable 本体）双在场（本包硬引用 FeCableBlock 类型，必须经双重守卫触达）
+        if (ModList.get().isLoaded("create") && ModList.get().isLoaded("createpropulsion")) {
+            dimblend.blocks.compat.createpropulsion.CableBrackets.register();
+            if (FMLEnvironment.dist.isClient()) {
+                dimblend.blocks.compat.createpropulsion.client.CableBracketClient.register(modEventBus);
+            }
+        }
+
         // 消防模组喷头水雾浇岩浆：仅 createfirefightingadd 在场时注册
         // （NozzleLavaQuench 硬引用消防模组 API 类型，必须经 isLoaded 守卫触达）
         if (ModList.get().isLoaded("createfirefightingadd")) {
@@ -130,6 +140,11 @@ public class DimBlendBlocks {
         // 常规 dev 运行已带 Create，Sable 需 -PwithEnderStorage 或整合包）时才登记。
         if (ModList.get().isLoaded("create") && ModList.get().isLoaded("sable")) {
             event.register(TrainPressuredTubeGameTest.class);
+        }
+        // cable 支架 GameTest：类内硬引用 FeCableBlock 与 Create 支架/扳手类型，
+        // 需 Create + Create Propulsion 双在场（dev 下 -PwithPropulsion）才登记。
+        if (ModList.get().isLoaded("create") && ModList.get().isLoaded("createpropulsion")) {
+            event.register(CableBracketGameTest.class);
         }
     }
 

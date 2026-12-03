@@ -104,6 +104,13 @@ public class DimBlend {
                     dimblend.experience.compat.camerapture.CameraDurability::onStackedOnOther);
         }
 
+        // 森罗厨房米饭：双参 BowlFoodOnlyItem 只加了 craft remainder，吃的时候碗被一起吃掉。
+        // LOWEST 让别的模组先改 FOOD，这里只补缺的 usingConvertsTo；物品 id 只在模组在场时解析。
+        if (ModList.get().isLoaded("kaleidoscope_cookery")) {
+            modEventBus.addListener(net.neoforged.bus.api.EventPriority.LOWEST,
+                    dimblend.experience.compat.kaleidoscope.CookedRiceBowlReturn::modifyDefaultComponents);
+        }
+
         // E8 横向力的 sable 力分组（Simulated 力示意图按分组绘制），条件与 E8 mixin 一致：仅 simurail 在场
         if (ModList.get().isLoaded("simurail")) {
             TrainForceGroups.FORCE_GROUPS.register(modEventBus);
@@ -198,6 +205,14 @@ public class DimBlend {
                 && ModList.get().isLoaded("yet_another_thirst") && ModList.get().isLoaded("create_connected")
                 && ModList.get().isLoaded("sable")) {
             event.register(dimblend.experience.gametest.BatchWaterCompatGameTests.class);
+        }
+        // 1203 批次：粗深银块石镐档、森罗厨房米饭返碗。各入口按对应模组在场注册，
+        // 缺模组时连类都不注册，避免留下 SKIP 假绿。
+        if (ModList.get().isLoaded("eternal_starlight")) {
+            event.register(dimblend.experience.gametest.Batch1203CompatibilityGameTests.RawDeepsilver.class);
+        }
+        if (ModList.get().isLoaded("kaleidoscope_cookery")) {
+            event.register(dimblend.experience.gametest.Batch1203CompatibilityGameTests.CookedRice.class);
         }
         // G3 有限水/冰放置禁令（玩家半边）只用原版类型，无条件注册
         event.register(LimitedWaterGameTests.class);

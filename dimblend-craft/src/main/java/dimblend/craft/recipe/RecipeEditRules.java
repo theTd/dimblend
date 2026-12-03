@@ -139,6 +139,22 @@ import com.google.gson.JsonPrimitive;
  *       TACZ 枪械工作台（66 条枪械配方追加精密构件）不在这张表里：产物在重载阶段
  *       还未初始化（{@code GunSmithTableResult.encode} 还会抛异常），只能反射改写，
  *       见 {@link TaczGunRecipeEditor}。</li>
+ *   <li>2026-12-03 批次（需求 2 / 4 / 5 / 6 / 10）：
+ *       <ul>
+ *         <li>线缆 {@code createpropulsion:crafting/cable} 的铂板位改琥珀金粒、产量 4 -&gt; 8。
+ *             材料与产量写在<b>同一条</b> {@code FieldModify}：执行器命中第一条字段规则后
+ *             直接 continue，拆成两条会让后面的规则永远看不到这条配方；</li>
+ *         <li>推进器 {@code createpropulsion:crafting/thruster} 的黄铜机壳位改铂流体储罐
+ *             （黄铜机壳是全包 38 条配方的原料，禁止全局材料替换）；</li>
+ *         <li>腌菜罐：删除 4 槽 × 4 蜘蛛眼的 16 连配方；另外三条蜘蛛眼配方追加一格
+ *             {@code c:salt} 并把 {@code fermentTime} 3600 -&gt; 12000 tick（600 秒），
+ *             世纪蛋 / 酸菜 / 咸蛋只改时间。盐与时间也必须合并在同一条规则里；</li>
+ *         <li>圆石搅拌岩浆 {@code create:mixing/lava_from_cobble} 产量 50 -&gt; 100 mB；
+ *             CDG 的 {@code bulk_fermenting/lava} 是另一台机器，不在需求内。</li>
+ *       </ul>
+ *       需求 9（岩浆塑形圆石 75 -&gt; 100 mB）改的是随包配方资源，不是规则；
+ *       需求 8（伪装方块切石机互转）由 {@link StonecutterInterchange} 在重载阶段
+ *       运行期生成，也不在规则表里。</li>
  * </ul>
  */
 public final class RecipeEditRules {
@@ -613,6 +629,84 @@ public final class RecipeEditRules {
                 .build());
         edits.add(new RecipeEdit.DeleteByRecipeId("链条锁链机械手配方",
                 Set.of(ResourceLocation.parse("createtransmission:transmission_chain_deployer"))));
+
+        // —— 3.25 2026-12-03 批次：线缆 / 推进器 / 腌菜罐 / 圆石岩浆 ——
+        // 3.25.1 线缆（需求 2）：图案 PR/DN 的铂板位 key.P 改琥珀金粒，产量 4 -> 8。
+        // 材料与产量必须写进同一条 FieldModify：执行器命中第一条字段规则后直接 continue，
+        // 若把产量交给网格规则，网格规则永远看不到这条配方（已被字段规则消费掉）。
+        // 铂板还被 coral_generator / platinum_fluid_tank / redstone_converter /
+        // vector_thruster 四条配方当原料，禁止用全局材料替换。
+        edits.add(modifyFields("线缆改琥珀金粒并增产", "createpropulsion:crafting/cable")
+                .setJson("key.P", "{\"item\": \"createaddition:electrum_nugget\"}")
+                .set("result.count", 8)
+                .build());
+
+        // 3.25.2 推进器（需求 4）：图案 IFI/PBP/ICI 的黄铜机壳位 key.B 改铂流体储罐。
+        // result 没有 count 字段（隐式 1），只改这一处；create:brass_casing 被全包
+        // 38 条配方当原料，绝对不能做全局替换。
+        edits.add(modifyFields("推进器黄铜机壳改铂流体储罐", "createpropulsion:crafting/thruster")
+                .setJson("key.B", "{\"item\": \"createpropulsion:platinum_fluid_tank\"}")
+                .build());
+
+        // 3.25.3 腌菜罐四槽蜘蛛眼配方（需求 5）：该配方每条只用一种材料、占满 4 个槽，
+        // 一次吃掉 4 槽 × 4 个 = 16 个蜘蛛眼、只出 4 个发酵蜘蛛眼且不吃盐，与「加盐 + 600 秒」
+        // 的新口径冲突，整条删除。国味 1.1.10 随包提供，非防御性；发酵蜘蛛眼另有 CDG 发酵桶等来源，
+        // 删这条不断源。
+        edits.add(new RecipeEdit.DeleteByRecipeId("腌菜罐蜘蛛眼16连配方",
+                Set.of(ResourceLocation.parse("kaleidoscope_chinesefood:pickle_jar/fermented_spider_eye3")),
+                false));
+
+        // 3.25.4–3.25.6 腌菜罐蜘蛛眼配方（需求 5 + 6）：每条追加一格盐
+        //（标签 c:salt，唯一成员是 kaleidoscope_chinesefood:salt），并把 fermentTime
+        // 3600 -> 12000 tick（600 秒）。盐条目不带数量：PickleJarRecipe.matches 要求每个
+        // 占用槽恰好 4 个，一格 4 个盐由交互上限保证；JEI 秒数 = tick / 20。
+        //
+        // 盐与时间必须合并在同一条规则里：同一条配方在一次 apply 中只会被第一条命中的
+        // FieldModify 改写（RecipeEditApplicator#matchingFieldModify），拆成两条会让第二条
+        // 静默漏改、连 WARN 都不会出。材料列表整段重写：字段编辑没有「数组尾部追加」语义。
+        edits.add(modifyFields("腌菜罐发酵蜘蛛眼1加盐并延长发酵",
+                "kaleidoscope_chinesefood:pickle_jar/fermented_spider_eye")
+                .setJson("ingredients", "["
+                        + "{\"item\": \"minecraft:spider_eye\"},"
+                        + "{\"tag\": \"c:salt\"}"
+                        + "]")
+                .set("fermentTime", 12000)
+                .build());
+        edits.add(modifyFields("腌菜罐发酵蜘蛛眼2加盐并延长发酵",
+                "kaleidoscope_chinesefood:pickle_jar/fermented_spider_eye1")
+                .setJson("ingredients", "["
+                        + "{\"item\": \"minecraft:spider_eye\"},"
+                        + "{\"item\": \"minecraft:spider_eye\"},"
+                        + "{\"tag\": \"c:salt\"}"
+                        + "]")
+                .set("fermentTime", 12000)
+                .build());
+        edits.add(modifyFields("腌菜罐发酵蜘蛛眼3加盐并延长发酵",
+                "kaleidoscope_chinesefood:pickle_jar/fermented_spider_eye2")
+                .setJson("ingredients", "["
+                        + "{\"item\": \"minecraft:spider_eye\"},"
+                        + "{\"item\": \"minecraft:spider_eye\"},"
+                        + "{\"item\": \"minecraft:spider_eye\"},"
+                        + "{\"tag\": \"c:salt\"}"
+                        + "]")
+                .set("fermentTime", 12000)
+                .build());
+
+        // 3.25.7 腌菜罐其余三条（需求 6）：世纪蛋 / 东北酸菜 / 咸鸭蛋只改发酵时间，
+        // 材料（c:eggs / 木炭 / c:salt 等）与产物原样。
+        edits.add(modifyFields("腌菜罐三条特殊配方延长发酵",
+                "kaleidoscope_chinesefood:pickle_jar/century_egg",
+                "kaleidoscope_chinesefood:pickle_jar/chinese_sauerkraut",
+                "kaleidoscope_chinesefood:pickle_jar/salted_egg")
+                .set("fermentTime", 12000)
+                .build());
+
+        // 3.25.8 圆石搅拌岩浆（需求 10）：产物 50 -> 100 mB，材料标签 #c:cobblestones、
+        // superheated 热度与其它字段保持原样。CDG 的 createdieselgenerators:bulk_fermenting/lava
+        // 是另一台机器（发酵桶、加热、900 tick），本次需求只提混合搅拌，不连带。
+        edits.add(modifyFields("圆石搅拌岩浆产量", "create:mixing/lava_from_cobble")
+                .set("results.0.amount", 100)
+                .build());
 
         return edits.build();
     }

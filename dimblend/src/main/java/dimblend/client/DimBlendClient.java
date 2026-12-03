@@ -7,12 +7,15 @@ import dimblend.client.bandrift.BandRiftRenderer;
 import dimblend.client.bandrift.BandRiftShaders;
 import dimblend.client.bandrift.ClientForceLoadedSables;
 import dimblend.client.mirage.ClientMirageManager;
+import dimblend.client.starlight.StarlightWeatherClient;
 import dimblend.network.CoreClientReceivers;
 import dimblend.time.TimeLockPayload;
 import dimblend.time.TimeLockTarget;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.Level;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.RegisterDimensionSpecialEffectsEvent;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
@@ -43,6 +46,9 @@ public final class DimBlendClient {
                 ClientBandTrain.apply(payload.headX(), payload.tailX(), payload.alert()));
         CoreClientReceivers.TIME_LOCK.register(DimBlendClient::applyTimeLock);
         CoreClientReceivers.FORCE_LOADED_SABLES.register((payload, context) -> ClientForceLoadedSables.apply(payload.ids()));
+        if (starlightPresent()) {
+            StarlightWeatherBinding.register();
+        }
         NeoForge.EVENT_BUS.addListener(DimBlendClient::onLoggingOut);
         NeoForge.EVENT_BUS.addListener(DimBlendClient::onLevelUnload);
         // Mirage payload sinks + seam discovery (M1 client half).
@@ -82,11 +88,27 @@ public final class DimBlendClient {
 
     private static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         resetSyncState();
+        // A disconnect drops ES's process-wide weather state too: nothing will re-send it until the
+        // next world's baseline, and a leftover "meteor shower" hides the dead star immediately.
+        if (starlightPresent()) {
+            StarlightWeatherBinding.clearNativeWeatherState();
+        }
     }
 
+    /**
+     * Uses the level that is actually unloading. Only the rotating level and the real starlight
+     * dimension mirror ES's process-wide {@code ClientWeatherState}; clearing it on any other
+     * unload would erase the native {@code UpdateWeatherPacket} that just arrived for the
+     * dimension being entered.
+     */
     private static void onLevelUnload(LevelEvent.Unload event) {
-        if (event.getLevel().isClientSide()) {
-            resetSyncState();
+        if (!event.getLevel().isClientSide()) {
+            return;
+        }
+        resetSyncState();
+        if (event.getLevel() instanceof Level level && starlightPresent()
+                && StarlightWeatherBinding.mirrorsWeatherState(level)) {
+            StarlightWeatherBinding.clearNativeWeatherState();
         }
     }
 
@@ -95,6 +117,35 @@ public final class DimBlendClient {
         ClientBandLane.reset();
         ClientTimeLock.reset();
         ClientBandTrain.reset();
+        if (starlightPresent()) {
+            StarlightWeatherBinding.reset();
+        }
+    }
+
+    /** ES is optional at runtime; nothing ES-typed may be linked before this check passes. */
+    private static boolean starlightPresent() {
+        ModList mods = ModList.get();
+        return mods != null && mods.isLoaded("eternal_starlight");
+    }
+
+    /** Every ES-touching client call goes through here, behind {@link #starlightPresent()}. */
+    private static final class StarlightWeatherBinding {
+        static void register() {
+            CoreClientReceivers.STARLIGHT_WEATHER.register(
+                    (payload, context) -> StarlightWeatherClient.apply(payload));
+        }
+
+        static void reset() {
+            StarlightWeatherClient.reset();
+        }
+
+        static boolean mirrorsWeatherState(Level level) {
+            return StarlightWeatherClient.mirrorsWeatherState(level.dimension());
+        }
+
+        static void clearNativeWeatherState() {
+            StarlightWeatherClient.clearNativeWeatherState();
+        }
     }
 
     public static void onRegisterGuiLayers(RegisterGuiLayersEvent event) {

@@ -1,27 +1,22 @@
 package dimblend.compat.starlight;
 
-import cn.leolezury.eternalstarlight.common.network.SimpleActionPacket;
-import cn.leolezury.eternalstarlight.common.network.UpdateWeatherPacket;
-import cn.leolezury.eternalstarlight.common.platform.ESPlatform;
 import cn.leolezury.eternalstarlight.common.registry.ESCriteriaTriggers;
 import cn.leolezury.eternalstarlight.common.registry.ESWeathers;
 import cn.leolezury.eternalstarlight.common.util.ESWeatherUtil;
-import cn.leolezury.eternalstarlight.common.weather.AbstractWeather;
 import cn.leolezury.eternalstarlight.common.weather.MeteorShowerWeather;
-import cn.leolezury.eternalstarlight.common.weather.WeatherInstance;
 import cn.leolezury.eternalstarlight.common.weather.Weathers;
 import com.mojang.logging.LogUtils;
 import dimblend.DimBlendRegistries;
 import dimblend.worldgen.RotatingChunkGenerator;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.WeakHashMap;
-import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.registration.NetworkRegistry;
 import org.slf4j.Logger;
 
 /**
@@ -33,9 +28,18 @@ import org.slf4j.Logger;
  * {@code ServerLevelMixin#tickPrecipitation} (the only caller of {@code tickBlock}, which spawns
  * the aethersent meteors) and {@code ESClientHandler#onClientTick} (the client tick that drives
  * aurora/meteor visuals). In the rotating dimension none of those run, so the starlight bands
- * never see weather. This controller reuses ES's own state machine for the rotating level
- * ({@code Weathers} is per-level SavedData, so rotating gets its own file and never fights the
- * real {@code eternal_starlight:starlight} dimension) and only supplies the missing tick + gate.
+ * never see weather. This controller reuses ES's own state machine for the rotating level and only
+ * supplies the missing tick + gate.
+ *
+ * <p><b>The saved data is genuinely per dimension.</b> 1.21.1 {@code ServerLevel#getDataStorage()}
+ * returns its own {@code ServerChunkCache#getDataStorage()}, and that {@code DimensionDataStorage}
+ * is built from {@code getDimensionPath(level.dimension()).resolve("data")}
+ * ({@code ServerLevel.java:1305-1307}, {@code ServerChunkCache.java:85-87});
+ * {@code DimensionType#getStorageFolder} maps a mod dimension to
+ * {@code dimensions/<namespace>/<path>} ({@code DimensionType.java:152-160}). So rotating's
+ * {@code weathers.dat} lives under {@code dimensions/dimblend/rotating/data/} and cannot fight the
+ * real {@code dimensions/eternal_starlight/starlight/data/} file. Keep the {@code "weathers"} key
+ * and the old save.
  *
  * <p><b>The three gates.</b>
  * <ul>
@@ -51,6 +55,15 @@ import org.slf4j.Logger;
  *       aethersent meteor and no weather advancement from this level.</li>
  * </ul>
  *
+ * <p><b>Client sync.</b> Only the meteor on/off bit is pushed, via our own
+ * {@link StarlightWeatherPayload} — never ES's {@code UpdateWeatherPacket}, which would also write
+ * the client's process-wide {@code ClientWeatherState} and fade the dead star out. The flag is
+ * sent immediately on the first tick / on a change / every 200 ticks to the players of this level,
+ * and {@link #pushBaseline} covers login, dimension change and respawn (a Sable passenger is still
+ * in this level's {@code players()}). Players whose client did not negotiate the optional channel
+ * are skipped. The server's own {@code Weathers} state machine stays the single authority over
+ * when a shower starts and ends.
+ *
  * <p>Called from {@code ESCommonHandlerMixin} at the head of ES's {@code onLevelTick}, which
  * NeoForge already dispatches for every level (ES's own body then ignores non-starlight levels).
  * Server thread only.
@@ -60,8 +73,12 @@ public final class StarlightWeatherController {
     private static final int SYNC_INTERVAL_TICKS = 200;
     private static final int ADVANCEMENT_INTERVAL_TICKS = 80;
 
-    /** Last weather pushed to the level's clients, so a change is sent immediately. */
-    private static final WeakHashMap<ServerLevel, Optional<AbstractWeather>> SYNCED = new WeakHashMap<>();
+    /**
+     * Last meteor flag pushed to this level's clients. Keyed weakly: a closed level cannot leak,
+     * and a fresh {@code ServerLevel} instance has no entry, which is what makes the first tick
+     * after a reload send unconditionally.
+     */
+    private static final WeakHashMap<ServerLevel, Boolean> METEOR_ACTIVE = new WeakHashMap<>();
 
     private StarlightWeatherController() {
     }
@@ -151,26 +168,48 @@ public final class StarlightWeatherController {
     }
 
     /**
-     * Keeps the rotating level's clients on ES's weather state. ES's own sender only runs for
-     * {@code eternal_starlight:starlight}; without this the client's {@code ClientWeatherState}
-     * would never learn about a rotating-level shower. Sent immediately on a change and every
-     * 200 ticks otherwise (same cadence ES uses) so a client that missed a packet recovers.
+     * Pushes the meteor flag to this level's clients: immediately on the first tick for a level and
+     * whenever it changes, every {@value #SYNC_INTERVAL_TICKS} ticks otherwise (the same cadence ES
+     * uses) so a client that missed a packet recovers. Only the flag travels; the client binds it to
+     * the rotating {@code ClientLevel} it is currently in and leaves ES's {@code ClientWeatherState}
+     * alone, so a shower can neither hide the dead star nor keep spawning meteors after it ends.
      */
     private static void syncClients(ServerLevel level, Weathers weathers) {
-        AbstractWeather active = weathers.getActiveWeather()
-                .map(WeatherInstance::getWeather)
-                .orElse(null);
-        Optional<AbstractWeather> previous = SYNCED.get(level);
-        boolean changed = previous == null || previous.orElse(null) != active;
+        boolean active = hasActiveMeteorShower(weathers);
+        Boolean previous = METEOR_ACTIVE.get(level);
+        boolean changed = previous == null || previous.booleanValue() != active;
         if (!changed && level.getGameTime() % SYNC_INTERVAL_TICKS != 0L) {
             return;
         }
-        if (active != null) {
-            ESPlatform.INSTANCE.sendToAllClients(level, new UpdateWeatherPacket(active));
-        } else {
-            ESPlatform.INSTANCE.sendToAllClients(level, new SimpleActionPacket(SimpleActionPacket.S2C_CLEAR_WEATHER));
+        METEOR_ACTIVE.put(level, active);
+        StarlightWeatherPayload payload = new StarlightWeatherPayload(active);
+        for (ServerPlayer player : level.players()) {
+            send(player, payload);
         }
-        SYNCED.put(level, Optional.ofNullable(active));
+    }
+
+    /**
+     * One unconditional copy of the current flag for a player that just logged in, changed
+     * dimension or respawned in the rotating level — including the {@code false} of a clear sky.
+     * Uses the same level the player is actually in, so it also reaches a Sable passenger whose
+     * client state may have been dropped by the level unload.
+     *
+     * <p>Called from {@code CorePlayerSync} behind its {@code ModList} ES guard.
+     */
+    public static void pushBaseline(ServerPlayer player) {
+        ServerLevel level = player.serverLevel();
+        if (!level.dimension().equals(DimBlendRegistries.ROTATING_LEVEL)) {
+            return;
+        }
+        send(player, new StarlightWeatherPayload(hasActiveMeteorShower(ESWeatherUtil.getOrCreateWeathers(level))));
+    }
+
+    /** Skips clients that never negotiated the optional channel; NeoForge would otherwise throw. */
+    private static void send(ServerPlayer player, StarlightWeatherPayload payload) {
+        if (!NetworkRegistry.hasChannel(player.connection, StarlightWeatherPayload.TYPE.id())) {
+            return;
+        }
+        PacketDistributor.sendToPlayer(player, payload);
     }
 
     /**
@@ -196,12 +235,5 @@ public final class StarlightWeatherController {
                 ESCriteriaTriggers.WITNESS_WEATHER.get().trigger(player);
             }
         }
-    }
-
-    /** For tests / diagnostics; the map is keyed weakly so a closed level cannot leak. */
-    @Nullable
-    static AbstractWeather lastSynced(ServerLevel level) {
-        Optional<AbstractWeather> synced = SYNCED.get(level);
-        return synced == null ? null : synced.orElse(null);
     }
 }

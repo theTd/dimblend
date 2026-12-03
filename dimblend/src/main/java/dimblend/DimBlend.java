@@ -23,6 +23,7 @@ import dimblend.compat.TerraBlenderRotatingCompat;
 import dimblend.compat.VoidscapeBand;
 import dimblend.compat.VoidscapeNetherDezombify;
 import dimblend.compat.VoidscapeUndeadInfusion;
+import dimblend.compat.starlight.StarlightWeatherPayload;
 import dimblend.time.TimeLockPayload;
 import dimblend.weather.ServerGlobalWeatherLock;
 import dimblend.worldgen.ChunkGenMonitor;
@@ -206,6 +207,10 @@ public final class DimBlend {
         MirageChunkPayload.register(registrar);
         BandSeamInfoPayload.register(registrar);
         dimblend.bandrift.ForceLoadedSablePayload.register(registrar);
+        // Optional companion channel: the copy keeps the core registration above mandatory and at
+        // version 4, so a client without the starlight weather payload is skipped (hasChannel in
+        // StarlightWeatherController) instead of being disconnected.
+        StarlightWeatherPayload.register(registrar.optional());
     }
 
     private static void onRegisterGameTests(RegisterGameTestsEvent event) {

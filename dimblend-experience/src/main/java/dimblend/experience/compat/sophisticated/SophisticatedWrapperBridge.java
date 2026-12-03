@@ -6,6 +6,7 @@ import java.lang.invoke.MethodType;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.resources.ResourceLocation;
@@ -37,6 +38,10 @@ public final class SophisticatedWrapperBridge {
     private static final ConcurrentHashMap<Class<?>, MethodHandle> SET_RECIPE_ID = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Class<?>, MethodHandle> GET_RECIPE_CONTAINER = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Class<?>, Field> INPUT_INVENTORY_FIELD = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Class<?>, MethodHandle> GET_PLAYER = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Class<?>, MethodHandle> GET_SLOTS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Class<?>, MethodHandle> GET_TEXT_VALUE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Class<?>, MethodHandle> SET_TEXT_VALUE_SILENTLY = new ConcurrentHashMap<>();
 
     private SophisticatedWrapperBridge() {
     }
@@ -99,6 +104,46 @@ public final class SophisticatedWrapperBridge {
             return null;
         }
         return invoke(GET_RECIPE_CONTAINER, blockConverterUpgradeContainer, "getRecipeContainer");
+    }
+
+    /**
+     * {@code UpgradeContainerBase#getPlayer()}：铁砧页靠 {@code player.level().isClientSide} 区分
+     * 客户端容器实例与服务端菜单实例（同一次会话两边各有一份 {@code AnvilUpgradeContainer}）。
+     */
+    public static Object getPlayer(Object upgradeContainer) {
+        if (upgradeContainer == null) {
+            return null;
+        }
+        return invoke(GET_PLAYER, upgradeContainer, "getPlayer");
+    }
+
+    /** {@code UpgradeContainerBase#getSlots()}：第一槽就是铁砧输入槽（{@code slotDefinition.slotIndex() == 0}）。 */
+    public static List<?> getSlots(Object upgradeContainer) {
+        if (upgradeContainer == null) {
+            return null;
+        }
+        return (List<?>) invoke(GET_SLOTS, upgradeContainer, "getSlots");
+    }
+
+    /** {@code TextBox#getValue()}：输入框当前文本（拿来判断写入是否为同值）。 */
+    public static String getTextValue(Object textBox) {
+        if (textBox == null) {
+            return null;
+        }
+        return (String) invoke(GET_TEXT_VALUE, textBox, "getValue");
+    }
+
+    /**
+     * {@code TextBox#setValueWithoutNotification(String)}：写值但不触发 responder。
+     *
+     * <p>同值写入用不到它（那条路径直接跳过），值真的变了才走这里：既把新名字显示出来，
+     * 又不会让 responder 把"程序回填"当成用户输入再发一次包。
+     */
+    public static void setTextValueSilently(Object textBox, String value) {
+        if (textBox == null) {
+            return;
+        }
+        invoke(SET_TEXT_VALUE_SILENTLY, textBox, "setValueWithoutNotification", value);
     }
 
     /**
@@ -202,8 +247,8 @@ public final class SophisticatedWrapperBridge {
 
     /**
      * 按名字 + 形参个数解析：本桥接读写的成员在目标类里都只有一种参数个数
-     * （{@code getUpgradeWrapper/getInventory/getInputInventory/getRecipeId/getRecipeContainer}
-     * 为 0，{@code setRecipeId} 为 1），因此不需要泛型/具体参数类型信息。
+     * （{@code getUpgradeWrapper/getInventory/getInputInventory/getRecipeId/getRecipeContainer/getPlayer/getSlots/getValue}
+     * 为 0，{@code setRecipeId/setValueWithoutNotification} 为 1），因此不需要泛型/具体参数类型信息。
      */
     private static Method declaredPublicMethod(Class<?> type, String methodName, int argumentCount) {
         if (!Modifier.isPublic(type.getModifiers())) {

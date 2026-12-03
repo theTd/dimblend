@@ -9,7 +9,7 @@
   "ingredients": [
     {
       "type": "neoforge:single",
-      "amount": 75,
+      "amount": 100,
       "fluid": "minecraft:lava"
     }
   ],

@@ -34,6 +34,9 @@ public final class RecipeEditReloadListener extends SimplePreparableReloadListen
         // 枪械工作台配方只能在本阶段改写：产物初始化要等 tacz 的 TagsUpdatedEvent，
         // 而重复追加会把材料数量加成 2（见 TaczGunRecipeEditor 类注释）。
         RecipeEditApplicator.apply(this.recipeManager, this.registries, RecipeEditRules.edits(), true);
+        // 伪装方块切石机互转（需求 8）：必须在规则编辑之后，分组才反映本轮规则结果；
+        // 又必须在原料过滤 defer 之前，让本轮最终配方集合一次性生效（初始加载与 /reload 都走这里）。
+        StonecutterInterchange.inject(this.recipeManager, this.registries);
         RecipeIngredientReloadFilter.defer(this.recipeManager, this.registries);
     }
 }

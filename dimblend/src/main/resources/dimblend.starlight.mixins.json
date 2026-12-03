@@ -11,7 +11,8 @@
     "starlight.WitnessWeatherTriggerMixin"
   ],
   "client": [
-    "starlight.ESClientHandlerMixin"
+    "starlight.ESClientHandlerMixin",
+    "starlight.ESSkyRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1

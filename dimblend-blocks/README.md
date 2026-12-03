@@ -30,6 +30,13 @@ ModDevGradle 2.0.147 / Gradle 9.2.1，与 `dimblend`、`dimblend-craft`、
   物品保险库深蓝铆接钢板材质；默认采用独立 `StorageType("dimblend_train_item")` 列车专属通道（不与
   普通末影箱/末影袋串频），且仅允许放置在 Sable 子层级结构上（`BlockItem#canPlace` + `EntityPlaceEvent`
   纵深防御）。
+- M 板块·cable 木制/金属支架（`createpropulsion:cable`，仅在 Create + Create Propulsion 在场时激活）——
+  只给直通形状（恰两条同轴连接）挂 `BracketType.SHAFT` 木制/金属支架：普通与潜行右键共用
+  `RightClickBlock` 入口（点击面优先、视线反方向作后备、非创造扣件、换材质把旧支架返还背包），
+  扳手优先拆支架（那一手不改形状；潜行扳手仍走原版拆方块）；失直/换轴/替换各只掉一件，
+  等轴 `*_disabled` 翻转与 Sable 搬运（`isMoving`）保留；支架模型走 `PipeAttachmentModel` 静态包装，
+  服务端拆支架后客户端收空 `Bracket` 同步包会清掉残留（联机不再"幽灵支架"）。
+  测试：`./gradlew :dimblend-blocks:runGameTestServer -PwithPropulsion`。
 
 ## 常用命令
 
@@ -38,7 +45,8 @@ ModDevGradle 2.0.147 / Gradle 9.2.1，与 `dimblend`、`dimblend-craft`、
 | `./gradlew :dimblend-blocks:build` | 构建并输出 jar 到 `dimblend-blocks/build/libs/` |
 | `./gradlew :dimblend-blocks:test` | 跑纯逻辑单测（`WaterBucketLavaQuenchMathTest`） |
 | `./gradlew :dimblend-blocks:runGameTestServer` | 跑无软依赖基线 GameTest（含 `WaterBucketLavaQuenchGameTest`） |
-| `./gradlew :dimblend-blocks:runGameTestServer -PwithEnderStorage` | 连同 EnderStorage + CodeChickenLib + Sable 跑 `TrainEnderChestGameTest` |
+| `./gradlew :dimblend-blocks:runGameTestServer -PwithEnderStorage` | 连同 EnderStorage + CodeChickenLib + Sable 跑 `TrainEnderChestGameTest` / `TrainPressuredTubeGameTest` |
+| `./gradlew :dimblend-blocks:runGameTestServer -PwithPropulsion` | 连同 Create Propulsion + Sable + companion 跑 `CableBracketGameTest` |
 | `./gradlew :dimblend-blocks:runClient` | 启动开发客户端 |
 | `./gradlew :dimblend-blocks:runServer` | 启动开发服务端 |
 | `./gradlew :dimblend-blocks:runData` | 运行数据生成，输出到 `dimblend-blocks/src/generated/resources/` |
@@ -49,13 +57,15 @@ ModDevGradle 2.0.147 / Gradle 9.2.1，与 `dimblend`、`dimblend-craft`、
   - `compat/copycats/` — C 板块方块/BE/物品/创造栏注册（`CreativeCopycats`；含 C4 洁净变体、C5 隐藏交互）
   - `compat/create/` — K 板块创造传动件注册（`CreativeKinetics`，仅 Create 在场）
   - `compat/enderstorage/` — E 板块列车末影物流箱方块/BE/物品/存储插件/Sable 放置守卫/Create 移动存储/3D 渲染器
+  - `compat/createpropulsion/` — M 板块 cable 支架（`CableBracketRules` 轴/转换判定、`CableBracketBehaviour`、
+    `CableBracketSupport` 安装/拆卸/掉落、`CableBrackets` 右键入口；`client/CableBracketClient` 模型包装）
   - `api/` — 对兄弟 mod 开放的唯一入口（`CreativeCopycatHiding` 隐藏查询）
   - `client/` — 客户端渲染（`CreativeCopycatClient` 模型装饰/幽灵渲染，`CreativeKineticsClient` 传动件 visual）
   - `fragile/` — 易碎石头家族（`FragileStones` / 流体结果重定向 `FragileFluidResults`）+ 水桶浇岩浆
     （`WaterBucketLavaQuench` 事件层、`WaterBucketLavaQuenchMath` 纯判定表）
   - `mixin/` — C0 硬度统一（`DimBlendBlocksMixinPlugin` 按 copycats/create 在场性过滤）+
     水桶浇岩浆兜底（`BucketItemLavaQuenchMixin`，原版目标，无条件应用）
-  - `gametest/` — GameTest（`WaterBucketLavaQuenchGameTest` 常驻；`CreativeCopycatHidingGameTest` 仅 copycats 在场；`TrainEnderChestGameTest` 仅 enderstorage + create + sable 在场）
+  - `gametest/` — GameTest（`WaterBucketLavaQuenchGameTest` 常驻；`CreativeCopycatHidingGameTest` 仅 copycats 在场；`TrainEnderChestGameTest` 仅 enderstorage + create + sable 在场；`CableBracketGameTest` 仅 create + createpropulsion 在场）
 - `src/test/java/` — 纯逻辑单测（不吃游戏引导）
 - `src/main/resources/` — 资源（assets / data）
 - `src/main/templates/` — `neoforge.mods.toml` 模板，属性由 `gradle.properties` 展开注入
@@ -65,6 +75,8 @@ ModDevGradle 2.0.147 / Gradle 9.2.1，与 `dimblend`、`dimblend-craft`、
 
 Copycats+（C 板块编译基类）走 Modrinth Maven 定点版本
 （`maven.modrinth:copycats:3.0.4+mc.1.21.1-neoforge`），EnderStorage 与 CodeChickenLib（E 板块）
-走官方 covers1624 Maven（`1.21.1-2.13.0.191` / `1.21.1-4.6.1.526`），Sable 引用全仓唯一追踪的
-`dimblend/libs/sable-neoforge-1.21.1-2.0.5_cui-modded.jar`（见 `build.gradle`）。
-需运行时联测时通过 `-PwithCopycats` / `-PwithEnderStorage` 临时将 `compileOnly` 提升为 `localRuntime`。
+走官方 covers1624 Maven（`1.21.1-2.13.0.191` / `1.21.1-4.6.1.526`），Create Propulsion（M 板块）走
+Modrinth Maven 的 project-id + version-id 定点（`maven.modrinth:ApkoHNO9:hTnJ29I0`，POM 无 dependencies），
+Sable 引用全仓唯一追踪的 `dimblend/libs/sable-neoforge-1.21.1-2.0.5_cui-modded.jar`（见 `build.gradle`）。
+需运行时联测时通过 `-PwithCopycats` / `-PwithEnderStorage` / `-PwithPropulsion` 临时将 `compileOnly`
+提升为 `localRuntime`。

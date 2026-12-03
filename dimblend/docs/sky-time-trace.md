@@ -14,3 +14,13 @@
 - `sample`：每 5 秒记录维度、玩家和相机位置、时间、锁时、纬度、天空类型、区块加载、暂停、帧率和雨雷强度。
 
 诊断不会平滑或屏蔽时间包，不改变太阳位置、昼夜长度或任何服务端规则。它用于区分时间校正和天空切换，不能单凭某一条日志认定根因。当前不主动读取或修改第三方光影内部状态。
+
+## 星光 band：大月亮与流星雨核查（2026-12-03）
+
+三项都可以用上面已有的 `[sky-time]` 记录核对，不需要新增开关：
+
+- **死星（大月亮）在流星雨里仍可见**：`sample` 行的 `rain=` 在 rotating 可以非零（原版 `ClientboundGameEventPacket` 的 STOP_RAINING 跨维度改雨量，ES 的 `ESSkyRenderer#renderSky` 会读 `getRainLevel`），但旋转维度的死星 alpha 已被 `ESSkyRendererMixin` 钉为 1.0。判据是「流星雨进行中且 `sample` 显示 rain>0 时月亮仍在」；如果月亮消失而 `rain=` 接近 1，说明 mixin 没生效（`require=1/allow=1` 会直接报加载错误，不会静默）。
+- **流星雨只在星光 band 内、只在服务端 flag 为真时出现**：进出 band 时 `overlay=` 与 `dimension` 不变（流星雨不改天空类型），带内应能看到流星粒子、出带即停（`StarlightWeatherClient#tick` 的 `isStarlightPos` 门）；服务端日志 `dimblend starlight weather: guaranteed meteor shower at …% of band …` 给出起爆点。
+- **两个 `weathers.dat` 互不覆盖**：退出存档后对比 `<存档>/dimensions/dimblend/rotating/data/weathers.dat` 与 `<存档>/dimensions/eternal_starlight/starlight/data/weathers.dat` 的 mtime/内容，只应在各自维度 tick 时变化（证据见 `docs/generation-rules.md` 星光条目）。
+
+建议的当轮取证顺序（同一存档、同一线路）：进未保底 band 的 0–30%（`sample` 记下 `dimension`/`overlay`/`rain`，此时应无流星雨）→ 40% 窗口前后截开始帧（服务端 `guaranteed meteor shower` 日志与首粒流星）→ 70% 之后截结束帧（显式 false 后粒子不再新增）→ 中途出带再进带截恢复帧 → 最后进真实 `eternal_starlight:starlight` 对照：原生天气仍会按 ES 自己的 `levelTarget` 遮蔽死星，旋转维度不跟随该遮蔽。每段保留对应 `latest.log` 行号。
