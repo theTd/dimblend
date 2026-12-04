@@ -3,10 +3,12 @@ package dimblend.craft.recipe;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -59,6 +61,11 @@ public final class RecipeEditApplicator {
             List<RecipeEdit> edits, boolean appendGunCrafts) {
         Map<RecipeEdit, Stats> statsByIdentity = new IdentityHashMap<>();
         edits.forEach(edit -> statsByIdentity.put(edit, new Stats()));
+        // 规则声明了 requiredItems 但物品注册表里缺席时，只跳过该规则；这里按规则实例
+        // 记下缺席物品，整轮结束后降级为一条 INFO，而不是让「未命中任何配方」刷假 WARN。
+        Map<RecipeEdit, Set<ResourceLocation>> missingItemsByIdentity = new IdentityHashMap<>();
+        // 物品前置判定走真实注册表；单测可注入自己的 Predicate（见 matchingFieldModify）。
+        Predicate<ResourceLocation> itemPresent = BuiltInRegistries.ITEM::containsKey;
         // 通用内容替换规则（材料 / 产物）与配方 ID 无关，先取出避免内层循环反复做类型判断。
         List<RecipeEdit.ContentEdit> contentEdits = new ArrayList<>(2);
         for (RecipeEdit edit : edits) {
@@ -124,7 +131,8 @@ public final class RecipeEditApplicator {
                 continue;
             }
 
-            RecipeEdit.FieldModify fieldModify = matchingFieldModify(holder.id(), edits);
+            RecipeEdit.FieldModify fieldModify = matchingFieldModify(holder.id(), edits, itemPresent,
+                    missingItemsByIdentity);
             if (fieldModify != null) {
                 Stats stats = statsByIdentity.get(fieldModify);
                 RecipeHolder<?> edited = applyFieldModify(holder, recipe, fieldModify, registries, stats);
@@ -191,7 +199,7 @@ public final class RecipeEditApplicator {
             DimblendCraft.LOGGER.info("[配方] {}：{} 条（含在「修改」计数内）",
                     GunSmithTableMechanism.LABEL, gunCraftCount);
         }
-        warnUnmatched(edits, statsByIdentity);
+        warnUnmatched(edits, statsByIdentity, missingItemsByIdentity);
         warnUnencodable(unencodableRecipes);
     }
 
@@ -278,12 +286,45 @@ public final class RecipeEditApplicator {
         return typeKey != null && recipeTypeIds.contains(typeKey);
     }
 
+    /**
+     * 选出命中该配方 ID 的第一条字段规则。
+     *
+     * <p>带 {@code requiredItems} 的规则先核对物品注册表：任一前置物品缺席（典型是开发实例
+     * 没装对应 mod）就<b>只跳过这一条规则</b>（继续看后面的规则），配方保持原样。
+     * 这样既不会把不存在的物品 ID 写进 JSON 造成整条配方解码失败，也不会因为缺依赖
+     * 把同一配方上其它可用的规则一起吞掉。</p>
+     *
+     * <p>{@code itemPresent} 由调用方注入：生产用 {@code BuiltInRegistries.ITEM}，
+     * 单测不引导游戏也能验证「缺一件即跳过」。</p>
+     */
+    static RecipeEdit.FieldModify matchingFieldModify(ResourceLocation recipeId, List<RecipeEdit> edits,
+            Predicate<ResourceLocation> itemPresent) {
+        return matchingFieldModify(recipeId, edits, itemPresent, null);
+    }
+
     private static RecipeEdit.FieldModify matchingFieldModify(ResourceLocation recipeId,
-            List<RecipeEdit> edits) {
+            List<RecipeEdit> edits, Predicate<ResourceLocation> itemPresent,
+            Map<RecipeEdit, Set<ResourceLocation>> missingItemsByIdentity) {
         for (RecipeEdit edit : edits) {
-            if (edit instanceof RecipeEdit.FieldModify modify && modify.matchesId(recipeId)) {
-                return modify;
+            if (!(edit instanceof RecipeEdit.FieldModify modify) || !modify.matchesId(recipeId)) {
+                continue;
             }
+            if (modify instanceof RecipeEdit.ModifyRecipeFields fields && !fields.requiredItems().isEmpty()) {
+                Set<ResourceLocation> missing = new LinkedHashSet<>(0);
+                for (ResourceLocation required : fields.requiredItems()) {
+                    if (!itemPresent.test(required)) {
+                        missing.add(required);
+                    }
+                }
+                if (!missing.isEmpty()) {
+                    if (missingItemsByIdentity != null) {
+                        missingItemsByIdentity.computeIfAbsent(edit, key -> new LinkedHashSet<>(0))
+                                .addAll(missing);
+                    }
+                    continue;
+                }
+            }
+            return modify;
         }
         return null;
     }
@@ -437,9 +478,18 @@ public final class RecipeEditApplicator {
         return result.isEmpty() ? null : BuiltInRegistries.ITEM.getKey(result.getItem());
     }
 
-    private static void warnUnmatched(List<RecipeEdit> edits, Map<RecipeEdit, Stats> statsByIdentity) {
+    private static void warnUnmatched(List<RecipeEdit> edits, Map<RecipeEdit, Stats> statsByIdentity,
+            Map<RecipeEdit, Set<ResourceLocation>> missingItemsByIdentity) {
         for (RecipeEdit edit : edits) {
             if (!statsByIdentity.get(edit).matchedIds.isEmpty()) {
+                continue;
+            }
+            Set<ResourceLocation> missingItems = missingItemsByIdentity.get(edit);
+            if (missingItems != null && !missingItems.isEmpty()) {
+                // 前置物品缺席（开发实例没装对应 mod）不是规则失效：配方保持上游原样，
+                // 整合包里依赖齐备时规则会正常命中，所以只报一条 INFO。
+                DimblendCraft.LOGGER.info("[配方] 规则「{}」跳过：物品注册表缺少 {}（对应 mod 未安装），"
+                        + "配方保持原样", edit.label(), describeIds(missingItems));
                 continue;
             }
             if (isDefensive(edit)) {
@@ -450,6 +500,24 @@ public final class RecipeEditApplicator {
                         + "请核对 docs/配方修改需求.md", edit.label());
             }
         }
+    }
+
+    /** 物品 ID 集合的可读形式（最多列 5 个，避免日志过长）。 */
+    private static String describeIds(Set<ResourceLocation> ids) {
+        StringBuilder description = new StringBuilder();
+        int shown = 0;
+        for (ResourceLocation id : ids) {
+            if (shown == 5) {
+                description.append(" 等 ").append(ids.size()).append(" 个");
+                break;
+            }
+            if (description.length() > 0) {
+                description.append("、");
+            }
+            description.append(id);
+            shown++;
+        }
+        return description.toString();
     }
 
     /** 防御性规则：当前无命中属预期（产物当前不存在 / 配方带加载条件未加载 / 上游以后才新增）。 */

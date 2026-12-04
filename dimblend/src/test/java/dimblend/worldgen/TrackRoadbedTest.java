@@ -21,7 +21,9 @@ import org.junit.jupiter.api.Test;
  * <p>材质以方块 id 断言：档案里存 {@link ResourceLocation}（运行时再解析成 {@code Block}），
  * 因为 {@code Blocks.XXX} 常量会触发原版方块类初始化，普通单测里没有 bootstrap 注册表会直接炸。
  *
- * <p>2026-11-02 口径：星光 lane 铺 1 格宽 {@code eternal_starlight:polished_voidstone}，
+ * <p>2026-12-04 口径：星光 lane 新生成铺 1 格宽 {@code eternal_starlight:chiseled_voidstone}；
+ * 2026-11-02 至 2026-12-04 期间铺过的 {@code eternal_starlight:polished_voidstone} 仍留在已生成
+ * 区块里，只在 {@link OakTrackCorridor#placeLoadedVaultNeighbors} 的 3×3 邻块重刻时保留。
  * 深暗 lane 铺 1 格宽 {@code minecraft:polished_deepslate}（z 只有 0），下界 3 格黑石，
  * 地表 / 地下 / 暮色仍是 7 格圆石；末地 / 天域 / 深渊 / mod 兜底不铺地基。
  */
@@ -30,6 +32,10 @@ class TrackRoadbedTest {
     private static final ResourceLocation BLACKSTONE = ResourceLocation.withDefaultNamespace("blackstone");
     private static final ResourceLocation POLISHED_DEEPSLATE =
             ResourceLocation.withDefaultNamespace("polished_deepslate");
+    /** 新口径：星光 lane 首轮生成铺的雕纹虚空石。 */
+    private static final ResourceLocation CHISELED_VOIDSTONE =
+            ResourceLocation.fromNamespaceAndPath("eternal_starlight", "chiseled_voidstone");
+    /** 旧口径：已生成区块里必须被保留的磨制虚空石路基。 */
     private static final ResourceLocation POLISHED_VOIDSTONE =
             ResourceLocation.fromNamespaceAndPath("eternal_starlight", "polished_voidstone");
 
@@ -39,7 +45,7 @@ class TrackRoadbedTest {
                     CorridorTrackProfile.UNDERGROUND,
                     CorridorTrackProfile.TWILIGHT);
 
-    /** 1 格宽地基的两条 lane：星光虚空石 / 深暗磨制深板岩。 */
+    /** 1 格宽地基的两条 lane：星光雕纹虚空石 / 深暗磨制深板岩。 */
     private static final Set<CorridorTrackProfile> SINGLE_BLOCK_LANES =
             EnumSet.of(CorridorTrackProfile.STARLIGHT,
                     CorridorTrackProfile.OTHERSIDE);
@@ -71,13 +77,46 @@ class TrackRoadbedTest {
     }
 
     @Test
-    void starlightGetsASingleVoidstoneBlock() {
+    void starlightGetsASingleChiseledVoidstoneBlock() {
         CorridorTrackProfile profile = CorridorTrackProfile.STARLIGHT;
-        assertEquals(POLISHED_VOIDSTONE, profile.foundationBlockId(),
-                "星光 lane 的地基材质必须是 eternal_starlight:polished_voidstone");
+        assertEquals(CHISELED_VOIDSTONE, profile.foundationBlockId(),
+                "星光 lane 新生成的地基材质必须是 eternal_starlight:chiseled_voidstone");
         assertEquals(1, profile.foundationWidth(), "星光 lane 的地基是 1 格宽");
         assertEquals(0, profile.foundationHalfWidth(), "1 格宽 = 半宽 0，只写 z = CORRIDOR_Z");
         assertTrue(profile.hasFoundation(), "1 格宽也是地基，hasFoundation() 必须为真");
+    }
+
+    @Test
+    void aNeighborRecarveKeepsTheLegacyPolishedVoidstoneRoadbed() {
+        assertEquals(POLISHED_VOIDSTONE, OakTrackCorridor.LEGACY_STARLIGHT_ROADBED,
+                "旧路基常量必须仍是 eternal_starlight:polished_voidstone");
+        assertTrue(OakTrackCorridor.preservesLegacyRoadbed(true, CorridorTrackProfile.STARLIGHT),
+                "3×3 邻块重刻在星光 lane 上必须开启保留");
+        assertTrue(OakTrackCorridor.isLegacyStarlightRoadbed(POLISHED_VOIDSTONE),
+                "已生成的磨制虚空石路基必须被识别为保留对象，不许被雕纹虚空石覆盖");
+    }
+
+    @Test
+    void firstTimeGenerationStillWritesTheNewRoadbed() {
+        assertFalse(OakTrackCorridor.preservesLegacyRoadbed(false, CorridorTrackProfile.STARLIGHT),
+                "本 chunk 首轮生成不保留，照新材质写");
+        assertFalse(OakTrackCorridor.isLegacyStarlightRoadbed(CHISELED_VOIDSTONE),
+                "新版雕纹虚空石不是旧路基，重刻时可照常覆写");
+        assertFalse(OakTrackCorridor.isLegacyStarlightRoadbed(COBBLESTONE),
+                "其它材质不享受保留");
+        assertFalse(OakTrackCorridor.isLegacyStarlightRoadbed(null),
+                "查不到方块 id 时走正常覆写路径");
+    }
+
+    @Test
+    void onlyTheStarlightLaneRecarvePreservesItsRoadbed() {
+        for (CorridorTrackProfile profile : CorridorTrackProfile.values()) {
+            if (profile == CorridorTrackProfile.STARLIGHT) {
+                continue;
+            }
+            assertFalse(OakTrackCorridor.preservesLegacyRoadbed(true, profile),
+                    "除星光外任何 lane 的重刻都不保留旧虚空石：" + profile);
+        }
     }
 
     @Test

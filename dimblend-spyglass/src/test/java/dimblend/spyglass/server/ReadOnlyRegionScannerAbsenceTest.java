@@ -12,7 +12,6 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.nbt.CompoundTag;
@@ -35,6 +34,7 @@ class ReadOnlyRegionScannerAbsenceTest {
     private static final int MIN_BUILD_HEIGHT = -64;
     private static final int LEVEL_HEIGHT = 384;
     private static final ResourceLocation HOUSE = ResourceLocation.fromNamespaceAndPath("test", "house");
+    private static final ResourceLocation OTHER = ResourceLocation.fromNamespaceAndPath("test", "other");
 
     @Test
     void missingRegionFileReportsEveryCandidateAsAbsent(@TempDir Path tempDir) {
@@ -53,16 +53,98 @@ class ReadOnlyRegionScannerAbsenceTest {
         writeChunk(directory, 0, 0, chunkTag(0, 0, HOUSE));
         var candidates = List.of(new StructureCandidate(HOUSE, 0, 0), new StructureCandidate(HOUSE, 1, 1));
         var context = new RegionReadContext(Level.OVERWORLD, DATA_VERSION, directory, MIN_BUILD_HEIGHT, LEVEL_HEIGHT);
-        var absent = new ArrayList<StructureCandidate>();
         var errors = new RegionReadErrors();
         var checks = new AtomicInteger();
 
-        assertTrue(ReadOnlyRegionScanner.scanInto(context, candidates, absent, errors,
-                () -> checks.incrementAndGet() == 3).isEmpty());
+        ReadOnlyRegionScanner.ScanOutcome outcome = ReadOnlyRegionScanner.scanOutcome(context, candidates, errors,
+                () -> checks.incrementAndGet() == 3);
+        assertTrue(outcome.outlines().isEmpty());
         assertEquals(3, checks.get());
-        assertTrue(absent.isEmpty(), "the missing second chunk was never read");
+        assertTrue(outcome.unknownAbsent().isEmpty(), "the missing second chunk was never read");
+        assertTrue(outcome.generatedAbsent().isEmpty());
         assertEquals(0, errors.snapshot().total());
         Files.delete(region(directory, 0, 0));
+    }
+
+    @Test
+    void aChunkPastStructureStartsTurnsAMissingStartIntoAGeneratedNegative(@TempDir Path tempDir)
+            throws IOException {
+        Path regionDirectory = tempDir.resolve("region");
+        writeChunk(regionDirectory, 0, 0, chunkTag(0, 0, "minecraft:structure_starts", HOUSE));
+
+        ReadOnlyRegionScanner.ScanOutcome outcome =
+                scanOutcome(regionDirectory, new StructureCandidate(OTHER, 0, 0));
+
+        assertTrue(outcome.outlines().isEmpty());
+        assertTrue(outcome.unknownAbsent().isEmpty(),
+                "past STRUCTURE_STARTS the start map is final: nothing to predict");
+        assertEquals(List.of(new StructureCandidate(OTHER, 0, 0)), outcome.generatedAbsent());
+    }
+
+    @Test
+    void aChunkSavedBeforeStructureStartsStaysUnknown(@TempDir Path tempDir) throws IOException {
+        Path regionDirectory = tempDir.resolve("region");
+        writeChunk(regionDirectory, 0, 0, chunkTag(0, 0, "minecraft:empty", HOUSE));
+
+        ReadOnlyRegionScanner.ScanOutcome outcome =
+                scanOutcome(regionDirectory, new StructureCandidate(OTHER, 0, 0));
+
+        assertEquals(List.of(new StructureCandidate(OTHER, 0, 0)), outcome.unknownAbsent(),
+                "an empty chunk has not run placement yet: absence proves nothing");
+        assertTrue(outcome.generatedAbsent().isEmpty());
+    }
+
+    @Test
+    void aChunkWithoutAStatusStaysUnknown(@TempDir Path tempDir) throws IOException {
+        Path regionDirectory = tempDir.resolve("region");
+        writeChunk(regionDirectory, 0, 0, chunkTag(0, 0, HOUSE));
+
+        ReadOnlyRegionScanner.ScanOutcome outcome =
+                scanOutcome(regionDirectory, new StructureCandidate(OTHER, 0, 0));
+
+        assertEquals(1, outcome.unknownAbsent().size(), "an unknown layout must not be treated as final");
+        assertTrue(outcome.generatedAbsent().isEmpty());
+    }
+
+    @Test
+    void anUnrecognisedOrModdedStatusStaysUnknown(@TempDir Path tempDir) throws IOException {
+        Path regionDirectory = tempDir.resolve("region");
+        writeChunk(regionDirectory, 0, 0, chunkTag(0, 0, "test:modded_stage", HOUSE));
+
+        ReadOnlyRegionScanner.ScanOutcome outcome =
+                scanOutcome(regionDirectory, new StructureCandidate(OTHER, 0, 0));
+
+        assertEquals(1, outcome.unknownAbsent().size());
+        assertTrue(outcome.generatedAbsent().isEmpty());
+    }
+
+    @Test
+    void everyVanillaStatusAtOrAfterStructureStartsIsFinal(@TempDir Path tempDir) throws IOException {
+        // Pins the status list against ChunkStatus's own order: if vanilla renames or inserts a
+        // status, this test fails instead of the server silently predicting over generated chunks.
+        String[] statuses = {
+            "structure_starts",
+            "structure_references",
+            "biomes",
+            "noise",
+            "surface",
+            "carvers",
+            "features",
+            "initialize_light",
+            "light",
+            "spawn",
+            "full"
+        };
+        for (String status : statuses) {
+            Path regionDirectory = tempDir.resolve("region-" + status);
+            writeChunk(regionDirectory, 0, 0, chunkTag(0, 0, "minecraft:" + status, HOUSE));
+
+            ReadOnlyRegionScanner.ScanOutcome outcome =
+                    scanOutcome(regionDirectory, new StructureCandidate(OTHER, 0, 0));
+
+            assertEquals(1, outcome.generatedAbsent().size(), "status " + status + " must be final");
+            assertTrue(outcome.unknownAbsent().isEmpty(), "status " + status + " must not stay unknown");
+        }
     }
 
     @Test
@@ -159,11 +241,35 @@ class ReadOnlyRegionScannerAbsenceTest {
                 List.of(candidates));
     }
 
+    private static ReadOnlyRegionScanner.ScanOutcome scanOutcome(
+            Path regionDirectory, StructureCandidate... candidates) {
+        return ReadOnlyRegionScanner.scanOutcome(
+                new RegionReadContext(
+                        Level.OVERWORLD,
+                        DATA_VERSION,
+                        regionDirectory,
+                        MIN_BUILD_HEIGHT,
+                        LEVEL_HEIGHT),
+                List.of(candidates),
+                new RegionReadErrors(),
+                () -> false);
+    }
+
     private static CompoundTag chunkTag(int chunkX, int chunkZ, ResourceLocation... ids) {
+        return chunkTag(chunkX, chunkZ, null, ids);
+    }
+
+    /**
+     * @param status the saved {@code Status}, or {@code null} to omit it (an older/unknown layout)
+     */
+    private static CompoundTag chunkTag(int chunkX, int chunkZ, String status, ResourceLocation... ids) {
         CompoundTag root = new CompoundTag();
         root.putInt("DataVersion", DATA_VERSION);
         root.putInt("xPos", chunkX);
         root.putInt("zPos", chunkZ);
+        if (status != null) {
+            root.putString("Status", status);
+        }
         CompoundTag structures = new CompoundTag();
         CompoundTag starts = new CompoundTag();
         for (ResourceLocation id : ids) {

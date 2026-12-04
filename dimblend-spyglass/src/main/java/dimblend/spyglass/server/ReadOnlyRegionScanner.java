@@ -33,27 +33,63 @@ final class ReadOnlyRegionScanner {
     private ReadOnlyRegionScanner() {
     }
 
-    static RegionScanResult scan(RegionReadContext context, List<StructureCandidate> candidates) {
-        RegionReadErrors errors = new RegionReadErrors();
-        List<StructureCandidate> absent = new ArrayList<>();
-        List<StructureOutline> outlines = scanInto(context, candidates, absent, errors, () -> false);
-        return new RegionScanResult(outlines, absent, errors.snapshot());
+    /**
+     * What one region scan proved, split by what a missing start means.
+     *
+     * @param outlines       starts read from disk
+     * @param unknownAbsent  candidates whose chunk holds no usable answer: no saved data at all, or
+     *                       saved before {@code STRUCTURE_STARTS}. A prediction may fill these in.
+     * @param generatedAbsent candidates in a current-version chunk that <b>has reached</b>
+     *                       {@code STRUCTURE_STARTS} (or later) and holds no start for them: real,
+     *                       generated negatives. Predicting one of these would invent a structure
+     *                       the world decided not to build.
+     * @param errors         shared per-category failure counts
+     */
+    record ScanOutcome(
+            List<StructureOutline> outlines,
+            List<StructureCandidate> unknownAbsent,
+            List<StructureCandidate> generatedAbsent,
+            RegionScanResult.Counts errors) {
+        ScanOutcome {
+            outlines = List.copyOf(outlines);
+            unknownAbsent = List.copyOf(unknownAbsent);
+            generatedAbsent = List.copyOf(generatedAbsent);
+        }
     }
 
     /**
-     * Scan variant that accumulates read failures into a caller-owned counter and collects the
-     * candidates that have no saved start into {@code absent}.
+     * Convenience scan for tests and one-shot callers: both "no answer" categories are merged into
+     * {@link RegionScanResult#absentCandidates()}.
      *
-     * <p>A candidate is reported absent only when nothing contradicts a prediction: its chunk data
-     * was missing from disk, or the chunk was read and holds no start for that structure. A chunk
-     * that exists but could not be read or interpreted (corrupt payload, older data version,
-     * identity mismatch) is <b>not</b> reported absent — there the file disagrees with us and a
-     * prediction could contradict real world data, so it stays unshown.
+     * <p>Production scans use {@link #scanOutcome} instead, because a generated negative must never
+     * be handed to the predictor.
      */
-    static List<StructureOutline> scanInto(
+    static RegionScanResult scan(RegionReadContext context, List<StructureCandidate> candidates) {
+        RegionReadErrors errors = new RegionReadErrors();
+        ScanOutcome outcome = scanOutcome(context, candidates, errors, () -> false);
+        List<StructureCandidate> absent = new ArrayList<>(outcome.unknownAbsent());
+        absent.addAll(outcome.generatedAbsent());
+        return new RegionScanResult(outcome.outlines(), absent, outcome.errors());
+    }
+
+    /**
+     * Scan that accumulates read failures into a caller-owned counter and splits the candidates that
+     * produced no outline into "no answer yet" and "generated negative".
+     *
+     * <p>A candidate is <b>unknown</b> when its chunk has no saved data at all, or was saved before
+     * {@code STRUCTURE_STARTS}. It is a <b>generated negative</b> when the chunk was saved at
+     * {@code STRUCTURE_STARTS} or later and holds no start for that structure: at that status the
+     * start map is final, so the structure's placement decided this chunk is not one of its starts
+     * (or its assembly failed, which stores nothing either —
+     * {@code ChunkGenerator#tryGenerateStructure}).
+     *
+     * <p>A chunk that exists but could not be read or interpreted (corrupt payload, older data
+     * version, identity mismatch) is neither: there the file disagrees with us, so the candidate stays
+     * unshown and un-predicted.
+     */
+    static ScanOutcome scanOutcome(
             RegionReadContext context,
             List<StructureCandidate> candidates,
-            List<StructureCandidate> absent,
             RegionReadErrors errors,
             BooleanSupplier cancelled) {
         Map<Long, List<StructureCandidate>> byRegion = new LinkedHashMap<>();
@@ -62,9 +98,11 @@ final class ReadOnlyRegionScanner {
         }
 
         List<StructureOutline> outlines = new ArrayList<>();
+        List<StructureCandidate> unknownAbsent = new ArrayList<>();
+        List<StructureCandidate> generatedAbsent = new ArrayList<>();
         for (Map.Entry<Long, List<StructureCandidate>> regionEntry : byRegion.entrySet()) {
             if (cancelled.getAsBoolean()) {
-                return List.of();
+                return new ScanOutcome(List.of(), List.of(), List.of(), errors.snapshot());
             }
             int regionX = ChunkPos.getX(regionEntry.getKey());
             int regionZ = ChunkPos.getZ(regionEntry.getKey());
@@ -78,7 +116,7 @@ final class ReadOnlyRegionScanner {
             }
             if (region == null) {
                 // No region file for this window at all: every candidate in it is ungenerated ground.
-                absent.addAll(regionEntry.getValue());
+                unknownAbsent.addAll(regionEntry.getValue());
                 continue;
             }
             try (ReadOnlyRegionFile open = region) {
@@ -88,7 +126,7 @@ final class ReadOnlyRegionScanner {
                 }
                 for (Map.Entry<Long, List<StructureCandidate>> chunkEntry : byChunk.entrySet()) {
                     if (cancelled.getAsBoolean()) {
-                        return List.of();
+                        return new ScanOutcome(List.of(), List.of(), List.of(), errors.snapshot());
                     }
                     readChunk(
                             open,
@@ -97,14 +135,19 @@ final class ReadOnlyRegionScanner {
                             ChunkPos.getZ(chunkEntry.getKey()),
                             chunkEntry.getValue(),
                             outlines,
-                            absent,
+                            unknownAbsent,
+                            generatedAbsent,
                             errors);
                 }
             } catch (IOException | RuntimeException exception) {
                 errors.regionFailure(exception);
             }
         }
-        return List.copyOf(outlines);
+        return new ScanOutcome(
+                List.copyOf(outlines),
+                List.copyOf(unknownAbsent),
+                List.copyOf(generatedAbsent),
+                errors.snapshot());
     }
 
     private static void readChunk(
@@ -114,7 +157,8 @@ final class ReadOnlyRegionScanner {
             int chunkZ,
             List<StructureCandidate> chunkCandidates,
             List<StructureOutline> outlines,
-            List<StructureCandidate> absent,
+            List<StructureCandidate> unknownAbsent,
+            List<StructureCandidate> generatedAbsent,
             RegionReadErrors errors) {
         Set<ResourceLocation> requestedIds = new HashSet<>();
         for (StructureCandidate candidate : chunkCandidates) {
@@ -131,7 +175,7 @@ final class ReadOnlyRegionScanner {
         if (stream == null) {
             // No chunk data on disk at all: nothing has been generated here yet (or the chunk was
             // generated but never saved). Not an error, and exactly what a prediction is for.
-            absent.addAll(chunkCandidates);
+            unknownAbsent.addAll(chunkCandidates);
             return;
         }
         try (InputStream open = stream) {
@@ -165,12 +209,14 @@ final class ReadOnlyRegionScanner {
                     found.add(outline.id());
                 }
             }
-            // The chunk is on disk but holds no start for these structures. That is how a legal
-            // "generated and did not produce this structure" outcome is saved, so it is reported as
-            // absent rather than as a failure.
+            // The chunk is on disk but holds no start for these structures. What that means depends
+            // on how far the chunk got: past STRUCTURE_STARTS the start map is final, so it is a real
+            // negative; earlier (or unknown) it is only "not answered yet".
+            List<StructureCandidate> target =
+                    read.structureStartsReached() ? generatedAbsent : unknownAbsent;
             for (StructureCandidate candidate : chunkCandidates) {
                 if (!found.contains(candidate.id())) {
-                    absent.add(candidate);
+                    target.add(candidate);
                 }
             }
         } catch (IOException exception) {

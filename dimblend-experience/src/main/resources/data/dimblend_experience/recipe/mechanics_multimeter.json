@@ -1,0 +1,36 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "sereneseasons"
+    },
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "cold_sweat"
+    },
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "create"
+    }
+  ],
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    {
+      "item": "minecraft:clock"
+    },
+    {
+      "item": "sereneseasons:calendar"
+    },
+    {
+      "item": "cold_sweat:thermometer"
+    },
+    {
+      "item": "create:precision_mechanism"
+    }
+  ],
+  "result": {
+    "count": 1,
+    "id": "dimblend_experience:mechanics_multimeter"
+  }
+}

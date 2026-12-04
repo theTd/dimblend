@@ -52,7 +52,23 @@ public final class TrainDeadmanBrake {
      * sampling gate, cannot silently disarm a running Dragon Chase.
      */
     private static final Map<ResourceKey<Level>, Set<UUID>> ENDER_LATCHED = new ConcurrentHashMap<>();
+    /**
+     * 末影锁存代（per-carriage generation token）：只有在「该车厢从无到有进入
+     * {@link #ENDER_LATCHED}」的上升沿才分配一个新的非零 long；持续锁存保持原代；
+     * 解除/卸载/停服即删。龙息幕墙用它区分「同一车同一坐标的下一轮锁存」，
+     * 见 {@code dimblend.api.TrainBrakeService#enderBrakeToken}。
+     */
+    private static final Map<ResourceKey<Level>, Map<UUID, Long>> ENDER_TOKENS = new ConcurrentHashMap<>();
+    /** Server thread only; process-wide monotonic so a level reload never reuses a token. */
+    private static long NEXT_ENDER_TOKEN;
     private static final Map<ServerLevel, Fleet> FLEETS = new IdentityHashMap<>();
+    /**
+     * 普通刹车持续声的逐架采样（服务端主线程；{@link TrainBrakeBroadcast} 每 tick 聚合成
+     * 真实联挂编组）。与无人值守刹车的 {@link Fleet} 分开：后者只在 rotating / 末影锁存
+     * 维度采样，刹车声需要所有维度都工作。
+     */
+    private static final Map<ServerLevel, Map<PhysicsBogeyBlockEntity, BrakeSample>> BRAKE_SAMPLES =
+            new IdentityHashMap<>();
     /**
      * 锁存强制过载的 per-bogey 强制 impact 表（服务端权威；MRV 钩子只读本表、
      * 不在钩子内反算——calculateStressApplied 会被网络更新重入调用，读网络容量
@@ -63,6 +79,9 @@ public final class TrainDeadmanBrake {
     private static final Map<PhysicsBogeyBlockEntity, Float> FORCED_IMPACTS = new ConcurrentHashMap<>();
 
     private record Sample(double speed, int signal, long tick) {
+    }
+
+    private record BrakeSample(double speed, boolean signal, long tick) {
     }
 
     private static final class Fleet {
@@ -90,6 +109,97 @@ public final class TrainDeadmanBrake {
         }
         FLEETS.computeIfAbsent(level, key -> new Fleet()).samples.put(bogey,
                 new Sample(speed, signal, level.getGameTime()));
+    }
+
+    /** Server thread: the brake sound mixin records one lightweight sample per bogey tick. */
+    public static void onBogeyBrakeSample(PhysicsBogeyBlockEntity bogey, double speed, boolean signal) {
+        if (!(bogey.getLevel() instanceof ServerLevel level)) {
+            return;
+        }
+        BRAKE_SAMPLES.computeIfAbsent(level, key -> new WeakHashMap<>())
+                .put(bogey, new BrakeSample(Math.abs(speed), signal, level.getGameTime()));
+    }
+
+    /**
+     * The clustered real consists of this level, aggregated for the sustained brake sound.
+     *
+     * <p>Same topology authority as the deadman scan: cluster by the automatic couplers' real
+     * partner IDs (bogey-less carriages bridge, absent partners never load), exclude the
+     * chase/reward non-crew cars' own samples, and keep a standalone single-bogey fallback for
+     * unassembled bogeys. A consist that is only non-crew cars contributes no group, so a chase
+     * car can never merge into the player's train and trigger its brake sound.</p>
+     */
+    static List<TrainBrakeSoundState.Group> brakeSoundGroups(ServerLevel level) {
+        Map<PhysicsBogeyBlockEntity, BrakeSample> samples = BRAKE_SAMPLES.get(level);
+        if (samples == null) {
+            return List.of();
+        }
+        long now = level.getGameTime();
+        samples.entrySet().removeIf(entry -> {
+            PhysicsBogeyBlockEntity bogey = entry.getKey();
+            BrakeSample sample = entry.getValue();
+            return bogey.isRemoved() || bogey.getLevel() != level
+                    || now < sample.tick() || now - sample.tick() > 1;
+        });
+        if (samples.isEmpty()) {
+            return List.of();
+        }
+
+        Map<UUID, double[]> aggregates = new HashMap<>(); // [max |speed|, 1.0 when any signal]
+        List<TrainBrakeSoundState.Group> standalone = new ArrayList<>();
+        for (var entry : samples.entrySet()) {
+            PhysicsBogeyBlockEntity bogey = entry.getKey();
+            BrakeSample sample = entry.getValue();
+            SubLevel carriage = Sable.HELPER.getContaining(bogey);
+            if (carriage == null || carriage.isRemoved()) {
+                // Unassembled single bogey: its own group, never merged with a neighbour.
+                standalone.add(new TrainBrakeSoundState.Group(
+                        List.of(new UUID(0L, bogey.getBlockPos().asLong())),
+                        List.of(new TrainBrakeSoundState.Sample(sample.signal(), sample.speed())),
+                        false));
+                continue;
+            }
+            double[] aggregate = aggregates.computeIfAbsent(carriage.getUniqueId(),
+                    key -> new double[] {0.0D, 0.0D});
+            aggregate[0] = Math.max(aggregate[0], sample.speed());
+            if (sample.signal()) {
+                aggregate[1] = 1.0D;
+            }
+        }
+
+        Set<UUID> chaseCars = NonCrewCarriages.ids(level);
+        Set<UUID> nonCrew = new HashSet<>(RewardWagonSites.get(level).subLevelIds());
+        nonCrew.addAll(chaseCars);
+        var container = SubLevelContainer.getContainer(level);
+        List<TrainDeadmanMath.Carriage> carriages = new ArrayList<>();
+        if (container != null) {
+            for (SubLevel carriage : container.getAllSubLevels()) {
+                if (carriage.isRemoved()) {
+                    continue;
+                }
+                carriages.add(new TrainDeadmanMath.Carriage(
+                        carriage.getUniqueId(), partnersOf(carriage), List.of()));
+            }
+        }
+        ResourceKey<Level> dim = level.dimension();
+        List<TrainBrakeSoundState.Group> groups = new ArrayList<>();
+        for (TrainDeadmanMath.Consist consist : TrainDeadmanMath.cluster(carriages)) {
+            List<TrainBrakeSoundState.Sample> probes = new ArrayList<>();
+            boolean ender = false;
+            for (UUID id : consist.carriageIds()) {
+                ender |= isEnderLatched(dim, id);
+                double[] aggregate = aggregates.get(id);
+                if (aggregate == null || nonCrew.contains(id)) {
+                    continue;
+                }
+                probes.add(new TrainBrakeSoundState.Sample(aggregate[1] > 0.0D, aggregate[0]));
+            }
+            if (!probes.isEmpty()) {
+                groups.add(new TrainBrakeSoundState.Group(consist.carriageIds(), probes, ender));
+            }
+        }
+        groups.addAll(standalone);
+        return groups;
     }
 
     public static boolean isLatched(PhysicsBogeyBlockEntity bogey) {
@@ -145,16 +255,31 @@ public final class TrainDeadmanBrake {
             return false;
         }
         ResourceKey<Level> dim = level.dimension();
-        Set<UUID> ender = new HashSet<>(enderLatched(dim));
+        Set<UUID> previousEnder = enderLatched(dim);
+        Set<UUID> newlyEnder = new HashSet<>(consist.carriageIds());
+        newlyEnder.removeAll(previousEnder);
+        Set<UUID> ender = new HashSet<>(previousEnder);
         ender.addAll(consist.carriageIds());
         ENDER_LATCHED.put(dim, Set.copyOf(ender));
+        // Rising edge only: one fresh non-zero generation per carriage that just entered the
+        // ender set. Re-crossing an already ender-latched consist keeps the old tokens, so a
+        // second curtain at the same X cannot inherit the first one's hold.
+        if (!newlyEnder.isEmpty()) {
+            Map<UUID, Long> tokens = new HashMap<>(ENDER_TOKENS.getOrDefault(dim, Map.of()));
+            for (UUID id : newlyEnder) {
+                tokens.put(id, ++NEXT_ENDER_TOKEN);
+            }
+            ENDER_TOKENS.put(dim, Map.copyOf(tokens));
+        }
         Set<UUID> previous = latchedCarriages(dim);
         Set<UUID> next = new HashSet<>(previous);
         next.addAll(consist.carriageIds());
         if (!next.equals(previous)) {
             applyLatch(level, next);
-            // I22：锁存集合真正变化的那一 tick 播一次末影刹车播报（0.5 音调、全服、无速度门控）。
-            // 已在锁存中的编组再穿云不会重复播——上面这个等值判断就是「每编组一次」的持久位。
+        }
+        if (!newlyEnder.isEmpty()) {
+            // I22：末影锁存从无到有的那一 tick 播一次末影刹车播报（1.0 音调、全服、无速度门控）。
+            // 即使无人值守锁存已经存在也要发；已在末影锁存中的编组再穿云不重复播。
             TrainBrakeServiceImpl.playGlobalEnderBrakeSound(level);
         }
         for (PhysicsBogeyBlockEntity bogey : bogeysIn(level, consist.carriageIds())) {
@@ -208,9 +333,40 @@ public final class TrainDeadmanBrake {
         remaining.retainAll(latched);
         if (remaining.isEmpty()) {
             ENDER_LATCHED.remove(dim);
-        } else {
-            ENDER_LATCHED.put(dim, Set.copyOf(remaining));
+            ENDER_TOKENS.remove(dim);
+            return;
         }
+        ENDER_LATCHED.put(dim, Set.copyOf(remaining));
+        Map<UUID, Long> tokens = ENDER_TOKENS.get(dim);
+        if (tokens != null) {
+            Map<UUID, Long> kept = new HashMap<>(tokens);
+            kept.keySet().retainAll(remaining);
+            if (kept.isEmpty()) {
+                ENDER_TOKENS.remove(dim);
+            } else {
+                ENDER_TOKENS.put(dim, Map.copyOf(kept));
+            }
+        }
+    }
+
+    /** True when this carriage currently carries an ender latch (not the unattended brake). */
+    static boolean isEnderLatched(ResourceKey<Level> dim, UUID carriageId) {
+        return enderLatched(dim).contains(carriageId);
+    }
+
+    /**
+     * The current ender-latch generation of {@code carriageId}, or 0 when it is not ender-latched.
+     * Consumed by {@code dimblend.api.TrainBrakeService#enderBrakeToken}.
+     */
+    static long enderToken(ServerLevel level, UUID carriageId) {
+        if (level == null || carriageId == null) {
+            return 0L;
+        }
+        ResourceKey<Level> dim = level.dimension();
+        if (!isEnderLatched(dim, carriageId)) {
+            return 0L;
+        }
+        return ENDER_TOKENS.getOrDefault(dim, Map.of()).getOrDefault(carriageId, 0L);
     }
 
     /** The loaded consist containing {@code carriageId}, or null when it is not a loaded sub-level. */
@@ -469,16 +625,20 @@ public final class TrainDeadmanBrake {
     private static void onLevelUnload(LevelEvent.Unload event) {
         if (event.getLevel() instanceof ServerLevel level) {
             FLEETS.remove(level);
+            BRAKE_SAMPLES.remove(level);
             LATCHED.remove(level.dimension());
             ENDER_LATCHED.remove(level.dimension());
+            ENDER_TOKENS.remove(level.dimension());
             FORCED_IMPACTS.entrySet().removeIf(entry -> entry.getKey().getLevel() == level);
         }
     }
 
     private static void onServerStopped(ServerStoppedEvent event) {
         FLEETS.clear();
+        BRAKE_SAMPLES.clear();
         LATCHED.clear();
         ENDER_LATCHED.clear();
+        ENDER_TOKENS.clear();
         FORCED_IMPACTS.clear();
     }
 

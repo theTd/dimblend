@@ -50,10 +50,19 @@ final class StructureCandidates {
      * Server thread only: resolves the generator's structure states for the scan window together
      * with the chunk range each state owns.
      *
-     * <p>The window never leaves the player's own region (see {@link #clampToRegion}).
+     * <p>The window never leaves the player's own region (see {@link #clipToPlayerRegion}).
      */
     static List<StructureStateBand> bandsFor(ServerLevel level, int centerChunkX, int centerChunkZ, int radius) {
-        ChunkWindow window = clampToRegion(level, windowFor(centerChunkX, centerChunkZ, radius), centerChunkX);
+        return bandsFor(level, centerChunkX, centerChunkZ, radius, centerChunkX * 16 + 8);
+    }
+
+    /**
+     * Same as {@link #bandsFor(ServerLevel, int, int, int)} but with the player's exact world block
+     * X, so the window is derived from the same column the loaded sweep clips against.
+     */
+    static List<StructureStateBand> bandsFor(
+            ServerLevel level, int centerChunkX, int centerChunkZ, int radius, int playerBlockX) {
+        ChunkWindow window = clipToPlayerRegion(level, centerChunkX, centerChunkZ, radius, playerBlockX);
         ChunkGenerator generator = level.getChunkSource().getGenerator();
         if (generator instanceof StructureStateProvider provider) {
             return provider.structureStatesFor(window.minX(), window.minZ(), window.maxX(), window.maxZ());
@@ -67,30 +76,60 @@ final class StructureCandidates {
     }
 
     /**
-     * Clamps the X half of the window to the chunk span of the region the player stands in.
+     * The chunk window a scan may read, already clipped to the player's rotating region.
      *
-     * <p>A rotating region is one lane of trips, and its structures are built with that lane's
-     * biomes and terrain: an outline harvested from the next region names a place the player
-     * cannot reach without the world rotating under them, and the snapshot ring would draw it as
-     * a normal nearby structure. {@link RegionLanes#regionMinChunkX}/{@code regionMaxChunkX}
-     * supply the span; outside the rotating dimension (or before the band size is known) the
-     * window is returned untouched, because there is a single region there.
-     *
-     * <p>Z is left alone: the corridor runs along X, and every lane spans the same Z range.
+     * <p>Exposed because the in-memory sweep ({@link LoadedStructureStarts}) must cover exactly the
+     * same chunks the disk scan later reads; both take the window from here so they cannot drift.
+     * {@code playerBlockX} must already be a <b>world</b> block X (Sable sub-level positions are
+     * projected before they reach this method).
      */
-    static ChunkWindow clampToRegion(ServerLevel level, ChunkWindow window, int centerChunkX) {
+    static ChunkWindow clipToPlayerRegion(
+            ServerLevel level, int centerChunkX, int centerChunkZ, int radius, int playerBlockX) {
+        return clampToRegionAt(level, windowFor(centerChunkX, centerChunkZ, radius), playerBlockX);
+    }
+
+    /** Same window as {@link #clipToPlayerRegion}, deriving the player's block X from the centre chunk. */
+    static ChunkWindow clipToPlayerRegion(
+            ServerLevel level, int centerChunkX, int centerChunkZ, int radius) {
+        // The window is centred on the player's chunk, so the chunk's centre column is a block X
+        // that belongs to the player's region.
+        return clipToPlayerRegion(level, centerChunkX, centerChunkZ, radius, centerChunkX * 16 + 8);
+    }
+
+    /** Server thread: the level-aware form of {@link #clampWindow}. */
+    private static ChunkWindow clampToRegionAt(ServerLevel level, ChunkWindow window, int playerBlockX) {
         if (RegionLanes.bandSize(level) <= 0) {
             return window;
         }
-        // The window is centred on the player's chunk, so the chunk's centre column is a block X
-        // that belongs to the player's region.
-        int playerBlockX = centerChunkX * 16 + 8;
-        int minChunkX = Math.max(window.minX(), RegionLanes.regionMinChunkX(level, playerBlockX));
-        int maxChunkX = Math.min(window.maxX(), RegionLanes.regionMaxChunkX(level, playerBlockX));
+        return clampWindow(
+                window,
+                RegionLanes.bandSize(level),
+                RegionLanes.regionMinChunkX(level, playerBlockX),
+                RegionLanes.regionMaxChunkX(level, playerBlockX));
+    }
+
+    /**
+     * Pure half of {@link #clampToRegionAt}: intersects the window's X range with the region's chunk
+     * span.
+     *
+     * <p>{@code bandSize <= 0} means "not the rotating dimension": one region, so the window is
+     * returned untouched. If the intersection is empty (only reachable if a caller centres the
+     * window outside the player's own region), the window collapses to the border chunk instead of
+     * producing an inverted {@link ChunkWindow}, which the constructor rejects.
+     */
+    static ChunkWindow clampWindow(
+            ChunkWindow window, int bandSize, int regionMinChunkX, int regionMaxChunkX) {
+        if (bandSize <= 0) {
+            return window;
+        }
+        int minChunkX = Math.max(window.minX(), regionMinChunkX);
+        int maxChunkX = Math.min(window.maxX(), regionMaxChunkX);
         if (minChunkX > maxChunkX) {
-            // Not reachable while the window is centred on the player's own chunk; keep the record
-            // valid rather than letting its constructor throw on an inverted range.
-            maxChunkX = minChunkX;
+            // Empty intersection: collapse onto the nearest chunk that is still inside the lane,
+            // rather than scanning a chunk of the region the player is not in.
+            int inside = Math.min(Math.max(window.minX(), regionMinChunkX), regionMaxChunkX);
+            minChunkX = inside;
+            maxChunkX = inside;
         }
         return new ChunkWindow(minChunkX, window.minZ(), maxChunkX, window.maxZ());
     }

@@ -28,8 +28,6 @@
 	"screen.dimblend_experience.tuning.shake_force.description": "默认：100 pN。范围：0-1000 pN，精度：1。设为 0 时不施加附加横向力。",
 	"screen.dimblend_experience.tuning.brake_signal_cap": "转向架红石信号上限",
 	"screen.dimblend_experience.tuning.brake_signal_cap.description": "默认：1。转向架收到的红石信号强度不高于上限的原样生效，超过上限的一律压到上限（刹车力度与动力网络应力同按修正后强度）。设为 15 恢复原版随强度线性。",
-	"screen.dimblend_experience.tuning.brake_sound_speed_threshold": "刹车音效速度阈值",
-	"screen.dimblend_experience.tuning.brake_sound_speed_threshold.description": "默认：2.0 m/s。范围：0.0-64.0 m/s，精度：0.1。仅车架速度严格大于此阈值时播放施闸音；松闸音不受此门控。",
 	"screen.dimblend_experience.tuning.deadman_radius": "无人值守刹车判定半径",
 	"screen.dimblend_experience.tuning.deadman_radius.description": "默认：32。范围：8-128 格，精度：1。仅旋转维度：对整列编组量距离——编组上离玩家最近的车架在该半径内即算已值守（不看该架速度，编组按同车厢及自动车钩真实连接界定）；编组在动（存在 >4 m/s 车架）且无人值守时该编组全列满刹锁存；任意车架的原始红石等级变化即解除所在编组全部紧急刹车，通电、断电及正强度间变化均有效，其他编组保持自身状态。",
 	"screen.dimblend_experience.tuning.bogie_roll_torque": "转向架防侧倾力矩上限",
@@ -388,5 +386,12 @@
 	"tooltip.dimblend_experience.diesel_engine_piston_wrench_denied": "坏掉了 要先修好",
 	"tooltip.dimblend_experience.nvg.handcrafted": "纯手搓 需要定期更换镜片",
 	"tooltip.tacz.attachment.ammo_mod": "弹种",
-	"tooltip.dimblend_experience.ammo_mod.slot_hint": "装在最左端的「弹种」槽，只改弹道特性，不占弹匣槽"
+	"tooltip.dimblend_experience.ammo_mod.slot_hint": "装在最左端的「弹种」槽，只改弹道特性，不占弹匣槽",
+	"item.dimblend_experience.mechanics_multimeter": "机械师腰间多用表",
+	"hud.dimblend_experience.conduit.header": "潮涌核心（列车）",
+	"hud.dimblend_experience.conduit.need_full_frame": "需要完整框架",
+	"hud.dimblend_experience.conduit.obstructed": "框架被遮挡",
+	"hud.dimblend_experience.conduit.no_drain": "下方缺少分液池",
+	"hud.dimblend_experience.conduit.no_water": "缺水",
+	"hud.dimblend_experience.conduit.active": "运作中"
 }

@@ -61,8 +61,10 @@ public record StructureOutline(
     /**
      * Builds an outline whose start the world has not generated yet, from replayed world generation.
      *
-     * <p>Callers must have ruled out a saved start for this key first — see
-     * {@code ReadOnlyRegionScanner#scanInto}. The client draws this as a marker, not as blocks.
+     * <p>Callers must have ruled out a start for this key first, from every source that can prove
+     * one: the live start map of a chunk that is loaded ({@code LoadedStructureStarts}), and a saved
+     * chunk that reached {@code STRUCTURE_STARTS} ({@code ReadOnlyRegionScanner#scanOutcome}). The
+     * client draws this as a marker, not as blocks.
      */
     public static StructureOutline predicted(StructureKey key, List<OutlineBox> pieces) {
         return new StructureOutline(key, OutlineBox.enclosing(pieces), pieces, true);

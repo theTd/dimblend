@@ -67,7 +67,8 @@ public abstract class WhistleHornClientMixin {
         }
     }
 
-    @Inject(method = "addToGoggleTooltip(Ljava/util/List;Z)Z", at = @At("RETURN"), require = 1, allow = 1)
+    @Inject(method = "addToGoggleTooltip(Ljava/util/List;Z)Z", at = @At("RETURN"),
+            cancellable = true, remap = false, require = 1, allow = 1)
     private void dimblend$appendSpecialModeHud(List<Component> tooltip, boolean isPlayerSneaking,
             CallbackInfoReturnable<Boolean> cir) {
         WhistleBlockEntity self = (WhistleBlockEntity) (Object) this;

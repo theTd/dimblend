@@ -2,7 +2,9 @@ package dimblend.spyglass.client;
 
 import com.mojang.blaze3d.platform.Window;
 import dimblend.spyglass.DimBlendSpyglass;
+import dimblend.spyglass.structure.SpyglassDistance;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -62,6 +64,7 @@ public final class StructureMarkInput {
         long now = System.nanoTime();
         boolean fresh = frame.isFresh(now, guiWidth, guiHeight, MAX_FRAME_AGE_NANOS);
         int hit = fresh ? frame.hit(guiWidth * 0.5, guiHeight * 0.5, HIT_TOLERANCE_PX) : -1;
+        boolean inRing = hit >= 0 && inRing(frame.marks().get(hit).entry(), minecraft);
         boolean selects = MarkClickDecision.selects(
                 true,
                 true,
@@ -71,7 +74,8 @@ public final class StructureMarkInput {
                 minecraft.mouseHandler.isMouseGrabbed(),
                 SpyglassScopeGate.isScoping(minecraft),
                 fresh,
-                hit);
+                hit)
+                && inRing;
         if (!selects) {
             return;
         }
@@ -79,6 +83,24 @@ public final class StructureMarkInput {
         SpyglassClientState.publishSelection();
         // Swallow the press: vanilla would otherwise turn it into an attack while scoping.
         event.setCanceled(true);
+    }
+
+    /**
+     * A click may only pick something the ring would draw on this frame.
+     *
+     * <p>The marker frame can be up to {@link #MAX_FRAME_AGE_NANOS} old and a train moves the player
+     * while it is on screen, so a mark under the crosshair may already have left the
+     * {@code [64, 1024]} band. Selecting it would resurrect a mark the very next frame prunes, and
+     * would send the server a selection the player cannot actually see. Distance is measured from
+     * the projected <b>world</b> position, so a Sable sub-level rider is judged at the world point
+     * their plot is posed at.
+     */
+    private static boolean inRing(StructureSelection.Entry entry, Minecraft minecraft) {
+        if (entry == null || minecraft.level == null || minecraft.player == null) {
+            return false;
+        }
+        Vec3 world = SpyglassClientState.worldPosition(minecraft.level, minecraft.player.position());
+        return SpyglassDistance.inRange(entry.distanceTo(world.x, world.z));
     }
 
     /** Forgets a held button, e.g. when the client drops its level mid-press. */

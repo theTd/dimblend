@@ -57,7 +57,9 @@ import org.joml.Vector3d;
  *   <li>nest end checks: warp gate or disappeared (§3.3, §3.6),</li>
  *   <li>encounter scope and marker,</li>
  *   <li>WAITING start, ACTIVE/WON rules, lose check and the scoped 2 m/s floor (§3.3, §3.4, §3.6),</li>
- *   <li>breath zone crossing and the deferred fireball car (§3.4).</li>
+ *   <li>breath zone crossing and the deferred fireball car (§3.4),</li>
+ *   <li>the visual-only held breath curtains (§3.4, batch 1204) — always, outside every early
+ *       return, because the brake they are bound to may outlive the chase.</li>
  * </ol>
  *
  * <p>Everything here is server thread only. Nothing loads chunks: both deferred builds check
@@ -81,6 +83,10 @@ public final class ChaseDirector {
         if (event.getLevel() instanceof ServerLevel level) {
             try {
                 tick(level);
+                // §3.4 batch 1204: held curtains are bound to the ender latch, not to the chase —
+                // tick them outside every director early return (the method itself verifies this
+                // ServerLevel actually holds a table, so a level without curtains costs one lookup).
+                HeldBreathCurtains.tick(level);
             } catch (RuntimeException error) {
                 long now = level.getGameTime();
                 if (lastErrorLogTick == Long.MIN_VALUE || now - lastErrorLogTick >= ERROR_LOG_INTERVAL) {
@@ -96,6 +102,7 @@ public final class ChaseDirector {
     public static void onServerStopped(ServerStoppedEvent event) {
         BandTrainMarker.clear();
         MUSIC.clear();
+        HeldBreathCurtains.clearAll();
         lastErrorLogTick = Long.MIN_VALUE;
     }
 
@@ -112,9 +119,13 @@ public final class ChaseDirector {
     }
 
     static void onLevelUnload(LevelEvent.Unload event) {
-        if (event.getLevel() instanceof ServerLevel level
-                && level.dimension().equals(DimBlendRegistries.ROTATING_LEVEL)) {
-            clearPresentation(level);
+        if (event.getLevel() instanceof ServerLevel level) {
+            // §3.4 batch 1204: a held curtain cannot survive the level it lives in; drop it even
+            // for levels the director itself does not tick (identity-keyed table).
+            HeldBreathCurtains.clear(level);
+            if (level.dimension().equals(DimBlendRegistries.ROTATING_LEVEL)) {
+                clearPresentation(level);
+            }
         }
     }
 
@@ -912,6 +923,8 @@ public final class ChaseDirector {
     }
 
     private static void clearCombat(ServerLevel level, DragonChaseSavedData data, ServerSubLevel nest) {
+        // §3.4 batch 1204: held breath curtains are deliberately NOT cleared here — they are bound
+        // to the ender latch (HeldBreathCurtains.tick), which may outlive the chase that fired it.
         data.breathZones.clear();
         data.pendingCarKind = null;
         data.musicPhase = ChaseMusicPhase.IDLE;

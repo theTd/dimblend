@@ -6,33 +6,35 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
-/** E3 刹车音效可配置门槛判定（纯函数，见 {@link TrainSpeedGateMath}）。 */
+/** 无人值守急刹 4 m/s 门 + 持续刹车声 4/2 m/s 滞回（纯函数，见 {@link TrainSpeedGateMath}）。 */
 class TrainSpeedGateMathTest {
 
     @Test
-    void brakeSoundGateUsesItsOwnStrictThreshold() {
-        assertFalse(TrainSpeedGateMath.isBrakeAudible(1.99D, 2.0D));
-        assertFalse(TrainSpeedGateMath.isBrakeAudible(2.0D, 2.0D));
-        assertTrue(TrainSpeedGateMath.isBrakeAudible(2.01D, 2.0D));
-        assertFalse(TrainSpeedGateMath.isBrakeAudible(3.0D, 4.0D));
-        assertTrue(TrainSpeedGateMath.isBrakeAudible(0.1D, 0.0D));
-    }
-    @Test
-    void emergencyGateRemainsFourIndependentlyOfBrakeSoundThreshold() {
+    void emergencyGateIsStrictlyAboveFour() {
         assertFalse(TrainSpeedGateMath.isFast(4.0D));
         assertFalse(TrainSpeedGateMath.isFast(3.99D));
         assertTrue(TrainSpeedGateMath.isFast(4.01D));
-        assertTrue(TrainSpeedGateMath.isBrakeAudible(3.0D, 2.0D));
         assertFalse(TrainSpeedGateMath.isFast(3.0D));
     }
 
     @Test
-    void onlyTheDeadmanAnnouncementIsPitchedDown() {
-        assertEquals(0.5F, TrainSpeedGateMath.brakePitch(true), 1.0E-6F,
-                "2026-11-04：急刹播报降到 0.5");
+    void sustainedBrakeSoundUsesTheDeliberateFourTwoHysteresis() {
+        // START strictly above 4, STOP strictly below 2: exactly 4.0 / 2.0 keep the current state.
+        assertEquals(4.0D, TrainBrakeSoundState.START_SPEED);
+        assertEquals(2.0D, TrainBrakeSoundState.STOP_SPEED);
+        assertEquals(TrainSpeedGateMath.SPEED_THRESHOLD, TrainBrakeSoundState.START_SPEED);
+        assertEquals(TrainSpeedGateMath.BRAKE_SOUND_FADE_SPEED, TrainBrakeSoundState.STOP_SPEED);
+        assertEquals(2.0D, TrainSpeedGateMath.BRAKE_SOUND_FADE_SPEED);
+    }
+
+    @Test
+    void bothBrakeAnnouncementsPlayAtTheRecordedPitch() {
+        // 2026-11-04 曾把急刹播报降到 0.5；2026-12-05 用户要求调回 1.0，普通施闸一直是 1.0。
+        assertEquals(1.0F, TrainSpeedGateMath.brakePitch(true), 1.0E-6F,
+                "2026-12-05：末影刹车音调回到 1.0");
         assertEquals(1.0F, TrainSpeedGateMath.brakePitch(false), 1.0E-6F,
-                "司机自己施闸不受这条改动影响");
-        assertEquals(0.5F, TrainSpeedGateMath.EMERGENCY_BRAKE_PITCH, 1.0E-6F);
+                "司机自己施闸一直是 1.0");
+        assertEquals(1.0F, TrainSpeedGateMath.EMERGENCY_BRAKE_PITCH, 1.0E-6F);
         assertEquals(1.0F, TrainSpeedGateMath.NORMAL_BRAKE_PITCH, 1.0E-6F);
     }
 }

@@ -112,6 +112,57 @@ dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
     testImplementation 'com.google.code.gson:gson:2.10.1'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+
+    // 1204 批次配方 GameTest（需求 11 / 12）：-Pbatch1204GameTestModsDir=<TrainTripWorld/mods>
+    // 时只把下面这几支 jar 提升进 dev 运行。不传该属性时依赖、发布产物与常规
+    // runGameTestServer 完全保持原样：可选 mod 缺席，Batch1204RecipeGameTests 的测试体
+    // 按自己的守卫直接成功返回，不会出现「缺 mod」假失败。
+    // 用法：./gradlew :dimblend-craft:runGameTestServer -Pbatch1204GameTestModsDir="E:\misc\TrainTripWorld\mods"
+    //
+    // jar 名逐字取自 TrainTripWorld/mods 当前清单（含中文方括号前缀与 + 号版本号），
+    // 所以按文件名集合精确挑选而不是 glob —— 方括号在 Ant pattern 里是字符类，会误配。
+    // 闭包口径（逐一读过各 jar 的 META-INF/neoforge.mods.toml 与 jarjar metadata）：
+    //   create 的发布 jar 自带 flywheel / ponder / Registrate 三支内嵌；
+    //   sable 自带 sable-companion-common 1.6.0 与 veil；
+    //   create-aeronautics-bundled 自带 aeronautics / offroad / simulated（配方用到 simulated:gimbal_sensor）；
+    //   createpropulsion 硬依赖 create + sable + sablecompanion；
+    //   aether / 暮色 / 深暗 / 永恒星光只声明 minecraft + neoforge（aether 自带 accessories 等内嵌；
+    //   accessories 又硬依赖 owo >= 0.12.15.0+1.21，故 owo 必须单独提升）。
+    if (providers.gradleProperty('batch1204GameTestModsDir').isPresent()) {
+        def modsDir = new File(providers.gradleProperty('batch1204GameTestModsDir').get())
+        def jarNames = [
+                '[机械动力] create-1.21.1-6.0.10.jar',
+                'sable-neoforge-1.21.1-2.0.5.jar',
+                'create-aeronautics-bundled-1.21.1-1.3.0.jar',
+                // 需求 11：两条 Vector Thruster 配方的来源。
+                'createpropulsion-1.1.4.jar',
+                // 需求 12：soulspring_lamp 原配方来源（jarjar 内嵌 sable-companion 1.4.2，FML 按高版本收敛）。
+                'ColdSweat-2.4.2.jar',
+                // 需求 12：四样新材料的注册 mod。
+                // aether 内嵌 accessories，后者要求 owo >= 0.12.15.0+1.21，故显式提升 owo 本体。
+                'aether-1.21.1-1.5.10-neoforge.jar',
+                'owo-lib-neoforge-0.12.15.5-beta.1+1.21.jar',
+                '[暮色森林] twilightforest-1.21.1-4.8.3345-universal.jar',
+                'deeperdarker-neoforge-1.21.1-1.4.1.jar',
+                'eternalstarlight-0.9.0+1.21.1+neoforge.jar'
+        ]
+        def missing = jarNames.findAll { !new File(modsDir, it).isFile() }
+        if (!missing.isEmpty()) {
+            throw new GradleException("batch1204GameTestModsDir=${modsDir} 缺少必要 jar：${missing}"
+                    + "（必须与 TrainTripWorld/mods 的文件名逐字一致）")
+        }
+        localRuntime files(jarNames.collect { new File(modsDir, it) })
+    }
+}
+
+// 1204 批次 GameTest 用本模块自己的模板命名空间 dimblend_craft（模板在
+// src/main/resources/data/dimblend_craft/structure/empty.nbt）。
+// 旧 TrainCasingRecipeGameTests 的模板命名空间是 dimblend_chassis（资源在 experience 模块），
+// 上面的 run 配置已把命名空间过滤成 project.mod_id，所以本模块单独跑时不会加载它、
+// 也不会因缺模板而报错。这里只再给带可选 mod 的这一轮单独一个世界目录，
+// 避免与常规 run/gameTestServer 的世界、结构缓存互相污染。
+if (providers.gradleProperty('batch1204GameTestModsDir').isPresent()) {
+    neoForge.runs.gameTestServer.gameDirectory = layout.buildDirectory.dir('batch1204-gametest-run')
 }
 
 tasks.named('test', Test).configure {

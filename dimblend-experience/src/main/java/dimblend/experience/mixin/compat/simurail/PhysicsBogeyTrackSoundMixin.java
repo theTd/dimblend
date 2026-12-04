@@ -59,7 +59,8 @@ public abstract class PhysicsBogeyTrackSoundMixin {
         Vec3 worldPos = subLevel != null
                 ? subLevel.logicalPose().transformPosition(localCenter)
                 : localCenter;
-        if (!Config.TRAIN_SOUNDS.get()) {
+        // 早期启动 / config 未加载时 SPEC.get() 抛 IllegalStateException：先判 isLoaded
+        if (!Config.isLoaded() || !Config.TRAIN_SOUNDS.get()) {
             dimblend$fadeAndPulse(self, subLevel, 0);
             TrainLoopLeader.forget(self);
             return;

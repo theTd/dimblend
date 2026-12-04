@@ -7,6 +7,8 @@ import java.util.HashMap;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
@@ -37,11 +39,29 @@ public final class OakTrackCorridor {
     private static final int TREE_UNDERMINED_DEPTH = 48;
     private static final Direction[] DIRECTIONS = Direction.values();
 
+    /**
+     * 旧星光路基材质：2026-11-02 至 2026-12-04 之间星光 lane 在 Y=63 铺的磨制虚空石。
+     * 新生成区块改铺 {@code eternal_starlight:chiseled_voidstone}（{@link CorridorTrackProfile#STARLIGHT}），
+     * 但已生成区块只在 {@link #placeLoadedVaultNeighbors} 的 3×3 邻块重刻里看到这一格，
+     * 那时保留旧材质，不把老存档的路基改掉。以 id 而不是 {@code Block} 存，理由同档案类：
+     * 方块类初始化需要 bootstrap 过的注册表，纯单测读不了。
+     */
+    static final ResourceLocation LEGACY_STARLIGHT_ROADBED =
+            ResourceLocation.fromNamespaceAndPath("eternal_starlight", "polished_voidstone");
+
     private OakTrackCorridor() {
     }
 
     public static void place(WorldGenLevel level, ChunkAccess chunk) {
-        carveVault(level.getLevel().getChunkSource().getGenerator(), level.registryAccess(), chunk, null);
+        carveVault(level.getLevel().getChunkSource().getGenerator(), level.registryAccess(), chunk, null, false);
+    }
+
+    /**
+     * Neighbor re-carve entry: identical to {@link #place} except that an existing starlight
+     * roadbed keeps its already generated material (see {@link #preservesLegacyRoadbed}).
+     */
+    private static void placeRecarving(WorldGenLevel level, ChunkAccess chunk) {
+        carveVault(level.getLevel().getChunkSource().getGenerator(), level.registryAccess(), chunk, null, true);
     }
 
     /**
@@ -64,13 +84,17 @@ public final class OakTrackCorridor {
             ChunkGenerator fixedDelegate,
             int fixedMaxDy
     ) {
-        carveVault(level.registryAccess(), chunk, null, fixedDelegate, fixedMaxDy, null);
+        carveVault(level.registryAccess(), chunk, null, fixedDelegate, fixedMaxDy, null, false);
     }
 
     /**
      * Re-carves vault neighbors already present in the generation region after the
      * origin chunk's FEATURES pass, so neighbor decoration cannot refill the vault.
      * Worker-thread path only: place() routes through chunk.setBlockState.
+     *
+     * <p>This pass can hit an <em>already generated</em> chunk whenever the origin chunk is the
+     * first one of a newly explored area. Such a chunk keeps the foundation material it was
+     * generated with: see {@link #preservesLegacyRoadbed}.
      */
     public static void placeLoadedVaultNeighbors(WorldGenLevel level, ChunkPos origin) {
         for (int dx = -1; dx <= 1; dx++) {
@@ -87,7 +111,7 @@ public final class OakTrackCorridor {
                     continue;
                 }
                 ChunkAccess neighbor = level.getChunk(nx, nz);
-                place(level, neighbor);
+                placeRecarving(level, neighbor);
             }
         }
     }
@@ -96,17 +120,21 @@ public final class OakTrackCorridor {
             ChunkGenerator generator,
             RegistryAccess access,
             ChunkAccess chunk,
-            @javax.annotation.Nullable ServerLevel live
+            @javax.annotation.Nullable ServerLevel live,
+            boolean recarving
     ) {
         if (!(generator instanceof RotatingChunkGenerator rotating)) {
             return;
         }
-        carveVault(access, chunk, rotating, null, 0, live);
+        carveVault(access, chunk, rotating, null, 0, live, recarving);
     }
 
     /**
      * One carve body for both worlds: a rotating-dimension chunk ({@code fixedDelegate == null})
      * or a mirage chunk generated with a caller-fixed delegate.
+     *
+     * @param recarving true only for {@link #placeLoadedVaultNeighbors}, the pass that may touch
+     *                  already generated terrain and must therefore not re-materialise its roadbed
      */
     private static void carveVault(
             RegistryAccess access,
@@ -114,7 +142,8 @@ public final class OakTrackCorridor {
             @javax.annotation.Nullable RotatingChunkGenerator rotating,
             @javax.annotation.Nullable ChunkGenerator fixedDelegate,
             int fixedMaxDy,
-            @javax.annotation.Nullable ServerLevel live
+            @javax.annotation.Nullable ServerLevel live,
+            boolean recarving
     ) {
         int chunkZ = chunk.getPos().z;
         if (!touchesVault(chunkZ)) {
@@ -187,7 +216,7 @@ public final class OakTrackCorridor {
             if (foundationProfile.hasFoundation()) {
                 writeFoundation(foundationBlock(access, foundationBlocks, foundationProfile),
                         foundationProfile.foundationHalfWidth(),
-                        chunk, cursor, x, minZ, maxZ, live);
+                        chunk, cursor, x, minZ, maxZ, live, recarving, foundationProfile);
             }
         }
         for (int x = minX; x <= maxX; x++) {
@@ -236,12 +265,15 @@ public final class OakTrackCorridor {
             int x,
             int minZ,
             int maxZ,
-            @javax.annotation.Nullable ServerLevel live
+            @javax.annotation.Nullable ServerLevel live,
+            boolean recarving,
+            CorridorTrackProfile lane
     ) {
         if (halfWidth < 0) {
             // 半宽 −1 = 该 lane 无地基；0 是合法的 1 格宽（只写 z = CORRIDOR_Z）。
             return;
         }
+        boolean preserveLegacy = preservesLegacyRoadbed(recarving, lane);
         int zMin = Math.max(minZ, CORRIDOR_Z - halfWidth);
         int zMax = Math.min(maxZ, CORRIDOR_Z + halfWidth);
         BlockState state = material.defaultBlockState();
@@ -252,8 +284,31 @@ public final class OakTrackCorridor {
             if (current.is(Blocks.BEDROCK)) {
                 continue;
             }
+            // 邻块重刻碰到已生成的老星光 chunk 时保留旧磨制路基；首轮生成、mirage 与其它 lane
+            // 照新材质写。只读这块 ChunkAccess 的既有状态，绝不 getChunk 触发区块加载。
+            if (preserveLegacy
+                    && isLegacyStarlightRoadbed(BuiltInRegistries.BLOCK.getKey(current.getBlock()))) {
+                continue;
+            }
             setCell(chunk, live, cursor, state);
         }
+    }
+
+    /**
+     * True only for the one pass that can meet an already generated roadbed: the starlight lane's
+     * neighbor re-carve. First-time generation writes the current material, so it is not affected.
+     */
+    static boolean preservesLegacyRoadbed(boolean recarving, CorridorTrackProfile lane) {
+        return recarving && lane == CorridorTrackProfile.STARLIGHT;
+    }
+
+    /**
+     * True when {@code existingId} is the pre-2026-12-04 starlight roadbed block, which a neighbor
+     * re-carve must leave in place. {@code null} (an id the block registry does not know) keeps
+     * the normal overwrite path.
+     */
+    static boolean isLegacyStarlightRoadbed(@javax.annotation.Nullable ResourceLocation existingId) {
+        return LEGACY_STARLIGHT_ROADBED.equals(existingId);
     }
 
     public static boolean touchesVault(int chunkZ) {

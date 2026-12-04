@@ -31,7 +31,6 @@ public final class TuningSettings {
             case SHAKE_INTERVAL -> Config.TRAIN_SHAKE_INTERVAL_SECONDS.get();
             case SHAKE_FORCE -> Config.TRAIN_SHAKE_FORCE_PN.get();
             case BRAKE_SIGNAL_CAP -> Config.TRAIN_BRAKE_SIGNAL_CAP.get();
-            case BRAKE_SOUND_SPEED_THRESHOLD -> Config.TRAIN_BRAKE_SOUND_SPEED_THRESHOLD.get();
             case DEADMAN_RADIUS -> Config.TRAIN_DEADMAN_RADIUS.get();
             case BOGIE_ROLL_TORQUE -> available(option) ? SimurailTuningBridge.get() : option.defaultValue();
             case SOILING_MULTIPLIER -> available(option) ? CarwashTuningBridge.get() : option.defaultValue();
@@ -102,7 +101,6 @@ public final class TuningSettings {
             case SHAKE_INTERVAL -> Config.TRAIN_SHAKE_INTERVAL_SECONDS.set(value);
             case SHAKE_FORCE -> Config.TRAIN_SHAKE_FORCE_PN.set((int) value);
             case BRAKE_SIGNAL_CAP -> Config.TRAIN_BRAKE_SIGNAL_CAP.set((int) value);
-            case BRAKE_SOUND_SPEED_THRESHOLD -> Config.TRAIN_BRAKE_SOUND_SPEED_THRESHOLD.set(value);
             case DEADMAN_RADIUS -> Config.TRAIN_DEADMAN_RADIUS.set(value);
             case COUPLER_REDSTONE -> Config.COUPLER_REDSTONE.set(!enabled);
             case COUPLER_SURVIVAL -> Config.ALLOW_SURVIVAL_COUPLER_INTERACTION.set(enabled);

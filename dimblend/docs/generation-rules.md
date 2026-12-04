@@ -120,7 +120,8 @@
 
 ### 星光（Eternal Starlight）
 
-- [x] 生成轨道：**标准宽轨**，1 格宽路基（`CorridorTrackProfile.STARLIGHT` = `eternal_starlight:polished_voidstone` + 宽度 1，只写 Y=63、z=0 一格；2026-11-02 用户口径，此前为「无路基」，仅影响新生成区块）
+- [x] 生成轨道：**标准宽轨**，1 格宽路基（`CorridorTrackProfile.STARLIGHT` = `eternal_starlight:chiseled_voidstone` + 宽度 1，只写 Y=63、z=0 一格；2026-12-04 起新生成铺雕纹虚空石，此前为 `eternal_starlight:polished_voidstone`）
+  - 旧路基保留：`OakTrackCorridor.placeLoadedVaultNeighbors` 的 3×3 邻块重刻给 `writeFoundation` 传保留标志，逐格先读这块 `ChunkAccess#getBlockState`（不 `getChunk`、不触发未生成区块加载），既有磨制虚空石原样跳过；首轮生成、mirage 与其它 lane 照新材质写。因此已生成的星光区块不会因为邻块重刻被换成雕纹虚空石
 - [x] 时间锁定 14000（取「时间锁定」备选；只管昼夜读数，不管天体位置）
 - [x] 天气锁定晴（只锁原版雨/雷；ES 自有 `Weathers` 由 `StarlightWeatherController` 单独驱动，两者不互写状态）
 - [x] 恢复星光天空（`RotatingDimensionEffects`：相机所在群系属于 eternal_starlight 时委托 `ESSkyRenderer`——死星/自定义星场/`SkyType.NONE`/云高 160；ES 天空把死星钉在 12500，与 14000 时间锁解耦）

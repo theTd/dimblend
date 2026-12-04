@@ -7,7 +7,9 @@ import java.util.UUID;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
+import net.neoforged.neoforge.registries.DeferredHolder;
 
 /**
  * The ender brake of the Dragon Chase (requirements.md §3.4): forced brake + overloaded powertrain
@@ -46,6 +48,19 @@ public final class TrainBrakeServiceImpl implements TrainBrakeService {
     }
 
     /**
+     * Generation token of the current ender latch on {@code carriage}, or 0 when it is not
+     * ender-latched. This is the frozen {@code dimblend.api.TrainBrakeService#enderBrakeToken}
+     * contract (the Dragon Chase's held breath curtain compares it so a second latch at the same
+     * coordinates can never inherit the previous curtain).
+     *
+     * <p>Kept without {@code @Override} so this module still compiles when the core's default
+     * method is merged in later; it overrides it as soon as the interface declares it.</p>
+     */
+    public long enderBrakeToken(ServerLevel level, UUID carriage) {
+        return TrainDeadmanBrake.enderToken(level, carriage);
+    }
+
+    /**
      * One ordinary brake application heard by every player on the server (I21).
      *
      * <p>User decision of 2026-11-18: "whole map" is literally every online player in every
@@ -54,35 +69,42 @@ public final class TrainBrakeServiceImpl implements TrainBrakeService {
      * (about 16 blocks), so this sends the packet to each player at their own position with a
      * shared seed: the volume does not fall off with distance and everyone hears the same
      * one-shot.</p>
+     *
+     * <p>Batch 1204: this is the <b>chase brake car coupling</b> announcement and keeps the
+     * legacy {@code train_brake.ogg} through the dedicated {@code brake_car_couple} sound event;
+     * the ordinary sustained brake sound now uses {@code train_brake} (the new
+     * {@code train_break_normal.ogg}).</p>
      */
     @Override
     public void playGlobalNormalBrakeSound(ServerLevel level) {
-        broadcast(level, NORMAL_VOLUME, TrainSpeedGateMath.NORMAL_BRAKE_PITCH);
+        broadcast(level, ModSounds.BRAKE_CAR_COUPLE, NORMAL_VOLUME, TrainSpeedGateMath.NORMAL_BRAKE_PITCH);
     }
 
     /**
-     * I22: the ender brake announcement, played exactly once per newly latched consist
-     * ({@link TrainDeadmanBrake#latchConsist} on the {@code !next.equals(previous)} edge).
+     * I22: the ender brake announcement, played exactly once per ender-latch rising edge
+     * ({@link TrainDeadmanBrake#latchConsist} when carriages newly enter the ender set).
      *
      * <p>Deliberately <b>not</b> gated on speed: the train may already be stopped by the latch,
-     * yet the debuff must still be audible. Uses the ordinary {@code train_brake} event at the
-     * emergency pitch {@link TrainSpeedGateMath#EMERGENCY_BRAKE_PITCH} (0.5), at a slightly
-     * higher volume than an ordinary application so the latch announcement is distinguishable
-     * from the bogey's own edge sound.</p>
+     * yet the debuff must still be audible. Uses the dedicated {@code ender_brake} event
+     * ({@code train_break_ender.ogg}) at the recorded pitch
+     * {@link TrainSpeedGateMath#EMERGENCY_BRAKE_PITCH} (1.0), at a slightly higher volume than an
+     * ordinary application so the latch announcement is distinguishable from the bogey's own edge
+     * sound.</p>
      */
     public static void playGlobalEnderBrakeSound(ServerLevel level) {
-        broadcast(level, ENDER_VOLUME, TrainSpeedGateMath.EMERGENCY_BRAKE_PITCH);
+        broadcast(level, ModSounds.ENDER_BRAKE, ENDER_VOLUME, TrainSpeedGateMath.EMERGENCY_BRAKE_PITCH);
     }
 
     /**
-     * One {@code train_brake} one-shot for the whole server, each listener's own position as the
-     * source and a shared seed; config / missing sound gate applies.
+     * One announcement one-shot for the whole server, each listener's own position as the source
+     * and a shared seed; config / missing sound gate applies.
      */
-    private static void broadcast(ServerLevel level, float volume, float pitch) {
-        if (!Config.TRAIN_SOUNDS.get()) {
+    private static void broadcast(ServerLevel level, DeferredHolder<SoundEvent, SoundEvent> sound,
+                                  float volume, float pitch) {
+        if (!Config.isLoaded() || !Config.TRAIN_SOUNDS.get()) {
             return;
         }
-        if (!ModSounds.TRAIN_BRAKE.isBound()) {
+        if (sound == null || !sound.isBound()) {
             return;
         }
         long seed = level.getRandom().nextLong();
@@ -90,7 +112,7 @@ public final class TrainBrakeServiceImpl implements TrainBrakeService {
             if (player.connection == null) {
                 continue;
             }
-            player.connection.send(new ClientboundSoundPacket(ModSounds.TRAIN_BRAKE, SoundSource.BLOCKS,
+            player.connection.send(new ClientboundSoundPacket(sound, SoundSource.BLOCKS,
                     player.getX(), player.getY(), player.getZ(), volume, pitch, seed));
         }
     }

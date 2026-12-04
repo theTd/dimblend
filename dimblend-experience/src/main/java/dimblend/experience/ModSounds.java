@@ -18,9 +18,15 @@ public final class ModSounds {
     /** E2：转向架行进声（每秒一条脉冲，速度映射音量/音调）。 */
     public static final DeferredHolder<SoundEvent, SoundEvent> BOGEY_TRACK_LOOP =
             register("bogey_track_loop");
-    /** E3：施加刹车（刹车强度 0→正 沿）。 */
+    /** E3：施加刹车（刹车强度 0→正 沿）；批次 1204 起素材换成普通刹车 `train_break_normal.ogg`，音量/音调 1.0。 */
     public static final DeferredHolder<SoundEvent, SoundEvent> TRAIN_BRAKE =
             register("train_brake");
+    /** 批次 1204：龙追刹车车厢钩挂播报（沿用旧 `train_brake.ogg`，只由 `playGlobalNormalBrakeSound` 使用）。 */
+    public static final DeferredHolder<SoundEvent, SoundEvent> BRAKE_CAR_COUPLE =
+            register("brake_car_couple");
+    /** 批次 1204：末影刹车播报（新素材 `train_break_ender.ogg`，全服、无速度门、1.0 音调）。 */
+    public static final DeferredHolder<SoundEvent, SoundEvent> ENDER_BRAKE =
+            register("ender_brake");
     /** E4：松闸泄气（刹车强度 正→0 沿）。 */
     public static final DeferredHolder<SoundEvent, SoundEvent> BRAKE_RELEASE =
             register("brake_release");

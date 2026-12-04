@@ -35,6 +35,8 @@ public final class DimBlendClient {
         TuningNetwork.SNAPSHOT_RECEIVER.install(TuningClient::receive);
         TuningNetwork.PERF_REPORT_RECEIVER.install(TuningClient::receivePerfReport);
         TrainDeadmanNetwork.LATCH_RECEIVER.install(payload -> ClientDeadmanLatch.set(payload.dim(), payload.carriages()));
+        // 批次 1204：普通刹车持续声的 START/STOP 收件人（同一 registrar "3"）
+        TrainDeadmanNetwork.BRAKE_SOUND_RECEIVER.install(TrainBrakeSoundClient::apply);
         MinimumSpeedSync.ACTIVE_RECEIVER.install(ClientMinimumSpeedState::accept);
         NicknameNetwork.SYNC_RECEIVER.install(payload -> ClientNicknames.replaceAll(payload.nicknames()));
         ExplorationNetwork.TIER_RECEIVER.install(payload -> ClientFarCurseTier.set(payload.tier()));
@@ -60,12 +62,12 @@ public final class DimBlendClient {
         // CameraCapture 相机提示（同样只按注册名判定，不解析第三方类型）
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(CameraTooltips::onItemTooltip));
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(NvgTooltips::onItemTooltip));
-        event.enqueueWork(() -> {
-            if (net.neoforged.fml.ModList.get().isLoaded("cold_sweat")) {
-                net.minecraft.client.Minecraft.getInstance().execute(
-                        dimblend.experience.compat.coldsweat.SoulspringLampClientOverrides::register);
-            }
-        });
+        // E5c 万用表：日历帧接收槽（MultimeterHud 引用 ColdSweat 类型，仅在场时安装；
+        // 未安装时 ClientPayloadReceiver 的默认 sink 是空操作，包照收不误）
+        if (net.neoforged.fml.ModList.get().isLoaded("cold_sweat")) {
+            dimblend.experience.compat.multimeter.MultimeterSeasonNetwork.RECEIVER
+                    .install(dimblend.experience.client.MultimeterHud::acceptSeason);
+        }
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(
                 dimblend.experience.compat.starlight.CrystalbornCatalystTooltips::onItemTooltip));
         // TACZ 弹匣余量 HUD：仅在 TACZ 在场时注册轮询。
@@ -97,6 +99,9 @@ public final class DimBlendClient {
                     ClientMinimumSpeedState.reset();
                     if (net.neoforged.fml.ModList.get().isLoaded("create")) {
                         TrainHornClient.reset();
+                    }
+                    if (net.neoforged.fml.ModList.get().isLoaded("cold_sweat")) {
+                        dimblend.experience.client.MultimeterHud.reset();
                     }
                     dimblend.experience.compat.connected.LinkedTransmitterDiagnostics.reset();
                 }));
@@ -145,6 +150,13 @@ public final class DimBlendClient {
             event.registerBelowAll(
                     net.minecraft.resources.ResourceLocation.fromNamespaceAndPath(DimBlend.MODID, "nvg_battery_fade"),
                     NvgBatteryFadeLayer::render);
+        }
+        // E5c 万用表读数（时钟 + 日历）必须画在 ColdSweat 世界温度量规之上；图层内部自己判
+        // 装备/配置/旁观/F1，不在这里重复。
+        if (net.neoforged.fml.ModList.get().isLoaded("cold_sweat")) {
+            event.registerAboveAll(
+                    net.minecraft.resources.ResourceLocation.fromNamespaceAndPath(DimBlend.MODID, "multimeter_hud"),
+                    dimblend.experience.client.MultimeterHud::render);
         }
     }
 

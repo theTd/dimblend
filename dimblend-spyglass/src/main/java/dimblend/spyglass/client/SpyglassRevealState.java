@@ -1,109 +1,73 @@
 package dimblend.spyglass.client;
 
-import com.mojang.blaze3d.shaders.FogShape;
-import dimblend.spyglass.DimBlendSpyglass;
-import net.minecraft.client.renderer.FogRenderer;
+import dimblend.spyglass.structure.SpyglassDistance;
+import javax.annotation.Nullable;
+import net.minecraft.client.Minecraft;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.level.material.FogType;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.EventPriority;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.client.event.ViewportEvent;
 
 /**
- * The player's live reveal distance and the terrain fog band last observed on the client.
+ * Whether the spyglass ring may be drawn at all, evaluated from the <b>current</b> frame.
  *
- * <p>Vanilla computes the terrain fog planes once per frame in {@code FogRenderer.setupFog}
- * ({@code LevelRenderer.java:949}); for the non-foggy case the start is
- * {@code R - clamp(R / 10, 4, 64)} and the end is {@code R}, with {@code R} the effective render
- * distance in blocks ({@code FogRenderer.java:267-275}, {@code GameRenderer.java:982-984,1232}). A
- * structure inside loaded terrain is otherwise covered by that fog, so the spyglass uses exactly the
- * distance the client already fades the terrain at: everything from there to 1024 blocks is shown,
- * instead of a fixed 256-block inner edge.
+ * <p>The ring is a fixed 64–1024 block band ({@link SpyglassDistance}); nothing here depends on the
+ * terrain fog. That is deliberate: the feature used to mirror {@code FogRenderer}'s terrain planes
+ * and therefore disappear whenever the fog pass reported a non-terrain mode, a negative near plane,
+ * or simply did not fire for a frame — an invisible dependence on a rendering detail that has
+ * nothing to do with what the spyglass shows.
  *
- * <p>NeoForge fires {@link ViewportEvent.RenderFog} from {@code FogRenderer.setupFog} through
- * {@code ClientHooks.onFogRender} <b>after</b> the plane distances are computed and only lets a
- * cancelled event replace them, so an unmodified event exposes vanilla's fog start, end and shape.
- * Listening at {@link EventPriority#LOWEST} observes the values after every other listener.
+ * <p>What still blocks the ring is the player's own sight: vanilla shortens the fog to five blocks
+ * under blindness and darkness, so a spyglass that drew marks at six hundred blocks would be lying
+ * about what the player can perceive. Both effects are read from the camera entity, which is the
+ * entity the player is actually looking through (their own body, or the mob they spectate).
  *
- * <p>The recorded band still decides whether the feature is shown at all; no structure geometry is
- * drawn, so the values only gate the {@code ?}/{@code !} marks, the distance text and the arrow.
+ * <p>No event listener, no cached state: {@link #isEnabled()} is a pure read of
+ * {@link Minecraft#getCameraEntity()} for the frame being drawn, so a missing fog event or a
+ * non-normal fog can never leave the value stale.
  *
- * <p>Reveal is enabled only for {@link FogRenderer.FogMode#FOG_TERRAIN} with
- * {@link FogType#NONE} and no blindness/darkness effect. Every other fog (water, lava, powder snow)
- * and the blindness/darkness fog functions replace the terrain fog with a short-range effect fog
- * whose start has nothing to do with the render distance; showing far structures through it would be
- * wrong, so the spyglass draws nothing at all then.
- *
- * <p>Client main thread only (the fog event, the level pass and the level clear all run there); the
- * value is a couple of plain fields.
+ * <p>Deliberately <b>not</b> an {@code @EventBusSubscriber}: this class has no
+ * {@code @SubscribeEvent} method, and NeoForge's {@code AutomaticEventSubscriber} throws
+ * {@code IllegalArgumentException} at mod construction for exactly that shape on
+ * {@code Dist.CLIENT} — a crash the feature does not earn by having nothing to listen to.
  */
-@EventBusSubscriber(modid = DimBlendSpyglass.MODID, value = Dist.CLIENT)
 public final class SpyglassRevealState {
-    /** The client main thread owns these (fog event, level passes, sender, level clear). */
-    private static boolean enabled;
-    private static float revealDistanceBlocks;
-    private static float fogEndBlocks;
-    private static FogShape fogShape = FogShape.SPHERE;
 
-    @SubscribeEvent(priority = EventPriority.LOWEST)
-    public static void onRenderFog(ViewportEvent.RenderFog event) {
-        if (event.getMode() != FogRenderer.FogMode.FOG_TERRAIN) {
-            // The sky pass uses its own [0, R] fog; only the terrain pass matches the loaded terrain.
-            return;
-        }
-        if (event.getType() != FogType.NONE || hasBlockingEffect(event.getCamera().getEntity())) {
-            enabled = false;
-            return;
-        }
-        float start = event.getNearPlaneDistance();
-        if (!Float.isFinite(start) || start < 0.0F) {
-            enabled = false;
-            return;
-        }
-        enabled = true;
-        revealDistanceBlocks = start;
-        fogEndBlocks = event.getFarPlaneDistance();
-        FogShape shape = event.getFogShape();
-        fogShape = shape != null ? shape : FogShape.SPHERE;
-    }
-
-    private static boolean hasBlockingEffect(Entity cameraEntity) {
-        // The vanilla blindness/darkness fog functions shorten the fog to 5 blocks; the reveal
-        // distance would be meaningless, so the feature is off while either effect is active.
-        return cameraEntity instanceof LivingEntity living
-                && (living.hasEffect(MobEffects.BLINDNESS) || living.hasEffect(MobEffects.DARKNESS));
-    }
-
-    /** True when the last terrain fog pass was a plain, unobstructed distance fog. */
+    /** True when the ring should be drawn for the frame being rendered. */
     static boolean isEnabled() {
-        return enabled;
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level == null) {
+            return false;
+        }
+        Entity eye = minecraft.getCameraEntity();
+        if (eye == null) {
+            eye = minecraft.player;
+        }
+        return isEligible(eye);
     }
 
-    /** The terrain fog start in blocks recorded by the last terrain pass; only valid when enabled. */
-    static double revealDistanceBlocks() {
-        return revealDistanceBlocks;
+    /**
+     * Pure eligibility rule: an eye entity exists and neither blinding effect is on it.
+     *
+     * <p>{@code null} means there is no eye to judge (no level, no player): nothing is shown.
+     */
+    static boolean isEligible(@Nullable Entity eye) {
+        if (eye == null) {
+            return false;
+        }
+        return !blockedByEffect(hasBlindness(eye), hasDarkness(eye));
     }
 
-    /** The terrain fog end in blocks recorded by the last terrain pass; only valid when enabled. */
-    static float fogEndBlocks() {
-        return fogEndBlocks;
+    /** Pure rule, exposed so the effect matrix is pinned by a test instead of by a live client. */
+    static boolean blockedByEffect(boolean blindness, boolean darkness) {
+        return blindness || darkness;
     }
 
-    /** The terrain fog shape recorded by the last terrain pass; only valid when enabled. */
-    static FogShape fogShape() {
-        return fogShape;
+    private static boolean hasBlindness(Entity eye) {
+        return eye instanceof LivingEntity living && living.hasEffect(MobEffects.BLINDNESS);
     }
 
-    /** Forgets the values: nothing is shown before the first terrain pass after joining a level. */
-    static void reset() {
-        enabled = false;
-        revealDistanceBlocks = 0.0F;
-        fogEndBlocks = 0.0F;
-        fogShape = FogShape.SPHERE;
+    private static boolean hasDarkness(Entity eye) {
+        return eye instanceof LivingEntity living && living.hasEffect(MobEffects.DARKNESS);
     }
 
     private SpyglassRevealState() {

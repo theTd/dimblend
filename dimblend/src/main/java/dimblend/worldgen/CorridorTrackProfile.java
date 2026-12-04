@@ -46,7 +46,9 @@ public enum CorridorTrackProfile {
     NETHER(wide("track_blackstone_wide"), vanilla("blackstone"), 3),
     END(wide("track_phantom_wide"), vanilla("cobblestone"), 0),
     TWILIGHT(wide("track_create_andesite_wide"), vanilla("cobblestone"), 7),
-    STARLIGHT(wide("track_create_andesite_wide"), mod("eternal_starlight", "polished_voidstone"), 1),
+    // 星光 lane 2026-12-04 起新生成铺雕纹虚空石；旧世界已铺过的磨制虚空石只在
+    // OakTrackCorridor.placeLoadedVaultNeighbors 的邻块重刻里保留（见该类 LEGACY_STARLIGHT_ROADBED）。
+    STARLIGHT(wide("track_create_andesite_wide"), mod("eternal_starlight", "chiseled_voidstone"), 1),
     OTHERSIDE(wide("track_create_andesite_wide"), vanilla("polished_deepslate"), 1),
     AETHER(wide("track_tieless_wide"), vanilla("cobblestone"), 0),
     VOIDSCAPE(wide("track_tieless_wide"), vanilla("cobblestone"), 0),

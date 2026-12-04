@@ -26,6 +26,9 @@ public final class AmmoModServerActions {
         if (player == null || player.isSpectator()) {
             return false;
         }
+        if (dimblend.experience.compat.tacz.UnderwaterGunHands.isUnderwaterWithGun(player)) {
+            return false;
+        }
         Inventory inventory = player.getInventory();
         int containerSize = inventory.getContainerSize();
         if (attachmentSlotIndex < 0 || attachmentSlotIndex >= containerSize) {
@@ -80,6 +83,9 @@ public final class AmmoModServerActions {
     /** 把主手枪上的有效弹种取回背包；背包塞不下时拒绝并提示（不在枪上销毁）。 */
     public static boolean unload(ServerPlayer player, int gunSlotIndex) {
         if (player == null || player.isSpectator()) {
+            return false;
+        }
+        if (dimblend.experience.compat.tacz.UnderwaterGunHands.isUnderwaterWithGun(player)) {
             return false;
         }
         Inventory inventory = player.getInventory();

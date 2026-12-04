@@ -104,6 +104,9 @@ public final class DragonChaseGameTests {
 
     public static void register(RegisterGameTestsEvent event) {
         event.register(DragonChaseGameTests.class);
+        // §3.4 batch 1204: held breath curtains keep their own world-level checks beside this suite
+        // (same fixture, same -PwithDragonChaseGameTest gate, separate batches).
+        event.register(ChaseBreathCurtainGameTests.class);
     }
 
     private static ServerLevel rotating(GameTestHelper helper) {

@@ -32,12 +32,18 @@ import net.minecraft.world.phys.AABB;
  * without an implementation; the requirement's outcome is "the zone is consumed"). The nest is
  * skipped: it flies ahead of the train and must never eat its own dragon's cloud.
  *
+ * <p><b>The consumed wall keeps standing (§3.4, batch 1204).</b> The trigger box is combat, but
+ * the wall's world plane ({@code zone.minX}) is where the train actually crossed. When the latch
+ * really fired and the service reports a non-zero generation token, the zone is also handed to
+ * {@link HeldBreathCurtains} at that same plane with the same octagon cross-section: the particles
+ * keep falling (at double density) until the brake is released, without any second trigger.
+ *
  * <p>Particles are sent per player with {@code overrideLimiter = true}, so the cloud stays visible
  * out to 512 blocks instead of being culled at vanilla's 32-block particle range.
  */
 final class ChaseBreathZones {
     /** Horizontal reach of the curtain's own particles (the client's far-particle limit is 512). */
-    private static final double PARTICLE_RADIUS = 256.0D;
+    static final double PARTICLE_RADIUS = 256.0D;
 
     static void tick(ServerLevel level, DragonChaseSavedData data, List<ChaseTrackScan.Car> consist,
             Set<UUID> participants) {
@@ -57,9 +63,16 @@ final class ChaseBreathZones {
                 if (!trigger.intersects(car.box())) {
                     continue;
                 }
-                TrainBrakeService.get().latch(level, car.id());
+                // §3.4 batch 1204: the latch must land BEFORE the combat zone is consumed; only a
+                // real latch with a live generation may leave a visual wall behind. A false return
+                // (service absent, consist not found) or a 0 token keeps today's "consume and stop".
+                boolean latched = TrainBrakeService.get().latch(level, car.id());
                 iterator.remove();
                 data.setDirty();
+                if (latched) {
+                    HeldBreathCurtains.register(level, breath.minX(), car.id(),
+                            TrainBrakeService.get().enderBrakeToken(level, car.id()));
+                }
                 break;
             }
         }

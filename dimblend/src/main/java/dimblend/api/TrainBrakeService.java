@@ -25,6 +25,14 @@ public interface TrainBrakeService {
     boolean isLatched(ServerLevel level, UUID carriage);
 
     /**
+     * Returns the non-zero monotonic ender-brake latch generation token for the consist containing
+     * {@code carriage}, or {@code 0L} when not currently ender-latched (or unavailable).
+     */
+    default long enderBrakeToken(ServerLevel level, UUID carriage) {
+        return 0L;
+    }
+
+    /**
      * Plays the normal train brake sound once to every player in {@code level}, without distance
      * attenuation (used when a chase brake car couples onto the player's train).
      */
