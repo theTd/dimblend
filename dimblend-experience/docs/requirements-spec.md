@@ -72,6 +72,16 @@
 > 充能/取消充能（不再换类型），只有扳手充能发红石粒子（新开关 `couplerChargeParticles`，
 > 默认开）；②扳手充能的车钩在断钩且附近 2 格内没有其他 sable 车钩时自动取消充能。
 > 实现复用 Simurail 的 `isPowered()` 解锁语义，不另砌断钩物理；红石解锁（E5）保持不变。
+> 2026-12-04（批次 1204，E3 持续刹车声 + 末影声拆分）：普通施闸声由「单架沿 + 可调速度门」
+> 重做为真实联挂编组级一次性持续声（有效信号 ON 且编组最大速度严格 >4 m/s 起播；
+> <2 m/s / 真实松闸 / 末影锁存 / `trainSounds` 关闭发同 epoch STOP，客户端 20 tick 线性
+> 淡出；同一连续信号周期不重播，只有真实松闸重置）；客户端每车架一条
+> `TrainBrakeSoundInstance` 逐 tick 跟随 Sable 位姿，网络包 `TrainBrakeSoundPayload`
+> （registrar "2"→"3"，≤48 条有限坐标源）；`trainBrakeSoundSpeedThreshold` 与 /dbx
+> 面板项作废（快照协议 "35"）。末影刹车播报改为 `ender_brake` 事件（新素材
+> `train_break_ender.ogg`，1.0 音调、全服、无速度门、仅 `ENDER_LATCHED` 从无到有一次），
+> 龙追刹车车厢钩挂播报保留旧 `train_brake.ogg`（新事件 `brake_car_couple`）；末影锁存新增
+> per-carriage 单调 generation token（`TrainBrakeService#enderBrakeToken`，供龙息幕墙区分轮次）。
 
 ## 0. 环境基线
 
@@ -567,25 +577,33 @@
   -1dBFS，保循环无缝）：brake_release +8.9dB、electric_motor_loop +11.1dB、
   electric_motor_stopping +6.5dB、train_brake +22.8dB；
   bogey_track_loop（峰值 -0.7）与 startup（峰值 0.0）已满幅未动
-- E3 刹车时播放刹车音效，**音阶 1.0、音量 0.5**（v1.4 拍板音阶 1.0；
-  2026-09-23 用户条目音量减半：代码 `BRAKE_VOLUME=0.5`）；
-  **v1.8 引入速度门，v1.19 起仅 |visualSpeed| &gt; `trainBrakeSoundSpeedThreshold` 时播放**
-  （阈值默认 2.0 m/s、0-64 经 /dbx 面板按 0.1 调节；等于阈值不播；沿基线仍更新，
-  低速施闸后加速不补沿。松闸 E4 不受此门）
+- E3 刹车持续声（**批次 1204 重做，取代 v1.8/v1.19 的「单架沿 + 可调速度门」**）：
+  **音阶 1.0、音量 0.5**（v1.4 音阶拍板；2026-09-23 音量减半；2026-12-05 用户交付定稿
+  素材 `train_break_normal.ogg`，事件 `train_brake` 不再借用 `train_brake.ogg`，
+  末影刹车音调同时调回 1.0）。服务端每
+  `ServerLevel` 每 tick 聚合一次**真实联挂编组**（`TrainDeadmanBrake.brakeSoundGroups`：
+  自动车钩真实 partner 闭包，与 E7' 同口径；chase/reward 非乘务车自己的样本剔除，
+  未组装单架保留独立回退）。任一车架有效信号 `getBrakeStrength() > 1e-6` 且编组
+  最大 |visualSpeed| 严格 > 4 m/s → 纯状态机 `TrainBrakeSoundState` 发一次 START
+  （新单调 epoch，最多 48 条车架声源，近邻 4 m 同网格合并，按听众距离截断）。
+  严格 < 2 m/s、真实信号 OFF、`ENDER_LATCHED`、`trainSounds` 关闭或来源失效 →
+  同 epoch 一次 STOP；正好 4.0/2.0 维持原状态。只有真实普通信号 OFF 才回到 ARMED；
+  持续 ON 期间跨低速/再提速、跨末影锁存解除都留在 PLAYED（同一连续信号周期只响
+  一次，素材自然播完不重播）。编组并/拆按重叠车厢 UUID 继承 PLAYED，合并保留最老
+  epoch 并为被取代 token 发 STOP；短时卸载 40 tick 内保留，超时才 STOP。客户端每
+  车架一条 `TrainBrakeSoundInstance`（loop=false、音量 0.5、音调 1.0），每 tick 用
+  本地 Sable `logicalPose()` 把 plot 坐标正变换到世界，跟踪不到子层级时退回包内
+  世界坐标；STOP 后 20 tick 线性淡出。网络包 `TrainBrakeSoundPayload`（PLAY S2C，
+  registrar "2"→"3"：bounded START/STOP enum、维度、epoch、≤48 条有限坐标源；
+  旧 epoch 的 STOP 停不掉新 token）。`trainBrakeSoundSpeedThreshold` /
+  `isBrakeAudible` / /dbx 面板项已删除
 - E4 解除刹车时播放泄气阀音效（v1.2 确认**保留**，`brake_release` 维持原参数：音量 1.0、音阶 1.0）
-- E3/E4 触发沿：刹车强度 0→正施闸播 `train_brake`，正→0 松闸播 `brake_release`
-  （服务端沿检测；强度读运行 jar 实有的 `getBrakeStrength()`，新版源码的
-  `getGroupBrakeStrength()` 在运行 jar 中不存在，见已知限制）。
-  **根因修复（2026-09-23 用户回标"未实现"成立）**：① 触发从
-  `sable$physicsTick` 移到服务端 `tick()` RETURN——物理步进在列车静置/休眠时
-  不跑，刹停车辆的沿会被漏掉，tick 分支每游戏 tick 常跑；② 播音坐标须先
-  `Sable.HELPER.projectOutOfSubLevel` 投影到世界坐标（`AutomaticCouplerBlockEntity`
-  同型），转向架 `getBlockPos()` 是子层级局部坐标，服务端 `playSound` 不做路由，
-  此前声音落在 plot 区、车旁听不见。沿仍在受电车架自身上检测
-  （运行 jar 无编组级刹车传播），但触发后经 `TrainBrakeBroadcast` 向同列整车补播
-  （注册表内距沿位置 ≤120m 且 |visualSpeed| 差 ≤1.5m/s 的成员逐个播音，单次上限 48；
-  2026-09-24 实测：此前只响受电单架，判失败）：每个沿整列各位置都播，即"所有车架都会播放"。
-  已知接受项：同速并排邻车可能误播；静置施闸时全员速度为 0，天然同窗。
+- E3/E4 触发沿（E4 部分不变）：服务端 `tick()` RETURN 逐架采样松闸沿（正→0）；
+  2026-09-23 根因修复保持：① 触发从 `sable$physicsTick` 移到服务端 `tick()`（静置/
+  休眠列车不断沿）；② 播音坐标先 `Sable.HELPER.projectOutOfSubLevel` 投影到世界坐标
+  （转向架 `getBlockPos()` 是子层级局部坐标）。松闸沿经 `TrainBrakeBroadcast` 向同列
+  车架补播（半径 120m + |visualSpeed| 差 ≤1.5m/s，单次上限 48，5 tick 同维去重；
+  同速并排邻车误播为 E4 接受项）。普通施闸声不再走单架沿广播（见 E3）
 - E5 取消自动车钩的红石信号解锁机制（用户拍板：仅车钩，贯通框 `GangwayFrame`
   的同类红石断开逻辑不动）；实现为 `AutomaticCouplerBlock.neighborChanged`
   HEAD 取消，`simurail` 在场条件加载，新开关 `couplerRedstone`（默认开）
@@ -638,7 +656,8 @@
   已知接受项：强制值按进入锁存时容量快照反算，之后网络拓扑变化（增源扩容 >1.5 倍）
   可能不再过量，不追踪刷新；维度卸载/重进时表随 BE 清，扫描周期内补算（至多 0.5 秒
   窗口按真实 impact 计）。不加配置键（E7' 总开关 trainDeadmanBrake 覆盖）。
-  锁存车厢 UUID 完整快照经 `DeadmanLatchPayload` S2C 广播（协议版本 2；进服/换维度由 `TrainDeadmanSync`
+  锁存车厢 UUID 完整快照经 `DeadmanLatchPayload` S2C 广播（registrar 协议版本 3——批次 1204
+  在同一 registrar 增加 `TrainBrakeSoundPayload`，旧版 "2" 双端拒绝；进服/换维度由 `TrainDeadmanSync`
   补发），锁存期间客户端仅在已锁存车厢的转向架播 `PORTAL` 粒子（E6 同参数：y-1 上方 5x5、
   每格每 tick 40%、下坠初速 -0.25——2026-10-15 用户拍板范围 3x3→5x5、密度翻倍，两功能同步改）。新开关 `trainDeadmanBrake`（默认开；
   关闭即解除全部锁存并广播）。simurail 缺席时 mixin 不应用、无登记即无扫描，
@@ -740,7 +759,9 @@
 | 文件名（放入 `src/main/resources/assets/dimblend_experience/sounds/`） | 用途 | 循环性 |
 |---|---|---|
 | `bogey_track_loop.ogg` | E2 行进声（每秒脉冲；2026-09-24 素材换 `train-running (2)`，1.14 秒立体声） | 单次短音 |
-| `train_brake.ogg` | E3 刹车 | 触发式 |
+| `train_break_normal.ogg` | E3 普通刹车持续声（用户 2026-12-05 交付的定稿素材，10.01 秒单声道；事件 `train_brake`，音量 0.5、音调 1.0） | 单次长音（状态机，自然播完不重播） |
+| `train_break_ender.ogg` | 末影刹车播报（用户 2026-12-05 交付的定稿素材，5.01 秒立体声；事件 `ender_brake`，音量 0.65、音调 1.0、全服、无速度门） | 单次音（one-shot） |
+| `train_brake.ogg` | 龙追刹车车厢钩挂播报（事件 `brake_car_couple`，保留旧素材；批次 1204 起不再映射 `train_brake` 事件） | 触发式 |
 | `brake_release.ogg` | E4 泄气阀 | 触发式 |
 | `electric_motor_loop.ogg` | D4 马达运转（须单声道：立体声不做距离衰减；2026-09-24 素材换 `motor_running (1)`，1.32 秒，降混 + 增益 +11dB） | 单次音，运转期间每 5 tick 起一条（忽略时长） |
 
@@ -1078,6 +1099,7 @@
 | assemblerGuard | F1 | true |
 | portableEngineExclusivity | F2（便携引擎整网唯一，零转速也算同网） | true |
 | trainSounds | E2/E3/E4 | true |
+| trainBrakeSoundSpeedThreshold | （v35 作废：批次 1204 改为编组级 4/2 m/s 常量规则，键自动清除） | — |
 | wideGaugeParticles | E6（纯客户端视觉） | true |
 | offStructureTeleport | （v1.18 作废：E7 离结构传送已重做，键自动清除） | — |
 | trainDeadmanBrake | E7'（无人值守编组刹车锁存，仅 rotating；关闭即解除全部锁存） | true |
@@ -1210,7 +1232,7 @@
 - D2 映射后马达实际转速 ≠ 滚动面板显示值（规格固有结果，面板保留原设定）
 - **D3 口径细化（复核在案）**：面板 |设定|≤4rpm 时按面板直通——面板设为 2rpm 时全信号档实际 2rpm，低于 D3 的"最低 4rpm"下限。"最低 4rpm"约束的是**映射公式**的输出下限（信号 1 档 = 4rpm），非面板设定下限；如需面板低于 4 也钳到 4，需另行拍板
 - **E2-E4 运行 jar 差异（2026-09-19 字节码核实）**：spec E0 原拟"恢复 PhysicsBogeySounds 被注释的 track 通道"——**运行 jar 0.0.0-a 无 PhysicsBogeySounds 类**（新版源码才有），音效系从零实现。刹车强度运行 jar 为 `getBrakeStrength()D`（spec 依据新版源码写的 `getGroupBrakeStrength()` 不存在）；刹车状态不在渲染同步包内，E3/E4 只能服务端沿检测（2026-09-23 起挂服务端 `tick()`，见 E3/E4）
-- **E3/E4 升级风险 T1（2026-09-23 复核登记）**：新版 simurail 源码已有 `getGroupBrakeStrength` 组播语义（Axle 改调组播）；一旦升级 simurail，单红石输入将物理制动整列、但沿检测仍只在信号车架触发，"所有车架都会播放"即破。升级时须把沿检测切到组播强度（代价：同沿多车架合唱叠加需另行评估）
+- **E3/E4 升级风险 T1（2026-09-23 复核登记；批次 1204 收敛）**：新版 simurail 源码已有 `getGroupBrakeStrength` 组播语义（Axle 改调组播）。批次 1204 的普通施闸声已改为编组级聚合（每架仍读 `getBrakeStrength()`，但真实联挂编组只发一个 START，同沿多个车架不会再合唱）；E7' 的强制满刹是每架 RETURN 覆盖，组播后仍恒 1.0，无影响。升级时仍须重核松闸沿：组播会让同编组多个车架同时落沿，`TrainBrakeBroadcast` 的 5 tick/120m/同事件去重已保证合成一次
 - **E2 口径（v1.1 新映射）**：pitch 分段线性（2m/s→0.2、10→1.0、16→1.5；<2 静音、>16 钳制 1.5），音量固定 1.0，淡入淡出 100 tick；仍以同步的 visualSpeed（b/s）门控，不查 hasTrack（车轴字段客户端不更新，恒旧值）；脱线但仍有速度的车架会播循环——接受
 - **D4 口径（v1.1：阈值 16→64rpm）**：用户补供 startup/stopping 素材，实现为三态（启动→循环→停转）；启动音与循环同时起（启动音盖住循环头，不解析 ogg 时长）；行为开关开启时 CCA 原版马达声被整体静音替代
 - **E2 客户端 tick 前提**：客户端子层级客户绘图需 tick 转向架 BE（tick()V 客户端分支存在渲染插值代码，推定成立）——实机听音验证为最终实证

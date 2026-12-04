@@ -119,6 +119,54 @@ class StructureCandidatesTest {
                 () -> new StructureCandidates.ChunkWindow(0, 1, 0, 0));
     }
 
+    @Test
+    void aNonRotatingDimensionKeepsTheWholeWindow() {
+        StructureCandidates.ChunkWindow window =
+                new StructureCandidates.ChunkWindow(-99, -99, 99, 99);
+
+        // bandSize 0 is "no rotating regions here": the region span must be ignored entirely.
+        assertEquals(window, StructureCandidates.clampWindow(window, 0, 1000, 2000));
+        assertEquals(window, StructureCandidates.clampWindow(window, -1, 1000, 2000));
+    }
+
+    @Test
+    void aWindowInsideTheRegionIsUntouched() {
+        StructureCandidates.ChunkWindow window =
+                new StructureCandidates.ChunkWindow(-40, -99, 40, 99);
+
+        assertEquals(window, StructureCandidates.clampWindow(window, 2048, -128, 127));
+    }
+
+    @Test
+    void aWindowStraddlingTheBorderIsCutAtTheRegionEdge() {
+        StructureCandidates.ChunkWindow window =
+                new StructureCandidates.ChunkWindow(-99, -99, 99, 99);
+
+        StructureCandidates.ChunkWindow clamped =
+                StructureCandidates.clampWindow(window, 2048, 0, 127);
+
+        assertEquals(0, clamped.minX(), "the previous lane must not be read");
+        assertEquals(99, clamped.maxX());
+        assertEquals(-99, clamped.minZ(), "Z is not clipped: every lane spans the same Z range");
+        assertEquals(99, clamped.maxZ());
+    }
+
+    @Test
+    void aWindowBeyondTheBorderCollapsesInsteadOfInverting() {
+        StructureCandidates.ChunkWindow window =
+                new StructureCandidates.ChunkWindow(200, -5, 300, 5);
+
+        // Only reachable if a caller centres the window outside the player's own region: the
+        // constructor must not throw, and no chunk of the wrong lane may be scanned.
+        StructureCandidates.ChunkWindow clamped =
+                StructureCandidates.clampWindow(window, 2048, 0, 127);
+
+        assertEquals(127, clamped.minX());
+        assertEquals(127, clamped.maxX());
+        assertEquals(-5, clamped.minZ());
+        assertEquals(5, clamped.maxZ());
+    }
+
     private static ChunkPos potentialChunk(int chunkX, int chunkZ) {
         int cellX = Math.floorDiv(chunkX, SPACING);
         int cellZ = Math.floorDiv(chunkZ, SPACING);

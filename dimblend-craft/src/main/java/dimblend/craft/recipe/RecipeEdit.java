@@ -120,11 +120,26 @@ public sealed interface RecipeEdit {
      * （键存在则覆盖、不存在则新增，与网格规则的替换/添加一致），中间段必须已存在。
      * 编码失败、路径结构不符或解码失败时保留原配方并输出错误日志。</p>
      *
-     * @param recipeIds  精确配方 ID 集合（已按整合包配方文件核实）
-     * @param fieldEdits 字段路径 → 写入值
+     * @param recipeIds     精确配方 ID 集合（已按整合包配方文件核实）
+     * @param fieldEdits    字段路径 → 写入值
+     * @param requiredItems 写入的字段所引用的物品（前置存在的物品注册表 ID）。
+     *                      非空时执行器在应用本规则前逐个核对 {@code BuiltInRegistries.ITEM}：
+     *                      任何一个缺席（典型是开发实例没装对应 mod）就只跳过本规则、保留原配方，
+     *                      避免把不存在的物品 ID 写进 JSON 造成解码错误。空集合表示不设前置。
      */
     record ModifyRecipeFields(String label, Set<ResourceLocation> recipeIds,
-            Map<String, JsonElement> fieldEdits) implements FieldModify {
+            Map<String, JsonElement> fieldEdits, Set<ResourceLocation> requiredItems) implements FieldModify {
+
+        public ModifyRecipeFields {
+            recipeIds = Set.copyOf(recipeIds);
+            requiredItems = Set.copyOf(requiredItems);
+        }
+
+        /** 便捷构造：不声明物品前置（保留原三参数签名，既有调用点不受影响）。 */
+        public ModifyRecipeFields(String label, Set<ResourceLocation> recipeIds,
+                Map<String, JsonElement> fieldEdits) {
+            this(label, recipeIds, fieldEdits, Set.of());
+        }
 
         @Override
         public boolean matchesId(ResourceLocation recipeId) {

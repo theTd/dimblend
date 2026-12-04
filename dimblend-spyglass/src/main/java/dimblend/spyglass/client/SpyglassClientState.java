@@ -1,6 +1,7 @@
 package dimblend.spyglass.client;
 
 import dimblend.api.RegionLanes;
+import dimblend.api.WorldPositions;
 import dimblend.spyglass.DimBlendSpyglass;
 import dimblend.spyglass.net.SpyglassBusyHandlers;
 import dimblend.spyglass.net.SpyglassOtherMarksPayload;
@@ -13,6 +14,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import javax.annotation.Nullable;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
@@ -20,6 +22,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -37,8 +40,11 @@ import net.neoforged.neoforge.network.registration.NetworkRegistry;
  * filters it down to the exact display range around the player's <b>live</b> position on every frame.
  *
  * <p>The display ring is fixed at 64–1024 blocks. {@link SpyglassRevealState} still gates drawing:
- * while no terrain fog pass has run yet, or the camera is underwater/in lava/blind, the ring is
- * empty and nothing is drawn.
+ * while the eye is blind or in darkness, the ring is empty and nothing is drawn.
+ *
+ * <p>All positions here are <b>world</b> positions: {@link WorldPositions#projectToWorld} is called
+ * once per frame, so a player riding a Sable sub-level is measured from the world point the plot is
+ * posed at, the same point the server's snapshot was built around.
  */
 @EventBusSubscriber(modid = DimBlendSpyglass.MODID, value = Dist.CLIENT)
 public final class SpyglassClientState {
@@ -148,8 +154,7 @@ public final class SpyglassClientState {
         ResourceLocation currentDimension = minecraft.level.dimension().location();
         if (dimension == null) {
             // No snapshot for this level yet (first frames after joining). Do not clear every frame:
-            // that would also reset the reveal state and the "last sent" memo before the first
-            // snapshot arrives.
+            // that would also reset the "last sent" memo before the first snapshot arrives.
             return List.of();
         }
         if (!dimension.equals(currentDimension)) {
@@ -158,8 +163,13 @@ public final class SpyglassClientState {
         }
 
         boolean revealEnabled = SpyglassRevealState.isEnabled();
-        double playerX = minecraft.player.getX();
-        double playerZ = minecraft.player.getZ();
+        // One projection for this frame: the ring, the region lane and the selection guard all
+        // measure from the same world point, which is what the server built the snapshot around. On
+        // a Sable sub-level {@code player.getX()} is a plot coordinate and would put the whole ring
+        // in the wrong place.
+        Vec3 world = worldPosition(minecraft.level, minecraft.player.position());
+        double playerX = world.x;
+        double playerZ = world.z;
         int bandSize = RegionLanes.regionBandSize(minecraft.level);
         long frame = minecraft.getFrameTimeNs();
         if (frame == memoFrame
@@ -172,7 +182,8 @@ public final class SpyglassClientState {
         }
         List<StructureOutline> visible;
         if (!revealEnabled) {
-            // No terrain fog pass yet, or an effect/fluid fog: the spyglass shows nothing at all.
+            // The eye is blind or in darkness: the ring would claim to show what the player cannot
+            // perceive, so nothing is drawn.
             visible = List.of();
         } else {
             int playerBlockX = Mth.floor(playerX);
@@ -210,9 +221,6 @@ public final class SpyglassClientState {
         memoSnapshot = List.of();
         memoStructures = List.of();
         memoRevealEnabled = false;
-        // The fog state is per level: forget the observed values, so nothing is drawn until the first
-        // terrain fog pass of the new level.
-        SpyglassRevealState.reset();
         // A scan flag belongs to the level it was requested for; never let the measuring line survive
         // a dimension change or a disconnect.
         SpyglassBusyHandlers.reset();
@@ -243,6 +251,33 @@ public final class SpyglassClientState {
         if (minecraft.level == null || event.getLevel() == minecraft.level) {
             clear();
         }
+    }
+
+    /** Size of the accepted snapshot, for the client pipeline DEBUG line. */
+    static int snapshotSize() {
+        return structures.size();
+    }
+
+    /**
+     * The one client-side projection, shared by the snapshot filter, the mark publisher and the
+     * click guard.
+     *
+     * <p>{@link WorldPositions} maps a Sable sub-level ("plot") position to the world point its
+     * plot is posed at and returns the input untouched for an ordinary entity; a non-finite result
+     * would poison every distance, so it falls back to the raw position.
+     */
+    static Vec3 worldPosition(@Nullable Level level, Vec3 position) {
+        if (level == null) {
+            return position;
+        }
+        Vec3 projected = WorldPositions.projectToWorld(level, position);
+        if (projected == null
+                || !Double.isFinite(projected.x)
+                || !Double.isFinite(projected.y)
+                || !Double.isFinite(projected.z)) {
+            return position;
+        }
+        return projected;
     }
 
     private SpyglassClientState() {

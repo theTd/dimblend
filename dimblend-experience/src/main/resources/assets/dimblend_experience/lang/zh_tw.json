@@ -81,5 +81,12 @@
 	"tooltip.dimblend_experience.diesel_engine_piston_wrench_denied": "壞掉了 要先修好",
 	"tooltip.dimblend_experience.nvg.handcrafted": "純手搓 需要定期更換鏡片",
 	"tooltip.tacz.attachment.ammo_mod": "彈種",
-	"tooltip.dimblend_experience.ammo_mod.slot_hint": "裝在最左端的「彈種」槽，只改彈道特性，不佔彈匣槽"
+	"tooltip.dimblend_experience.ammo_mod.slot_hint": "裝在最左端的「彈種」槽，只改彈道特性，不佔彈匣槽",
+	"item.dimblend_experience.mechanics_multimeter": "機械師腰間多用表",
+	"hud.dimblend_experience.conduit.header": "潮湧核心（列車）",
+	"hud.dimblend_experience.conduit.need_full_frame": "需要完整框架",
+	"hud.dimblend_experience.conduit.obstructed": "框架被遮蔽",
+	"hud.dimblend_experience.conduit.no_drain": "下方缺少分液池",
+	"hud.dimblend_experience.conduit.no_water": "缺水",
+	"hud.dimblend_experience.conduit.active": "運作中"
 }

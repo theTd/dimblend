@@ -10,6 +10,14 @@
   },
   "train_brake": {
     "category": "blocks",
+    "sounds": ["dimblend_experience:train_break_normal"]
+  },
+  "ender_brake": {
+    "category": "blocks",
+    "sounds": ["dimblend_experience:train_break_ender"]
+  },
+  "brake_car_couple": {
+    "category": "blocks",
     "sounds": ["dimblend_experience:train_brake"]
   },
   "brake_release": {

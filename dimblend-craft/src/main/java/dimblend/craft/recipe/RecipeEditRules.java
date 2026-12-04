@@ -155,6 +155,18 @@ import com.google.gson.JsonPrimitive;
  *       需求 9（岩浆塑形圆石 75 -&gt; 100 mB）改的是随包配方资源，不是规则；
  *       需求 8（伪装方块切石机互转）由 {@link StonecutterInterchange} 在重载阶段
  *       运行期生成，也不在规则表里。</li>
+ *   <li>2026-12-04 批次（需求 11 / 12）：
+ *       <ul>
+ *         <li>两种矢量推进器 {@code createpropulsion:crafting/vector_thruster} /
+ *             {@code .../liquid_vector_thruster} 按配方 ID 删除；普通
+ *             {@code createpropulsion:crafting/thruster} 是另一条配方，保留。</li>
+ *         <li>魂火灯 {@code cold_sweat:soulspring_lamp} 的 G/H/C/I 四个符号改成单物品，
+ *             四样物品来自 Aether / 暮色森林 / Deeper and Darker / 永恒星光；
+ *             规则声明 {@code requiredItems}，缺任一 mod 时执行器只跳过本规则并保留原配方
+ *             （否则写进不存在的物品 ID 会让整条配方解码失败）。</li>
+ *       </ul>
+ *       魂火灯的容量与工具提示属 experience 侧（{@code compat.coldsweat}），不在本模块；
+ *       本模块只改配方。</li>
  * </ul>
  */
 public final class RecipeEditRules {
@@ -708,6 +720,38 @@ public final class RecipeEditRules {
                 .set("results.0.amount", 100)
                 .build());
 
+        // —— 3.26 2026-12-04 批次：矢量推进器删除 / 魂火灯配方 ——
+        // 3.26.1 两种矢量推进器的合成配方整条删除（需求 11）。createpropulsion-1.1.4 里产出
+        // createpropulsion:vector_thruster / createpropulsion:liquid_vector_thruster 的配方各只有
+        // 一条（data/createpropulsion/recipe/crafting/{vector_thruster,liquid_vector_thruster}.json），
+        // 按配方 ID 删掉即可；同族 createpropulsion:creative_vector_thruster 是创造专属，
+        // 全包枚举本来就没有配方，不需处理。普通 createpropulsion:crafting/thruster 是另一条配方，
+        // 必须保留（3.25.2 只改写它的 key.B）。
+        edits.add(new RecipeEdit.DeleteByRecipeId("矢量推进器合成配方",
+                Set.of(ResourceLocation.parse("createpropulsion:crafting/vector_thruster"),
+                        ResourceLocation.parse("createpropulsion:crafting/liquid_vector_thruster"))));
+
+        // 3.26.2 魂火灯四样新材料（需求 12）：ColdSweat-2.4.2 的
+        // data/cold_sweat/recipe/soulspring_lamp.json 是 crafting_shaped " G "/"IHI"/" C "，
+        // 原 G=c:nuggets/gold、H=minecraft:heart_of_the_sea、C=c:chains、I=c:ingots/iron。
+        // 四个符号整份改成单物品 {"item": ...}（互斥写法，不保留标签）：
+        //   G 寒冰吊坠 aether:ice_pendant、H 玻璃罐 twilightforest:mason_jar、
+        //   C 灵魂粉尘 deeperdarker:soul_dust、I 永冻石碎片 eternal_starlight:glacite_shard
+        //（I 在图案里出现两格，一份 key 条目同时覆盖）。
+        //
+        // 四样物品分别来自四个可选 mod。开发实例缺任何一项时，把不存在的物品 ID 写进配方 JSON
+        // 会让整条配方解码失败（RecipeJsonEditor 保留原配方并打 ERROR），所以本规则声明
+        // requiredItems：执行器在 BuiltInRegistries.ITEM 里先核对四项，任一缺席就只跳过本规则、
+        // 保留上游原配方，零解码错误。整合包里四项齐备时正常改写。
+        edits.add(modifyFields("魂火灯四样新材料", "cold_sweat:soulspring_lamp")
+                .setJson("key.G", "{\"item\": \"aether:ice_pendant\"}")
+                .setJson("key.H", "{\"item\": \"twilightforest:mason_jar\"}")
+                .setJson("key.C", "{\"item\": \"deeperdarker:soul_dust\"}")
+                .setJson("key.I", "{\"item\": \"eternal_starlight:glacite_shard\"}")
+                .requireItems("aether:ice_pendant", "twilightforest:mason_jar",
+                        "deeperdarker:soul_dust", "eternal_starlight:glacite_shard")
+                .build());
+
         return edits.build();
     }
 
@@ -770,6 +814,7 @@ public final class RecipeEditRules {
         private final String label;
         private final ImmutableSet.Builder<ResourceLocation> recipeIds = ImmutableSet.builder();
         private final ImmutableMap.Builder<String, JsonElement> fieldEdits = ImmutableMap.builder();
+        private final ImmutableSet.Builder<ResourceLocation> requiredItems = ImmutableSet.builder();
 
         private FieldRuleBuilder(String label, String... recipeIds) {
             this.label = label;
@@ -799,12 +844,25 @@ public final class RecipeEditRules {
             return this;
         }
 
+        /**
+         * 声明本规则写入的物品必须已存在于物品注册表；任一缺席时执行器只跳过本规则。
+         *
+         * <p>用于「字段值直接引用可选 mod 的物品」的规则：dev 实例没装对应 mod 时，
+         * 把不存在的 ID 写进 JSON 会让整条配方解码失败，而不是安静地不生效。</p>
+         */
+        private FieldRuleBuilder requireItems(String... itemIds) {
+            for (String itemId : itemIds) {
+                requiredItems.add(ResourceLocation.parse(itemId));
+            }
+            return this;
+        }
+
         private RecipeEdit build() {
             Map<String, JsonElement> edits = fieldEdits.build();
             if (edits.isEmpty()) {
                 throw new IllegalStateException("规则[" + label + "]无任何字段编辑");
             }
-            return new RecipeEdit.ModifyRecipeFields(label, recipeIds.build(), edits);
+            return new RecipeEdit.ModifyRecipeFields(label, recipeIds.build(), edits, requiredItems.build());
         }
     }
 

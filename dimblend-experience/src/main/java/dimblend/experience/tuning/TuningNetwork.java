@@ -27,9 +27,10 @@ public final class TuningNetwork {
      * the eight Dragon Chase options (present but unavailable without {@code dimblend_dragonchase}), v32 widens
      * the option/acknowledged UTF-8 wire limit from 32 to 64 characters for the Dragon Chase option IDs, v33 adds
      * the ninth Dragon Chase option (the nest's minimum keep-away distance), v34 adds the tenth (the HUD's
-     * random End-region reveal switch).
+     * random End-region reveal switch), v35 removes the brake sound speed threshold (batch 1204 replaced the
+     * one-shot speed gate with the consist-level 4/2 m/s one-shot state machine, so the knob no longer exists).
      */
-    public static final String PROTOCOL_VERSION = "34";
+    public static final String PROTOCOL_VERSION = "35";
 
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {

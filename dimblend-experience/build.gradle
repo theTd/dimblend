@@ -214,6 +214,52 @@ dependencies {
     if (project.hasProperty('withFluid')) {
         localRuntime "curse.maven:project-1346709:8400173"
     }
+    // E5c：万用表 / 灵魂之泉灯 / 水下持枪的 GameTest 实装依赖。ColdSweat 在本模块是
+    // compileOnly；Curios 与 TaCZ 连编译依赖都没有（MultimeterCharm / UnderwaterGunHands
+    // 全走反射与字符串目标）。这个开关只补 ColdSweat：SoulspringLampGameTests 直接开跑，
+    // MultimeterGameTests.WithColdSweat 仍需 Curios（本开关不含，走「未装备」SKIP）；
+    // UnderwaterGunGameTests 要 TaCZ，只能走下方 batch 夹具。
+    // 用法：./gradlew :dimblend-experience:runGameTestServer -PwithE5c
+    // 与 -Pbatch1204GameTestModsDir 同时传时本支跳过：整合包那份 ColdSweat 是同一个
+    // 2.4.2，两支同 modId 会被 FML 判重复。
+    if (project.hasProperty('withE5c')
+            && !providers.gradleProperty('batch1204GameTestModsDir').isPresent()) {
+        localRuntime "maven.modrinth:cold-sweat:a4MuLEBd"
+    }
+    // 1204 批次 GameTest 的完整夹具：-Pbatch1204GameTestModsDir="E:\misc\TrainTripWorld\mods"
+    // 时把本批 experience 用例真正需要的可选 mod 精确提升进 dev 运行，文件名逐字取自
+    // TrainTripWorld/mods（含 `+` 版本号，方括号前缀在 Ant pattern 里是字符类，不能 glob）。
+    // 不传该属性时依赖、发布产物与常规 runGameTestServer / -PwithCdg 完全保持原样。
+    //
+    // 刻意不含 create / sable / simurail：本模块已由 Maven 与 dimblend/libs 的
+    // cui-modded 构建提供这三支，再塞整合包副本会撞成重复 modId；simurail + core 的
+    // 真实夹具仍走 -PwithChassis。TaCZ 的 SBM（simplebedrockmodel）是它的 JarJar 内嵌，
+    // 只需 tacz 这一支就能解析 `FirstPersonRenderHandler` 目标。
+    if (providers.gradleProperty('batch1204GameTestModsDir').isPresent()) {
+        def modsDir = new File(providers.gradleProperty('batch1204GameTestModsDir').get())
+        def jarNames = [
+                'tacz-neoforge-1.21.1-1.1.8-hotfix-r1.jar',   // 需求 2：水下持枪=空手
+                'curios-neoforge-9.5.1+1.21.1.jar',           // 需求 9/10：charm 槽
+                'ColdSweat-2.4.2.jar',                         // 需求 10/13：万用表等价 / 魂火灯 64
+                'SereneSeasons-neoforge-1.21.1-10.1.0.3.jar',  // 需求 10：日历
+                'GlitchCore-neoforge-1.21.1-2.1.0.0.jar'       // Serene Seasons 的硬依赖
+        ]
+        // 与 -PwithChassis + -PchassisModsDir 同时用时，chassis 那条 fileTree 已经按
+        // `GlitchCore-*.jar` 把同一支 2.1.0.0 塞进来；再按精确文件名加一次会被 FML 判成
+        // 重复 modId。两个夹具都指向整合包时让给 chassis 那条（它按 glob 覆盖更宽）。
+        if (project.hasProperty('withChassis')
+                && providers.gradleProperty('chassisModsDir').isPresent()) {
+            jarNames.remove('GlitchCore-neoforge-1.21.1-2.1.0.0.jar')
+        }
+        def missing = jarNames.findAll { !new File(modsDir, it).isFile() }
+        if (!missing.isEmpty()) {
+            throw new GradleException("batch1204GameTestModsDir=${modsDir} 缺少必要 jar：${missing}"
+                    + "（必须与 TrainTripWorld/mods 的文件名逐字一致）")
+        }
+        localRuntime files(jarNames.collect { new File(modsDir, it) })
+        // 该夹具已自带整合包的 ColdSweat 2.4.2，与 -PwithE5c 的 Maven 坐标同 modId，
+        // 同时传会变成重复 mod。此时 withE5c 退化为空操作。
+    }
     // 消防水带数量守恒 Mixin 的运行时验证：-PwithFireHose 时把 Fire Fighting Add
     // 提升进 dev 运行（FireHose*Mixin 与 FireHoseDropGameTests 才会加载），默认仍
     // compileOnly，dev 运行与实例对齐。
@@ -390,6 +436,15 @@ if (project.hasProperty('withChassis')) {
         }
     }
     sourceSets.main.resources.srcDir(chassisPreset)
+}
+
+// 1204 批次夹具单独一个世界目录：避免与常规 runGameTestServer / -PwithCdg 的世界、
+// 结构缓存互相污染。与 -PwithChassis 同时传时让位——那条链路自带的 rotating 预置与
+// 世界重置逻辑才是正主（TrainBrakeSoundGameTests 也只在那个命名空间下注册）。
+if (providers.gradleProperty('batch1204GameTestModsDir').isPresent()
+        && !project.hasProperty('withChassis')) {
+    neoForge.runs.gameTestServer.gameDirectory =
+            layout.buildDirectory.dir('batch1204-experience-gametest-run')
 }
 
 if (project.hasProperty('withSupplement')) {

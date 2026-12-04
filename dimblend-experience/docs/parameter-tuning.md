@@ -17,7 +17,6 @@ Missing optional mods leave their controls disabled.
 | Train shaking draw interval | 1.0 seconds | 0 = disabled; 0.2-32.0, step 0.1 (picks one random bogey per Sable) | experience |
 | Train additional lateral force | 100 pN | 0-1000, step 1 | experience |
 | Bogie redstone signal cap | 1 | 1-15, step 1; signals above the cap are clamped to it, 15 restores vanilla scaling | experience |
-| Brake sound speed threshold | 2.0 m/s | 0.0-64.0 m/s, step 0.1; brake sound plays only above the threshold, release sound is not gated | experience |
 | Deadman brake radius | 32 | 8-128 blocks, step 1; rotating only: a moving consist with nobody within this radius of its nearest bogie force-brakes that consist; any raw redstone level change on any bogie releases its entire connected consist | experience |
 | Bogie roll torque cap | 5000 | 0-10000000, step 1; 0 = no roll spring (cars rest on the 15° roll stop) | simurail |
 | Dirtiness probability multiplier | 0.5 | 0.00-1.00, step 0.01; 0 = no soiling draws | carwash |
@@ -363,9 +362,13 @@ Radio follows the same pattern through `dimblend.radio.api.RadioTuning` and its
 own `serverconfig/dimblend_radio-server.toml`. Its settings are heard on each
 client, so remote clients also apply the broadcast radio values in memory
 (NeoForge already sends the config at login). The snapshot carries one value
-per option, so each added or removed option bumps the protocol version (now `34`; the
+per option, so each added or removed option bumps the protocol version (now `35`; the
 option and acknowledgement UTF-8 wire limit is 64 characters; see the
-performance checklist below).
+performance checklist below). v35 removes the retired **Brake sound speed threshold**:
+batch 1204 replaced the one-shot speed gate with the consist-level 4 m/s start / 2 m/s
+fade state machine (`TrainBrakeSoundState`), so the rule is a constant and no longer
+tunable; the old `trainBrakeSoundSpeedThreshold` key is dropped from the server
+config on load like every removed key.
 
 Dragon Chase follows the same pattern through
 `dimblend.dragonchase.api.DragonChaseTuning` and its own

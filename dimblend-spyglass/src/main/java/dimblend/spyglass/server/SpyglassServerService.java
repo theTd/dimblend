@@ -1,6 +1,7 @@
 package dimblend.spyglass.server;
 
 import dimblend.api.RegionLanes;
+import dimblend.api.WorldPositions;
 import dimblend.spyglass.DimBlendSpyglass;
 import dimblend.spyglass.net.SpyglassBusyPayload;
 import dimblend.spyglass.net.SpyglassOtherMarksPayload;
@@ -27,6 +28,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import javax.annotation.Nullable;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.Registries;
@@ -56,12 +58,30 @@ import net.neoforged.neoforge.network.PacketDistributor;
 /**
  * Drives the server side of the spyglass feature.
  *
- * <p>What stays on the server tick thread: player position/dimension, whitelist resolution, the
- * generator's structure states for the scan window ({@link StructureCandidates#bandsFor}, which also
- * guarantees their lazy placement state is generated) and the snapshot packet send. Candidate
- * enumeration, the read-only region scans and the snapshot limiter (pure math) run on a
- * single-threaded executor; the only per-tick work left is polling (every 10 ticks) and telling each
- * scoping player whether a scan is still in flight.
+ * <p><b>Coordinates.</b> Every position this class reasons about is a <b>world</b> position:
+ * {@link WorldPositions#projectToWorld} is applied once per poll (and once per batch) so a player
+ * riding a Sable sub-level ("plot") is treated as standing at the world point its plot maps to. The
+ * scan window comes from {@code new ChunkPos(BlockPos.containing(worldPosition))} and the rotating
+ * region index from {@code floor(worldPosition.x)} — never from {@code player.chunkPosition()},
+ * which is a plot coordinate on a sub-level.
+ *
+ * <p><b>Lifecycle.</b> One requested scan is a <em>chain</em>:
+ * <ol>
+ *   <li>the poll queues at most one pending position (the newest), never cancelling a running
+ *       request just because the player moved — a fast train would otherwise restart a scan every
+ *       thirty-two blocks and never finish one;</li>
+ *   <li>a job starts by sweeping the already-loaded chunks of the clipped window in memory
+ *       ({@link LoadedStructureStarts}), split across server ticks by a shared per-tick budget;</li>
+ *   <li>the sweep's result rides along with the request to the scan executor, which disk-scans only
+ *       the chunks memory did not decide and predicts only chunks with no answer at all;</li>
+ *   <li>the main thread merges every batch into the chain (real beats predicted, a real negative
+ *       drops a stale prediction) and sends the accumulated snapshot, so a continuation batch can
+ *       never replace a fuller snapshot with a thinner one.</li>
+ * </ol>
+ *
+ * <p>Candidate enumeration, the read-only region scans and the snapshot limiter (pure math) run on a
+ * single-threaded executor; the server thread only polls, advances the bounded in-memory sweep,
+ * promotes queued requests and sends the packet.
  */
 @EventBusSubscriber(modid = DimBlendSpyglass.MODID)
 public final class SpyglassServerService {
@@ -72,7 +92,7 @@ public final class SpyglassServerService {
      * How many chained batches one poll may start before the scan is left to the normal refresh
      * policy.
      *
-     * <p>A batch that skipped chunks chains immediately (see {@code maybeContinue}), which is what
+     * <p>A batch that skipped chunks chains immediately (see {@code afterBatch}), which is what
      * drains a ring that is still generating. The count is per poll, not per session: a world that
      * cannot generate the outer ring at all would otherwise re-scan the same 3200-block window
      * forever, on one thread, while the pregenerator is also working. Twenty-four batches gives a
@@ -89,15 +109,16 @@ public final class SpyglassServerService {
     @SubscribeEvent
     public static void onServerTick(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
+        Session session = sessionFor(server);
+        // The in-memory sweep is resumable and spends one shared budget per tick, so it is advanced
+        // every tick instead of only on the ten-tick poll.
+        session.advanceCollections();
         if (server.getTickCount() % SpyglassRefreshPolicy.POLL_INTERVAL_TICKS == 0) {
-            sessionFor(server).tick();
+            session.tick();
         }
         // The busy flag is cheap to reconcile every tick, and the client shows it while the scan
-        // executor is still working, independently of the 10-tick poll.
-        Session session = current;
-        if (session != null && session.server == server) {
-            session.syncBusy();
-        }
+        // lifecycle is still working, independently of the 10-tick poll.
+        session.syncBusy();
     }
 
     @SubscribeEvent
@@ -211,6 +232,23 @@ public final class SpyglassServerService {
         }
     }
 
+    /**
+     * The one projection call of the server side. {@link WorldPositions} maps a Sable sub-level
+     * position to the world point its plot is posed at and returns the input untouched when the
+     * entity is not on a sub-level; a non-finite result would poison every distance, so it falls
+     * back to the raw position instead.
+     */
+    static Vec3 worldPosition(Level level, Vec3 position) {
+        Vec3 projected = WorldPositions.projectToWorld(level, position);
+        if (projected == null
+                || !Double.isFinite(projected.x)
+                || !Double.isFinite(projected.y)
+                || !Double.isFinite(projected.z)) {
+            return position;
+        }
+        return projected;
+    }
+
     private static final class Session {
         private final MinecraftServer server;
         private final Map<UUID, PlayerState> states = new HashMap<>();
@@ -219,6 +257,12 @@ public final class SpyglassServerService {
         private final ThreadPoolExecutor executor;
         /** Seed-only replay for chunks with no saved start; carries its own bounded cache. */
         private final StructurePredictor predictor = new StructurePredictor();
+        /** One shared probe budget for every player's in-memory sweep, reset each server tick. */
+        private final LoadedStructureStarts.Budget budget = LoadedStructureStarts.Budget.shared();
+        /** Reused scratch list for {@link #advanceCollections()}; server tick thread only. */
+        private final List<PlayerState> advancing = new ArrayList<>();
+        /** Rotates the first player of each tick's sweep, so one sweep cannot starve the others. */
+        private int budgetCursor;
         private volatile boolean closed;
         private volatile long scanRevision;
         private long predictorRevision;
@@ -266,6 +310,10 @@ public final class SpyglassServerService {
             } while (start < keys.size());
         }
 
+        /**
+         * The ten-tick poll: refresh policy, queued positions and job promotion. The in-memory sweep
+         * is advanced separately on every tick ({@link #advanceCollections()}).
+         */
         private void tick() {
             long now = System.nanoTime();
             Set<UUID> online = new HashSet<>();
@@ -287,9 +335,17 @@ public final class SpyglassServerService {
                     this.states.put(playerId, state);
                 }
                 state.scoping = true;
-                ResourceKey<Level> dimension = player.level().dimension();
-                Vec3 position = player.position();
-                int region = RegionLanes.regionOfBlockX(player.serverLevel(), Mth.floor(position.x));
+                ServerLevel level = player.serverLevel();
+                Vec3 world = worldPosition(level, player.position());
+                ResourceKey<Level> dimension = level.dimension();
+                int playerBlockX = Mth.floor(world.x);
+                int region = RegionLanes.regionOfBlockX(level, playerBlockX);
+                if (state.requestRegion != null && state.requestRegion != region) {
+                    // A region border is a hard edge: everything the in-flight request is building
+                    // belongs to the lane the player just left, so that collection is cancelled.
+                    // (Normal movement inside one region never cancels; it queues.)
+                    discardRequests(state, false);
+                }
                 if (SpyglassRefreshPolicy.isRefreshDue(
                         state.requestPosition,
                         state.requestDimension,
@@ -298,29 +354,21 @@ public final class SpyglassServerService {
                         state.failedNanos,
                         dimension,
                         region,
-                        position,
+                        world,
                         now)) {
-                    try {
-                        long sequence = ++state.newestSequence;
-                        StructureScanRequest request =
-                                createRequest(player, sequence, dimension, position);
-                        state.requestPosition = position;
-                        state.requestDimension = dimension;
-                        state.requestRegion = region;
-                        state.requestNanos = now;
-                        // A fresh poll starts a new chain budget; only continuations consume it.
-                        synchronized (state.lock) {
-                            state.chainedBatches = 0;
-                        }
-                        submit(state, request);
-                    } catch (RuntimeException exception) {
-                        warnLimited(
-                                "request",
-                                "Failed to prepare spyglass structure scan for {}",
-                                new Object[] {playerId},
-                                exception);
-                    }
+                    state.requestPosition = world;
+                    state.requestDimension = dimension;
+                    state.requestRegion = region;
+                    state.requestNanos = now;
+                    // A fresh poll starts a new chain and a new chain budget.
+                    state.chainedBatches = 0;
+                    // At most one queued position: the newest wins, the in-flight request keeps
+                    // running (only logout/dimension/region/reload cancel it).
+                    state.pending = new PendingStart(world, dimension, true);
                 }
+                promoteIfIdle(state);
+                // A request that was queued behind a full executor queue is dispatched here; the
+                // poll is the retry point for a rejected submission.
                 ensureDrain(state);
             }
 
@@ -335,10 +383,8 @@ public final class SpyglassServerService {
         }
 
         /**
-         * Sends the client-visible "a scan is in flight" flag when it differs from the last one sent
-         * for that player. The flag now covers the <em>whole</em> lifecycle — worker running,
-         * {@code complete} queued on the server thread, and a chained continuation batch — so the
-         * client never sees "not scanning" between two batches of the same requested scan.
+         * Sends the client's "scan in flight" flag whenever it changes, so the indicator covers the
+         * in-memory sweep, the worker and the queued completion of one request as one period.
          */
         private void syncBusy() {
             if (this.closed) {
@@ -360,53 +406,179 @@ public final class SpyglassServerService {
             }
         }
 
-        /** Server tick thread: cheap preparation only. */
-        private StructureScanRequest createRequest(
-                ServerPlayer player,
-                long sequence,
-                ResourceKey<Level> dimension,
-                Vec3 position) {
-            ServerLevel level = player.serverLevel();
-            Registry<Structure> registry = level.registryAccess().registryOrThrow(Registries.STRUCTURE);
-            Set<String> disabled = SpyglassServerSettings.disabledSources();
-            List<StructureTarget> targets = new ArrayList<>();
-            for (Holder<Structure> holder : registry.getTagOrEmpty(SpyglassStructureTags.VISIBLE)) {
-                ResourceLocation id = registry.getKey(holder.value());
-                if (id != null && SpyglassSourceFilter.keep(id, disabled::contains)) {
-                    targets.add(new StructureTarget(id, holder));
+        /**
+         * Spends one shared probe budget on every player's active in-memory sweep and submits the
+         * requests that finished. Server tick thread only.
+         *
+         * <p>The starting player rotates every tick: with a shared budget the first collector would
+         * otherwise drain it and starve every other player's sweep until it finished, which turns
+         * "each player waits five ticks" into "the last player waits twenty-five".
+         */
+        private void advanceCollections() {
+            if (this.closed || this.states.isEmpty()) {
+                return;
+            }
+            this.budget.reset();
+            this.advancing.clear();
+            this.advancing.addAll(this.states.values());
+            int size = this.advancing.size();
+            int start = Math.floorMod(this.budgetCursor++, size);
+            for (int offset = 0; offset < size; offset++) {
+                if (this.budget.remaining() <= 0) {
+                    break;
+                }
+                PlayerState state = this.advancing.get((start + offset) % size);
+                Job job = state.active;
+                if (job == null) {
+                    continue;
+                }
+                if (!job.collector.advance(this.budget)) {
+                    continue;
+                }
+                state.active = null;
+                if (job.collector.isAborted()) {
+                    finishSlot(state);
+                    continue;
+                }
+                try {
+                    submit(state, job.toRequest(state.playerId));
+                } catch (RuntimeException exception) {
+                    state.failedNanos = System.nanoTime();
+                    warnLimited(
+                            "submit",
+                            "Failed to submit spyglass structure scan for {}",
+                            new Object[] {state.playerId},
+                            exception);
+                    finishSlot(state);
                 }
             }
-            ChunkPos chunk = player.chunkPosition();
-            List<StructureStateBand> bands = StructureCandidates.bandsFor(
-                    level, chunk.x, chunk.z, StructureCandidates.SCAN_RADIUS_CHUNKS);
-            Path regionDirectory = DimensionType.getStorageFolder(
-                            dimension, this.server.getWorldPath(LevelResource.ROOT))
-                    .resolve("region");
-            RegionReadContext region = new RegionReadContext(
-                    dimension,
-                    SharedConstants.getCurrentVersion().getDataVersion().getVersion(),
-                    regionDirectory,
-                    level.getMinBuildHeight(),
-                    level.getHeight());
-            PredictionContext prediction = predictionContext(level);
-            DimBlendSpyglass.LOGGER.debug(
-                    "Spyglass scan prepared player={} dimension={} whitelisted={} bands={} radius={} prediction={}",
-                    player.getUUID(),
-                    dimension.location(),
-                    targets.size(),
-                    bands.size(),
-                    StructureCandidates.SCAN_RADIUS_CHUNKS,
-                    prediction != null);
-            return new StructureScanRequest(
-                    player.getUUID(),
-                    sequence,
-                    position.x,
-                    position.z,
-                    RegionLanes.bandSize(level),
-                    region,
-                    targets,
-                    bands,
-                    prediction);
+        }
+
+        /**
+         * Starts the queued request when nothing owns the player's slot. The pending position is
+         * only materialised here, so a player who moved again before the slot freed up never pays
+         * for bands or a sweep they will not use.
+         */
+        private void promoteIfIdle(PlayerState state) {
+            if (this.closed || !state.scoping || state.active != null || state.pending == null) {
+                return;
+            }
+            synchronized (state.lock) {
+                if (state.running || state.latest != null) {
+                    return;
+                }
+            }
+            PendingStart start = state.pending;
+            startJob(state, start, state.nextSequence());
+        }
+
+        /** Server tick thread: cheap preparation plus a fresh, budget-sliced in-memory sweep. */
+        private void startJob(PlayerState state, PendingStart start, long sequence) {
+            ServerPlayer player = this.server.getPlayerList().getPlayer(state.playerId);
+            // The sequence is claimed before any work so a failure below can release the slot with
+            // the same token the rest of the lifecycle will compare against.
+            state.newestSequence = sequence;
+            if (player == null || !player.isScoping()) {
+                state.pending = null;
+                finishSlot(state);
+                return;
+            }
+            ServerLevel level = player.serverLevel();
+            try {
+                Registry<Structure> registry = level.registryAccess().registryOrThrow(Registries.STRUCTURE);
+                Set<String> disabled = SpyglassServerSettings.disabledSources();
+                List<StructureTarget> targets = new ArrayList<>();
+                for (Holder<Structure> holder : registry.getTagOrEmpty(SpyglassStructureTags.VISIBLE)) {
+                    ResourceLocation id = registry.getKey(holder.value());
+                    if (id != null && SpyglassSourceFilter.keep(id, disabled::contains)) {
+                        targets.add(new StructureTarget(id, holder));
+                    }
+                }
+                ChunkPos chunk = new ChunkPos(BlockPos.containing(start.world()));
+                int playerBlockX = Mth.floor(start.world().x);
+                StructureCandidates.ChunkWindow window = StructureCandidates.clipToPlayerRegion(
+                        level,
+                        chunk.x,
+                        chunk.z,
+                        StructureCandidates.SCAN_RADIUS_CHUNKS,
+                        playerBlockX);
+                List<StructureStateBand> bands = StructureCandidates.bandsFor(
+                        level,
+                        chunk.x,
+                        chunk.z,
+                        StructureCandidates.SCAN_RADIUS_CHUNKS,
+                        playerBlockX);
+                Path regionDirectory = DimensionType.getStorageFolder(
+                                start.dimension(), this.server.getWorldPath(LevelResource.ROOT))
+                        .resolve("region");
+                RegionReadContext region = new RegionReadContext(
+                        start.dimension(),
+                        SharedConstants.getCurrentVersion().getDataVersion().getVersion(),
+                        regionDirectory,
+                        level.getMinBuildHeight(),
+                        level.getHeight());
+                PredictionContext prediction = predictionContext(level);
+                LoadedStructureStarts.Collector collector = new LoadedStructureStarts.Collector(
+                        chunk.x,
+                        chunk.z,
+                        window,
+                        LoadedStructureStarts.serverReader(level),
+                        () -> isCancelled(state, sequence));
+
+                state.pending = null;
+                state.active = new Job(
+                        sequence,
+                        start.world(),
+                        start.dimension(),
+                        RegionLanes.bandSize(level),
+                        region,
+                        targets,
+                        bands,
+                        prediction,
+                        collector);
+                if (start.newChain()) {
+                    // A poll-initiated request opens a new chain. A continuation keeps the same
+                    // accumulation, so its results land on top of the previous batches instead of
+                    // replacing them.
+                    state.chain = List.of();
+                }
+                synchronized (state.lock) {
+                    state.busy = true;
+                }
+                DimBlendSpyglass.LOGGER.debug(
+                        "Spyglass job started player={} seq={} world={},{},{} chunk={},{} dimension={} "
+                                + "whitelisted={} bands={} windowX=[{},{}] chunks={} prediction={} newChain={}",
+                        state.playerId,
+                        sequence,
+                        start.world().x,
+                        start.world().z,
+                        start.world().y,
+                        chunk.x,
+                        chunk.z,
+                        start.dimension().location(),
+                        targets.size(),
+                        bands.size(),
+                        window.minX(),
+                        window.maxX(),
+                        (window.maxX() - window.minX() + 1) * (long) (window.maxZ() - window.minZ() + 1),
+                        prediction != null,
+                        start.newChain());
+            } catch (RuntimeException exception) {
+                state.failedNanos = System.nanoTime();
+                state.pending = null;
+                warnLimited(
+                        "request",
+                        "Failed to prepare spyglass structure scan for {}",
+                        new Object[] {state.playerId},
+                        exception);
+                // Release without promoting: a pending position that fails the same way would
+                // otherwise re-enter this method recursively.
+                synchronized (state.lock) {
+                    if (state.newestSequence == sequence && !state.running && state.latest == null) {
+                        state.busy = false;
+                    }
+                }
+            }
         }
 
         /**
@@ -417,7 +589,7 @@ public final class SpyglassServerService {
          */
         @Nullable
         private PredictionContext predictionContext(ServerLevel level) {
-            if (!level.getServer().getWorldData().worldGenOptions().generateStructures()) {
+            if (!this.server.getWorldData().worldGenOptions().generateStructures()) {
                 return null;
             }
             ChunkGenerator generator = level.getChunkSource().getGenerator();
@@ -471,11 +643,11 @@ public final class SpyglassServerService {
             }
         }
 
-        private boolean isCancelled(PlayerState state, StructureScanRequest request) {
-            return this.closed || !state.scoping || state.newestSequence != request.sequence();
+        private boolean isCancelled(PlayerState state, long sequence) {
+            return this.closed || !state.scoping || state.newestSequence != sequence;
         }
 
-        /** Scan executor: candidate enumeration, read-only scans and snapshot limiting. */
+        /** Scan executor: candidate enumeration, read-only scans and the seed replay. */
         private void runOne(PlayerState state) {
             StructureScanRequest request;
             synchronized (state.lock) {
@@ -483,18 +655,19 @@ public final class SpyglassServerService {
                 state.latest = null;
             }
             SpyglassScanOutcome outcome = null;
+            long sequence = request == null ? 0L : request.sequence();
             try {
                 long revision = this.scanRevision;
-                if (request == null || isCancelled(state, request)) {
+                if (request == null || isCancelled(state, sequence)) {
                     return;
                 }
                 if (revision != this.predictorRevision) {
                     this.predictor.clear();
                     this.predictorRevision = revision;
                 }
-                outcome = enumerateAndScan(request, () -> isCancelled(state, request));
+                outcome = enumerateAndScan(request, () -> isCancelled(state, sequence));
             } catch (RuntimeException exception) {
-                if (request != null && !isCancelled(state, request)) {
+                if (request != null && !isCancelled(state, sequence)) {
                     state.failedNanos = System.nanoTime();
                     warnLimited(
                             "scan",
@@ -505,7 +678,8 @@ public final class SpyglassServerService {
             } finally {
                 synchronized (state.lock) {
                     state.running = false;
-                    if (outcome == null || isCancelled(state, request) || !postResult(state, request, outcome)) {
+                    if (outcome == null || isCancelled(state, sequence)
+                            || !postResult(state, request, outcome)) {
                         state.busy = false;
                     }
                     ensureDrain(state);
@@ -522,41 +696,94 @@ public final class SpyglassServerService {
             }
         }
 
+        /**
+         * Scan executor: candidates → in-memory evidence → disk reads → seed replay.
+         *
+         * <p>Candidates whose chunk the in-memory sweep proved loaded never reach the disk scan: the
+         * finished chunk's own start map is the answer. A requested structure missing from a loaded
+         * chunk, or from a saved chunk that reached {@code STRUCTURE_STARTS}, is an authoritative
+         * negative and is recorded in {@link SpyglassScanOutcome#generatedAbsent()} so the predictor
+         * can never invent it (now or in a later batch of the same chain).
+         */
         @Nullable
         private SpyglassScanOutcome enumerateAndScan(StructureScanRequest request, BooleanSupplier cancelled) {
             long started = System.nanoTime();
             List<StructureCandidate> candidates = StructureCandidates.find(
                     request.targets(), request.bands());
             long enumerationNanos = System.nanoTime() - started;
+
+            Set<Long> visitedChunks = request.loaded().visitedChunks();
+            Set<StructureKey> candidateKeys = new HashSet<>();
+            for (StructureCandidate candidate : candidates) {
+                candidateKeys.add(keyOf(candidate));
+            }
+            Set<StructureKey> realKeys = new HashSet<>();
+            for (StructureOutline outline : request.loaded().outlines()) {
+                if (candidateKeys.contains(outline.key())) {
+                    realKeys.add(outline.key());
+                }
+            }
+            List<StructureOutline> outlines = new ArrayList<>();
+            for (StructureOutline outline : request.loaded().outlines()) {
+                if (realKeys.contains(outline.key())) {
+                    outlines.add(outline);
+                }
+            }
+            Set<StructureKey> generatedAbsent = new HashSet<>();
+            List<StructureCandidate> diskCandidates = new ArrayList<>(candidates.size());
+            for (StructureCandidate candidate : candidates) {
+                if (!visitedChunks.contains(candidate.chunkKey())) {
+                    diskCandidates.add(candidate);
+                    continue;
+                }
+                StructureKey key = keyOf(candidate);
+                if (!realKeys.contains(key)) {
+                    generatedAbsent.add(key);
+                }
+            }
+            if (cancelled.getAsBoolean()) {
+                return null;
+            }
+
+            RegionReadErrors errors = new RegionReadErrors();
+            ReadOnlyRegionScanner.ScanOutcome disk = ReadOnlyRegionScanner.scanOutcome(
+                    request.region(), diskCandidates, errors, cancelled);
+            if (cancelled.getAsBoolean()) {
+                return null;
+            }
+            outlines.addAll(disk.outlines());
+            for (StructureCandidate candidate : disk.generatedAbsent()) {
+                generatedAbsent.add(keyOf(candidate));
+            }
+
+            long predictStarted = System.nanoTime();
+            StructurePredictor.Prediction prediction = request.prediction() == null
+                    ? StructurePredictor.Prediction.empty()
+                    : this.predictor.predict(
+                            request.prediction(), disk.unknownAbsent(), request.playerX(), request.playerZ(), cancelled);
+            if (cancelled.getAsBoolean()) {
+                return null;
+            }
+            long predictNanos = System.nanoTime() - predictStarted;
+            int predicted = 0;
+            for (StructureOutline outline : prediction.outlines()) {
+                // A prediction may never contradict a real start or an authoritative negative, even
+                // when the predictor's own per-chunk cache still holds an older answer.
+                if (realKeys.contains(outline.key()) || generatedAbsent.contains(outline.key())) {
+                    continue;
+                }
+                outlines.add(outline);
+                predicted++;
+            }
+
+            int rawOutlines = outlines.size();
+            int dropped = keepSameRegion(request, outlines);
             DimBlendSpyglass.LOGGER.debug(
                     "Spyglass enumeration player={} dimension={} candidates={} took={}ms",
                     request.playerId(),
                     request.dimension().location(),
                     candidates.size(),
                     enumerationNanos / 1_000_000L);
-            RegionReadErrors errors = new RegionReadErrors();
-            List<StructureCandidate> absent = new ArrayList<>();
-            // scanInto returns an immutable list; predicted outlines are appended, so take a copy.
-            List<StructureOutline> outlines = new ArrayList<>(
-                    ReadOnlyRegionScanner.scanInto(request.region(), candidates, absent, errors, cancelled));
-            if (cancelled.getAsBoolean()) {
-                return null;
-            }
-            long predictStarted = System.nanoTime();
-            StructurePredictor.Prediction prediction = request.prediction() == null
-                    ? StructurePredictor.Prediction.empty()
-                    : this.predictor.predict(
-                            request.prediction(), absent, request.playerX(), request.playerZ(), cancelled);
-            if (cancelled.getAsBoolean()) {
-                return null;
-            }
-            long predictNanos = System.nanoTime() - predictStarted;
-            if (!prediction.outlines().isEmpty()) {
-                // Predicted outlines join the real ones here so the limiter and the distance ring treat
-                // one kind of object; the flag travels with each outline.
-                outlines.addAll(prediction.outlines());
-            }
-            int dropped = keepSameRegion(request, outlines);
             if (dropped > 0) {
                 DimBlendSpyglass.LOGGER.debug(
                         "Spyglass dropped {} out-of-region outlines for player={} region-band={}",
@@ -564,32 +791,43 @@ public final class SpyglassServerService {
                         request.playerId(),
                         request.bandSize());
             }
-            long limitStarted = System.nanoTime();
-            SpyglassSnapshotLimiter.LimitResult limited = SpyglassSnapshotLimiter.limit(
-                    request.playerX(), request.playerZ(), outlines);
-            long limitNanos = System.nanoTime() - limitStarted;
             DimBlendSpyglass.LOGGER.debug(
-                    "Spyglass scan timings player={} limit={}ms predict={}ms(predicted={} generated={} "
-                            + "cached={} skipped={} failed={})",
+                    "Spyglass scan timings player={} predict={}ms(predicted={} generated={} cached={} "
+                            + "skipped={} failed={})",
                     request.playerId(),
-                    limitNanos / 1_000_000L,
                     predictNanos / 1_000_000L,
                     prediction.outlines().size(),
                     prediction.generatedChunks(),
                     prediction.cacheHits(),
                     prediction.skippedChunks(),
                     prediction.failedChunks());
-            return new SpyglassScanOutcome(limited, errors.snapshot(), outlines.size(), prediction);
+            return new SpyglassScanOutcome(
+                    List.copyOf(outlines),
+                    Set.copyOf(generatedAbsent),
+                    errors.snapshot(),
+                    rawOutlines,
+                    prediction,
+                    new SpyglassScanOutcome.Counts(
+                            request.targets().size(),
+                            request.loaded().loadedChunks(),
+                            realKeys.size(),
+                            disk.outlines().size(),
+                            disk.unknownAbsent().size(),
+                            predicted,
+                            outlines.size()));
+        }
+
+        private static StructureKey keyOf(StructureCandidate candidate) {
+            return new StructureKey(candidate.id(), candidate.chunkX(), candidate.chunkZ());
         }
 
         /**
          * Scan executor: keeps only the outlines whose own block X belongs to the player's region.
          *
-         * <p>{@link StructureCandidates#clampToRegion} already keeps the <em>window</em> inside the
-         * region, but a structure whose start chunk is inside can extend its pieces over the border
-         * (and the predictor replays placements for the whole clamped window), so the union centre is
-         * the honest test — the same block X {@link RegionLanes#sameRegion(Level, ResourceLocation,
-         * int, int)} would compare on the server thread.
+         * <p>{@link StructureCandidates#clipToPlayerRegion} already keeps the <em>window</em> inside
+         * the region, but a structure whose start chunk is inside can extend its pieces over the
+         * border, so the union centre is the honest test — the same block X
+         * {@link RegionLanes#sameRegion(int, int, int)} compares on the client.
          *
          * @return how many outlines were dropped
          */
@@ -604,6 +842,14 @@ public final class SpyglassServerService {
             return before - outlines.size();
         }
 
+        /**
+         * Main thread: merge the batch into the chain, re-verify the region, and send the accumulated
+         * snapshot.
+         *
+         * <p>Accepted means: the state is still this player's, the sequence is still the newest one,
+         * the player still scopes, and the dimension still matches. Anything else is a stale answer
+         * and must not overwrite a valid snapshot.
+         */
         private void complete(
                 PlayerState state, StructureScanRequest request, SpyglassScanOutcome outcome) {
             if (this.closed || current != this) {
@@ -611,40 +857,71 @@ public final class SpyglassServerService {
             }
             PlayerState latestState = this.states.get(state.playerId);
             ServerPlayer player = this.server.getPlayerList().getPlayer(state.playerId);
-            if (latestState != state
-                    || state.newestSequence != request.sequence()
-                    || !state.scoping
-                    || player == null
-                    || !player.isScoping()
-                    || !player.level().dimension().location().equals(request.dimension().location())) {
+            boolean accepted = latestState == state
+                    && state.newestSequence == request.sequence()
+                    && state.scoping
+                    && player != null
+                    && player.isScoping()
+                    && player.level().dimension().location().equals(request.dimension().location());
+            if (!accepted) {
+                logPipeline(request, outcome, 0, false, "stale");
                 releaseBusy(state, request.sequence());
                 return;
             }
             try {
-                SpyglassSnapshotLimiter.LimitResult limited = outcome.limited();
-                if (limited.truncatedStructures() > 0) {
-                    DimBlendSpyglass.LOGGER.debug(
-                            "Spyglass truncated {} structures to {} outline pieces each",
-                            limited.truncatedStructures(),
-                            SpyglassSnapshotPayload.MAX_PIECES_PER_STRUCTURE);
+                ServerLevel level = player.serverLevel();
+                // Project once for this completion: the region and the ring are judged on the world
+                // position the player has now, not on the plot coordinate the request was built from.
+                Vec3 world = worldPosition(level, player.position());
+                int playerBlockX = Mth.floor(world.x);
+                List<StructureOutline> batch = dropOutOfRegion(request, outcome.outlines(), playerBlockX);
+                state.chain = SpyglassBatchLifecycle.mergeBatch(
+                        state.chain, batch, outcome.generatedAbsent());
+                // A region crossing during the scan invalidates whatever the accumulator still holds
+                // from the lane the player left.
+                state.chain = dropOutOfRegion(request, state.chain, playerBlockX);
+
+                boolean stale = SpyglassBatchLifecycle.centerExceededPad(
+                        request.playerX(),
+                        request.playerZ(),
+                        world.x,
+                        world.z,
+                        SpyglassRefreshPolicy.SNAPSHOT_PAD_BLOCKS);
+                List<StructureOutline> toSend;
+                if (stale) {
+                    // The request's centre is farther away than the snapshot pad: the whole-ring
+                    // snapshot it would produce no longer covers where the player is. Keep the
+                    // client's valid snapshot and deliver only the real, still-in-ring results.
+                    toSend = SpyglassBatchLifecycle.realOutlinesForRing(state.chain, world.x, world.z);
+                    state.chain = List.of();
+                    if (toSend.isEmpty()) {
+                        toSend = null;
+                    }
+                } else {
+                    toSend = state.chain;
                 }
-                if (limited.omittedStructures() > 0) {
-                    DimBlendSpyglass.LOGGER.debug(
-                            "Spyglass omitted {} complete structures to stay within the snapshot caps",
-                            limited.omittedStructures());
+                int delivered = 0;
+                if (toSend != null) {
+                    SpyglassSnapshotLimiter.LimitResult limited = SpyglassSnapshotLimiter.limit(
+                            world.x, world.z, toSend);
+                    if (limited.truncatedStructures() > 0) {
+                        DimBlendSpyglass.LOGGER.debug(
+                                "Spyglass truncated {} structures to {} outline pieces each",
+                                limited.truncatedStructures(),
+                                SpyglassSnapshotPayload.MAX_PIECES_PER_STRUCTURE);
+                    }
+                    if (limited.omittedStructures() > 0) {
+                        DimBlendSpyglass.LOGGER.debug(
+                                "Spyglass omitted {} complete structures to stay within the snapshot caps",
+                                limited.omittedStructures());
+                    }
+                    List<StructureOutline> structures = limited.structures();
+                    SpyglassSnapshotPayload.sendTo(player, request.sequence(), structures);
+                    this.marks.recordDelivery(player.getUUID(), request.dimension(), structures);
+                    delivered = structures.size();
                 }
-                DimBlendSpyglass.LOGGER.debug(
-                        "Spyglass scan complete player={} rawOutlines={} visibleOutlines={} pieces={} "
-                                + "readFailures={}",
-                        request.playerId(),
-                        outcome.rawOutlines(),
-                        limited.selected().size(),
-                        limited.totalPieces(),
-                        outcome.readErrors().total());
                 reportReadErrors(request, outcome.readErrors());
-                List<StructureOutline> delivered = limited.structures();
-                SpyglassSnapshotPayload.sendTo(player, request.sequence(), delivered);
-                this.marks.recordDelivery(player.getUUID(), request.dimension(), delivered);
+                logPipeline(request, outcome, delivered, true, stale ? "stale-center" : "ok");
             } catch (RuntimeException exception) {
                 warnLimited(
                         "send",
@@ -654,7 +931,27 @@ public final class SpyglassServerService {
                 releaseBusy(state, request.sequence());
                 return;
             }
-            maybeContinue(state, request, outcome);
+            afterBatch(state, request, outcome);
+        }
+
+        /**
+         * Drops outlines whose union centre is outside the player's current rotating region; used
+         * both on the incoming batch and on the accumulated chain (the player may have crossed a
+         * border while the batch was on the executor).
+         */
+        private static List<StructureOutline> dropOutOfRegion(
+                StructureScanRequest request, List<StructureOutline> outlines, int playerBlockX) {
+            if (request.bandSize() <= 0) {
+                return outlines;
+            }
+            List<StructureOutline> kept = new ArrayList<>(outlines.size());
+            for (StructureOutline outline : outlines) {
+                if (RegionLanes.sameRegion(
+                        request.bandSize(), Mth.floor(outline.bounds().centerX()), playerBlockX)) {
+                    kept.add(outline);
+                }
+            }
+            return List.copyOf(kept);
         }
 
         /**
@@ -662,29 +959,46 @@ public final class SpyglassServerService {
          * queued behind it (that one will report the flag itself).
          */
         private void releaseBusy(PlayerState state, long sequence) {
+            boolean released = false;
             synchronized (state.lock) {
                 if (state.newestSequence != sequence || state.running || state.latest != null) {
                     return;
                 }
                 state.busy = false;
+                released = true;
+            }
+            if (released) {
+                promoteIfIdle(state);
+            }
+        }
+
+        /** Same release path for a slot that never produced a request (aborted sweep, failure). */
+        private void finishSlot(PlayerState state) {
+            boolean released = false;
+            synchronized (state.lock) {
+                if (!state.running && state.latest == null) {
+                    state.busy = false;
+                    released = true;
+                }
+            }
+            if (released) {
+                promoteIfIdle(state);
             }
         }
 
         /**
-         * Chained scanning: when a batch reported chunks it had to skip — the predictor's
-         * worker-local handoff, a rejected inner task, or a chunk that was still being generated —
-         * the scan is not over, only its current batch is. The normal poll would not try again for
-         * thirty seconds (or thirty-two blocks), and in a rotating world the player keeps entering
-         * fresh chunks the whole time, so the ring would stay permanently half-empty.
-         *
-         * <p>The continuation is enqueued immediately, at the player's <em>current</em> position,
-         * carrying the next sequence number; the busy flag is never lowered across the handoff, so
-         * the client keeps showing the scan as in flight. Skipped chunks therefore drain batch by
-         * batch until a batch comes back with none (or the player stops scoping, the scan fails, or
-         * a newer request already claimed the slot).
+         * After a batch was handled: prefer the queued position over chaining another batch around
+         * an old centre, then fall back to the chained-scan rule.
          */
-        private void maybeContinue(PlayerState state, StructureScanRequest request, SpyglassScanOutcome outcome) {
+        private void afterBatch(PlayerState state, StructureScanRequest request, SpyglassScanOutcome outcome) {
             ServerPlayer player = this.server.getPlayerList().getPlayer(state.playerId);
+            if (state.pending != null && state.scoping && player != null && player.isScoping()) {
+                promoteIfIdle(state);
+                if (state.active != null) {
+                    // The queued position is now the active job; the flag stays up for it.
+                    return;
+                }
+            }
             SpyglassBatchLifecycle.AfterBatch decision;
             synchronized (state.lock) {
                 if (state.chainedBatches >= MAX_CHAINED_BATCHES) {
@@ -708,40 +1022,51 @@ public final class SpyglassServerService {
                 releaseBusy(state, request.sequence());
                 return;
             }
-            long sequence;
-            synchronized (state.lock) {
-                // A newer request (the poll, a source change, a region crossing) already owns the
-                // slot: its result supersedes this batch, so do not chain on top of it.
-                if (state.newestSequence != request.sequence() || state.latest != null) {
-                    decision = SpyglassBatchLifecycle.AfterBatch.DROP_BUSY;
-                    sequence = 0L;
-                } else {
-                    sequence = ++state.newestSequence;
-                    state.chainedBatches++;
-                }
-            }
-            if (decision != SpyglassBatchLifecycle.AfterBatch.CONTINUE_BATCH || player == null) {
+            if (player == null) {
                 releaseBusy(state, request.sequence());
                 return;
             }
-            Vec3 position = player.position();
-            ResourceKey<Level> dimension = player.level().dimension();
-            try {
-                StructureScanRequest next = createRequest(player, sequence, dimension, position);
-                state.requestPosition = position;
-                state.requestDimension = dimension;
-                state.requestRegion = RegionLanes.regionOfBlockX(player.serverLevel(), Mth.floor(position.x));
-                state.requestNanos = System.nanoTime();
-                submit(state, next);
-            } catch (RuntimeException exception) {
-                state.failedNanos = System.nanoTime();
-                warnLimited(
-                        "continue",
-                        "Failed to prepare spyglass continuation scan for {}",
-                        new Object[] {state.playerId},
-                        exception);
-                releaseBusy(state, sequence);
-            }
+            ServerLevel level = player.serverLevel();
+            Vec3 world = worldPosition(level, player.position());
+            long sequence = state.nextSequence();
+            state.requestPosition = world;
+            state.requestDimension = level.dimension();
+            state.requestRegion = RegionLanes.regionOfBlockX(level, Mth.floor(world.x));
+            state.requestNanos = System.nanoTime();
+            state.chainedBatches++;
+            // The continuation keeps the chain root, so its results accumulate on top of this batch.
+            startJob(state, new PendingStart(world, level.dimension(), false), sequence);
+        }
+
+        /**
+         * One DEBUG line per request sequence with the whole pipeline's counters. The client logs its
+         * own {@code reveal}/{@code projected} transition, because only it knows what was drawn.
+         */
+        private void logPipeline(
+                StructureScanRequest request,
+                SpyglassScanOutcome outcome,
+                int delivered,
+                boolean accepted,
+                String note) {
+            SpyglassScanOutcome.Counts counts = outcome.counts();
+            DimBlendSpyglass.LOGGER.debug(
+                    "Spyglass pipeline seq={} player={} dim={} note={} accepted={} targets={} loadedVisited={} "
+                            + "loadedStarts={} diskStarts={} absent={} versionOrIo={} afterRegion={} predicted={} "
+                            + "delivered={}",
+                    request.sequence(),
+                    request.playerId(),
+                    request.dimension().location(),
+                    note,
+                    accepted,
+                    counts.targets(),
+                    counts.loadedVisited(),
+                    counts.loadedStarts(),
+                    counts.diskStarts(),
+                    counts.absent(),
+                    outcome.readErrors().total(),
+                    counts.afterRegion(),
+                    counts.predicted(),
+                    delivered);
         }
 
         /**
@@ -795,6 +1120,11 @@ public final class SpyglassServerService {
             discardRequests(state, true);
         }
 
+        /**
+         * Cancels everything the player has in flight: the queued position, the in-memory sweep and
+         * the executor slot. Used for logout, dimension change, region change, source reload and
+         * shutdown — never for normal movement inside one region.
+         */
         private void discardRequests(PlayerState state, boolean stopScoping) {
             synchronized (state.lock) {
                 if (stopScoping) {
@@ -808,6 +1138,9 @@ public final class SpyglassServerService {
                     state.running = false;
                 }
             }
+            state.pending = null;
+            state.active = null;
+            state.chain = List.of();
             state.invalidate();
         }
 
@@ -822,18 +1155,86 @@ public final class SpyglassServerService {
         }
     }
 
+    /**
+     * One queued position: only materialised into a job when the player's slot frees up.
+     *
+     * @param newChain true for a poll-initiated request (opens a fresh accumulation), false for a
+     *                 continuation batch of the same scan
+     */
+    private record PendingStart(Vec3 world, ResourceKey<Level> dimension, boolean newChain) {
+    }
+
+    /**
+     * A started job: everything resolved on the server thread for one request, plus the resumable
+     * in-memory sweep that must finish before it can be handed to the executor.
+     */
+    private static final class Job {
+        private final long sequence;
+        private final Vec3 world;
+        private final ResourceKey<Level> dimension;
+        private final int bandSize;
+        private final RegionReadContext region;
+        private final List<StructureTarget> targets;
+        private final List<StructureStateBand> bands;
+        @Nullable
+        private final PredictionContext prediction;
+        private final LoadedStructureStarts.Collector collector;
+
+        private Job(
+                long sequence,
+                Vec3 world,
+                ResourceKey<Level> dimension,
+                int bandSize,
+                RegionReadContext region,
+                List<StructureTarget> targets,
+                List<StructureStateBand> bands,
+                @Nullable PredictionContext prediction,
+                LoadedStructureStarts.Collector collector) {
+            this.sequence = sequence;
+            this.world = world;
+            this.dimension = dimension;
+            this.bandSize = bandSize;
+            this.region = region;
+            this.targets = targets;
+            this.bands = bands;
+            this.prediction = prediction;
+            this.collector = collector;
+        }
+
+        private StructureScanRequest toRequest(UUID playerId) {
+            return new StructureScanRequest(
+                    playerId,
+                    this.sequence,
+                    this.world.x,
+                    this.world.z,
+                    this.bandSize,
+                    this.region,
+                    this.targets,
+                    this.bands,
+                    this.prediction,
+                    this.collector.snapshot());
+        }
+    }
+
     private static final class PlayerState {
         private final UUID playerId;
         private final Object lock = new Object();
         private volatile boolean scoping;
+        /** Server tick thread only: the at-most-one queued position (newest wins). */
+        private PendingStart pending;
+        /** Server tick thread only: the job whose in-memory sweep or submit owns the slot. */
+        @Nullable
+        private Job active;
         private StructureScanRequest latest;
         private Runnable drain;
         private boolean running;
-        /** A scan lifecycle is in flight: worker, queued complete, or chained continuation. */
+        /** A scan lifecycle is in flight: sweep, worker, queued complete, or chained continuation. */
         private boolean busy;
         /** Chained continuations started since the last poll, capped by {@code MAX_CHAINED_BATCHES}. */
         private int chainedBatches;
         private volatile long newestSequence;
+        /** Monotonic per-player sequence source; every request gets a larger number than the last. */
+        private long sequenceCounter;
         private Vec3 requestPosition;
         private ResourceKey<Level> requestDimension;
         /** {@code RegionLanes.regionOfBlockX} of the last request, or null when unknown. */
@@ -843,9 +1244,15 @@ public final class SpyglassServerService {
         private volatile long failedNanos;
         /** Server tick thread only: the busy flag last sent to the client. */
         private boolean busySent;
+        /** Server tick thread only: the accumulated outlines of the current chain. */
+        private List<StructureOutline> chain = List.of();
 
         private PlayerState(UUID playerId) {
             this.playerId = playerId;
+        }
+
+        private long nextSequence() {
+            return ++this.sequenceCounter;
         }
 
         /** Makes the next poll rebuild the snapshot. */

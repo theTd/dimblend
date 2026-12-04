@@ -61,6 +61,11 @@ public class DimBlend {
         // Datagen（runData）：工厂切石机配方等服务端数据
         modEventBus.addListener(DataGenerators::gatherData);
 
+        // E5c：万用表物品（无条件注册，避免老存档里的物品变空气）。DeferredRegister 不会
+        // 自我注册；创造栏投放由 ExperienceItems 自己的 @EventBusSubscriber 监听，这里只挂
+        // 注册器，不重复注册事件。
+        dimblend.experience.item.ExperienceItems.ITEMS.register(modEventBus);
+
         // 音效事件注册（无条件，播放侧由条件 mixin + Config 门控）
         ModSounds.SOUNDS.register(modEventBus);
 
@@ -270,6 +275,9 @@ public class DimBlend {
         }
         if (ModList.get().isLoaded("simurail")) {
             event.register(dimblend.experience.gametest.SimurailBogeyInteractionGameTests.class);
+            // 批次 1204 持续刹车声：引用 Simurail 车架与 core 的 TrainBrakeService，
+            // 只在 simurail 在场时注册（真实测试夹具另需 -PwithChassis 带上 core）。
+            event.register(dimblend.experience.gametest.TrainBrakeSoundGameTests.class);
         }
         if (ModList.get().isLoaded("dndecor") && ModList.get().isLoaded("sable")) {
             event.register(dimblend.experience.gametest.FrontlightActivationGameTests.class);
@@ -277,6 +285,28 @@ public class DimBlend {
             if (ModList.get().isLoaded("create")) {
                 event.register(dimblend.experience.gametest.ObserverBlazeGameTests.class);
             }
+        }
+        // E5c：万用表本体 / 信标重量只在原版 + tag 类型上断言，按需要的前置门控注册。
+        // 万用表外层两例（注册体属性、手持不算装备）不引用 ColdSweat 类型，无条件注册；
+        // SoulspringLamp / WithColdSweat 直接 import ColdSweat 类型，缺模组连类都不能加载。
+        event.register(dimblend.experience.gametest.MultimeterGameTests.class);
+        if (ModList.get().isLoaded("sable")) {
+            // 信标 4 kpg 验证的是 #sable:super_heavy，Sable 缺席时该 tag 无从谈起
+            event.register(dimblend.experience.gametest.BeaconMassGameTests.class);
+        }
+        if (ModList.get().isLoaded("cold_sweat")) {
+            event.register(dimblend.experience.gametest.SoulspringLampGameTests.class);
+            // 体温计等价用例引用 PlayerTempCap，且需要 Curios charm 槽
+            if (ModList.get().isLoaded("curios")) {
+                event.register(dimblend.experience.gametest.MultimeterGameTests.WithColdSweat.class);
+            }
+        }
+        if (ModList.get().isLoaded("create") && ModList.get().isLoaded("sable")) {
+            event.register(dimblend.experience.gametest.TrainConduitGameTests.class);
+        }
+        // E5a 水下持枪=空手：GameTest 引用 TaCZ 的 IGun/GunData fixture，仅 TaCZ 在场时注册
+        if (ModList.get().isLoaded("tacz")) {
+            event.register(dimblend.experience.gametest.UnderwaterGunGameTests.class);
         }
     }
 }

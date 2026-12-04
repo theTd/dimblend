@@ -41,6 +41,13 @@ import org.joml.Matrix4f;
  */
 @EventBusSubscriber(modid = DimBlendSpyglass.MODID, value = Dist.CLIENT)
 public final class MarkFramePublisher {
+    /** Last logged client-pipeline state, so the DEBUG line appears on changes only. */
+    private static boolean logged;
+    private static boolean loggedScoping;
+    private static boolean loggedReveal;
+    private static int loggedVisible = -1;
+    private static int loggedMarks = -1;
+
     @SubscribeEvent
     public static void onRenderLevel(RenderLevelStageEvent event) {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
@@ -53,14 +60,18 @@ public final class MarkFramePublisher {
             return;
         }
         boolean revealEnabled = SpyglassRevealState.isEnabled();
-        // Scoped, the reveal fog decides whether a distance means anything; unscoped, only the ring
+        // One projection for this frame, and the only one: the selection ring and the rotating-region
+        // prune both measure from the world point the plot is posed at. On a Sable sub-level the raw
+        // {@code player.getX()} is a plot coordinate, which would prune a valid selection (or keep a
+        // stale one) as if the player were somewhere else entirely.
+        Vec3 world = SpyglassClientState.worldPosition(minecraft.level, minecraft.player.position());
+        // Scoped, the reveal rule decides whether a distance means anything; unscoped, only the ring
         // can drop a mark the player already picked, so the distance check always runs.
-        StructureSelection.pruneOutOfRange(
-                minecraft.player.getX(), minecraft.player.getZ(), scoping ? revealEnabled : true);
-        // A region border drops the selection whatever the fog says: the lane it was made in is
-        // behind the player now (see StructureSelection#pruneOutOfRegion).
+        StructureSelection.pruneOutOfRange(world.x, world.z, scoping ? revealEnabled : true);
+        // A region border drops the selection whatever the reveal rule says: the lane it was made in
+        // is behind the player now (see StructureSelection#pruneOutOfRegion).
         StructureSelection.pruneOutOfRegion(
-                RegionLanes.regionBandSize(minecraft.level), Mth.floor(minecraft.player.getX()));
+                RegionLanes.regionBandSize(minecraft.level), Mth.floor(world.x));
         SpyglassClientState.publishSelection();
         List<StructureOutline> structures =
                 scoping ? SpyglassClientState.currentStructures() : List.of();
@@ -79,14 +90,55 @@ public final class MarkFramePublisher {
                 eye.x,
                 eye.y,
                 eye.z);
-        MarkFrame.publish(MarkFrame.attach(
+        MarkFrame published = MarkFrame.attach(
                 frame,
                 HudWorldMarkers.current(),
                 worldToClip,
                 modelView,
                 eye.x,
                 eye.y,
-                eye.z));
+                eye.z);
+        MarkFrame.publish(published);
+        logPipeline(minecraft, scoping, revealEnabled, structures, published);
+    }
+
+    /**
+     * One DEBUG line whenever the client pipeline changes state — never per frame.
+     *
+     * <p>The server logs the scan's counters per sequence ({@code Spyglass pipeline ...}); the two
+     * values only the client knows are {@code reveal} (whether the ring may be drawn) and
+     * {@code projected} (how many marks were handed to the projection this frame). Both are pure
+     * booleans/counts, so they are logged on the transition only: a per-frame line at sixty frames a
+     * second would drown the log that is meant to explain a missing ring.
+     */
+    private static void logPipeline(
+            Minecraft minecraft,
+            boolean scoping,
+            boolean revealEnabled,
+            List<StructureOutline> visible,
+            @Nullable MarkFrame frame) {
+        int marks = frame == null ? 0 : frame.marks().size();
+        boolean changed = !logged
+                || scoping != loggedScoping
+                || revealEnabled != loggedReveal
+                || visible.size() != loggedVisible
+                || marks != loggedMarks;
+        if (!changed) {
+            return;
+        }
+        logged = true;
+        loggedScoping = scoping;
+        loggedReveal = revealEnabled;
+        loggedVisible = visible.size();
+        loggedMarks = marks;
+        DimBlendSpyglass.LOGGER.debug(
+                "Spyglass client pipeline dim={} scoping={} reveal={} snapshot={} visible={} projected={}",
+                minecraft.level == null ? "none" : minecraft.level.dimension().location(),
+                scoping,
+                revealEnabled,
+                SpyglassClientState.snapshotSize(),
+                visible.size(),
+                marks);
     }
 
     /**

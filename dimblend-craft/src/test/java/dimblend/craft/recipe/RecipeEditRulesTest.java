@@ -1237,6 +1237,139 @@ class RecipeEditRulesTest {
         }
     }
 
+    // —— 2026-12-04 批次（需求 11 / 12）：矢量推进器删除 与 魂火灯配方 ——
+
+    private static final ResourceLocation VECTOR_THRUSTER =
+            ResourceLocation.parse("createpropulsion:crafting/vector_thruster");
+    private static final ResourceLocation LIQUID_VECTOR_THRUSTER =
+            ResourceLocation.parse("createpropulsion:crafting/liquid_vector_thruster");
+    private static final ResourceLocation SOULSPRING_LAMP = ResourceLocation.parse("cold_sweat:soulspring_lamp");
+    private static final ResourceLocation ICE_PENDANT = ResourceLocation.parse("aether:ice_pendant");
+    private static final ResourceLocation MASON_JAR = ResourceLocation.parse("twilightforest:mason_jar");
+    private static final ResourceLocation SOUL_DUST = ResourceLocation.parse("deeperdarker:soul_dust");
+    private static final ResourceLocation GLACITE_SHARD = ResourceLocation.parse("eternal_starlight:glacite_shard");
+    private static final Set<ResourceLocation> SOULSPRING_LAMP_ITEMS =
+            Set.of(ICE_PENDANT, MASON_JAR, SOUL_DUST, GLACITE_SHARD);
+
+    /** ColdSweat-2.4.2 `data/cold_sweat/recipe/soulspring_lamp.json` 原文（逐字节取自 jar）。 */
+    private static final String SOULSPRING_LAMP_JSON = """
+            {
+              "type": "minecraft:crafting_shaped",
+              "pattern": [" G ", "IHI", " C "],
+              "key": {
+                "I": {"tag": "c:ingots/iron"},
+                "G": {"tag": "c:nuggets/gold"},
+                "H": {"item": "minecraft:heart_of_the_sea"},
+                "C": {"tag": "c:chains"}
+              },
+              "result": {"id": "cold_sweat:soulspring_lamp", "count": 1}
+            }
+            """;
+
+    /**
+     * 需求 11：两种矢量推进器的合成配方按配方 ID 删除，普通推进器必须留下。
+     *
+     * <p>createpropulsion-1.1.4 里产出 {@code vector_thruster} / {@code liquid_vector_thruster}
+     * 的配方各只有一条；{@code creative_vector_thruster} 是创造专属、本来就没有配方。
+     * 普通 {@code createpropulsion:crafting/thruster} 由规则 3.25.2 改写 key.B，不是删除对象。</p>
+     */
+    @Test
+    void vectorThrusterRecipesAreDeletedByIdButPlainThrusterSurvives() {
+        RecipeEdit.DeleteByRecipeId rule = deleteRuleByLabel("矢量推进器合成配方");
+        assertNotNull(rule, "规则表中缺少「矢量推进器合成配方」删除规则");
+        assertEquals(Set.of(VECTOR_THRUSTER, LIQUID_VECTOR_THRUSTER), rule.recipeIds(),
+                "只删 vector_thruster 与 liquid_vector_thruster，实际 " + rule.recipeIds());
+        assertFalse(rule.defensive(), "两条配方由 createpropulsion 1.1.4 随包提供，未命中必须 WARN");
+        Set<ResourceLocation> deleted = deliberatelyDeleted(RecipeEditRules.edits());
+        assertTrue(deleted.containsAll(rule.recipeIds()), "删除规则必须挂在重载阶段规则集里");
+        assertFalse(deleted.contains(THRUSTER),
+                "普通推进器 createpropulsion:crafting/thruster 是另一条配方，不得一起删除");
+    }
+
+    /**
+     * 需求 12：魂火灯四个符号整份换成单物品，图案与产物不变；四样物品全部声明为前置。
+     *
+     * <p>四样物品来自四个可选 mod，缺任何一项时写进 JSON 的 item ID 会让整条配方解码失败，
+     * 所以规则必须声明 {@code requiredItems}（见 {@link #soulspringLampRuleIsSkippedWhenAnyRequiredItemIsMissing()}）。</p>
+     */
+    @Test
+    void soulspringLampKeysAreRewrittenToFourSingleItems() {
+        RecipeEdit.ModifyRecipeFields rule = fieldRuleById(SOULSPRING_LAMP);
+        assertNotNull(rule, "规则表中缺少 cold_sweat:soulspring_lamp 的字段改写");
+        assertEquals("魂火灯四样新材料", rule.label(), "规则名必须与需求一致");
+        assertEquals(Set.of(SOULSPRING_LAMP), rule.recipeIds(), "规则只能命中这一条配方");
+        assertEquals(Set.of("key.G", "key.H", "key.C", "key.I"), rule.fieldEdits().keySet(),
+                "四个符号各一条字段编辑，实际 " + rule.fieldEdits().keySet());
+        assertEquals(SOULSPRING_LAMP_ITEMS, rule.requiredItems(),
+                "四样物品都必须声明为前置（缺任一 mod 才能只跳过本规则）");
+        assertSingleItem(rule, "key.G", ICE_PENDANT);
+        assertSingleItem(rule, "key.H", MASON_JAR);
+        assertSingleItem(rule, "key.C", SOUL_DUST);
+        assertSingleItem(rule, "key.I", GLACITE_SHARD);
+
+        JsonObject before = json(SOULSPRING_LAMP_JSON).getAsJsonObject();
+        assertEquals(Set.of("I", "G", "H", "C"), before.getAsJsonObject("key").keySet(),
+                "fixture 必须与 ColdSweat-2.4.2 的配方符号表一致");
+        JsonObject after = applyFieldEdits(before, rule.fieldEdits());
+        assertEquals(List.of(
+                "empty", ICE_PENDANT.toString(), "empty",
+                GLACITE_SHARD.toString(), MASON_JAR.toString(), GLACITE_SHARD.toString(),
+                "empty", SOUL_DUST.toString(), "empty"), expandGrid(after),
+                "图案 G（顶中）/ IHI（中间一行）/ C（底中）必须逐格对上新材料");
+        assertResultUnchanged(before, after);
+        assertEquals(before.getAsJsonArray("pattern"), after.getAsJsonArray("pattern"),
+                "图案本身不动，只换符号对应的材料");
+        assertSameKeySymbols(before, after);
+    }
+
+    /**
+     * 硬约束：{@code requiredItems} 里缺任何一件，执行器只跳过这条规则（返回 null），不写 JSON、不抛异常。
+     *
+     * <p>这是「开发实例没装 Aether / 暮色 / 深暗 / 永恒星光时保留上游原配方、零解码错误」的单测版本；
+     * 真实注册表路径由 {@code Batch1204RecipeGameTests} 在装有四个 mod 的 GameTest 里验证。</p>
+     */
+    @Test
+    void soulspringLampRuleIsSkippedWhenAnyRequiredItemIsMissing() {
+        List<RecipeEdit> edits = RecipeEditRules.edits();
+        RecipeEdit.ModifyRecipeFields lampRule = null;
+        for (RecipeEdit edit : edits) {
+            if (edit instanceof RecipeEdit.ModifyRecipeFields fields && fields.matchesId(SOULSPRING_LAMP)) {
+                lampRule = fields;
+            }
+        }
+        assertNotNull(lampRule, "规则表中缺少 cold_sweat:soulspring_lamp 的字段改写");
+        assertSame(lampRule, RecipeEditApplicator.matchingFieldModify(SOULSPRING_LAMP, edits, id -> true),
+                "四项齐备时必须返回魂火灯规则");
+        for (ResourceLocation absent : SOULSPRING_LAMP_ITEMS) {
+            assertNull(RecipeEditApplicator.matchingFieldModify(SOULSPRING_LAMP, edits,
+                    id -> !id.equals(absent)), "缺 " + absent + " 时必须跳过该规则、保留原配方");
+        }
+        assertNull(RecipeEditApplicator.matchingFieldModify(SOULSPRING_LAMP, edits, id -> false),
+                "四项全缺时同样只跳过，不得抛异常");
+
+        // 反向对照：没有 requiredItems 的规则不受物品存在性判定影响（其余配方照旧命中）。
+        assertNotNull(RecipeEditApplicator.matchingFieldModify(LAVA_FROM_COBBLE, edits, id -> false),
+                "无前置声明的规则不能被物品存在性判定误伤");
+    }
+
+    /** 三参数构造必须保留（既有调用点不声明前置），等价于空 requiredItems。 */
+    @Test
+    void modifyRecipeFieldsKeepsBackwardCompatibleConstructor() {
+        RecipeEdit.ModifyRecipeFields rule = new RecipeEdit.ModifyRecipeFields("旧签名",
+                Set.of(LAVA_FROM_COBBLE), Map.of("results.0.amount", json("100")));
+        assertEquals(Set.of(), rule.requiredItems(), "三参构造必须默认无前置");
+        assertTrue(rule.matchesId(LAVA_FROM_COBBLE), "三参构造的 recipeIds 原样保留");
+    }
+
+    /** 断言某条字段编辑写成互斥的单物品写法（不是标签、不是数组）。 */
+    private static void assertSingleItem(RecipeEdit.FieldModify rule, String path, ResourceLocation item) {
+        JsonElement value = rule.fieldEdits().get(path);
+        assertNotNull(value, "规则「" + rule.label() + "」未改写 " + path);
+        JsonObject expected = new JsonObject();
+        expected.addProperty("item", item.toString());
+        assertEquals(expected, value, path + " 必须写成单物品 {\"item\": ...}，不得保留标签");
+    }
+
     /** 断言一条蜘蛛眼加盐规则：材料 = eyes 个蜘蛛眼 + 1 格盐，时间 12000 tick，字段恰两个。 */
     private static void assertPickleSaltRule(ResourceLocation recipeId, int eyes) {
         RecipeEdit.ModifyRecipeFields rule = fieldRuleById(recipeId);

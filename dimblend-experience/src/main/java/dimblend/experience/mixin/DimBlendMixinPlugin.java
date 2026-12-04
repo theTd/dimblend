@@ -420,13 +420,24 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                 || mixinClassName.endsWith(".compat.coldsweat.WaterskinPurityMixin")) {
             return isLoaded("cold_sweat") && isLoaded("yet_another_thirst");
         }
-        if (mixinClassName.endsWith(".compat.coldsweat.SoulspringLampDataMixin")
-                || mixinClassName.endsWith(".compat.coldsweat.SoulspringLampItemMixin")
-                || mixinClassName.endsWith(".compat.coldsweat.SoulLampTempModifierMixin")
-                || mixinClassName.endsWith(".client.compat.coldsweat.SoulspringLampTooltipMixin")
-                || mixinClassName.endsWith(".client.compat.coldsweat.SoulspringLampRendererMixin")) {
+        if (mixinClassName.endsWith(".compat.coldsweat.SoulspringLampItemMixin")
+                || mixinClassName.endsWith(".compat.coldsweat.SoulLampTempModifierMixin")) {
             return isLoaded("cold_sweat")
                     && classPresent("com.momosoftworks.coldsweat.common.item.SoulspringLampItem");
+        }
+        // E5c 万用表：只在 ColdSweat + Curios 都在场、且目标类确实存在时放行
+        if (mixinClassName.endsWith(".compat.coldsweat.MultimeterThermometerMixin")) {
+            return isLoaded("cold_sweat")
+                    && isLoaded("curios")
+                    && classPresent("com.momosoftworks.coldsweat.common.capability.temperature.PlayerTempCap");
+        }
+        // E5c 车载潮涌核心：Create 的 ConduitBlockEntity 是主目标，Sable 提供子层级判定，
+        // 两者缺一都不能放行（否则 plot 坐标/世界坐标会串）
+        if (mixinClassName.endsWith(".compat.create.TrainConduitBlockEntityMixin")
+                || mixinClassName.endsWith(".client.compat.create.TrainConduitGoggleMixin")) {
+            return isLoaded("create")
+                    && isLoaded("sable")
+                    && classPresent("dev.ryanhcode.sable.Sable");
         }
         if (mixinClassName.endsWith(".compat.firefighting.WaterIntakePurityMixin")) {
             return isLoaded("createfirefightingadd") && isLoaded("yet_another_thirst");
@@ -469,6 +480,14 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".client.compat.curios.CuriosScreenSurvivalMixin")) {
             return isLoaded("curios")
                     && classPresent("top.theillusivec4.curios.client.gui.CuriosScreen");
+        }
+        // E5a 水下持枪=空手：全部 Underwater* mixin 只在 TaCZ 在场时启用。
+        // 目标是原版类的条目 classPresent 恒真；TaCZ / SBM(JiJ) 目标类缺失时 classPresent
+        // 返回 false，避免 NoClassDefFoundError。SBM 的 FirstPersonRenderHandler 由 TaCZ
+        // 以 JarJar 带入，因此统一走 tacz 门控。
+        if (mixinClassName.contains(".compat.tacz.Underwater")
+                || mixinClassName.contains(".client.compat.tacz.Underwater")) {
+            return isLoaded("tacz") && classPresent(targetClassName);
         }
         if (mixinClassName.contains(".compat.tacz.AmmoMod")
                 || mixinClassName.endsWith(".compat.gunsmith.AmmoModGunDurabilityMixin")) {
