@@ -29,9 +29,9 @@ public final class Config {
         return VALUES.get(option).get();
     }
 
+    /** In-memory write only; persistence belongs to {@code DragonChaseTuning.saveConfig()} once per batch. */
     public static void setValue(Option option, double value) {
         VALUES.get(option).set(value);
-        SPEC.save();
     }
 
     private Config() {

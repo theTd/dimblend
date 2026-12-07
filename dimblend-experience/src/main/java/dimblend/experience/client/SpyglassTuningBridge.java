@@ -13,6 +13,9 @@ import net.neoforged.fml.ModList;
  * <p>{@link #isLoaded()} deliberately checks that the public api class file really exists instead of
  * trusting the mod id: an older spyglass jar can share the same version string (the same reason the
  * core mod's SkyTimeTrace presence check looks at the file).
+ *
+ * <p>Source toggles are not written from here anymore: {@link TuningScreen} stages them and commits
+ * them with the tuning batch, so a source switch and a numeric edit can never split apart.
  */
 final class SpyglassTuningBridge {
     static boolean isLoaded() {
@@ -23,10 +26,6 @@ final class SpyglassTuningBridge {
 
     static void requestCatalog(Consumer<SourceCatalog> receiver) {
         SpyglassTuning.requestCatalog(receiver);
-    }
-
-    static void setSourceEnabled(String namespace, boolean enabled) {
-        SpyglassTuning.setSourceEnabled(namespace, enabled);
     }
 
     static void clearCatalogReceiver() {

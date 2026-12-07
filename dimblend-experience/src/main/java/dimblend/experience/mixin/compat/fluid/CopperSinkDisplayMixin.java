@@ -11,10 +11,28 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(CopperSinkBlockEntity.class)
 public abstract class CopperSinkDisplayMixin {
-    @ModifyExpressionValue(method = {"onLoad", "getFillState", "addToGoggleTooltip"},
+    // 逐个方法钉死匹配数，不能合并成一个 require = 4：编译基线 2.1.4（CurseForge 8400173，
+    // 整合包/开发夹具实际加载的就是它）的 addToGoggleTooltip 只调 1 次 isCopperSinkInfinite，
+    // 而运行基线 2.0.1（fluid-2.0.1.jar）有 2 次。合并计数在 2.1.4 上恒为 (3/4) 直接崩构造。
+    @ModifyExpressionValue(method = "onLoad",
             at = @At(value = "INVOKE", target = "Lcom/adonis/fluid/config/CFCommonConfig;isCopperSinkInfinite()Z"),
-            require = 4, allow = 4)
-    private boolean dimblend$gateInfiniteDisplay(boolean original) {
+            require = 1, allow = 1)
+    private boolean dimblend$gateInfiniteOnLoad(boolean original) {
+        return CopperSinkSettings.infiniteAllowed(original);
+    }
+
+    @ModifyExpressionValue(method = "getFillState",
+            at = @At(value = "INVOKE", target = "Lcom/adonis/fluid/config/CFCommonConfig;isCopperSinkInfinite()Z"),
+            require = 1, allow = 1)
+    private boolean dimblend$gateInfiniteFillState(boolean original) {
+        return CopperSinkSettings.infiniteAllowed(original);
+    }
+
+    /** 2.0.1 的两条显示行各读一次；2.1.4 合并成一条，因此下限 1、上限 2。 */
+    @ModifyExpressionValue(method = "addToGoggleTooltip",
+            at = @At(value = "INVOKE", target = "Lcom/adonis/fluid/config/CFCommonConfig;isCopperSinkInfinite()Z"),
+            require = 1, allow = 2)
+    private boolean dimblend$gateInfiniteTooltip(boolean original) {
         return CopperSinkSettings.infiniteAllowed(original);
     }
 

@@ -92,10 +92,33 @@ final class ReadOnlyRegionScanner {
             List<StructureCandidate> candidates,
             RegionReadErrors errors,
             BooleanSupplier cancelled) {
+        return scanOutcome(context, candidates, errors, cancelled, SpyglassScanProgress.PhaseProgress.NONE);
+    }
+
+    /**
+     * Same scan, reporting the chunk progress of the second phase.
+     *
+     * <p>The denominator is the number of <b>distinct candidate chunks</b> of the request (a chunk
+     * that groups several candidates counts once), and the numerator is the cumulative number of
+     * chunks whose answer is <b>final</b>: a start was read, a real negative was proved, no saved
+     * data exists, or the chunk/region could not be read. Skipped chunks of a failed region are
+     * finalized as failures too, so the count always ends at the denominator instead of stalling
+     * below it. Cancellation returns before the current chunk finishes, so it legitimately stops
+     * short.
+     */
+    static ScanOutcome scanOutcome(
+            RegionReadContext context,
+            List<StructureCandidate> candidates,
+            RegionReadErrors errors,
+            BooleanSupplier cancelled,
+            SpyglassScanProgress.PhaseProgress progress) {
         Map<Long, List<StructureCandidate>> byRegion = new LinkedHashMap<>();
         for (StructureCandidate candidate : candidates) {
             byRegion.computeIfAbsent(candidate.regionKey(), key -> new ArrayList<>()).add(candidate);
         }
+        int totalChunks = distinctChunkCount(candidates);
+        int finalized = 0;
+        progress.phaseAdvanced(finalized, totalChunks);
 
         List<StructureOutline> outlines = new ArrayList<>();
         List<StructureCandidate> unknownAbsent = new ArrayList<>();
@@ -103,6 +126,12 @@ final class ReadOnlyRegionScanner {
         for (Map.Entry<Long, List<StructureCandidate>> regionEntry : byRegion.entrySet()) {
             if (cancelled.getAsBoolean()) {
                 return new ScanOutcome(List.of(), List.of(), List.of(), errors.snapshot());
+            }
+            // Grouping only, no I/O: the region's chunk count is also the work this region owes the
+            // progress line, including the chunks an early exit below never reaches.
+            Map<Long, List<StructureCandidate>> byChunk = new LinkedHashMap<>();
+            for (StructureCandidate candidate : regionEntry.getValue()) {
+                byChunk.computeIfAbsent(candidate.chunkKey(), key -> new ArrayList<>()).add(candidate);
             }
             int regionX = ChunkPos.getX(regionEntry.getKey());
             int regionZ = ChunkPos.getZ(regionEntry.getKey());
@@ -112,18 +141,19 @@ final class ReadOnlyRegionScanner {
                 region = ReadOnlyRegionFile.open(regionPath);
             } catch (IOException | RuntimeException exception) {
                 errors.regionFailure(exception);
+                finalized += byChunk.size();
+                progress.phaseAdvanced(finalized, totalChunks);
                 continue;
             }
             if (region == null) {
                 // No region file for this window at all: every candidate in it is ungenerated ground.
                 unknownAbsent.addAll(regionEntry.getValue());
+                finalized += byChunk.size();
+                progress.phaseAdvanced(finalized, totalChunks);
                 continue;
             }
+            int processed = 0;
             try (ReadOnlyRegionFile open = region) {
-                Map<Long, List<StructureCandidate>> byChunk = new LinkedHashMap<>();
-                for (StructureCandidate candidate : regionEntry.getValue()) {
-                    byChunk.computeIfAbsent(candidate.chunkKey(), key -> new ArrayList<>()).add(candidate);
-                }
                 for (Map.Entry<Long, List<StructureCandidate>> chunkEntry : byChunk.entrySet()) {
                     if (cancelled.getAsBoolean()) {
                         return new ScanOutcome(List.of(), List.of(), List.of(), errors.snapshot());
@@ -138,9 +168,20 @@ final class ReadOnlyRegionScanner {
                             unknownAbsent,
                             generatedAbsent,
                             errors);
+                    processed++;
+                    finalized++;
+                    progress.phaseAdvanced(finalized, totalChunks);
                 }
             } catch (IOException | RuntimeException exception) {
                 errors.regionFailure(exception);
+            }
+            // Chunks the region could not finish (a close or stream failure part way through) are
+            // finalized as failures; a complete loop adds zero here, and reporting the same count
+            // again would double one progress step.
+            int remaining = byChunk.size() - processed;
+            if (remaining > 0) {
+                finalized += remaining;
+                progress.phaseAdvanced(finalized, totalChunks);
             }
         }
         return new ScanOutcome(
@@ -148,6 +189,15 @@ final class ReadOnlyRegionScanner {
                 List.copyOf(unknownAbsent),
                 List.copyOf(generatedAbsent),
                 errors.snapshot());
+    }
+
+    /** Distinct candidate chunks of the request: the denominator of the region-scan phase. */
+    private static int distinctChunkCount(List<StructureCandidate> candidates) {
+        Set<Long> chunks = new HashSet<>(Math.max(16, candidates.size()));
+        for (StructureCandidate candidate : candidates) {
+            chunks.add(candidate.chunkKey());
+        }
+        return chunks.size();
     }
 
     private static void readChunk(

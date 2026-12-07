@@ -21,6 +21,11 @@ public final class LateRecipeEdits {
                 SentryAmmoRecipes.restore(manager, registries);
             }
             RecipeEditApplicator.apply(manager, registries, RecipeEditRules.lateEdits());
+            // 需求 23：为默认枪包（tacz）的待加工弹壳追加石切配方；必须在黄铜板改写之后，
+            // 这样复用的 Ingredient 已经是 create:brass_sheet，产物栈也还带着 AmmoId 组件。
+            SentryAmmoStonecutting.apply(manager, registries);
+            // 需求 28：剪切销 / 过载离合器的配方门控，只按本轮的开关值裁剪（不热改、不发包）。
+            ShearPinRecipeGate.apply(manager, registries);
         });
     }
 

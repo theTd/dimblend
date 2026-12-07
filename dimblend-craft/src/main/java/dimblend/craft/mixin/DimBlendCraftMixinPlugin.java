@@ -36,6 +36,12 @@ public final class DimBlendCraftMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.contains(".compat.twilightforest.")) {
             return isLoaded("twilightforest");
         }
+        // 灌注瓶水质（I 组）：目标是 Create 的 FillingBySpout，纯度语义来自 YAT，两者缺一
+        // 都必须整包跳过。这条必须在下面的森罗转交之前——森罗门控只问 tavern/cookery，
+        // 落进去会被错误地按「森罗在场与否」决定。
+        if (mixinClassName.contains("FillingBySpoutPurityMixin")) {
+            return isLoaded("create") && isLoaded("yet_another_thirst");
+        }
         return kaleidoscope.shouldApplyMixin(targetClassName, mixinClassName);
     }
 

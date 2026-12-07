@@ -48,8 +48,22 @@ public final class SpyglassServerSettings {
         return Set.copyOf(disabled);
     }
 
-    /** Replaces the stored set (sorted for a stable file) and saves it. */
-    public static void setDisabledSources(Set<String> disabled) {
+    /**
+     * Raw stored list, exactly as it would be written. Used by the panel transaction to print
+     * restoration material when a rollback itself fails; empty while the spec is unloaded.
+     */
+    public static List<String> storedDisabledEntries() {
+        if (!SPEC.isLoaded()) {
+            return List.of();
+        }
+        return List.copyOf(DISABLED_SOURCES.get());
+    }
+
+    /**
+     * Normalises (drops {@code minecraft} and malformed namespaces), sorts and writes the list
+     * <b>in memory only</b>. A batch stages every owner first and then saves each owner once.
+     */
+    public static void stageDisabledSources(Set<String> disabled) {
         List<String> sorted = new ArrayList<>(disabled.size());
         for (String namespace : disabled) {
             if (!"minecraft".equals(namespace) && SpyglassSourceFilter.isValidNamespace(namespace)) {
@@ -57,10 +71,20 @@ public final class SpyglassServerSettings {
             }
         }
         Collections.sort(sorted);
-        List<? extends String> previous = DISABLED_SOURCES.get();
         DISABLED_SOURCES.set(sorted);
+    }
+
+    /** One {@code SPEC.save()} for the whole staged batch. */
+    public static void saveDisabledSources() {
+        SPEC.save();
+    }
+
+    /** Replaces the stored set (sorted for a stable file) and saves it; legacy single-value path. */
+    public static void setDisabledSources(Set<String> disabled) {
+        List<? extends String> previous = DISABLED_SOURCES.get();
+        stageDisabledSources(disabled);
         try {
-            SPEC.save();
+            saveDisabledSources();
         } catch (RuntimeException failure) {
             DISABLED_SOURCES.set(previous);
             throw failure;

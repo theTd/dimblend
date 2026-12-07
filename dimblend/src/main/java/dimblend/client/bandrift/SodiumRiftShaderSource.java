@@ -179,7 +179,9 @@ public final class SodiumRiftShaderSource {
 
     private static final String FRAGMENT_MAIN_PREFIX = """
                 vec2 dimblendRift = dimblendEvalRift(v_WorldRel);
-                if (u_RiftMode != 0) {
+                // Retain ordinary terrain, including the wall, outside the certified seam strip.
+                bool dimblendCovered = v_WorldRel.z >= u_RiftStyle.x && v_WorldRel.z < u_RiftStyle.y;
+                if (u_RiftMode != 0 && (u_RiftMode != 1 || dimblendCovered)) {
                     // A chunk section whose west face lies on the mask plane interpolates
                     // v_WorldRel by a few ULP either way, so that wall leaked into the wrong pass
                     // and wrote depth over the mirage and sky. The section centre is flat: read the

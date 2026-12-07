@@ -14,23 +14,25 @@ class EdgeArrowTargetTest {
     private static final StructureKey MONUMENT = key("monument", 5, 6);
 
     @Test
-    void withoutASelectionTheNearestPredictedMarkOutsideTheLensWins() {
+    void withoutASelectionNoPredictedMarkIsChased() {
         MarkScreenFrame frame = frame(
                 mark(VILLAGE, false, false, true, 100.0),
                 mark(MANSION, true, true, true, 50.0),
                 mark(MONUMENT, true, false, true, 300.0));
 
-        // VILLAGE is saved (!), MANSION is predicted but inside the lens: only MONUMENT qualifies.
-        assertEquals(MONUMENT, EdgeArrowTarget.choose(frame, null).key());
+        // MONUMENT is predicted and outside the lens, but nothing was marked: no automatic chase.
+        assertNull(EdgeArrowTarget.choose(frame, null));
     }
 
     @Test
-    void anUnselectedSavedMarkNeverStealsTheFallback() {
+    void anUnmarkedQuestionMarkStaysAGlyphInsteadOfOwningTheArrow() {
         MarkScreenFrame frame = frame(
-                mark(VILLAGE, false, false, true, 40.0),
+                mark(VILLAGE, true, false, true, 40.0),
                 mark(MANSION, true, false, true, 500.0));
 
-        assertEquals(MANSION, EdgeArrowTarget.choose(frame, null).key());
+        // Cancelling the fallback only affects the arrow: the marks themselves stay in the frame.
+        assertEquals(2, frame.marks().size());
+        assertNull(EdgeArrowTarget.choose(frame, null));
     }
 
     @Test
@@ -40,6 +42,16 @@ class EdgeArrowTargetTest {
                 mark(MANSION, true, false, true, 100.0));
 
         // A selected saved mark (no ?) still owns the arrow, even when a nearer ? exists.
+        assertEquals(VILLAGE, EdgeArrowTarget.choose(frame, VILLAGE).key());
+    }
+
+    @Test
+    void aMarkedQuestionMarkOutsideTheLensStillOwnsTheArrow() {
+        MarkScreenFrame frame = frame(
+                mark(VILLAGE, true, false, true, 700.0),
+                mark(MANSION, true, false, true, 50.0));
+
+        // Marking a ? is what turns it into an arrow target; an unmarked nearer ? never competes.
         assertEquals(VILLAGE, EdgeArrowTarget.choose(frame, VILLAGE).key());
     }
 

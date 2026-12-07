@@ -22,6 +22,12 @@ YAT NeoForge 1.21-1.5.2（Modrinth version ID `xmk0FTsX`）。相同版本号有
 
 ## 铜龙头
 
+2026-12-06 追加（用户拍板「龙头仅手动」）：红石不再是第二条输入通道。`CopperTapRedstoneMixin`
+（`@Pseudo`，common）让放置恒 `POWERED=false/OPEN=false`、邻居变化只保留支撑判定与下方目标
+重算（唯一那处 `scheduleTick` 被吞掉）、`tick` 整段取消并静默清掉历史存档残留的
+`POWERED=true`，手动点击与扳手先把红石位归一再交给原方法，因此老龙头一次点击/扳手即可翻转。
+双门控：`fluid` 在场且目标 `com.adonis.fluid.block.CopperTap.CopperTapBlock` 类资源在场。
+
 沿用 `shouldDrip` 与粒子：开着、有来源、没有可灌注目标，连续 300 tick 后首次从来源扣 1mB，以后每 20 tick 扣 1mB。关上、正常灌注、来源不可用会复位计时。复用上游来源方向和空面回退；含水树叶/铜格栅没有真实流体 capability，不扣其虚拟无限来源。不增加粒子。
 
 ## 照片

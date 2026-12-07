@@ -8,9 +8,11 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
@@ -145,13 +147,18 @@ public final class MirageChunkGenerator {
                     chunks.put(ChunkPos.asLong(chunkX, chunkZ), chunk);
                 }
             }
-            if (!fillBiomes(level, delegate, randomState, chunks)) {
+            Set<Long> failedBiomes = new HashSet<>();
+            Set<Long> failedTerrain = new HashSet<>();
+            if (!fillBiomes(level, delegate, randomState, chunks, failedBiomes)) {
                 return List.of();
             }
             if (!shapeTerrain(level, delegate, randomState, chunks, isTarget, spanX, spanZ,
-                    minChunkX, maxChunkX, minChunkZ, maxChunkZ, NOISE_HALO)) {
+                    minChunkX, maxChunkX, minChunkZ, maxChunkZ, NOISE_HALO, failedBiomes, failedTerrain)) {
                 return List.of();
             }
+            // Decoration reads a 3x3 terrain neighbourhood. Never decorate or encode a target
+            // whose required halo contains provisional air from a failed core generation step.
+            targetByKey.values().removeIf(key -> touchesFailure(key.chunkX(), key.chunkZ(), failedTerrain));
             for (MirageChunkKey key : targetByKey.values()) {
                 if (Thread.currentThread().isInterrupted()) {
                     return List.of();
@@ -231,17 +238,15 @@ public final class MirageChunkGenerator {
     /** {@code createBiomes} for the whole halo; {@code false} when the thread was interrupted. */
     private static boolean fillBiomes(
             ServerLevel level, ChunkGenerator delegate, RandomState randomState,
-            Map<Long, ProtoChunk> chunks) {
+            Map<Long, ProtoChunk> chunks, Set<Long> failedBiomes) {
         for (ProtoChunk chunk : chunks.values()) {
             if (Thread.currentThread().isInterrupted()) {
                 return false;
             }
-            try {
+            runCoreStep("biomes", chunk.getPos(), failedBiomes, () -> {
                 delegate.createBiomes(randomState, Blender.empty(), level.structureManager(), chunk).join();
                 chunk.setPersistedStatus(ChunkStatus.BIOMES);
-            } catch (RuntimeException failure) {
-                LOGGER.warn("mirage biomes failed at {}: {}", chunk.getPos(), failure.toString());
-            }
+            });
         }
         return true;
     }
@@ -250,7 +255,8 @@ public final class MirageChunkGenerator {
     private static boolean shapeTerrain(
             ServerLevel level, ChunkGenerator delegate, RandomState randomState,
             Map<Long, ProtoChunk> chunks, boolean[] isTarget, int spanX, int spanZ,
-            int minChunkX, int maxChunkX, int minChunkZ, int maxChunkZ, int radius) {
+            int minChunkX, int maxChunkX, int minChunkZ, int maxChunkZ, int radius,
+            Set<Long> failedBiomes, Set<Long> failedTerrain) {
         EnumSet<Heightmap.Types> featuresHeightmaps = EnumSet.of(
                 Heightmap.Types.MOTION_BLOCKING,
                 Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
@@ -265,8 +271,12 @@ public final class MirageChunkGenerator {
                     pos.x, pos.z, radius)) {
                 continue;
             }
+            if (touchesFailure(pos.x, pos.z, failedBiomes)) {
+                failedTerrain.add(pos.toLong());
+                continue;
+            }
             MirageWorldGenRegion region = new MirageWorldGenRegion(level, pos, chunks);
-            try {
+            runCoreStep("terrain", pos, failedTerrain, () -> {
                 delegate.fillFromNoise(Blender.empty(), randomState,
                                 level.structureManager().forWorldGenRegion(region), chunk)
                         .join();
@@ -279,11 +289,28 @@ public final class MirageChunkGenerator {
                 // 3x3 mirage region. Mirage chunks only need noise + surface + decoration.
                 chunk.setPersistedStatus(ChunkStatus.CARVERS);
                 Heightmap.primeHeightmaps(chunk, featuresHeightmaps);
-            } catch (RuntimeException failure) {
-                LOGGER.warn("mirage terrain failed at {}: {}", pos, failure.toString());
-            }
+            });
         }
         return true;
+    }
+
+    static void runCoreStep(String stage, ChunkPos pos, Set<Long> failed, Runnable generate) {
+        try {
+            generate.run();
+        } catch (RuntimeException failure) {
+            failed.add(pos.toLong());
+            LOGGER.warn("mirage {} failed at {}: {}", stage, pos, failure.toString());
+        }
+    }
+
+    static boolean touchesFailure(int chunkX, int chunkZ, Set<Long> failed) {
+        if (failed.isEmpty()) return false;
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if (failed.contains(ChunkPos.asLong(chunkX + dx, chunkZ + dz))) return true;
+            }
+        }
+        return false;
     }
 
     /**

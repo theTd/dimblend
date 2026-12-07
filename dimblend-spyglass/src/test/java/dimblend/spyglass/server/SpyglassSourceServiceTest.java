@@ -25,22 +25,21 @@ class SpyglassSourceServiceTest {
         assertEquals(2, SpyglassSourceService.revision());
         stop();
         assertEquals(0, SpyglassSourceService.revision());
-        assertEquals(1, SpyglassSourceService.recordEdit());
     }
 
     @Test
-    void refreshRecipientsMustHaveOpenedTheCatalogAndStillBeOperators() {
+    void refreshRecipientsOnlyNeedAnOpenCatalogNowThatThePanelIsOpenToEveryone() {
         UUID first = UUID.randomUUID();
         UUID second = UUID.randomUUID();
-        assertFalse(SpyglassSourceService.isViewer(first, true));
+        assertFalse(SpyglassSourceService.isViewer(first));
         SpyglassSourceService.addViewer(first);
         SpyglassSourceService.addViewer(second);
-        assertTrue(SpyglassSourceService.isViewer(first, true));
-        assertTrue(SpyglassSourceService.isViewer(second, true));
-        assertFalse(SpyglassSourceService.isViewer(second, false));
+        // No operator flag anymore: opening the panel is the whole requirement.
+        assertTrue(SpyglassSourceService.isViewer(first));
+        assertTrue(SpyglassSourceService.isViewer(second));
         SpyglassSourceService.removeViewer(first);
-        assertFalse(SpyglassSourceService.isViewer(first, true));
+        assertFalse(SpyglassSourceService.isViewer(first));
         stop();
-        assertFalse(SpyglassSourceService.isViewer(second, true));
+        assertFalse(SpyglassSourceService.isViewer(second));
     }
 }

@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -185,15 +186,75 @@ class ReadOnlyRegionScannerTest {
         assertNotNull(result.errors().firstFailure());
     }
 
+    @Test
+    void reportsCumulativeFinalizedCandidateChunks(@TempDir Path tempDir) throws IOException {
+        Path regionDirectory = tempDir.resolve("region");
+        // Chunk 0,0 holds two requested starts (one work unit), chunk 33,0 holds one, and the last
+        // candidate's region file does not exist at all — still one finalized unit each.
+        writeChunk(regionDirectory, 0, 0, 2, false, chunkTag(0, 0, HOUSE, OTHER));
+        writeChunk(regionDirectory, 33, 0, 2, false, chunkTag(33, 0, HOUSE));
+
+        List<Integer> done = new ArrayList<>();
+        List<Integer> total = new ArrayList<>();
+        RegionReadErrors errors = new RegionReadErrors();
+        ReadOnlyRegionScanner.ScanOutcome outcome = ReadOnlyRegionScanner.scanOutcome(
+                context(regionDirectory),
+                List.of(
+                        new StructureCandidate(HOUSE, 0, 0),
+                        new StructureCandidate(OTHER, 0, 0),
+                        new StructureCandidate(HOUSE, 33, 0),
+                        new StructureCandidate(MISSING, 80, 0)),
+                errors,
+                () -> false,
+                (finalized, denominator) -> {
+                    done.add(finalized);
+                    total.add(denominator);
+                });
+
+        assertEquals(List.of(0, 1, 2, 3), done, "one unit per distinct candidate chunk, cumulative");
+        assertEquals(List.of(3, 3, 3, 3), total, "a chunk that groups two candidates is one unit");
+        assertEquals(3, outcome.outlines().size());
+        assertEquals(1, outcome.unknownAbsent().size());
+        assertEquals(0, outcome.errors().total());
+    }
+
+    @Test
+    void aNonFileRegionPathFinalizesAllItsChunksAtOnce(@TempDir Path tempDir) throws IOException {
+        Path regionDirectory = tempDir.resolve("region");
+        writeChunk(regionDirectory, 0, 0, 2, false, chunkTag(0, 0, HOUSE, OTHER));
+        // ReadOnlyRegionFile#open refuses anything that is not a regular file, and the scan then
+        // treats the whole region as "no saved data": every candidate chunk in it is one finalized
+        // unit, reported in one step rather than left off the denominator.
+        Files.createDirectories(regionDirectory.resolve("r.1.0.mca"));
+
+        List<Integer> done = new ArrayList<>();
+        ReadOnlyRegionScanner.ScanOutcome outcome = ReadOnlyRegionScanner.scanOutcome(
+                context(regionDirectory),
+                List.of(
+                        new StructureCandidate(HOUSE, 0, 0),
+                        new StructureCandidate(HOUSE, 33, 0),
+                        new StructureCandidate(MISSING, 34, 0)),
+                new RegionReadErrors(),
+                () -> false,
+                (finalized, denominator) -> done.add(finalized));
+
+        assertEquals(List.of(0, 1, 3), done, "the refused region finalizes both of its chunks at once");
+        assertEquals(1, outcome.outlines().size());
+        assertEquals(2, outcome.unknownAbsent().size());
+        assertEquals(0, outcome.errors().total());
+    }
+
+    private static RegionReadContext context(Path regionDirectory) {
+        return new RegionReadContext(
+                Level.OVERWORLD,
+                DATA_VERSION,
+                regionDirectory,
+                MIN_BUILD_HEIGHT,
+                LEVEL_HEIGHT);
+    }
+
     private static RegionScanResult scan(Path regionDirectory, StructureCandidate... candidates) {
-        return ReadOnlyRegionScanner.scan(
-                new RegionReadContext(
-                        Level.OVERWORLD,
-                        DATA_VERSION,
-                        regionDirectory,
-                        MIN_BUILD_HEIGHT,
-                        LEVEL_HEIGHT),
-                List.of(candidates));
+        return ReadOnlyRegionScanner.scan(context(regionDirectory), List.of(candidates));
     }
 
     private static CompoundTag chunkTag(int chunkX, int chunkZ, ResourceLocation... ids) {

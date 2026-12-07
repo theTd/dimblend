@@ -51,19 +51,56 @@ class TuningOptionTest {
     }
 
     @Test
-    void deadmanRadiusAcceptsWholeBlocksBetweenEightAndOneTwentyEight() {
-        var option = TuningOption.DEADMAN_RADIUS;
+    void deadmanGraceAcceptsTenthsBetweenZeroAndThirtyAndMirrorsTheConfig() {
+        var option = TuningOption.DEADMAN_GRACE_SECONDS;
         assertFalse(option.isCheckbox());
         assertSame(TuningOption.Section.MAIN, option.section());
         assertEquals("simurail", option.modId());
-        assertEquals(32.0D, option.defaultValue());
-        for (double valid : new double[] {8.0D, 32.0D, 64.0D, 128.0D}) {
-            assertTrue(option.isValid(valid));
+        assertEquals("deadman_grace_seconds", option.id());
+        assertEquals(8.0D, option.defaultValue());
+        assertEquals(Config.TRAIN_DEADMAN_GRACE_SECONDS.getDefault(), option.defaultValue());
+        assertEquals(0.0D, option.minimum());
+        assertEquals(30.0D, option.maximum());
+        assertEquals(0.1D, option.step());
+        for (double valid : new double[] {0.0D, 0.1D, 7.5D, 8.0D, 8.1D, 29.9D, 30.0D}) {
+            assertTrue(option.isValid(valid), "valid: " + valid);
         }
-        for (double invalid : new double[] {7.0D, 32.5D, 129.0D, 0.0D}) {
+        for (double invalid : new double[] {-0.1D, 0.05D, 8.05D, 30.1D, 60.0D}) {
+            assertFalse(option.isValid(invalid), "invalid: " + invalid);
+        }
+        assertEquals("8.0", option.format(option.defaultValue()));
+        assertEquals("0.0", option.format(option.minimum()));
+    }
+
+    @Test
+    void theDeadRadiusKnobIsGoneBecauseAttendanceIsAPureSableMount() {
+        // 批次 1205 Item 27：判定半径从来没有检测代码读它，值守口径已改成纯 Sable 挂载，
+        // 面板必须不再出现这个无效旋钮（协议 v37 也把它从快照里摘掉了）。
+        assertNull(TuningOption.byId("deadman_radius"));
+        assertTrue(TuningOption.byId("deadman_grace_seconds") != null);
+    }
+
+    @Test
+    void shearPinRecipesIsAnOffByDefaultCheckboxOwnedByCraft() {
+        var option = TuningOption.SHEAR_PIN_RECIPES;
+        assertTrue(option.isCheckbox());
+        assertEquals("shear_pin_recipes", option.id());
+        assertEquals("dimblend_craft", option.modId());
+        assertSame(TuningOption.Section.MAIN, option.section());
+        assertSame(TuningOption.Owner.EXPERIENCE, option.owner());
+        assertEquals(0.0D, option.defaultValue());
+        // The config switch itself must stay off: neither item has a recipe by default.
+        assertFalse(Config.SHEAR_PIN_RECIPES_ENABLED.getDefault());
+        assertTrue(option.isValid(0.0D));
+        assertTrue(option.isValid(1.0D));
+        for (double invalid : new double[] {0.5D, 2.0D, -1.0D}) {
             assertFalse(option.isValid(invalid));
         }
-        assertEquals("32", option.format(option.defaultValue()));
+        assertEquals("0", option.format(0.0D));
+        assertEquals("1", option.format(1.0D));
+        // The switch is /reload territory: TuningSettings must only route the value, and the
+        // reflection bridge must never throw before the server config is loaded.
+        assertEquals(TuningOption.Owner.EXPERIENCE, option.owner());
     }
 
     @Test
@@ -354,6 +391,47 @@ class TuningOptionTest {
         assertTrue(keepAway.isValid(104.0D));
         assertTrue(keepAway.isValid(256.0D));
         assertFalse(keepAway.isValid(100.0D));
+    }
+
+    @Test
+    void keepInventoryStaysAheadOfTheBatch1205TailAndMirrorsTheConfigDefault() {
+        var option = TuningOption.KEEP_INVENTORY;
+        // Appended at the end of its batch on purpose: the snapshot carries one value per ordinal,
+        // so inserting an option anywhere else would shift every older option on the wire.
+        // Batch 1205's two additions sit after it, and nothing may ever be inserted in between.
+        int last = TuningOption.values().length - 1;
+        assertSame(TuningOption.SHEAR_PIN_RECIPES, TuningOption.values()[last]);
+        assertSame(TuningOption.DEADMAN_GRACE_SECONDS, TuningOption.values()[last - 1]);
+        assertSame(option, TuningOption.values()[last - 2]);
+        assertEquals("keep_inventory", option.id());
+        assertTrue(option.isCheckbox());
+        assertSame(TuningOption.Section.MAIN, option.section());
+        assertEquals("", option.modId());
+        assertEquals(1.0D, option.defaultValue());
+        // The server config stays the source of truth, and the panel default mirrors it.
+        assertTrue(Config.KEEP_INVENTORY.getDefault());
+        assertTrue(option.isValid(0.0D));
+        assertTrue(option.isValid(1.0D));
+        assertFalse(option.isValid(0.5D));
+        assertEquals("1", option.format(option.defaultValue()));
+        // A remote client must never project this onto its own copy; only the server owns the rule.
+        assertFalse(TuningSettings.hasClientRuntimeValue(option));
+    }
+
+    @Test
+    void ownerRoutingSeparatesOptionalConfigsFromExperience() {
+        assertEquals(TuningOption.Owner.EXPERIENCE, TuningOption.SHAKE_INTERVAL.owner());
+        assertEquals(TuningOption.Owner.EXPERIENCE, TuningOption.SABLE_HEADLIGHT.owner());
+        assertEquals(TuningOption.Owner.EXPERIENCE, TuningOption.OBSERVER_BLAZE_RADIUS.owner());
+        assertEquals(TuningOption.Owner.EXPERIENCE, TuningOption.KEEP_INVENTORY.owner());
+        assertEquals(TuningOption.Owner.SABLE, TuningOption.SABLE_SUBSTEPS.owner());
+        assertEquals(TuningOption.Owner.SIMURAIL, TuningOption.BOGIE_ROLL_TORQUE.owner());
+        assertEquals(TuningOption.Owner.CARWASH, TuningOption.SOILING_MULTIPLIER.owner());
+        assertEquals(TuningOption.Owner.DRAGON_CHASE, TuningOption.DRAGON_CHASE_MIN_SPEED_CAP.owner());
+        // Every option must have exactly one owner: no option may silently fall out of a batch.
+        for (var option : TuningOption.values()) {
+            assertNotNull(option.owner(), option.id());
+        }
     }
 
     @Test

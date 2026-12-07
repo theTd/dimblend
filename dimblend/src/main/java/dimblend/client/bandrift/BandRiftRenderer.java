@@ -11,9 +11,11 @@ import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.logging.LogUtils;
 import dimblend.DimBlendRegistries;
+import dimblend.api.BandRiftVisualTuning;
 import dimblend.client.ClientBandLane;
 import dimblend.client.ClientBandProgress;
 import dimblend.client.mirage.ClientMirageManager;
+import dimblend.client.mirage.MirageDisplayWindow;
 import dimblend.client.mirage.MirageSectionMesh;
 import dimblend.mirage.MirageCapGeometry;
 import dimblend.mirage.MirageChunkKey;
@@ -49,13 +51,31 @@ import org.slf4j.Logger;
  *
  * The active rift draws near terrain and its mirage continuation, then stamps the
  * opaque aperture at the camera-facing wall depth before entities and translucency.
- * Player and Sable apertures share the track-centre lock and the per-fragment union.
+ * Player and Sable apertures share the per-fragment union and no longer snap to the
+ * track centre: the player's hole follows the camera, the train's hole follows the
+ * selected sub-level box.
+ *
+ * <h2>Which side gets the red film</h2>
+ * <p>{@code cameraX > slabX + 0.5} is the reverse side. Forward, the aperture is left to the
+ * End Gateway starfield doorway (block entities gated by {@link VolumetricRiftState#reveals}); the
+ * red film is not drawn at all. Reverse, a 60 % red film covers the visible doorway, so the
+ * starfield still reads through the remaining 40 %: {@link BandFarSkyRenderer} over the S2
+ * aperture once S2 is active, and {@code band_rift}'s flat reverse-film pass at {@code cloakX}
+ * ({@code slabX + 1.04}, strictly in front of the gateway east face at {@code slabX + 1.0}) both
+ * while S2 is warming up ({@code !s2Active}, when all 293 gateway cells are uncloaked) and in
+ * membrane fallback mode. Drawn in {@code AFTER_BLOCK_ENTITIES}, right after
+ * {@code RenderType.endGateway()} flushes and before Fabulous {@code transparencyChain.process}
+ * clears the main depth buffer, with blending on and depth writes off.</p>
  *
  * <h2>MEMBRANE / LEGACY</h2>
  * <p>MEMBRANE is the Phase-1 artefact (one batched octagonal membrane per visible seam, plus the
  * crossing burst); LEGACY draws nothing here and hands the gate column back to the vanilla
  * block-entity renderer. RIFT degrades to MEMBRANE automatically when Sodium is absent, the
  * shader injection missed, or the mirage/sky shaders failed to load.</p>
+ *
+ * <p>{@link dimblend.api.BandRiftVisualTuning} is an independent per-client gate: off behaves like
+ * LEGACY for rendering and stops the mirage requests, without touching {@link BandRiftMode}, the
+ * physical wall or crossing.</p>
  *
  * <p>Seam discovery is {@link ClientMirageManager}'s job (lane pair from the server, legacy block
  * probe as a fallback for old worlds); the restored {@code warp_gate} column is only what the
@@ -64,12 +84,16 @@ import org.slf4j.Logger;
 public final class BandRiftRenderer {
     private static final Logger LOGGER = LogUtils.getLogger();
     /** Camera window where the Phase-1 membrane is drawn. */
-    private static final double MEMBRANE_RADIUS = 96.0;
+    static final double MEMBRANE_RADIUS = 96.0;
+    /** Max view distance where an uncloaked reverse doorway renders ({@code TheEndGatewayRenderer#getViewDistance}). */
+    static final double DOORWAY_MASK_RADIUS = 256.0;
     private static final int FRAME_HISTORY = 120;
     private static final double MAX_TRACK_SPEED = 120.0;
     private static final double VELOCITY_RESPONSE = 12.0;
     private static final float BULGE_BLOCKS = 1.15F;
     private static final double CAVITY_RADIUS = 56.0;
+    /** Reverse-side red film alpha: 40 % of the starfield doorway behind it stays visible. */
+    static final float REVERSE_MASK_ALPHA = 0.60F;
     private static final long START_NANOS = System.nanoTime();
     /**
      * Floor for {@link #seamActivationRadius()}: the Sable trigger closes at 88 blocks
@@ -81,8 +105,11 @@ public final class BandRiftRenderer {
     private static ClientMirageManager.ActiveSeam seam;
     /** Player trigger: pre-D2 distances, half-size hole following the player. */
     private static final BandRiftSpring SPRING = new BandRiftSpring(BandRiftSpring.PLAYER);
-    /** Sable trigger: doubled distances, full-vault hole on the force-loaded sub-levels. */
+    /** Sable trigger: doubled distances, full-vault hole on the force-loaded sub-levels, approaching. */
     private static final BandRiftSpring SABLE_SPRING = new BandRiftSpring(BandRiftSpring.SABLE);
+    /** Sable trigger once the box has passed the plane: player-sized window, full-size doorway. */
+    private static final BandRiftSpring SABLE_REVERSE_SPRING =
+            new BandRiftSpring(BandRiftSpring.SABLE_REVERSE);
     private static double playerOpen;
     private static double sableOpen;
     /** The stronger of the two holes; everything downstream gates on this. */
@@ -93,13 +120,47 @@ public final class BandRiftRenderer {
     private static boolean membraneChunkReady;
     private static boolean s2Active;
     private static double seamDistance;
+    /** Reverse side this frame: {@code cameraX > slabX + 0.5}; the only red-film criterion. */
+    private static boolean reverseSide;
     /** World X of the mask plane this frame (in front of the camera-facing wall face). */
     private static double cloakX;
+    /** Camera X recorded by {@link #prepareFrame} for diagnostics consistency. */
+    private static double frameCameraX = Double.NaN;
+
+    /** Which reverse-side red-film path owns the current frame; shared by rendering and diagnostics. */
+    enum ReverseMaskPath {
+        NONE("none"),
+        OFF_FORWARD("off(forward)"),
+        INSIDE_WALL("none(inside-wall)"),
+        S2_APERTURE("s2(0.60)"),
+        DOORWAY_UNCLOAKED("doorway(0.60)"),
+        MEMBRANE_HOLE("membrane(0.60)");
+
+        private final String label;
+
+        ReverseMaskPath(String label) {
+            this.label = label;
+        }
+
+        String label() {
+            return this.label;
+        }
+
+        boolean drawsRedFilm() {
+            return this == S2_APERTURE || this == DOORWAY_UNCLOAKED || this == MEMBRANE_HOLE;
+        }
+    }
 
     @Nullable
     private static ClientForceLoadedSables.Box sableBox;
     private static double lastSableCentreX = Double.NaN;
     private static long lastSableId;
+    /** Which Sable spring window the selected box is in (false = still approaching). */
+    private static boolean sableReverse;
+    /** Box identity the {@link #sableReverse} decision belongs to; 0 = none yet. */
+    private static long sableReverseBoxId;
+    /** The spring that owns this frame's Sable opening. */
+    private static BandRiftSpring sableSpring = SABLE_SPRING;
 
     private static VertexBuffer membraneMesh;
     private static VertexBuffer glitchQuad;
@@ -161,17 +222,23 @@ public final class BandRiftRenderer {
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
         RenderLevelStageEvent.Stage stage = event.getStage();
         if (stage == RenderLevelStageEvent.Stage.AFTER_SKY) {
+            VolumetricRiftState.beginFarFrame();
             updateFrameDelta();
             prepareFrame(event);
         } else if (stage == RenderLevelStageEvent.Stage.AFTER_SOLID_BLOCKS) {
             renderSolidStage(event);
         } else if (stage == RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES) {
+            // Draw the reverse red film right after RenderType.endGateway() flushes into
+            // minecraft:main and before translucent/Fabulous transparencyChain.process (which
+            // clears and overwrites minecraft:main's depth buffer to ~0.5 before AFTER_LEVEL).
+            renderReverseMask(event);
             if (s2Active) {
                 VolumetricRiftState.setMode(VolumetricRiftMath.MODE_NEAR_REAL);
             }
         } else if (stage == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
             renderTranslucentStage(event);
         } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
+            VolumetricRiftState.endFarFrame();
             renderGlitch();
         }
     }
@@ -207,8 +274,9 @@ public final class BandRiftRenderer {
                 seam == null ? "none" : Integer.toString(seam.slabX()),
                 seamDistance, open, playerOpen, sableOpen, solid, glitch, s2Active,
                 lastStageNanos / 1000.0, averageMicros(), maxMicros()));
-        lines.add(String.format(Locale.ROOT, "shaders=%s sodium=%s sable=%s burst=%.2f flash=%.2f",
-                BandRiftShaders.status(), SodiumRiftBridge.describe(), sableStatus(), lastBurst, lastFlash));
+        lines.add(String.format(Locale.ROOT, "shaders=%s sodium=%s sable=%s burst=%.2f flash=%.2f visual=%s",
+                BandRiftShaders.status(), SodiumRiftBridge.describe(), sableStatus(), lastBurst, lastFlash,
+                visualStatus()));
         lines.add(sableTriggerLine());
         lines.add(BandFogTransition.statusLine());
         return lines;
@@ -226,10 +294,17 @@ public final class BandRiftRenderer {
                 seam == null ? "?" : seam.westLane(),
                 seam == null ? "?" : seam.eastLane(),
                 seamDistance, open, cloakX));
+        boolean tableauReady = seam != null && ClientMirageManager.nearRowsReady(seam.slabX(), primarySide(frameCameraX), 2);
+        boolean passageReady = seam != null && open > VolumetricRiftMath.CLOSED_OPEN
+                && ClientMirageManager.nearRowsReady(seam.slabX(), primarySide(frameCameraX), 1);
+        lines.add(String.format(Locale.ROOT,
+                "visual=%s reverse=%s tableauReady=%s passageReady=%s redFilm=%s",
+                visualStatus(), reverseSide, tableauReady, passageReady, redFilmStatus()));
         lines.add(sableTriggerLine());
+        if (seam != null) lines.add(ClientMirageManager.describeRows(seam.slabX(), primarySide(frameCameraX)));
         lines.add(ClientMirageManager.describe());
         lines.add(String.format(Locale.ROOT,
-                "farPassDraws=%d farFrameDraws=%d frameUs=%d shaders=%s bandLightUpdates=%d",
+                "farPassDraws=%d farFrameDraws=%d worldFrameUs=%d shaders=%s bandLightUpdates=%d",
                 VolumetricRiftState.farDraws(), VolumetricRiftState.farDrawsThisFrame(),
                 VolumetricRiftState.lastFrameMicros(), BandRiftShaders.status(), BandLightTexture.updates()));
         lines.add(BandFogTransition.statusLine());
@@ -259,11 +334,22 @@ public final class BandRiftRenderer {
         Minecraft minecraft = Minecraft.getInstance();
         ClientLevel level = minecraft.level;
         if (!active(level)) {
+            clearSeam();
+            return;
+        }
+        if (!BandRiftVisualTuning.enabled()) {
+            // Visual off (item 10) = the LEGACY picture: tear the shell down this frame — which
+            // also clears every latch — and let vanilla terrain and the vanilla gateway own the
+            // seam. BandRiftMode is never rewritten; turning the visual back on re-arms from this
+            // clean state on the next frame.
+            clearSeam();
             return;
         }
         ClientMirageManager.tickBakeStep();
         Vec3 cameraPos = event.getCamera().getPosition();
         double cameraX = cameraPos.x;
+        double previousCameraX = frameCameraX;
+        frameCameraX = cameraX;
         double velocity = measureVelocity(cameraX, frameDt);
         double dt = frameDt;
         manualPulse = manualPulse < 1.0E-4 ? 0.0 : manualPulse * Math.exp(-dt / 0.12);
@@ -273,10 +359,16 @@ public final class BandRiftRenderer {
             clearSeam();
             return;
         }
+        boolean handoff = seam != null && seam.slabX() == nearest.slabX()
+                && (previousCameraX < nearest.slabX()) != (cameraX < nearest.slabX());
         if (seam == null || seam.slabX() != nearest.slabX()) {
             SPRING.reset();
             SABLE_SPRING.reset();
+            SABLE_REVERSE_SPRING.reset();
             lastSableCentreX = Double.NaN;
+            sableReverse = false;
+            sableReverseBoxId = 0L;
+            sableSpring = SABLE_SPRING;
         }
         seam = nearest;
         seamDistance = nearest.distance();
@@ -294,7 +386,10 @@ public final class BandRiftRenderer {
         } else {
             playerOpen = SPRING.advance(seamDistance, approach, dt);
         }
-        sableOpen = advanceSableSpring(level, slabX, dt);
+        double springOpen = advanceSableSpring(level, slabX, dt);
+        VolumetricRiftMath.Aperture secondaryAperture = sableAperture(sableBox, springOpen,
+                sableSpring.profile().apertureScale());
+        sableOpen = secondaryAperture.open();
         open = Math.max(playerOpen, sableOpen);
         if (SPRING.updateBurst(cameraX, plane, dt)) {
             playCrossing(level, nearest.slabX());
@@ -320,12 +415,16 @@ public final class BandRiftRenderer {
         String farLane = nearest.farLane(cameraX);
         byte primarySide = cameraX < nearest.slabX()
                 ? MirageChunkKey.WEST_BAND_INTO_EAST : MirageChunkKey.EAST_BAND_INTO_WEST;
-        boolean tableauReady = ClientMirageManager.sideHasGeometry(nearest.slabX(), primarySide);
+        boolean passageOpen = open > VolumetricRiftMath.CLOSED_OPEN;
         boolean s2Capable = BandRiftMode.current() == BandRiftMode.RIFT
                 && SodiumRiftBridge.available()
                 && BandRiftShaders.s2Ready()
                 && sodiumShadersInjected();
-        boolean activate = s2Capable && seamDistance <= seamActivationRadius() && tableauReady;
+        MirageDisplayWindow window = s2Capable && seamDistance <= seamActivationRadius()
+                ? ClientMirageManager.displayWindow(slabX, primarySide, Mth.floor(cameraPos.z) >> 4, passageOpen, handoff)
+                : null;
+        boolean activate = window != null;
+        reverseSide = cameraX > plane + 0.5;
         s2Active = activate;
         if (!activate) {
             VolumetricRiftState.deactivate();
@@ -334,32 +433,27 @@ public final class BandRiftRenderer {
             }
         }
         float[] glow = glowForLane(farLane);
-        double centerY = OakTrackCorridor.TRACK_Y
-                + BandRiftGeometry.centerYBlocks(OakTrackCorridor.VAULT_FLOOR_DY, OakTrackCorridor.VAULT_APEX_DY);
         // Canonical full vault cross-section. The primary aperture shrinks it by its profile scale
         // (0.5 for the player peephole), the secondary grows back to 1.0 for the train doorway.
         double radiusY = (BandRiftGeometry.halfHeightBlocks(OakTrackCorridor.VAULT_FLOOR_DY, OakTrackCorridor.VAULT_APEX_DY) + 1.5)
                 * BULGE_BLOCKS;
         double radiusZ = (BandRiftGeometry.halfWidthBlocks() + 1.5) * BULGE_BLOCKS;
         double seconds = (System.nanoTime() - START_NANOS) / 1.0E9;
-        // Off-track freedom: on the railway the shell hugs the vault; flying away from the corridor
-        // it follows the camera instead of staying 40 blocks to the side of the player.
-        VolumetricRiftMath.ShellCenter shellCenter = VolumetricRiftMath.shellCenter(
-                cameraPos.y, cameraPos.z, centerY, OakTrackCorridor.CORRIDOR_Z + 0.5);
+        // No track snapping (item 7): the shell is fixed to the vault cross-section, but the holes
+        // ride what they hide — the player's on the camera, the train's on the selected box. A
+        // player flying off the corridor or a train on a curve therefore still gets its hole where
+        // it actually is, instead of a peephole glued to the track centre line.
         VolumetricRiftMath.Aperture primaryAperture = new VolumetricRiftMath.Aperture(
-                shellCenter.centerY(), shellCenter.centerZ(),
-                playerOpen, BandRiftSpring.PLAYER.apertureScale());
-        VolumetricRiftMath.Aperture secondaryAperture = sableBox == null
-                ? VolumetricRiftMath.Aperture.NONE
-                : sableBox.aperture(centerY, OakTrackCorridor.CORRIDOR_Z + 0.5, sableOpen);
+                cameraPos.y, cameraPos.z, playerOpen, BandRiftSpring.PLAYER.apertureScale());
         VolumetricRiftMath.Params params = VolumetricRiftMath.volume(
                 nearest.slabX(), cloakX, cameraX, cameraPos.y, cameraPos.z,
                 primaryAperture, secondaryAperture,
                 radiusY, radiusZ, glitch, seconds, VolumetricRiftMath.RIM_WIDTH);
         if (!activate) {
-            VolumetricRiftState.setShellUniforms(params, glow[0], glow[1], glow[2]);
+            VolumetricRiftState.setShellUniforms(params, nearest.slabX(), glow[0], glow[1], glow[2]);
             return;
         }
+        VolumetricRiftState.setDisplayWindow(window, cameraPos.z);
         VolumetricRiftState.activate(params, glow[0], glow[1], glow[2],
                 nearest.slabX(), nearLane, farLane, seamDistance, open, glitch, seconds);
         VolumetricRiftState.setMode(VolumetricRiftMath.MODE_NEAR_REAL);
@@ -374,28 +468,75 @@ public final class BandRiftRenderer {
      * every frame (the payload is only a list of UUIDs, positions come from the client sub-levels,
      * which Sable interpolates per frame — so this sees the train's motion, not the packet rate).
      * With no force-loaded sub-level the spring is fed an infinite distance and closes.</p>
+     *
+     * <p><b>Two windows (item 8).</b> While the box is still approaching, {@link BandRiftSpring#SABLE}
+     * gives it 88 blocks of warning; once it has passed the plane, {@link BandRiftSpring#SABLE_REVERSE}
+     * closes the doorway at the player's 44-block window instead of carrying it into the next band.
+     * The side is decided once per box from {@code centerX > slabX + 0.5}, then only flips 2 blocks
+     * past the plane either way, so a box straddling the seam cannot strobe. Each window owns its
+     * own spring; the flip hands the visible opening across with {@code forceOpen} and rebuilds the
+     * velocity sample, so the switch has no pop.</p>
      */
     private static double advanceSableSpring(@Nullable ClientLevel level, int slabX, double dt) {
+        // Search with the larger of the two windows (SABLE 88 > SABLE_REVERSE 44) so a box already
+        // on the far side is still found; which window it opens is decided below, not by the search.
         sableBox = ClientForceLoadedSables.nearest(level, slabX, BandRiftSpring.SABLE.farDistance());
         if (sableBox == null) {
             lastSableCentreX = Double.NaN;
             lastSableId = 0L;
-            return SABLE_SPRING.advance(Double.POSITIVE_INFINITY, 0.0, dt);
+            sableReverse = false;
+            sableReverseBoxId = 0L;
+            sableSpring = SABLE_SPRING;
+            SABLE_SPRING.resetOpening();
+            // A newly tracked box must not inherit an absent aperture.
+            SABLE_REVERSE_SPRING.resetOpening();
+            return 0.0;
         }
-        double gap = sableBox.gapToWall(slabX);
+        double plane = slabX + 0.5;
+        boolean newBox = sableBox.id() != sableReverseBoxId;
         double centreX = sableBox.centerX();
-        if (Double.isNaN(lastSableCentreX) || sableBox.id() != lastSableId) {
-            // A different sub-level (or the first frame it is visible): no velocity yet.
+        double carried = sableSpring.openFactor();
+        boolean reverseNow = BandRiftSpring.sableReverseWindow(sableReverse, newBox, centreX, plane);
+        if (newBox) {
+            // First frame of this box: the side is simply where it is (no hysteresis yet).
+            sableReverse = reverseNow;
+            sableReverseBoxId = sableBox.id();
+        } else if (reverseNow != sableReverse) {
+            flipSableWindow(reverseNow, carried);
+        }
+        sableSpring = sableReverse ? SABLE_REVERSE_SPRING : SABLE_SPRING;
+        double gap = sableBox.gapToWall(slabX);
+        if (newBox || Double.isNaN(lastSableCentreX) || sableBox.id() != lastSableId) {
+            // A different sub-level (or the first frame it is visible): no velocity yet. Carry the
+            // opening over so a nearer box appearing does not snap the doorway shut.
             lastSableCentreX = centreX;
             lastSableId = sableBox.id();
-            return SABLE_SPRING.advance(gap, 0.0, dt);
+            sableSpring.forceOpen(carried);
+            return sableSpring.advance(gap, 0.0, dt);
         }
         double instant = dt > 0.0 ? (centreX - lastSableCentreX) / dt : 0.0;
         lastSableCentreX = centreX;
         double speed = Double.isFinite(instant)
                 ? Mth.clamp(instant, -MAX_TRACK_SPEED, MAX_TRACK_SPEED) : 0.0;
-        double approach = approachSpeed(speed, slabX + 0.5 - centreX);
-        return SABLE_SPRING.advance(gap, approach, dt);
+        double approach = approachSpeed(speed, plane - centreX);
+        return sableSpring.advance(gap, approach, dt);
+    }
+
+    static VolumetricRiftMath.Aperture sableAperture(@Nullable ClientForceLoadedSables.Box box,
+            double springOpen, double scale) {
+        return box == null ? VolumetricRiftMath.Aperture.NONE : box.aperture(springOpen, scale);
+    }
+
+    /** Moves the Sable doorway from one window to the other without a pop. */
+    private static void flipSableWindow(boolean reverse, double carried) {
+        sableReverse = reverse;
+        sableSpring = reverse ? SABLE_REVERSE_SPRING : SABLE_SPRING;
+        sableSpring.forceOpen(carried);
+        // Rebuild the approach-speed sample: the box just crossed the plane.
+        lastSableCentreX = Double.NaN;
+        LOGGER.info("[bandrift] sable window -> {} (carried {})",
+                reverse ? BandRiftSpring.SABLE_REVERSE.id() : BandRiftSpring.SABLE.id(),
+                String.format(Locale.ROOT, "%.2f", carried));
     }
 
     private static boolean sodiumShadersInjected() {
@@ -426,12 +567,9 @@ public final class BandRiftRenderer {
     // ---- S2 passes ----------------------------------------------------------------------------
 
     private static void renderSolidStage(RenderLevelStageEvent event) {
-        if (!s2Active && seam != null && membraneFallback()
-                && seamDistance <= MEMBRANE_RADIUS && open > VolumetricRiftMath.CLOSED_OPEN) {
-            try (BandRiftRenderState guard = new BandRiftRenderState()) {
-                BandFarSkyRenderer.render(event);
-            }
-        }
+        // The red film is no longer part of this stage (item 5/6): forward it would cover the
+        // restored starfield doorway, and the membrane fallback has its own film drawn in
+        // AFTER_LEVEL. This stage only paints the near-side mirage tableau.
         if (!s2Active || seam == null) {
             return;
         }
@@ -439,7 +577,7 @@ public final class BandRiftRenderer {
         Vec3 camera = event.getCamera().getPosition();
         Matrix4f modelView = event.getModelViewMatrix();
         Matrix4f projection = event.getProjectionMatrix();
-        byte primary = primarySide(camera.x);
+        byte primary = primarySide(frameCameraX);
         try (BandRiftRenderState guard = new BandRiftRenderState()) {
             applyMirageState(false);
             VolumetricRiftState.setMode(VolumetricRiftMath.MODE_NEAR_MIRAGE);
@@ -448,9 +586,6 @@ public final class BandRiftRenderer {
                     MirageSectionMesh.LAYER_SOLID, modelView, projection, camera, nearLight);
             ClientMirageManager.renderSide(seam.slabX(), primary, VolumetricRiftMath.MODE_NEAR_MIRAGE,
                     MirageSectionMesh.LAYER_CUTOUT, modelView, projection, camera, nearLight);
-            if (open > VolumetricRiftMath.CLOSED_OPEN) {
-                BandFarSkyRenderer.render(event);
-            }
         } finally {
             VolumetricRiftState.setMode(VolumetricRiftMath.MODE_OFF);
             lastStageNanos = (int) (System.nanoTime() - start);
@@ -473,7 +608,7 @@ public final class BandRiftRenderer {
         Vec3 camera = event.getCamera().getPosition();
         Matrix4f modelView = event.getModelViewMatrix();
         Matrix4f projection = event.getProjectionMatrix();
-        byte primary = primarySide(camera.x);
+        byte primary = primarySide(frameCameraX);
         try (BandRiftRenderState guard = new BandRiftRenderState()) {
             applyMirageState(true);
             VolumetricRiftState.setMode(VolumetricRiftMath.MODE_NEAR_MIRAGE);
@@ -569,6 +704,167 @@ public final class BandRiftRenderer {
         recordFrameMicros(lastStageNanos / 1000.0F);
     }
 
+    /**
+     * Reverse-side red film drawn flat on {@code cloakX = slabX + 1.04} (0.04 blocks in front of
+     * the {@code warp_gate} east face at {@code slabX + 1.0}, with zero dome bulge) so
+     * {@code GL_LEQUAL} passes over the gateway starfield while nearer blocks, rails, carriages,
+     * entities and the player hand occlude it cleanly.
+     *
+     * @param fullDoorway true while no cloaking shell is active (e.g. {@code !s2Active} warm-up,
+     *                    when {@code WarpGateMembraneRenderer} draws all 293 vault cells); false
+     *                    in membrane fallback mode, where only the torn hole ({@code tear < solid})
+     *                    exposes the starfield
+     */
+    private static void renderDoorwayMask(RenderLevelStageEvent event, boolean fullDoorway) {
+        ShaderInstance shader = BandRiftShaders.rift();
+        Minecraft minecraft = Minecraft.getInstance();
+        if (shader == null || !active(minecraft.level) || seam == null) {
+            return;
+        }
+        Vec3 camera = event.getCamera().getPosition();
+        double planeX = reverseMembranePlaneX(seam.slabX(), camera.x);
+        if (!(camera.x > planeX)) {
+            return;
+        }
+        bindRiftUniforms(shader);
+        updateTint();
+        try (BandRiftRenderState guard = new BandRiftRenderState()) {
+            guard.applyMembrane();
+            boolean applied = false;
+            try {
+                GATE_MATRIX.set(event.getModelViewMatrix()).translate(
+                        (float) (planeX - camera.x),
+                        (float) (OakTrackCorridor.TRACK_Y
+                                + BandRiftGeometry.centerYBlocks(OakTrackCorridor.VAULT_FLOOR_DY, OakTrackCorridor.VAULT_APEX_DY)
+                                - camera.y),
+                        (float) (OakTrackCorridor.CORRIDOR_Z + 0.5 - camera.z));
+                set2(riftExtent,
+                        (float) BandRiftGeometry.halfHeightBlocks(OakTrackCorridor.VAULT_FLOOR_DY, OakTrackCorridor.VAULT_APEX_DY),
+                        (float) BandRiftGeometry.halfWidthBlocks());
+                // Negative layer alpha = reverse red-film draw; solid < -0.5 tints the full
+                // exposed octagonal doorway, non-negative solid tints only the torn hole.
+                set4(riftOpen, (float) open, fullDoorway ? -1.0F : (float) solid, (float) glitch, -REVERSE_MASK_ALPHA);
+                set4(riftFx, 1.0F, (float) SPRING.burstIntensity(),
+                        Math.floorMod(seam.slabX(), 61) * 0.0173F,
+                        0.0F);
+                set4(riftTint, TINT[0], TINT[1], TINT[2], 1.0F);
+                VertexBuffer mesh = membraneMesh();
+                if (mesh != null) {
+                    shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, GATE_MATRIX,
+                            event.getProjectionMatrix(), minecraft.getWindow());
+                    if (shader.COLOR_MODULATOR != null) {
+                        shader.COLOR_MODULATOR.set(1.0F, 1.0F, 1.0F, 1.0F);
+                    }
+                    shader.apply();
+                    applied = true;
+                    mesh.bind();
+                    try {
+                        mesh.draw();
+                    } finally {
+                        VertexBuffer.unbind();
+                    }
+                }
+            } finally {
+                if (applied) {
+                    shader.clear();
+                }
+            }
+        }
+    }
+
+    /**
+     * World X plane for the flat reverse-side doorway/membrane red film: {@code cloakPlaneX}
+     * ({@code slabX + 1.04} on the reverse side), strictly in front of the {@code warp_gate} east
+     * face at {@code slabX + 1.0} so depth testing never rejects the film behind the gateway itself.
+     */
+    static double reverseMembranePlaneX(int slabX, double cameraX) {
+        return VolumetricRiftMath.cloakPlaneX(slabX, cameraX);
+    }
+
+    /**
+     * Pure decision rule for the reverse-side red film, shared by {@link #renderReverseMask} and
+     * {@link #redFilmStatus} so rendering and {@code /dimblendrift diag} never diverge.
+     */
+    static ReverseMaskPath resolveReverseMaskPath(
+            BandRiftMode mode,
+            boolean visualEnabled,
+            boolean hasSeam,
+            boolean isReverseSide,
+            double cameraX,
+            double maskPlaneX,
+            double distanceToSeam,
+            double openFactor,
+            boolean isMembraneFallback,
+            boolean isS2Active) {
+        if (mode == BandRiftMode.LEGACY || !visualEnabled || !hasSeam) {
+            return ReverseMaskPath.NONE;
+        }
+        if (!isReverseSide) {
+            return ReverseMaskPath.OFF_FORWARD;
+        }
+        if (!(cameraX > maskPlaneX)) {
+            return ReverseMaskPath.INSIDE_WALL;
+        }
+        if (isMembraneFallback) {
+            if (openFactor > VolumetricRiftMath.CLOSED_OPEN && distanceToSeam <= MEMBRANE_RADIUS) {
+                return ReverseMaskPath.MEMBRANE_HOLE;
+            }
+            return distanceToSeam <= DOORWAY_MASK_RADIUS
+                    ? ReverseMaskPath.DOORWAY_UNCLOAKED : ReverseMaskPath.NONE;
+        }
+        if (isS2Active) {
+            return openFactor > VolumetricRiftMath.CLOSED_OPEN
+                    ? ReverseMaskPath.S2_APERTURE : ReverseMaskPath.NONE;
+        }
+        // S2 has not activated yet (mirage rows 0-1 still streaming/baking, or outside S2 radius):
+        // VolumetricRiftState has no shell, so WarpGateMembraneRenderer renders all 293 physical
+        // doorway cells unconditionally. Tint that exposed reverse doorway instead of skipping.
+        return distanceToSeam <= DOORWAY_MASK_RADIUS
+                ? ReverseMaskPath.DOORWAY_UNCLOAKED : ReverseMaskPath.NONE;
+    }
+
+    /**
+     * The reverse-side red film, drawn in {@code AFTER_BLOCK_ENTITIES} right after
+     * {@code RenderType.endGateway()} flushes into {@code minecraft:main} so it works identically
+     * in Fast, Fancy and Fabulous graphics modes and stays occluded by nearer opaque geometry.
+     *
+     * <p>Forward ({@code cameraX <= slabX + 0.5}) draws nothing here: the aperture is left to the
+     * restored End Gateway starfield doorway. Reverse covers the visible doorway at 60 % alpha.</p>
+     */
+    private static void renderReverseMask(RenderLevelStageEvent event) {
+        if (!active(Minecraft.getInstance().level)) {
+            return;
+        }
+        double cameraX = event.getCamera().getPosition().x;
+        ReverseMaskPath path = resolveReverseMaskPath(
+                BandRiftMode.current(),
+                BandRiftVisualTuning.enabled(),
+                seam != null,
+                reverseSide,
+                cameraX,
+                cloakX,
+                seamDistance,
+                open,
+                membraneFallback(),
+                s2Active);
+        switch (path) {
+            case S2_APERTURE -> {
+                boolean rendered;
+                try (BandRiftRenderState guard = new BandRiftRenderState()) {
+                    guard.applyMembrane();
+                    rendered = BandFarSkyRenderer.render(event);
+                }
+                if (!rendered) {
+                    renderDoorwayMask(event, true);
+                }
+            }
+            case DOORWAY_UNCLOAKED -> renderDoorwayMask(event, true);
+            case MEMBRANE_HOLE -> renderDoorwayMask(event, false);
+            case NONE, OFF_FORWARD, INSIDE_WALL -> {
+            }
+        }
+    }
+
     private static void bindRiftUniforms(ShaderInstance shader) {
         if (shader == cachedRift) {
             return;
@@ -631,7 +927,19 @@ public final class BandRiftRenderer {
     // ---- glitch pass -------------------------------------------------------------------------
 
     private static void renderGlitch() {
-        if (BandRiftMode.current() == BandRiftMode.LEGACY) {
+        if (BandRiftMode.current() == BandRiftMode.LEGACY || !BandRiftVisualTuning.enabled()) {
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        if (!active(minecraft.level) || seam == null) {
+            // Item 13: the latch belongs to a live seam. Without one (respawn across a seam,
+            // teleport, dimension change) the glitch pass must never paint the last frame — the
+            // whole screen kept a white CRT-static overlay until logout. clearSeam also zeroes
+            // these; this is the belt-and-braces gate for paths that never reach it.
+            lastBurst = 0.0;
+            lastFlash = 0.0;
+            lastIntensity = 0.0;
+            manualPulse = 0.0;
             return;
         }
         double intensity = lastIntensity;
@@ -643,7 +951,6 @@ public final class BandRiftRenderer {
         if (shader == null) {
             return;
         }
-        Minecraft minecraft = Minecraft.getInstance();
         int width = minecraft.getMainRenderTarget().width;
         int height = minecraft.getMainRenderTarget().height;
         VertexBuffer quad = glitchQuad();
@@ -861,8 +1168,21 @@ public final class BandRiftRenderer {
         fade = 0.0;
         s2Active = false;
         sableBox = null;
+        reverseSide = false;
+        frameCameraX = Double.NaN;
+        // Item 13: the latch is part of the seam. A respawn/teleport across a seam leaves
+        // burst = flash = 1 with no seam at all; if these are not zeroed here, the glitch pass
+        // keeps painting the last frame until logout.
+        lastBurst = 0.0;
+        lastFlash = 0.0;
+        lastIntensity = 0.0;
+        manualPulse = 0.0;
         SPRING.resetOpening();
         SABLE_SPRING.resetOpening();
+        SABLE_REVERSE_SPRING.resetOpening();
+        sableReverse = false;
+        sableReverseBoxId = 0L;
+        sableSpring = SABLE_SPRING;
         VolumetricRiftState.deactivate();
     }
 
@@ -870,8 +1190,25 @@ public final class BandRiftRenderer {
         clearSeam();
         SPRING.reset();
         SABLE_SPRING.reset();
+        SABLE_REVERSE_SPRING.reset();
         lastSableCentreX = Double.NaN;
         lastSableId = 0L;
+        sableReverse = false;
+        sableReverseBoxId = 0L;
+        sableSpring = SABLE_SPRING;
+    }
+
+    /**
+     * Client-bus hook for {@code ClientPlayerNetworkEvent.Clone}: a same-dimension respawn keeps
+     * the same {@code ClientLevel}, so nothing else in this class notices it. The player object is
+     * replaced at a possibly very different X, which used to fire a crossing burst through the
+     * whole world and then latch a full-screen glitch with no seam to clear it.
+     *
+     * <p>Registered by the integrator on the core client event bus (Wave 2); kept public so the
+     * wiring stays a one-liner and so the reset can be exercised from a command in verification.</p>
+     */
+    public static void onPlayerClone() {
+        resetTransient();
     }
 
     private static void closeMeshes() {
@@ -969,18 +1306,41 @@ public final class BandRiftRenderer {
 
     /**
      * One line for the Sable <em>trigger</em> (not the ridden box): how many force-loaded sub-levels
-     * the client knows about and which one the secondary aperture is currently riding.
+     * the client knows about, which one the secondary aperture is currently riding and which of its
+     * two windows is open.
      */
     private static String sableTriggerLine() {
         ClientForceLoadedSables.Box box = sableBox;
         int slabX = seam == null ? 0 : seam.slabX();
-        return String.format(Locale.ROOT, "sableTrigger=%s spring=%.3f %s",
+        return String.format(Locale.ROOT, "sableTrigger=%s spring=%.3f window=%s(%s) %s",
                 ClientForceLoadedSables.size(),
                 sableOpen,
+                sableSpring.profile().id(),
+                sableReverse ? "past" : "approaching",
                 box == null ? "no box in window"
                         : String.format(Locale.ROOT, "box=%d x=%.1f..%.1f boxYZ=%.1f,%.1f gap=%.1f",
                                 box.id(), box.minX(), box.maxX(), box.centerY(), box.centerZ(),
                                 box.gapToWall(slabX)));
+    }
+
+    private static String visualStatus() {
+        BandRiftVisualTuning.State state = BandRiftVisualTuning.state();
+        return (state.enabled() ? "on" : "off") + "/r" + state.revision();
+    }
+
+    /** What the red film is doing this frame, so a capture can be checked against the side. */
+    private static String redFilmStatus() {
+        return resolveReverseMaskPath(
+                BandRiftMode.current(),
+                BandRiftVisualTuning.enabled(),
+                seam != null,
+                reverseSide,
+                frameCameraX,
+                cloakX,
+                seamDistance,
+                open,
+                membraneFallback(),
+                s2Active).label();
     }
 
     private static void set1(@Nullable Uniform uniform, float value) {

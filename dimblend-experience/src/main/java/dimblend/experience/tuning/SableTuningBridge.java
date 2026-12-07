@@ -21,7 +21,7 @@ final class SableTuningBridge {
             case SABLE_CONTACT_FORCE_EVENTS -> SableServerConfig.CONTACT_FORCE_EVENTS.get() ? 1.0D : 0.0D;
             case SABLE_BIOME_PROJECTION_FAST_PATH -> SableServerConfig.BIOME_PROJECTION_FAST_PATH.get() ? 1.0D : 0.0D;
             case SABLE_EMPTY_CONTAINER_FAST_PATH -> SableServerConfig.EMPTY_CONTAINER_FAST_PATH.get() ? 1.0D : 0.0D;
-            case SHAKE_INTERVAL, SHAKE_FORCE, BRAKE_SIGNAL_CAP, DEADMAN_RADIUS, BOGIE_ROLL_TORQUE, SOILING_MULTIPLIER, COUPLER_REDSTONE,
+            case SHAKE_INTERVAL, SHAKE_FORCE, BRAKE_SIGNAL_CAP, BOGIE_ROLL_TORQUE, SOILING_MULTIPLIER, COUPLER_REDSTONE,
                     COUPLER_SURVIVAL, LIMITED_WATER, COPPER_SINK_INFINITE,
                     SABLE_HEADLIGHT, SABLE_HEADLIGHT_RANGE, SABLE_HEADLIGHT_ANGLE, SABLE_HEADLIGHT_INTENSITY,
                     SABLE_HEADLIGHT_FOG, SABLE_HEADLIGHT_FOG_DENSITY, SABLE_HEADLIGHT_FOG_SAMPLES,
@@ -34,13 +34,21 @@ final class SableTuningBridge {
                     DRAGON_CHASE_SPEED_FLOOR_ENABLED, DRAGON_CHASE_GENERATION_SPEED_STEP, DRAGON_CHASE_HEALTH_MULTIPLIER,
                     DRAGON_CHASE_LOSE_DISTANCE, DRAGON_CHASE_MIN_SPEED_GROWTH_DISTANCE, DRAGON_CHASE_MIN_SPEED_CAP,
                     DRAGON_CHASE_FIREBALL_DAMAGE_THRESHOLD, DRAGON_CHASE_DAMAGE_CAP_PERCENT,
-                    DRAGON_CHASE_KEEP_AWAY_DISTANCE, DRAGON_CHASE_REVEAL_END_REGION ->
+                    DRAGON_CHASE_KEEP_AWAY_DISTANCE, DRAGON_CHASE_REVEAL_END_REGION, KEEP_INVENTORY,
+                    DEADMAN_GRACE_SECONDS, SHEAR_PIN_RECIPES ->
                     throw new IllegalArgumentException("Not a sable tuning option: " + option);
         };
     }
 
     /** Server thread: saves sable's config and re-applies it to every loaded level. */
     static void set(TuningOption option, double value) {
+        stage(option, value);
+        persist();
+        project(ServerLifecycleHooks.getCurrentServer());
+    }
+
+    /** In-memory write only; the batch transaction saves once and projects once afterwards. */
+    static void stage(TuningOption option, double value) {
         boolean enabled = value == 1.0D;
         switch (option) {
             case SABLE_SUBSTEPS -> SableServerConfig.SUB_LEVEL_SUBSTEPS_PER_TICK.set((int) value);
@@ -52,7 +60,7 @@ final class SableTuningBridge {
             case SABLE_CONTACT_FORCE_EVENTS -> SableServerConfig.CONTACT_FORCE_EVENTS.set(enabled);
             case SABLE_BIOME_PROJECTION_FAST_PATH -> SableServerConfig.BIOME_PROJECTION_FAST_PATH.set(enabled);
             case SABLE_EMPTY_CONTAINER_FAST_PATH -> SableServerConfig.EMPTY_CONTAINER_FAST_PATH.set(enabled);
-            case SHAKE_INTERVAL, SHAKE_FORCE, BRAKE_SIGNAL_CAP, DEADMAN_RADIUS, BOGIE_ROLL_TORQUE, SOILING_MULTIPLIER, COUPLER_REDSTONE,
+            case SHAKE_INTERVAL, SHAKE_FORCE, BRAKE_SIGNAL_CAP, BOGIE_ROLL_TORQUE, SOILING_MULTIPLIER, COUPLER_REDSTONE,
                     COUPLER_SURVIVAL, LIMITED_WATER,
                     SABLE_HEADLIGHT, SABLE_HEADLIGHT_RANGE, SABLE_HEADLIGHT_ANGLE, SABLE_HEADLIGHT_INTENSITY,
                     SABLE_HEADLIGHT_FOG, SABLE_HEADLIGHT_FOG_DENSITY, SABLE_HEADLIGHT_FOG_SAMPLES,
@@ -65,11 +73,22 @@ final class SableTuningBridge {
                     DRAGON_CHASE_SPEED_FLOOR_ENABLED, DRAGON_CHASE_GENERATION_SPEED_STEP, DRAGON_CHASE_HEALTH_MULTIPLIER,
                     DRAGON_CHASE_LOSE_DISTANCE, DRAGON_CHASE_MIN_SPEED_GROWTH_DISTANCE, DRAGON_CHASE_MIN_SPEED_CAP,
                     DRAGON_CHASE_FIREBALL_DAMAGE_THRESHOLD, DRAGON_CHASE_DAMAGE_CAP_PERCENT,
-                    DRAGON_CHASE_KEEP_AWAY_DISTANCE, DRAGON_CHASE_REVEAL_END_REGION ->
+                    DRAGON_CHASE_KEEP_AWAY_DISTANCE, DRAGON_CHASE_REVEAL_END_REGION,
+                    KEEP_INVENTORY, DEADMAN_GRACE_SECONDS, SHEAR_PIN_RECIPES ->
                     throw new IllegalArgumentException("Not a sable tuning option: " + option);
         }
+    }
+
+    /** One spec save for every staged sable value. Server thread. */
+    static void persist() {
         SableServerConfig.SPEC.save();
-        SablePhysicsTuning.applyToAllLevels(ServerLifecycleHooks.getCurrentServer());
+    }
+
+    /** Sable caches the values per level: re-apply them once after the whole batch persisted. */
+    static void project(net.minecraft.server.MinecraftServer server) {
+        if (server != null) {
+            SablePhysicsTuning.applyToAllLevels(server);
+        }
     }
 
     private SableTuningBridge() {

@@ -4,10 +4,16 @@ import dimblend.spyglass.DimBlendSpyglass;
 import dimblend.spyglass.net.SpyglassSourceEditPayload;
 import dimblend.spyglass.server.SpyglassServerService;
 import dimblend.spyglass.server.SpyglassServerSettings;
+import dimblend.spyglass.server.SpyglassSourceService;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Consumer;
 import javax.annotation.Nullable;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -46,12 +52,12 @@ public final class SpyglassTuning {
     }
 
     /**
-     * Turns one source off or on. Client thread; sends one C2S packet. Permission is checked on the
-     * server only, and no state is cached here. The result arrives through the receiver installed by
-     * {@link #requestCatalog}; without one the reply is dropped.
+     * Turns one source off or on. Kept only for source-compatibility of older callers: production
+     * panels now stage their toggles and commit them with the tuning batch, so this method no longer
+     * writes anything. It still sends a catalog request so old UIs show the current state.
      */
     public static void setSourceEnabled(String namespace, boolean enabled) {
-        sendEdit(new SpyglassSourceEditPayload(namespace == null ? "" : namespace, enabled, false));
+        sendEdit(new SpyglassSourceEditPayload("", false, true));
     }
 
     /** Drops the receiver (disconnect / screen closed) so it cannot hold a dead {@code Screen}. */
@@ -87,10 +93,45 @@ public final class SpyglassTuning {
         return Set.copyOf(normalized);
     }
 
+    /** Namespaces that currently have at least one visible structure in this level. Server thread. */
+    public static List<String> catalogNamespaces(ServerLevel level) {
+        List<String> namespaces = new ArrayList<>();
+        for (SourceCatalog.Source source : SpyglassSourceService.catalog(level)) {
+            namespaces.add(source.namespace());
+        }
+        return List.copyOf(namespaces);
+    }
+
+    /**
+     * Raw stored entries (sorted, never {@code minecraft}) for a transaction rollback. Server thread.
+     * Wave 2 provides the implementation in {@code SpyglassServerSettings.storedDisabledEntries()}.
+     */
+    public static List<String> storedDisabledSourceEntries() {
+        return SpyglassServerSettings.storedDisabledEntries();
+    }
+
+    /** Writes the disabled set in memory only; the batch transaction saves once afterwards. */
+    public static void stageDisabledSources(Set<String> disabled) {
+        SpyglassServerSettings.stageDisabledSources(disabled);
+    }
+
+    /** Persists the staged disabled set once. Server thread; throws on failure. */
+    public static void saveDisabledSources() {
+        SpyglassServerSettings.saveDisabledSources();
+    }
+
+    /**
+     * Publishes a committed batch: bumps the revision, rebuilds scoping players' snapshots and
+     * refreshes every open catalog panel. Call only after the file write succeeded. Server thread.
+     */
+    public static void applyCommittedSources(MinecraftServer server, UUID editor) {
+        SpyglassSourceService.applyCommittedSources(server, editor);
+    }
+
     /**
      * Forces every currently scoping player's next poll to rebuild its snapshot. Server thread.
-     * <b>This class checks no permission</b>: the only caller is the server payload handler, which
-     * validated level 2 before calling it (boundary contract §4).
+     * <b>This class checks no permission</b>: source edits are open to every player, and the panel
+     * handler no longer gates on operator level (boundary contract §4).
      */
     public static void invalidateSnapshots() {
         SpyglassServerService.invalidateAll();

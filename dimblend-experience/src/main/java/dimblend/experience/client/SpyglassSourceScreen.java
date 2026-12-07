@@ -11,16 +11,18 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 
 /**
- * Source toggle panel, opened from {@link TuningScreen}'s navigation row. It shows one checkbox per
- * namespace that resolved at least one whitelisted structure; the server owns the data and the
- * permission check, this class only displays and forwards clicks.
+ * Source toggle page of the tuning panel. Every row is server-scoped (the source filter lives in
+ * Spyglass's SERVER config), so each row carries the same red {@code [服务端]} badge as the parent
+ * panel and the legend is repeated above the list.
  *
- * <p>The list scrolls inside a scissor box, and a click outside that box never reaches a checkbox
- * whose row only happens to be there unscrolled.
+ * <p>Toggling here only stages a draft into {@link TuningScreen}; nothing is sent until the parent
+ * panel's Confirm. That keeps source switches and numeric edits in one all-or-nothing batch.
  */
 public final class SpyglassSourceScreen extends Screen {
     private static final String KEY = "screen.dimblend_experience.spyglass_sources";
+    private static final String PANEL_KEY = "screen.dimblend_experience.tuning.";
     private static final int ROW_HEIGHT = 24;
+    private static final int SERVER_COLOR = 0xFFFF6666;
 
     private final TuningScreen parent;
     private final List<Checkbox> boxes = new ArrayList<>();
@@ -43,7 +45,7 @@ public final class SpyglassSourceScreen extends Screen {
     protected void init() {
         panelWidth = Math.min(520, width - 24);
         left = (width - panelWidth) / 2;
-        listTop = 56;
+        listTop = 72;
         listBottom = height - 56;
         done = addRenderableWidget(Button.builder(Component.translatable(KEY + ".done"), button -> onClose())
                 .bounds(width / 2 - 50, height - 28, 100, 20).build());
@@ -69,12 +71,13 @@ public final class SpyglassSourceScreen extends Screen {
         boxes.clear();
         for (int i = 0; i < sources.size(); i++) {
             SourceCatalog.Source source = sources.get(i);
+            Boolean draft = parent.sourceDraft(source.namespace());
             Checkbox box = Checkbox.builder(Component.literal(source.displayName()), font)
                     .pos(left + 10, rowY(i))
-                    .maxWidth(panelWidth - 24)
-                    .selected(source.enabled())
+                    .maxWidth(panelWidth - 100)
+                    .selected(draft != null ? draft : source.enabled())
                     .onValueChange((checkbox, value) ->
-                            SpyglassTuningBridge.setSourceEnabled(source.namespace(), value))
+                            parent.stageSource(source.namespace(), value, source.enabled()))
                     .build();
             box.active = editable;
             addRenderableWidget(box);
@@ -94,15 +97,21 @@ public final class SpyglassSourceScreen extends Screen {
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         renderBackground(graphics, mouseX, mouseY, partialTick);
         graphics.drawCenteredString(font, title, width / 2, 20, 0xFFFFFF);
-        graphics.drawString(font, Component.translatable(KEY + ".hint"), left + 10, 36, 0xA0A0A0);
+        Component server = Component.translatable(PANEL_KEY + "scope_server");
+        graphics.drawString(font, server, left + 10, 36, SERVER_COLOR);
+        graphics.drawString(font, Component.translatable(KEY + ".hint"), left + 10, 50, 0xA0A0A0);
         if (sources.isEmpty()) {
             graphics.drawCenteredString(
                     font, Component.translatable(KEY + ".empty"), width / 2, listTop + 8, 0xA0A0A0);
         } else {
             graphics.enableScissor(left, listTop, left + panelWidth, listBottom);
-            for (Checkbox box : boxes) {
-                if (box.getY() + box.getHeight() >= listTop && box.getY() <= listBottom) {
+            for (int i = 0; i < boxes.size(); i++) {
+                Checkbox box = boxes.get(i);
+                int y = rowY(i);
+                if (y + box.getHeight() >= listTop && y <= listBottom) {
+                    box.setY(y);
                     box.render(graphics, mouseX, mouseY, partialTick);
+                    graphics.drawString(font, server, left + panelWidth - 62, y + 4, SERVER_COLOR);
                 }
             }
             graphics.disableScissor();
@@ -140,7 +149,6 @@ public final class SpyglassSourceScreen extends Screen {
             return super.mouseClicked(mouseX, mouseY, button);
         }
         if (mouseY < listTop || mouseY > listBottom) {
-            // A row scrolled out of the box keeps its widget position; do not let it take the click.
             return false;
         }
         return super.mouseClicked(mouseX, mouseY, button);
@@ -148,7 +156,7 @@ public final class SpyglassSourceScreen extends Screen {
 
     @Override
     public void onClose() {
-        // The receiver must not keep a dead Screen; the server reply is dropped when it is cleared.
+        // The receiver must not keep a dead Screen; staged toggles stay in the parent panel.
         SpyglassTuningBridge.clearCatalogReceiver();
         if (minecraft != null) {
             minecraft.setScreen(parent);

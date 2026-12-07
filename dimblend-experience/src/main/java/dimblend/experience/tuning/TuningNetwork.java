@@ -6,7 +6,6 @@ import dimblend.experience.tuning.perf.PerfCheckReportPayload;
 import dimblend.experience.tuning.perf.PerfCheckRequestPayload;
 import dimblend.experience.tuning.perf.PerfCheckService;
 import java.util.Arrays;
-import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -28,9 +27,16 @@ public final class TuningNetwork {
      * the option/acknowledged UTF-8 wire limit from 32 to 64 characters for the Dragon Chase option IDs, v33 adds
      * the ninth Dragon Chase option (the nest's minimum keep-away distance), v34 adds the tenth (the HUD's
      * random End-region reveal switch), v35 removes the brake sound speed threshold (batch 1204 replaced the
-     * one-shot speed gate with the consist-level 4/2 m/s one-shot state machine, so the knob no longer exists).
+     * one-shot speed gate with the consist-level 4/2 m/s one-shot state machine, so the knob no longer exists),
+     * v36 adds the draft/confirm transaction: the snapshot carries a trailing {@code requestId} (ack correlation)
+     * and a new {@code TuningBatchEditPayload} commits every staged value plus the spyglass sources in one
+     * server-side transaction. The single-value edit path survives only to reject old clients with
+     * {@code batch_required}. v37 removes the dead {@code deadman_radius} (the unattended check is a pure Sable
+     * mount, never a radius) and appends two options at the very end: {@code deadman_grace_seconds} (the silent
+     * 8 s unattended-brake grace, 0 = immediate) and {@code shear_pin_recipes} (the shear-pin / overstress-clutch
+     * recipe switch, {@code /reload} territory).
      */
-    public static final String PROTOCOL_VERSION = "35";
+    public static final String PROTOCOL_VERSION = "37";
 
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {
@@ -39,6 +45,12 @@ public final class TuningNetwork {
                 (payload, context) -> context.enqueueWork(() -> {
                     if (context.player() instanceof ServerPlayer player) {
                         handle(player, payload);
+                    }
+                }));
+        registrar.playToServer(TuningBatchEditPayload.TYPE, TuningBatchEditPayload.STREAM_CODEC,
+                (payload, context) -> context.enqueueWork(() -> {
+                    if (context.player() instanceof ServerPlayer player) {
+                        TuningBatchHandler.handle(player, payload);
                     }
                 }));
         registrar.playToClient(TuningSnapshotPayload.TYPE, TuningSnapshotPayload.STREAM_CODEC,
@@ -54,10 +66,6 @@ public final class TuningNetwork {
     }
 
     public static void open(ServerPlayer player) {
-        if (!player.hasPermissions(2)) {
-            player.sendSystemMessage(Component.translatable(TuningOption.PREFIX + "no_permission"));
-            return;
-        }
         send(player, true, "", "");
     }
 
@@ -66,35 +74,10 @@ public final class TuningNetwork {
             open(player);
             return;
         }
-        if (!player.hasPermissions(2)) {
-            send(player, false, payload.option(), "no_permission");
-            return;
-        }
-        TuningOption option = TuningOption.byId(payload.option());
-        if (option == null || !option.isValid(payload.value())) {
-            send(player, false, payload.option(), "invalid");
-            return;
-        }
-        if (!TuningSettings.available(option)) {
-            send(player, false, payload.option(), "unavailable");
-            return;
-        }
-        double previous = TuningSettings.get(option);
-        try {
-            TuningSettings.set(option, payload.value());
-        } catch (RuntimeException failure) {
-            try {
-                TuningSettings.set(option, previous);
-            } catch (RuntimeException rollbackFailure) {
-                failure.addSuppressed(rollbackFailure);
-            }
-            DimBlend.LOGGER.error("Could not save tuning option {}", option.id(), failure);
-            send(player, false, option.id(), "save_failed");
-            return;
-        }
-        for (ServerPlayer recipient : player.server.getPlayerList().getPlayers()) {
-            send(recipient, false, recipient == player ? option.id() : "", recipient == player ? "saved" : "");
-        }
+        // Every value write now goes through TuningBatchEditPayload so the whole draft is committed
+        // atomically (one save per config owner, reverse rollback on failure). Keeping this path open
+        // for non-empty ids would let an old client (or a forged packet) bypass the transaction.
+        send(player, false, payload.option(), "batch_required");
     }
 
     public static void broadcast(MinecraftServer server) {
@@ -110,8 +93,8 @@ public final class TuningNetwork {
                 mask |= 1L << option.ordinal();
             }
         }
-        PacketDistributor.sendToPlayer(player, new TuningSnapshotPayload(open, player.hasPermissions(2), mask,
-                Arrays.stream(TuningOption.values()).map(TuningSettings::get).toList(), acknowledged, message));
+        PacketDistributor.sendToPlayer(player, new TuningSnapshotPayload(open, true, mask,
+                Arrays.stream(TuningOption.values()).map(TuningSettings::get).toList(), acknowledged, message, 0));
     }
 
     private TuningNetwork() {

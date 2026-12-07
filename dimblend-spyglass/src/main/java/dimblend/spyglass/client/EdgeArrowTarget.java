@@ -6,11 +6,14 @@ import javax.annotation.Nullable;
 /**
  * Chooses the mark the edge arrow points at.
  *
- * <p>With a selection the arrow belongs to the selected structure and to nothing else: it is drawn
- * only while that mark is outside the lens. The mark may have been skipped by the overlap rule (it
- * was not drawn), which must not affect where the arrow points — the frame still carries its
- * projected direction. With no selection the historical rule stays: the nearest {@code ?} outside
- * the lens, {@code !} never participates.
+ * <p>The arrow belongs to a structure the player marked and to nothing else: it is drawn only while
+ * that mark is outside the lens. The mark may have been skipped by the overlap rule (it was not
+ * drawn), which must not affect where the arrow points — the frame still carries its projected
+ * direction.
+ *
+ * <p>Without a mark there is no target at all. Predicted {@code ?} marks are never chased
+ * automatically, no matter how near or how far outside the lens they are; they stay glyphs. Only an
+ * explicit mark turns one of them into an arrow target.
  *
  * <p>When a selection exists but its mark is missing from the frame (no snapshot yet, or a frame
  * built while the terrain fog was unusable), no arrow is drawn rather than pointing at an unrelated
@@ -19,23 +22,14 @@ import javax.annotation.Nullable;
 final class EdgeArrowTarget {
     static @Nullable MarkScreenFrame.Mark choose(
             MarkScreenFrame frame, @Nullable StructureKey selectedKey) {
-        if (selectedKey != null) {
-            MarkScreenFrame.Mark selected = frame.markWithKey(selectedKey);
-            if (selected == null || selected.inLens()) {
-                return null;
-            }
-            return selected;
+        if (selectedKey == null) {
+            return null;
         }
-        MarkScreenFrame.Mark best = null;
-        for (MarkScreenFrame.Mark mark : frame.marks()) {
-            if (!mark.predicted() || mark.inLens()) {
-                continue;
-            }
-            if (best == null || mark.distance() < best.distance()) {
-                best = mark;
-            }
+        MarkScreenFrame.Mark selected = frame.markWithKey(selectedKey);
+        if (selected == null || selected.inLens()) {
+            return null;
         }
-        return best;
+        return selected;
     }
 
     /**

@@ -68,6 +68,10 @@ public final class DimBlendClient {
         NeoForge.EVENT_BUS.addListener(ClientMirageManager::onLoggingOut);
         NeoForge.EVENT_BUS.addListener(BandRiftRenderer::onLevelUnload);
         NeoForge.EVENT_BUS.addListener(BandRiftRenderer::onLoggingOut);
+        // A same-dimension respawn keeps the same ClientLevel, so the rift latch would otherwise
+        // survive the new player object and paint a full-screen static frame. Clone is the only
+        // client event that reports the swap; the lambda adapts its single argument.
+        NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.Clone event) -> BandRiftRenderer.onPlayerClone());
         NeoForge.EVENT_BUS.addListener(BandFogTransition::onClientTick);
         NeoForge.EVENT_BUS.addListener(BandFogTransition::onLevelUnload);
         NeoForge.EVENT_BUS.addListener(EventPriority.LOW, BandFogTransition::onComputeFogColor);

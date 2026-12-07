@@ -25,9 +25,14 @@ public final class MultimeterSeasonNetwork {
     public static final ClientPayloadReceiver<MultimeterSeasonPayload> RECEIVER =
             new ClientPayloadReceiver<>();
 
+    /**
+     * 「2」：payload 由 v1 的 {@code (dimension, frame)} 扩为 {@code (dimension, tropical, frame)}
+     * （H 组，热带/温带两套日历贴图 + {@code NO_FRAME = -1} 哨兵）。同版本号下老客户端会把多出的
+     * boolean 当下一包前缀，必须升版本。
+     */
     @SubscribeEvent
     public static void onRegisterPayloads(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("1");
+        PayloadRegistrar registrar = event.registrar("2");
         registrar.playToClient(MultimeterSeasonPayload.TYPE, MultimeterSeasonPayload.STREAM_CODEC,
                 RECEIVER::handle);
     }

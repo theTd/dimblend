@@ -4,9 +4,9 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.momosoftworks.coldsweat.common.capability.handler.EntityTempManager;
 import com.momosoftworks.coldsweat.common.capability.temperature.PlayerTempCap;
 import com.momosoftworks.coldsweat.config.ConfigSettings;
+import dimblend.experience.compat.multimeter.MultimeterCalendarRules;
 import dimblend.experience.compat.multimeter.MultimeterCharm;
 import dimblend.experience.compat.multimeter.MultimeterSeasonPayload;
-import dimblend.experience.compat.multimeter.MultimeterSeasonSync;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -32,9 +32,12 @@ import org.joml.Vector2i;
  * 这一项由 {@code MultimeterThermometerMixin} 在装了万用表时等价为体温计，所以万用表
  * 在场时量规本身就一定会画出来，两枚读数不会凭空挂在空处。</p>
  *
- * <p>日历帧号来自服务端 {@code MultimeterSeasonSync}：只在「同维度 + 合法帧」时贴
- * {@code sereneseasons:textures/item/calendar_XX.png}；缺 Serene Seasons、未收到包、
- * 跨维度瞬间都退回只画时钟，绝不猜帧号。</p>
+ * <p>日历帧号来自服务端 {@code MultimeterSeasonSync}（温带 {@code calendar_00..11.png}、
+ * 热带 {@code tropical_calendar_00..05.png}，映射表见
+ * {@link MultimeterCalendarRules}）。18 张 {@link ResourceLocation} 在类加载时一次性建好，
+ * 渲染时只做数组取用。只在「同维度 + 该图族的合法帧 + 收到的是有效帧」时 blit；
+ * 缺 Serene Seasons、未收到包、清空包（{@code NO_FRAME}）、跨维度瞬间都退回只画时钟，
+ * 绝不猜帧号。</p>
  *
  * <p>本类只在 {@code cold_sweat} 在场时被注册（{@code DimBlendClient} 守卫），
  * 所以类内的 ColdSweat 引用不会在缺模组时被解析。</p>
@@ -48,20 +51,39 @@ public final class MultimeterHud {
     private static final int CALENDAR_OFFSET_X = 45;
     private static final int ICON_SIZE = 16;
 
+    /** 预缓存的 18 张贴图：温带 12 + 热带 6，索引即协议帧号。 */
+    private static final ResourceLocation[] TEMPERATE_CALENDARS =
+            new ResourceLocation[MultimeterCalendarRules.TEMPERATE_FRAME_COUNT];
+    private static final ResourceLocation[] TROPICAL_CALENDARS =
+            new ResourceLocation[MultimeterCalendarRules.TROPICAL_FRAME_COUNT];
+
+    static {
+        for (int frame = 0; frame < TEMPERATE_CALENDARS.length; frame++) {
+            TEMPERATE_CALENDARS[frame] = calendarTexture(false, frame);
+        }
+        for (int frame = 0; frame < TROPICAL_CALENDARS.length; frame++) {
+            TROPICAL_CALENDARS[frame] = calendarTexture(true, frame);
+        }
+    }
+
     private static ResourceKey<Level> syncedDimension;
-    private static int syncedFrame = MultimeterSeasonSync.NO_FRAME;
+    private static boolean syncedTropical;
+    private static int syncedFrame = MultimeterSeasonPayload.NO_FRAME;
     private static ItemStack clockStack = ItemStack.EMPTY;
 
     /** 客户端接收槽的 sink（{@code DimBlendClient} 安装）。 */
     public static void acceptSeason(MultimeterSeasonPayload payload) {
         syncedDimension = payload.dimension();
-        syncedFrame = MultimeterSeasonPayload.clampFrame(payload.subSeasonFrame());
+        syncedTropical = payload.tropical();
+        // 包体已在构造器/解码器里净化过；HUD 侧按同一规则再复核一次，杜绝任何路径把越界帧带进来。
+        syncedFrame = MultimeterCalendarRules.sanitizeFrame(syncedTropical, payload.frame());
     }
 
     /** 断线/回主菜单清缓存（{@code DimBlendClient} 调用）；跨维度由维度比对兜住。 */
     public static void reset() {
         syncedDimension = null;
-        syncedFrame = MultimeterSeasonSync.NO_FRAME;
+        syncedTropical = false;
+        syncedFrame = MultimeterSeasonPayload.NO_FRAME;
     }
 
     public static void render(GuiGraphics graphics, DeltaTracker deltaTracker) {
@@ -98,14 +120,20 @@ public final class MultimeterHud {
         if (syncedDimension == null || !syncedDimension.equals(minecraft.level.dimension())) {
             return;
         }
-        if (syncedFrame < MultimeterSeasonPayload.MIN_FRAME || syncedFrame > MultimeterSeasonPayload.MAX_FRAME) {
+        if (!MultimeterCalendarRules.isValidFrame(syncedTropical, syncedFrame)) {
             return;
         }
-        ResourceLocation texture = ResourceLocation.fromNamespaceAndPath(MOD_SERENE_SEASONS,
-                String.format("textures/item/calendar_%02d.png", syncedFrame));
+        ResourceLocation texture = syncedTropical
+                ? TROPICAL_CALENDARS[syncedFrame]
+                : TEMPERATE_CALENDARS[syncedFrame];
         RenderSystem.enableBlend();
         graphics.blit(texture, x, y, 0.0F, 0.0F, ICON_SIZE, ICON_SIZE, ICON_SIZE, ICON_SIZE);
         RenderSystem.disableBlend();
+    }
+
+    private static ResourceLocation calendarTexture(boolean tropical, int frame) {
+        return ResourceLocation.fromNamespaceAndPath(MOD_SERENE_SEASONS,
+                MultimeterCalendarRules.texturePath(tropical, frame));
     }
 
     /**

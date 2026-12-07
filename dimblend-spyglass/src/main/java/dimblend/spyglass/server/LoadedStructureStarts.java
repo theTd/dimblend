@@ -201,6 +201,8 @@ final class LoadedStructureStarts {
         private final ChunkReader reader;
         private final BooleanSupplier cancelled;
         private final int maxRadius;
+        /** Cells of the clipped window, computed once so a sweep percentage costs no extra scan. */
+        private final long area;
         private final List<StructureOutline> outlines = new ArrayList<>();
         private final Set<Long> visited = new HashSet<>();
         private boolean started;
@@ -227,6 +229,8 @@ final class LoadedStructureStarts {
             this.maxRadius = Math.max(
                     Math.max(Math.abs(centerChunkX - window.minX()), Math.abs(window.maxX() - centerChunkX)),
                     Math.max(Math.abs(centerChunkZ - window.minZ()), Math.abs(window.maxZ() - centerChunkZ)));
+            this.area = ((long) window.maxX() - window.minX() + 1L)
+                    * ((long) window.maxZ() - window.minZ() + 1L);
         }
 
         /**
@@ -270,6 +274,15 @@ final class LoadedStructureStarts {
 
         int probes() {
             return this.probes;
+        }
+
+        /**
+         * Number of cells in the clipped window, i.e. the denominator of {@link #probes()} once the
+         * sweep finishes. Computed from the window at construction, so reporting a percentage never
+         * walks the window again.
+         */
+        long area() {
+            return this.area;
         }
 
         Snapshot snapshot() {

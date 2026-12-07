@@ -6,7 +6,6 @@ import com.simibubi.create.foundation.fluid.FluidHelper;
 import dimblend.experience.compat.dirtywater.BasinDirtyWaterPolicy;
 import dimblend.experience.compat.dirtywater.DirtyWaterCompat;
 import dimblend.experience.compat.dirtywater.DirtyWaterFeedback;
-import dimblend.experience.compat.dirtywater.DirtyWaterPurity;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -40,7 +39,7 @@ public abstract class FluidHelperBasinHandDirtyWaterMixin {
         if (!(be instanceof BasinBlockEntity basin) || !DirtyWaterCompat.purityAvailable()) {
             return;
         }
-        if (!DirtyWaterPurity.isDirtyWaterItem(heldItem) || BasinDirtyWaterPolicy.allowsDirtyWater(basin)) {
+        if (BasinDirtyWaterPolicy.allowsWaterItem(basin, heldItem)) {
             return;
         }
         if (!level.isClientSide) {

@@ -149,10 +149,11 @@ class ColdSweatBatch1116Test {
                 "排气窗口施加的是 STEAM_ENGINE_EXHAUST（8× 岩浆），不是烈焰人炉档位");
         assertTrue(createRegister.contains("Create::exhaustingEngine"),
                 "判据必须是排气窗口，正常运转/停转的引擎不发热");
-        // registerFirst 是全类唯一一处：其它方块（basic_burner / 炉灶 / CDG）仍走 register，
-        // 因为 world.toml 与 create_cold_sweat 都不覆盖它们，没必要抢序。
-        assertEquals(1, occurrences(source, "registerFirst("),
-                "只有蒸汽引擎需要抢到下标 0");
+        // 本条只看 Create 内部类：推进器（Propulsion 内部类）也有 registerFirst，
+        // 但那两条的注册序契约在 PropulsionHeatCompatTest 里单独锁定，不能在这里按
+        // 全文件计数（否则任何新增热源都会误伤本断言）。
+        assertEquals(1, occurrences(createRegister, "registerFirst("),
+                "蒸汽引擎条目必须抢到下标 0，且只注册一条");
     }
 
     /**

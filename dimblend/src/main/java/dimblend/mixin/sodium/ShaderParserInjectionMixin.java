@@ -1,14 +1,12 @@
 package dimblend.mixin.sodium;
 
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import dimblend.client.bandrift.SodiumRiftBridge;
 import dimblend.client.bandrift.SodiumRiftShaderSource;
-import net.caffeinemc.mods.sodium.client.gl.shader.ShaderConstants;
 import net.caffeinemc.mods.sodium.client.gl.shader.ShaderParser;
 import net.minecraft.resources.ResourceLocation;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Injects the volumetric rift mask into Sodium's chunk shader <b>source</b>, at the single point
@@ -20,6 +18,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * config-level priority 1500 makes us run after it, and the injected text is plain GLSL 330 so
  * Veil's AST rewrite stays valid even if the order flips.</p>
  *
+ * <p>The hook must stay {@code @ModifyReturnValue}, never {@code @Inject(at = RETURN, cancellable)
+ * + setReturnValue}: a cancellable RETURN injection short-circuits every lower-priority RETURN
+ * handler on {@code parseShader}, so any other mod (e.g. {@code dimblend_antimoire}) that wraps the
+ * parsed shader would silently stop seeing it. Returning the original value untouched keeps us a
+ * pure pass-through for every stage we do not rewrite.</p>
+ *
  * <p>Injection is keyed by the root shader recorded in {@link ShaderLoaderProbeMixin} and is
  * idempotent. The actual string surgery (and its fallback anchors) lives in
  * {@link SodiumRiftShaderSource} so it can be unit tested against the real Sodium sources; this
@@ -28,32 +32,29 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(value = ShaderParser.class, remap = false)
 public abstract class ShaderParserInjectionMixin {
 
-    @Inject(
+    @ModifyReturnValue(
             method = "parseShader(Ljava/lang/String;Lnet/caffeinemc/mods/sodium/client/gl/shader/ShaderConstants;)"
                     + "Lnet/caffeinemc/mods/sodium/client/gl/shader/ShaderParser$ParsedShader;",
-            at = @At("RETURN"),
-            cancellable = true)
-    private static void dimblend$injectRiftMask(
-            String source, ShaderConstants constants,
-            CallbackInfoReturnable<ShaderParser.ParsedShader> cir) {
-        ShaderParser.ParsedShader original = cir.getReturnValue();
+            at = @At("RETURN"))
+    private static ShaderParser.ParsedShader dimblend$injectRiftMask(
+            ShaderParser.ParsedShader original) {
         if (original == null) {
-            return;
+            return null;
         }
         ResourceLocation current = SodiumRiftBridge.currentShader();
         if (current == null) {
-            return;
+            return original;
         }
         String path = current.getPath();
         boolean vertex = path.endsWith("blocks/block_layer_opaque.vsh");
         boolean fragment = path.endsWith("blocks/block_layer_opaque.fsh");
         if (!vertex && !fragment) {
-            return;
+            return original;
         }
         String src = original.src();
         if (SodiumRiftShaderSource.injected(src)) {
             SodiumRiftBridge.notePresent(vertex);
-            return;
+            return original;
         }
         SodiumRiftBridge.noteAnchor(vertex,
                 vertex ? SodiumRiftShaderSource.hasVertexPositionAnchor(src)
@@ -62,9 +63,11 @@ public abstract class ShaderParserInjectionMixin {
         if (injected == null) {
             SodiumRiftBridge.noteFailure(
                     "rift shader anchor missing in " + path + " — S2 stays off, membrane fallback");
-            return;
+            return original;
         }
-        cir.setReturnValue(new ShaderParser.ParsedShader(injected, original.includeIds()));
+        ShaderParser.ParsedShader result =
+                new ShaderParser.ParsedShader(injected, original.includeIds());
         SodiumRiftBridge.noteInjection(vertex, injected);
+        return result;
     }
 }

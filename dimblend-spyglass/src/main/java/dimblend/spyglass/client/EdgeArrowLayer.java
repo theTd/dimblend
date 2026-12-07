@@ -15,9 +15,9 @@ import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
 import org.joml.Vector3f;
 
 /**
- * One edge arrow. With a selection it points at the selected structure only, and only while that
- * mark is outside the lens; without a selection it points at the nearest {@code ?} that is not
- * inside the lens. {@code !} never participates in the fallback, and no candidate means no arrow.
+ * One edge arrow. It points at the selected structure only, and only while that mark is outside the
+ * lens. Without a selection no structure arrow is drawn at all: unmarked {@code ?} marks are never
+ * chased automatically.
  *
  * <p>Reads the same {@link MarkScreenFrame} the marker layer published this frame, so the target and
  * the glyphs are projected identically, and a selected mark hidden by the overlap rule is still

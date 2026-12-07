@@ -82,6 +82,18 @@
 > `train_break_ender.ogg`，1.0 音调、全服、无速度门、仅 `ENDER_LATCHED` 从无到有一次），
 > 龙追刹车车厢钩挂播报保留旧 `train_brake.ogg`（新事件 `brake_car_couple`）；末影锁存新增
 > per-carriage 单调 generation token（`TrainBrakeService#enderBrakeToken`，供龙息幕墙区分轮次）。
+> 2026-12-07（批次 1205，Item 27 无人值守宽限 + Item 28 剪切销配方开关）：
+> ①值守口径收成纯 Sable 挂载——玩家须真的站在/乘在车厢上，平台边不算；随之删除从未被读取的
+> `trainDeadmanRadius`，新增 `trainDeadmanGraceSeconds`（默认 8.0 秒，0.0-30.0 经 /dbx 面板
+> 步进 0.1；0=首次扫描即触发）。宽限期完全静默，玩家回到车上 / 降至 ≤4 m/s / 任意车架原始红石
+> 等级变化都清零；计时按车厢存并整组取 `Math.max` 最晚开始时间，新联挂的有值守车厢会让整组
+> 重新计满，不会刚挂上就被误刹。末影龙龙息幕墙的末影刹车（`latchConsist`）不受宽限影响。
+> 面板快照协议 "36"→"37"（新项只追加在末尾，ordinal 顺序不可插入）。②新增开关
+> `shearPinRecipes`（默认关）：开启后保留剪切销 `create:cutting/shaft` 与过应力离合器
+> `dimblend_craft:overstress_clutch_from_deepsilver` 两条配方，关闭则两条都移除（两个物品没有
+> 其它获取途径）。`dimblend_craft` 无编译依赖，经反射读 `TuningSettings.isShearPinRecipesEnabled()`
+> 决定是否重载；配方表只在数据包重载时重建，故该开关 **修改后需 /reload 生效**，面板不做
+> 运行时热切换或配方包广播（用户拍板的 Option 3）。
 
 ## 0. 环境基线
 
@@ -156,7 +168,8 @@
 - 放行玩家侧与机器间接生成：刷怪笼、刷怪蛋、命令、发射器、繁殖（用户拍板）
 
 ### A7 信标效果全图
-- 激活的信标效果广播至**其所在维度的全体玩家**，无视距离（用户拍板）
+- **仅车载（Sable 子层级）信标**把效果广播至**其所在维度的全体非旁观玩家**，无视距离（用户拍板）
+- 地面信标一律回原版半径；总开关 `globalBeacon` 关掉即整条功能退回原版
 - 效果种类与等级仍随金字塔层数
 
 ### A8 物品昵称（命令为主，用户拍板）
@@ -619,19 +632,27 @@
   连接做传递闭包（含无车架的中间车厢）；不按 24 格距离猜连接，并排他车不再误并入，
   长车厢也不会因架间距过大误拆组。未加载的伙伴不强制加载、不生成虚构连接。
   逐编组问责：编组内存在 |visualSpeed| &gt; 4 m/s 的车架（编组在动），
-  且编组上离<b>每个</b>非旁观玩家最近的车架都超出值守半径（`trainDeadmanRadius`，默认 32 格，
-  8-128 经 /dbx 面板可调）时，该编组全列进入<b>刹车锁存</b>。距离对整列编组量、不看最近架自身
-  速度（2026-10-15 实测修订：此前「离玩家最近的车架必须超速才算跟车」在玩家身边存在任何
-  低速架——旁边停放的车、编组中未加速到 4 m/s 的架——时误判无人值守，列车明明在旁却紧急
-  刹车）。锁存期间 `getBrakeStrength()D` RETURN 经 `PhysicsBogeyDeadmanBrakeMixin`
+  且编组上**没有任何**活着的非旁观玩家经 Sable 挂载站在/乘在该编组任一车厢上时，
+  连续保持 `trainDeadmanGraceSeconds` 秒（默认 8.0，0.0-30.0 经 /dbx 面板可调、步进 0.1；
+  0 = 首次扫描即触发，等价旧行为）后，该编组全列进入**刹车锁存**。
+  值守判定是**纯 Sable 挂载**（2026-12-07 批次 1205 定稿）：玩家必须真的站在/乘在车厢上，
+  站在平台边上的旁观者不再算值守；旧的「离编组最近车架的距离半径」`trainDeadmanRadius`
+  （默认 32 格、8-128 可调）因此删除——全仓从来没有检测代码读它，留着只会让面板多一个
+  无效旋钮（`/dbx` 面板项与快照协议 v37 同步移除）。宽限期**完全静默**（不发动作栏、
+  不播预警音）；玩家回到车上、编组降到 ≤4 m/s、任意车架原始红石等级变化都清零重计。
+  宽限计时按车厢存（`TrainDeadmanBrake` per-level `unattendedSince`，与锁存表同生命周期）：
+  整组取**最晚**开始时间 `Math.max`（新联挂、此前有人值守的车厢按当前 tick 计），
+  因此刚挂上的车厢会让整组重新计满，不会被误刹；维度卸载、停服、关开关、编组解散
+  或车厢区块卸载即清。锁存期间 `getBrakeStrength()D` RETURN 经 `PhysicsBogeyDeadmanBrakeMixin`
   强制 1.0 满刹（正控/反控一致；E3/E4 沿检测同读此方法，锁存/解除自动伴随施闸/松闸音效沿）。
-  玩家坐标先 `projectOutOfSubLevel` 投影（车上乘客落在车体位置，天然值守）。
+  值守读取直接取 `SableCompanion.getTrackingOrVehicleSubLevel(player)` 的车厢实例
+  （站/乘在某车厢上即算值守，不投影坐标、不做任何距离比较）。
   **解除由编组内任意车架原始红石等级变化触发，立即解除该编组所有车厢的紧急刹车**
   （2026-10-15 后续新需求，取代此前完整通断脉冲）：0→正、正→0、正→另一正等级均有效。
   读取 Simurail 同一安全输入面上未经 E9 强度上限压顶的原始 0-15 等级，因此 1→2 等变化
   不会被默认 1 级上限遮蔽。新加载车架首采样仅建立基线，不视为信号变化。
   解除只作用于当前真实连接编组，其他列车保持自身锁存；信号变化当次更新不建立新的紧急锁存，
-  下次距离扫描若仍超速且无人值守，可重新施加紧急刹车。接入已锁存编组的车厢同步锁存，
+  下次距离扫描若仍超速且无人值守，可等满宽限后重新施加紧急刹车。接入已锁存编组的车厢同步锁存，
   拆开后各编组分别锁存/解除；临时卸载的车厢 UUID 保留状态，返回时继续按当前连接判定。
   锁存不自动解除、不随停车解除；内存态，维度卸载和服务器停止时清空，切换存档不继承。
   **锁存强制驱动网络过载（2026-10-15 窗子拍板，实施方式放权）**：意图——锁存要保持
@@ -660,9 +681,14 @@
   在同一 registrar 增加 `TrainBrakeSoundPayload`，旧版 "2" 双端拒绝；进服/换维度由 `TrainDeadmanSync`
   补发），锁存期间客户端仅在已锁存车厢的转向架播 `PORTAL` 粒子（E6 同参数：y-1 上方 5x5、
   每格每 tick 40%、下坠初速 -0.25——2026-10-15 用户拍板范围 3x3→5x5、密度翻倍，两功能同步改）。新开关 `trainDeadmanBrake`（默认开；
-  关闭即解除全部锁存并广播）。simurail 缺席时 mixin 不应用、无登记即无扫描，
-  fail-open。旧键 `offStructureTeleport` 作废自动清除。
-  验证：编译及无人值守/速度门槛局部单测；用户已确认此前距离刹车实测正确；新的信号等级变化整列解除、他列隔离与粒子同步待实机验证。
+  关闭即解除全部锁存并广播）+ 宽限秒数 `trainDeadmanGraceSeconds`（默认 8.0，0.0-30.0，
+  经 /dbx 面板可调；0=首次扫描即触发）。`dimblend_experience` 的快照协议随面板项变化升到 v37。
+  末影龙龙息幕墙的末影刹车走 `TrainDeadmanBrake.latchConsist` 另一入口，**不受宽限影响、
+  始终立即锁存**（玩家追龙时列车本来就该停住）。simurail 缺席时 mixin 不应用、无登记即无扫描，
+  fail-open。旧键 `offStructureTeleport` 作废自动清除，`trainDeadmanRadius` 于本批次删除。
+  验证：编译及无人值守/速度门槛/宽限边界（0 秒、150 tick 未触发、160 tick 触发、回到车上重计、
+  降速清零、红石清零、合入有值守车厢取 Math.max、已锁存不重开）局部单测；
+  用户已确认此前距离刹车实测正确；新的信号等级变化整列解除、他列隔离与粒子同步待实机验证。
   连接语义仅覆盖 Sable 同车厢及 Simurail 自动车钩；其他模组的连接器不自动视为同列。
 - E8 车架随机横向力（2026-09-24 新条目，2026-11-13 规则修订，全维度，服务端）：按 Sable 结构（`ServerSubLevel`）统一计时——
   结构内存在 |visualSpeed| &gt; 4 m/s 的启用车架期间，每隔固定 1.0 秒（20 tick，可调 0.2–32.0 秒，键名 `trainShakeDrawIntervalSeconds`）从该结构所有 &gt;4 m/s 启用车架中仅随机挑选 **1 个** 车架抽取一次，以
@@ -1082,7 +1108,7 @@
 | depthCurse | A3/A4 | true |
 | curseBossbar | A5 | true |
 | safeZone | A6 | true |
-| globalBeacon | A7（全局功能） | true |
+| globalBeacon | A7（全局功能；仅车载 Sable 信标全图，地面信标按原版半径） | true |
 | nickname / nicknamePermission | A8（全局功能）/ 命令权限等级 | true / 0 |
 | lootMapFilter | A10（全局功能：一切战利品地图最终换 1 张纸；表加载替换 + exploration_map 短路 + GLM 最终网三层） | true |
 | treasureShellX | A11（全局功能：藏宝箱上方沙滩摆贝壳 X 标记，需要 dimblend-blocks 在场） | true |
@@ -1103,7 +1129,8 @@
 | wideGaugeParticles | E6（纯客户端视觉） | true |
 | offStructureTeleport | （v1.18 作废：E7 离结构传送已重做，键自动清除） | — |
 | trainDeadmanBrake | E7'（无人值守编组刹车锁存，仅 rotating；关闭即解除全部锁存） | true |
-| trainDeadmanRadius | E7' 配套（值守半径 8-128 格，经 /dbx 面板可调） | 32 |
+| trainDeadmanGraceSeconds | E7' 配套（无人值守宽限 0.0-30.0 秒，0=首次扫描即触发，经 /dbx 面板可调） | 8.0 |
+| trainDeadmanRadius | （v1.20 作废：值守口径改为纯 Sable 挂载，半径从来没有检测代码读它，键自动清除） | — |
 | trainLateralForce | E8（车架随机横向力，全维度） | true |
 | trainBrakeSignalCap | E9（转向架红石信号强度上限，全维度，经 /dbx 面板可调） | 1 |
 | villagerMaster | G1 | true |
@@ -1125,6 +1152,7 @@
 | itemDrainPipeRefill | N3（分液池管道补水：放开 forbidInsertion + 追加 UP 面流体接口，关闭恢复原版） | true |
 | itemDrainNetherEvaporation | N6（下界群系分液池蒸干存水，只蒸水；Sable 载具按世界位置判群系） | true |
 | itemDrainNetherEvaporationMbPerSecond | N6 配套（mB/秒，0–1500，默认 50；每 10 tick 结算，余数跨拍累加） | 50 |
+| shearPinRecipes | Item 28（剪切销/过应力离合器配方开关，默认关；由 dimblend_craft 反射读 `TuningSettings.isShearPinRecipesEnabled()`，**修改后需 /reload 生效**） | false |
 | observerBlazeRadius | G12（观察者烈焰人标记岩浆探测半径，16–64 格，默认 32；/dbx 面板可调，需 sableHeadlight 与 sableHeadlightLavaHighlight 同开） | 32 |
 | rotatingDimensionId | A1–A6 作用域维度 id | "dimblend:rotating" |
 
@@ -1355,7 +1383,7 @@ localRuntime，默认不加，dev 运行仍与实例对齐）。
 | 1 | A2 重生点 | 参考 dimblend 模组语境：字面 (死亡x, 66, 5) |
 | 1 | A3 生命上限下限 | 最低保留 1 点（半颗心） |
 | 1 | A6 生成拦截口径 | 仅拦自然生成，玩家/机器间接生成放行 |
-| 1 | A7 信标范围 | 信标所在维度全体玩家 |
+| 1 | A7 信标范围 | 车载信标（Sable 子层级）为所在维度全体玩家；地面信标按原版半径 |
 | 1 | A8 输入方式 | 命令为主 |
 | 2 | A1–A6 生效维度 | 仅 `dimblend:rotating` |
 | 2 | 刷怪笼归类 | 玩家侧，放行 |

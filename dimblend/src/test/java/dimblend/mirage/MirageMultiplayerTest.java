@@ -11,6 +11,7 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
 import net.minecraft.core.registries.Registries;
@@ -56,26 +57,27 @@ class MirageMultiplayerTest {
         var manager = new MirageServerManager();
         UUID player = UUID.randomUUID();
         byte west = MirageChunkKey.WEST_BAND_INTO_EAST;
-        var stream = new MirageServerManager.PlayerSideKey(player, west);
         var key = new MirageChunkKey(2048, west, 128, 0);
         var payload = new MirageChunkPayload(key, 0, "west", "east", 0, 0,
                 new byte[0], new short[0], new int[0]);
         Class<?> workType = Class.forName(MirageServerManager.class.getName() + "$Work");
-        var work = workType.getDeclaredConstructor(MirageServerManager.PlayerSideKey.class,
-                MirageServerManager.DeliveryStamp.class, long.class, ServerLevel.class,
+        var work = workType.getDeclaredConstructor(MirageServerManager.DeliveryStamp.class,
+                long.class, long.class, ServerLevel.class,
                 RotatingChunkGenerator.class, List.class);
         var publish = MirageServerManager.class.getDeclaredMethod("publishBatch", workType, List.class);
         work.setAccessible(true);
         publish.setAccessible(true);
         Map<?, ?> cache = state(manager, "cache");
 
-        var old = work.newInstance(stream, manager.stamp(player, ROTATING), 4097L, null, null, List.of(key));
+        var stamp = manager.stamp(player, ROTATING);
+        var old = work.newInstance(stamp, stamp.epoch(), 4097L, null, null, List.of(key));
         publish.invoke(manager, old, List.of(payload));
         assertEquals(1, cache.size());
         manager.clearAll();
         publish.invoke(manager, old, List.of(payload));
         assertTrue(cache.isEmpty());
-        var current = work.newInstance(stream, manager.stamp(player, ROTATING), 4097L, null, null, List.of(key));
+        var fresh = manager.stamp(player, ROTATING);
+        var current = work.newInstance(fresh, fresh.epoch(), 4097L, null, null, List.of(key));
         publish.invoke(manager, current, List.of(payload));
         assertEquals(1, cache.size());
     }
@@ -109,6 +111,48 @@ class MirageMultiplayerTest {
         assertEquals(List.of(rightWest), List.copyOf(pending.keySet()));
         assertEquals(List.of(rightWest), List.copyOf(queues.keySet()));
         assertEquals(List.of(staying), List.copyOf(order));
+    }
+
+    /** Item 9(b): a next-seam order dies with its last interested player, never with the first. */
+    @Test
+    void prefetchOrdersSurviveUntilTheirLastInterestedPlayerLeaves() throws ReflectiveOperationException {
+        var manager = new MirageServerManager();
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        byte west = MirageChunkKey.WEST_BAND_INTO_EAST;
+        var stamp = manager.stamp(first, ROTATING);
+        var channel = new MirageServerManager.SeamSideKey(stamp.epoch(), 4096, west);
+        var key = new MirageChunkKey(4096, west, 256, 0);
+
+        Class<?> jobType = Class.forName(MirageServerManager.class.getName() + "$PrefetchJob");
+        var ctor = jobType.getDeclaredConstructor(long.class, long.class, ServerLevel.class,
+                RotatingChunkGenerator.class);
+        ctor.setAccessible(true);
+        var owners = jobType.getDeclaredMethod("owners");
+        owners.setAccessible(true);
+        var job = ctor.newInstance(stamp.epoch(), 8193L, null, null);
+
+        MirageSchedulerQueue<MirageServerManager.SeamSideKey> prefetchSchedule =
+                state(manager, "prefetchSchedule");
+        Map<MirageServerManager.SeamSideKey, Object> prefetchJobs = state(manager, "prefetchJobs");
+        Map<MirageServerManager.SeamSideKey, Integer> demand = state(manager, "prefetchDemand");
+        @SuppressWarnings("unchecked")
+        Set<UUID> jobOwners = (Set<UUID>) owners.invoke(job);
+        jobOwners.add(first);
+        jobOwners.add(second);
+        prefetchJobs.put(channel, job);
+        prefetchSchedule.submit(channel, 8193L, false, List.of(key));
+        demand.put(channel, 100);
+
+        manager.invalidatePlayer(first);
+        assertTrue(prefetchSchedule.contains(channel),
+                "the second player still wants this seam: the order stays");
+        assertTrue(jobOwners.contains(second));
+
+        manager.invalidatePlayer(second);
+        assertFalse(prefetchSchedule.contains(channel), "no owner left: the order is dropped");
+        assertTrue(prefetchJobs.isEmpty());
+        assertTrue(demand.isEmpty());
     }
 
     @Test

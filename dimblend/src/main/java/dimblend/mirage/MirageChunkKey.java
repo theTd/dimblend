@@ -32,6 +32,11 @@ public record MirageChunkKey(int slabX, byte side, int chunkX, int chunkZ) {
         return this.slabX >> 4;
     }
 
+    /** Zero-based row measured away from the seam on this source side. */
+    public int row() {
+        return this.side == WEST_BAND_INTO_EAST ? this.chunkX - seamChunkX() : seamChunkX() - 1 - this.chunkX;
+    }
+
     /** True when this chunk lies on the target side of the seam. */
     public boolean isOnTargetSide() {
         return this.side == WEST_BAND_INTO_EAST

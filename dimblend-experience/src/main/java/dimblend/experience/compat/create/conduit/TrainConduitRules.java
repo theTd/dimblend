@@ -88,30 +88,48 @@ public final class TrainConduitRules {
     // ------------------------------------------------------------------ 状态机
 
     /**
-     * 权威状态判定（不扣水）。纯规则入口 {@link #resolve} 与这里分开，便于单测
-     * 在不加载世界的情况下覆盖优先级。
+     * 权威状态判定（不扣水）。严格短路，顺序与 {@link #resolve} 完全一致：
+     * 42 格框架 → 正下方 {@code create:item_drain} → 26 格内圈 → 分液池水位。
+     *
+     * <p>短路不只是省开销：框架没搭好、池子没装时玩家看到的必须是「先修这一项」，
+     * 而不是「内圈被挡」这种更靠后的结论。框架不全是搭车常态，此时连 26 次内部
+     * {@code getBlockState} 与一次 fluid capability 查询都不做。</p>
+     *
+     * <p>纯规则入口 {@link #resolve} 与这里分开，便于单测在不加载世界的情况下覆盖优先级。</p>
      */
     public static TrainConduitStatus evaluate(Level level, BlockPos pos) {
-        int frames = countFrames(level, pos);
-        boolean obstructed = isObstructed(level, pos);
-        boolean drainPresent = level.getBlockEntity(pos.below()) instanceof ItemDrainBlockEntity;
-        int water = drainPresent ? waterMillibuckets(level, pos.below()) : 0;
-        return resolve(frames, obstructed, drainPresent, water);
+        if (countFrames(level, pos) != FRAME_COUNT) {
+            return TrainConduitStatus.NO_FRAME;
+        }
+        BlockPos drainPos = pos.below();
+        if (!(level.getBlockEntity(drainPos) instanceof ItemDrainBlockEntity)) {
+            return TrainConduitStatus.NO_DRAIN;
+        }
+        if (isObstructed(level, pos)) {
+            return TrainConduitStatus.OBSTRUCTED;
+        }
+        if (waterMillibuckets(level, drainPos) < WATER_COST_MB) {
+            return TrainConduitStatus.NO_WATER;
+        }
+        return TrainConduitStatus.ACTIVE;
     }
 
     /**
-     * 纯优先级判定（{@code NO_FRAME → OBSTRUCTED → NO_DRAIN → NO_WATER → ACTIVE}）。
+     * 纯优先级判定（{@code NO_FRAME → NO_DRAIN → OBSTRUCTED → NO_WATER → ACTIVE}）。
      * 单测直接喂数字，不碰世界。
+     *
+     * <p>注意：这个顺序与 {@link TrainConduitStatus} 的枚举声明顺序 / {@code ordinal()}
+     * <b>不是</b>一回事——ordinal 只做同步编码，不参与语义排序（见该枚举的类注释）。</p>
      */
     public static TrainConduitStatus resolve(int frameCount, boolean obstructed, boolean drainPresent, int waterMb) {
         if (frameCount != FRAME_COUNT) {
             return TrainConduitStatus.NO_FRAME;
         }
-        if (obstructed) {
-            return TrainConduitStatus.OBSTRUCTED;
-        }
         if (!drainPresent) {
             return TrainConduitStatus.NO_DRAIN;
+        }
+        if (obstructed) {
+            return TrainConduitStatus.OBSTRUCTED;
         }
         if (waterMb < WATER_COST_MB) {
             return TrainConduitStatus.NO_WATER;

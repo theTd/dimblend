@@ -27,6 +27,38 @@ public final class MirageRequestPlanner {
      */
     public static final int STREAM_ACTIVE_TICKS = 60;
 
+    /** Owned by one requested seam side. Only a new column of its requested front rows extends
+     * the quiet period. Even continuous progress has a hard deadline for a missing column. */
+    static final class Retry {
+        private static final int INITIAL_TICKS = 100;
+        private static final int MAX_TICKS = 200;
+        private long checked;
+        private long frontProgress;
+        private int delay = INITIAL_TICKS;
+
+        void sent(long now) {
+            checked = now;
+            frontProgress = 0;
+            delay = INITIAL_TICKS;
+        }
+
+        void retried(long now) {
+            delay = frontProgress == 0 ? Math.min(delay * 2, MAX_TICKS) : INITIAL_TICKS;
+            checked = now;
+            frontProgress = 0;
+        }
+
+        void receivedFront(long now) {
+            frontProgress = now;
+            delay = INITIAL_TICKS;
+        }
+
+        boolean due(long now) {
+            long age = now - checked;
+            return age >= MAX_TICKS || (age >= delay && !streamActive(frontProgress, now));
+        }
+    }
+
     private MirageRequestPlanner() {
     }
 

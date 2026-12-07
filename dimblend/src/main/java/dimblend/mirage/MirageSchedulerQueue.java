@@ -16,8 +16,8 @@ import java.util.function.Predicate;
  *
  * <p><b>Why it is a separate, minecraft-free class.</b> The three properties that decide whether a
  * streaming run is smooth are all decided here, and none of them can be observed from a live
- * server without a 20 second flight: a <code>primary</code> order must strictly beat an
- * <code>opposite</code> prefetch between mini-batches, chunks already in the {@code MirageServerManager}
+ * server without a 20 second flight: near-doorway work must win on both sides
+ * between mini-batches, chunks already in the {@code MirageServerManager}
  * cache must never be generated twice, and every mini-batch must respect a fixed size so the send
  * queue can drain it inside one tick. Keeping the picker pure lets the tests in
  * {@code MirageServerStreamingTest} pin all three.</p>
@@ -57,11 +57,11 @@ public final class MirageSchedulerQueue<K> {
         Order<K> order = this.orders.get(channel);
         if (order == null) {
             order = new Order<>(channel);
+            order.sequence = ++this.sequence;
             this.orders.put(channel, order);
         }
         order.seamId = seamId;
         order.primary = primary;
-        order.sequence = ++this.sequence;
         order.remaining.clear();
         order.remaining.addAll(orderedKeys);
         if (order.remaining.isEmpty()) {
@@ -96,8 +96,8 @@ public final class MirageSchedulerQueue<K> {
     }
 
     /**
-     * Pops the next mini-batch: the highest-priority order (every {@code primary} order beats every
-     * {@code opposite} one, then the most recently submitted), up to
+     * Pops the next mini-batch: the highest-priority order (front rows, then primary depth,
+     * then opposite depth; least recently served first within each tier), up to
      * {@code batchSize} keys that {@code alreadyDone} does not reject.
      *
      * <p>Exhausted orders are removed. Returns {@code null} when nothing is left to generate, in
@@ -105,7 +105,7 @@ public final class MirageSchedulerQueue<K> {
      */
     public Batch<K> takeNext(Predicate<MirageChunkKey> alreadyDone) {
         while (true) {
-            Order<K> order = this.best();
+            Order<K> order = this.best(alreadyDone);
             if (order == null) {
                 return null;
             }
@@ -120,24 +120,35 @@ public final class MirageSchedulerQueue<K> {
             if (order.remaining.isEmpty()) {
                 this.orders.remove(order.channel);
             }
+            order.sequence = ++this.sequence;
             if (!batch.isEmpty()) {
                 return new Batch<>(order.channel, order.seamId, order.primary, batch);
             }
         }
     }
 
-    private Order<K> best() {
-        Order<K> bestPrimary = null;
-        Order<K> bestAny = null;
-        for (Order<K> order : this.orders.values()) {
-            if (bestAny == null || order.sequence > bestAny.sequence) {
-                bestAny = order;
+    private Order<K> best(Predicate<MirageChunkKey> alreadyDone) {
+        Order<K> best = null;
+        int bestTier = Integer.MAX_VALUE;
+        var iterator = orders.values().iterator();
+        while (iterator.hasNext()) {
+            Order<K> order = iterator.next();
+            while (!order.remaining.isEmpty() && alreadyDone.test(order.remaining.getFirst())) {
+                order.remaining.removeFirst();
             }
-            if (order.primary && (bestPrimary == null || order.sequence > bestPrimary.sequence)) {
-                bestPrimary = order;
+            if (order.remaining.isEmpty()) {
+                iterator.remove();
+                continue;
+            }
+            // Service both doorway fronts before deeper work. A resubmission keeps its last
+            // service turn, so a moving player cannot monopolise another player's cold start.
+            int tier = order.remaining.getFirst().row() == 0 ? 0 : order.primary ? 1 : 2;
+            if (best == null || tier < bestTier || tier == bestTier && order.sequence < best.sequence) {
+                best = order;
+                bestTier = tier;
             }
         }
-        return bestPrimary != null ? bestPrimary : bestAny;
+        return best;
     }
 
     private static final class Order<K> {

@@ -36,12 +36,17 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 /**
  * 车载潮涌核心（Item 15）的端到端验证：地面核心保持原版 → 组装进 Sable 子层级后
- * 转为车载模式 → 整付 10 mB 激活、给全维度玩家上 {@code CONDUIT_POWER} → 拆掉一格
- * 框架立刻掉出 ACTIVE。
+ * 转为车载模式 → <b>判定顺序</b>（缺分液池 NO_DRAIN → 装池后内圈被挡 OBSTRUCTED →
+ * 清障后缺水 NO_WATER → 注水 ACTIVE）→ 整付 10 mB、给全维度玩家上 {@code CONDUIT_POWER}
+ * → 拆掉一格框架立刻掉出 ACTIVE。
  *
  * <p>模板 {@code train_conduit} 是 7×7×7 全空气（见 {@code build/tmp-research/gen_empty_template.py}），
  * 框架铺在模板中心 ±2，分液池在核心正下方。水在组装后从 plot 侧注入：Sable 移动方块实体
  * 时会重建 BE 实例，组装前灌的水与「允许注水」开关都不会跟着走。</p>
+ *
+ * <p>顺序段是<b>实机路径</b>而不是 {@code resolve} 的重复：这里拆掉/装回的是真正的分液池方块
+ * 实体，验证 {@code evaluate} 的短路的每一步都读到世界里的真实状态。装回分液池后要重新
+ * {@code openInsertion} 并重新取 fluid capability（旧 BE 已随方块移除）。</p>
  */
 @PrefixGameTestTemplate(false)
 public final class TrainConduitGameTests {
@@ -54,8 +59,8 @@ public final class TrainConduitGameTests {
     private static final int SETTLE_TICKS = 5;
     /** 一次激活只扣 10 mB；等 10 tick 时还没到第二次续费（周期 20）。 */
     private static final int CHARGE_WAIT_TICKS = 10;
-    /** 拆框架后给原版一次 tick 反应。 */
-    private static final int BREAK_WAIT_TICKS = 3;
+    /** 改一格方块后给服务端一次反应：核心状态机与原版 tick 都在 {@code ServerLevel#tick} 里。 */
+    private static final int REACT_WAIT_TICKS = 3;
     private static final int WATER_MB = 200;
     private static final int TIMEOUT_TICKS = 400;
 
@@ -106,38 +111,66 @@ public final class TrainConduitGameTests {
                 helper.assertTrue(TrainConduitRules.isTrainMode(level, plot),
                         "the assembled conduit at plot " + plot + " must switch to train mode");
                 BlockPos plotDrain = plot.below();
-                ItemDrainBlockEntity drain = (ItemDrainBlockEntity) level.getBlockEntity(plotDrain);
-                helper.assertTrue(drain != null, "item drain must have moved to " + plotDrain);
+                TrainConduitAccess access = (TrainConduitAccess) level.getBlockEntity(plot);
+                helper.assertTrue(access != null, "assembled conduit must exist at plot " + plot);
 
-                // 分液池默认 forbidInsertion（管道注水由 ItemDrainPipeRefill 每次开关），
-                // 这里显式开一次再灌水；抽取一直是允许的，payWater 不需要开。
-                ItemDrainPipeRefill.openInsertion(drain);
-                IFluidHandler handler = level.getCapability(Capabilities.FluidHandler.BLOCK, plotDrain, Direction.DOWN);
-                helper.assertTrue(handler != null, "sub-level drain must expose a fluid handler");
-                int filled = handler.fill(new FluidStack(Fluids.WATER, WATER_MB), IFluidHandler.FluidAction.EXECUTE);
-                helper.assertTrue(filled == WATER_MB, "drain must accept " + WATER_MB + " mb, got " + filled);
+                // 1) 框架满 + 正下方不是分液池 + 内圈有异物：顺序要求先报 NO_DRAIN（先修池子）。
+                //    没有分液池也没法谈水位，所以这一格先拿掉；异物放在内部 (1,0,0)。
+                level.setBlockAndUpdate(plotDrain, Blocks.AIR.defaultBlockState());
+                BlockPos obstruction = plot.offset(1, 0, 0);
+                level.setBlockAndUpdate(obstruction, Blocks.STONE.defaultBlockState());
+                helper.runAfterDelay(REACT_WAIT_TICKS, () -> guarded(helper, spawned, () -> {
+                    helper.assertTrue(access.dimblend$trainStatus() == TrainConduitStatus.NO_DRAIN,
+                            "a missing item drain must outrank the blocked interior, got "
+                                    + access.dimblend$trainStatus());
 
-                helper.runAfterDelay(CHARGE_WAIT_TICKS, () -> guarded(helper, spawned, () -> {
-                    TrainConduitAccess access = (TrainConduitAccess) level.getBlockEntity(plot);
-                    helper.assertTrue(access.dimblend$trainStatus() == TrainConduitStatus.ACTIVE,
-                            "status after one charge must be ACTIVE, got " + access.dimblend$trainStatus());
-                    helper.assertTrue(access.dimblend$trainActive(), "authoritative active flag must be true");
+                    // 2) 装回分液池：池子这一关过了，内圈仍被挡 → OBSTRUCTED。
+                    level.setBlockAndUpdate(plotDrain, AllBlocks.ITEM_DRAIN.get().defaultBlockState());
+                    ItemDrainBlockEntity drain = (ItemDrainBlockEntity) level.getBlockEntity(plotDrain);
+                    helper.assertTrue(drain != null, "re-placed item drain must exist at " + plotDrain);
+                    helper.runAfterDelay(REACT_WAIT_TICKS, () -> guarded(helper, spawned, () -> {
+                        helper.assertTrue(access.dimblend$trainStatus() == TrainConduitStatus.OBSTRUCTED,
+                                "a blocked interior must report OBSTRUCTED once the drain is back, got "
+                                        + access.dimblend$trainStatus());
 
-                    int stored = handler.getFluidInTank(0).getAmount();
-                    helper.assertTrue(stored == WATER_MB - TrainConduitRules.WATER_COST_MB,
-                            "exactly one 10 mb charge must be paid, stored=" + stored);
-                    helper.assertTrue(rider.hasEffect(MobEffects.CONDUIT_POWER),
-                            "every non-spectator player in the level gets CONDUIT_POWER (no distance gate)");
+                        // 3) 清掉异物：最后一关才是水 → NO_WATER。
+                        level.setBlockAndUpdate(obstruction, Blocks.AIR.defaultBlockState());
+                        helper.runAfterDelay(REACT_WAIT_TICKS, () -> guarded(helper, spawned, () -> {
+                            helper.assertTrue(access.dimblend$trainStatus() == TrainConduitStatus.NO_WATER,
+                                    "an empty drain must report NO_WATER, got " + access.dimblend$trainStatus());
 
-                    BlockPos brokenFrame = plot.offset(TrainConduitRules.FRAME_OFFSETS.get(0));
-                    level.setBlockAndUpdate(brokenFrame, Blocks.AIR.defaultBlockState());
-                    helper.runAfterDelay(BREAK_WAIT_TICKS, () -> guarded(helper, spawned, () -> {
-                        TrainConduitAccess after = (TrainConduitAccess) level.getBlockEntity(plot);
-                        helper.assertTrue(after.dimblend$trainStatus() == TrainConduitStatus.NO_FRAME,
-                                "a broken frame must fall to NO_FRAME, got " + after.dimblend$trainStatus());
-                        helper.assertTrue(!after.dimblend$trainActive(), "broken frame must clear the active flag");
-                        GameTestPlayers.removeAll(helper, spawned);
-                        helper.succeed();
+                            // 分液池默认 forbidInsertion（管道注水由 ItemDrainPipeRefill 每次开关），
+                            // 这里显式开一次再灌水；抽取一直是允许的，payWater 不需要开。
+                            ItemDrainPipeRefill.openInsertion(drain);
+                            IFluidHandler handler = level.getCapability(Capabilities.FluidHandler.BLOCK, plotDrain, Direction.DOWN);
+                            helper.assertTrue(handler != null, "sub-level drain must expose a fluid handler");
+                            int filled = handler.fill(new FluidStack(Fluids.WATER, WATER_MB), IFluidHandler.FluidAction.EXECUTE);
+                            helper.assertTrue(filled == WATER_MB, "drain must accept " + WATER_MB + " mb, got " + filled);
+
+                            // 4) 注水后跑通水费与 buff。
+                            helper.runAfterDelay(CHARGE_WAIT_TICKS, () -> guarded(helper, spawned, () -> {
+                                helper.assertTrue(access.dimblend$trainStatus() == TrainConduitStatus.ACTIVE,
+                                        "status after one charge must be ACTIVE, got " + access.dimblend$trainStatus());
+                                helper.assertTrue(access.dimblend$trainActive(), "authoritative active flag must be true");
+
+                                int stored = handler.getFluidInTank(0).getAmount();
+                                helper.assertTrue(stored == WATER_MB - TrainConduitRules.WATER_COST_MB,
+                                        "exactly one 10 mb charge must be paid, stored=" + stored);
+                                helper.assertTrue(rider.hasEffect(MobEffects.CONDUIT_POWER),
+                                        "every non-spectator player in the level gets CONDUIT_POWER (no distance gate)");
+
+                                // 5) 拆一格框架 → 立即掉出 ACTIVE。
+                                BlockPos brokenFrame = plot.offset(TrainConduitRules.FRAME_OFFSETS.get(0));
+                                level.setBlockAndUpdate(brokenFrame, Blocks.AIR.defaultBlockState());
+                                helper.runAfterDelay(REACT_WAIT_TICKS, () -> guarded(helper, spawned, () -> {
+                                    helper.assertTrue(access.dimblend$trainStatus() == TrainConduitStatus.NO_FRAME,
+                                            "a broken frame must fall to NO_FRAME, got " + access.dimblend$trainStatus());
+                                    helper.assertTrue(!access.dimblend$trainActive(), "broken frame must clear the active flag");
+                                    GameTestPlayers.removeAll(helper, spawned);
+                                    helper.succeed();
+                                }));
+                            }));
+                        }));
                     }));
                 }));
             }));

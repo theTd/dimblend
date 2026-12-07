@@ -44,7 +44,7 @@ public final class BasinFluidGuard implements IFluidHandler {
         if (!DirtyWaterCompat.purityAvailable()) {
             return this.delegate.isFluidValid(tank, stack);
         }
-        if (DirtyWaterPurity.isDirtyWaterFluid(stack) && !BasinDirtyWaterPolicy.allowsDirtyWater(this.basin)) {
+        if (!BasinDirtyWaterPolicy.allowsFluid(this.basin, stack)) {
             return false;
         }
         return this.delegate.isFluidValid(tank, stack);
@@ -55,7 +55,7 @@ public final class BasinFluidGuard implements IFluidHandler {
         if (!DirtyWaterCompat.purityAvailable()) {
             return this.delegate.fill(resource, action);
         }
-        if (DirtyWaterPurity.isDirtyWaterFluid(resource) && !BasinDirtyWaterPolicy.allowsDirtyWater(this.basin)) {
+        if (!BasinDirtyWaterPolicy.allowsFluid(this.basin, resource)) {
             return 0;
         }
         return this.delegate.fill(resource, action);

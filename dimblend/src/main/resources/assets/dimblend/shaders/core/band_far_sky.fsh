@@ -155,5 +155,9 @@ void main() {
     vec3 color = mix(vec3(0.88, 0.012, 0.055), vec3(0.30, 0.01, 0.13),
                      smoothstep(0.03, 0.65, rift.y) * (0.5 + 0.5 * grain));
     color = mix(color, vec3(1.0, 0.95, 0.65), smoothstep(0.63, 0.98, rift.y));
+    // Reverse-side warning film only: 0.60 alpha keeps 40 % of the starfield doorway behind it.
+    // The projected depth above is still written unconditionally, so the film depth-tests exactly
+    // like the doorway it covers while depthMask(false) keeps it from writing depth.
     fragColor = vec4(color, 1.0);
+    fragColor.a = 0.60;
 }

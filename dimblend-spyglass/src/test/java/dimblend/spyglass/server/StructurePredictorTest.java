@@ -3,6 +3,7 @@ package dimblend.spyglass.server;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dimblend.spyglass.structure.SpyglassDistance;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.world.level.ChunkPos;
@@ -64,5 +65,43 @@ class StructurePredictorTest {
         } catch (UnsupportedOperationException expected) {
             // expected
         }
+    }
+
+    @Test
+    void replayReachKeepsTheRingPadAndTheStartMargin() {
+        assertEquals(
+                SpyglassDistance.MAX_BLOCKS
+                        + SpyglassRefreshPolicy.SNAPSHOT_PAD_BLOCKS
+                        + StructurePredictor.START_CHUNK_MARGIN_BLOCKS,
+                StructurePredictor.replayReachBlocks(),
+                1.0E-9);
+        assertTrue(
+                StructurePredictor.replayReachBlocks() > SpyglassDistance.MAX_BLOCKS,
+                "a start chunk outside the ring can still reach into it");
+    }
+
+    @Test
+    void anEmptyReplayAdvancesThePhaseToItsEnd() {
+        // The early return for "no absent candidates" runs before the context is touched, so an empty
+        // replay is exactly the "phase has no work" case the progress line must not stall on.
+        SpyglassScanProgress progress = new SpyglassScanProgress(5L);
+        StructurePredictor predictor = new StructurePredictor();
+        StructurePredictor.Prediction prediction = predictor.predict(
+                null, List.of(), 0.0, 0.0, () -> false, progress::seedReplay);
+
+        assertTrue(prediction.outlines().isEmpty());
+        assertEquals(0, prediction.generatedChunks());
+        assertEquals(100, progress.percent(), "an empty replay phase must advance to its own end");
+    }
+
+    @Test
+    void aCallerWithoutAProgressSinkStillFinishesThePhase() {
+        // PhaseProgress.NONE is the default for every caller that does not display progress: the
+        // prediction must behave exactly as before.
+        StructurePredictor.Prediction prediction = new StructurePredictor().predict(
+                null, List.of(), 0.0, 0.0, () -> false, SpyglassScanProgress.PhaseProgress.NONE);
+
+        assertTrue(prediction.outlines().isEmpty());
+        assertEquals(0, prediction.generatedChunks());
     }
 }

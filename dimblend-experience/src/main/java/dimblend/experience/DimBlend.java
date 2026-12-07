@@ -116,6 +116,18 @@ public class DimBlend {
                     dimblend.experience.compat.kaleidoscope.CookedRiceBowlReturn::modifyDefaultComponents);
         }
 
+        // F18 森罗酒类四次耐久：MAX_STACK_SIZE=1 / MAX_DAMAGE=4 / DAMAGE=0 三件套必须在
+        // ModifyDefaultComponentsEvent 一次写完（MOD bus、物品定型期，之后再改原型会抛
+        // IllegalStateException）。id 清单作为资源随包发布——数据包标签要到 TagsUpdatedEvent
+        // 才绑定，所以只能在标签加载后做一次对账，绝不能在 TagsUpdatedEvent 里改原型。
+        if (ModList.get().isLoaded("kaleidoscope_tavern")) {
+            modEventBus.addListener(
+                    dimblend.experience.compat.tavern.WineComponentDefaults::onModifyDefaultComponents);
+            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
+                    (net.neoforged.neoforge.event.server.ServerStartedEvent event) ->
+                            dimblend.experience.compat.tavern.WineComponentDefaults.auditAgainstLoadedTag());
+        }
+
         // E8 横向力的 sable 力分组（Simulated 力示意图按分组绘制），条件与 E8 mixin 一致：仅 simurail 在场
         if (ModList.get().isLoaded("simurail")) {
             TrainForceGroups.FORCE_GROUPS.register(modEventBus);
@@ -303,6 +315,12 @@ public class DimBlend {
         }
         if (ModList.get().isLoaded("create") && ModList.get().isLoaded("sable")) {
             event.register(dimblend.experience.gametest.TrainConduitGameTests.class);
+        }
+        // F18 酒类耐久：组件原型 / 排除项 / 桶队列单瓶外放 / 旧栈拆分。该类没有 @GameTestHolder，
+        // 必须显式注册（CopperTapGameTests 自带 holder，不能再注册一次，否则重复）。tavern 缺席时
+        // 用例整体无意义，连类都不注册。
+        if (ModList.get().isLoaded("kaleidoscope_tavern")) {
+            event.register(dimblend.experience.gametest.WineDurabilityGameTests.class);
         }
         // E5a 水下持枪=空手：GameTest 引用 TaCZ 的 IGun/GunData fixture，仅 TaCZ 在场时注册
         if (ModList.get().isLoaded("tacz")) {

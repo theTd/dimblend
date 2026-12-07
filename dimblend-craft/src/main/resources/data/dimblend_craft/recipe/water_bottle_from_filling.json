@@ -5,12 +5,8 @@
       "item": "minecraft:glass_bottle"
     },
     {
-      "type": "neoforge:components",
-      "fluids": "minecraft:water",
-      "components": {
-        "minecraft:custom_data": "{Purity:1}"
-      },
-      "strict": false,
+      "type": "neoforge:single",
+      "fluid": "minecraft:water",
       "amount": 250
     }
   ],
@@ -20,8 +16,7 @@
       "components": {
         "minecraft:potion_contents": {
           "potion": "minecraft:water"
-        },
-        "minecraft:custom_data": "{Purity:1}"
+        }
       }
     }
   ],

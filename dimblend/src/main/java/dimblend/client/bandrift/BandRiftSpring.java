@@ -22,10 +22,16 @@ package dimblend.client.bandrift;
  * <h2>Two independent triggers</h2>
  * <p>D2 asks for two separate holes, each with its own approach curve, so neither can starve the
  * other: the <b>player</b> trigger ({@link #PLAYER}) keeps its pre-D2 numbers exactly (44 / 16 / 22)
- * and only half the aperture size, and the <b>Sable</b> trigger ({@link #SABLE}) doubles every
- * distance (88 / 32 / 44) for the full aperture size — a train crosses a band boundary at 40-100
- * blocks per second, far outside a walking player's window. Both are plain {@link BandRiftSpring}
- * instances, so latch, burst and preview state stay per trigger; the renderer takes the union.</p>
+ * and only half the aperture size, and the <b>Sable</b> trigger doubles every distance (88 / 32 / 44)
+ * for the full aperture size — a train crosses a band boundary at 40-100 blocks per second, far
+ * outside a walking player's window. Both are plain {@link BandRiftSpring} instances, so latch, burst
+ * and preview state stay per trigger; the renderer takes the union.</p>
+ *
+ * <p>The train trigger has two windows, chosen by where the box is relative to the seam plane:
+ * {@link #SABLE} while it is still approaching (88 blocks of warning), {@link #SABLE_REVERSE} once
+ * it has passed (44 blocks, the player's window) so the doorway closes behind the last carriage
+ * instead of following it into the next band. The renderer owns a separate spring per window and
+ * hands the current opening across on a side flip, so the switch is invisible.</p>
  *
  * <p>The opening itself is a <b>critically damped</b> second-order response, integrated with
  * the exact analytic step (not Euler): a stable, frame-rate independent ease-in whose
@@ -53,6 +59,12 @@ public final class BandRiftSpring {
     public static final Profile PLAYER = new Profile("player", 44.0, 16.0, 22.0, 0.5);
     /** Sable trigger: every distance doubled, full-size hole (the vault doorway). */
     public static final Profile SABLE = new Profile("sable", 88.0, 32.0, 44.0, 1.0);
+    /**
+     * Sable trigger once the box has passed the plane: the same window as the player (44 / 16 / 22)
+     * with the full-size doorway. A train leaving the seam must lose its doorway at the same
+     * distance it gained it, instead of carrying it 88 blocks into the next band.
+     */
+    public static final Profile SABLE_REVERSE = new Profile("sable_reverse", 44.0, 16.0, 22.0, 1.0);
 
     /** Distance where the player membrane is fully closed. */
     public static final double FAR_DISTANCE = PLAYER.farDistance();
@@ -91,6 +103,18 @@ public final class BandRiftSpring {
 
     /** Distance from the crossed plane after which the burst may fire again. */
     public static final double BURST_REARM = 6.0;
+    /**
+     * The train trigger swaps windows only this far past the plane, so a box straddling
+     * {@code slabX + 0.5} cannot strobe between the 88-block and 44-block springs every frame.
+     */
+    public static final double SABLE_SIDE_HYSTERESIS = 2.0;
+    /**
+     * Largest camera travel per frame that is still read as motion rather than as a teleport.
+     * A 120 m/s train moves 2 blocks per tick and 30 blocks across a 5 fps stall; a respawn, a
+     * {@code /tp} or a band jump moves thousands. Anything beyond this re-anchors the crossing
+     * sample instead of firing a burst through the whole world.
+     */
+    public static final double TELEPORT_DISTANCE = 64.0;
     /** Burst intensity time constant (~0.26 s to 5% of the peak). */
     public static final double BURST_TAU = 0.085;
     /** Crossing flash time constant (~0.36 s to 5% of the peak). */
@@ -197,6 +221,20 @@ public final class BandRiftSpring {
             this.hasCamera = false;
             return false;
         }
+        if (this.hasCamera) {
+            double previousOffset = this.lastCameraX - planeX;
+            double offsetNow = cameraX - planeX;
+            boolean crossedPlane = (previousOffset < 0.0) != (offsetNow < 0.0);
+            if (crossedPlane && Math.abs(cameraX - this.lastCameraX) > TELEPORT_DISTANCE) {
+                // One frame moved the camera further than any vehicle can *and* landed on the other
+                // side of the plane: a respawn, a /tp or a band jump crossed without travelling
+                // through the seam. Re-anchor, disarm and suppress the burst; ordinary driving
+                // across the same plane on later frames still fires normally.
+                this.lastCameraX = cameraX;
+                this.burstArmed = false;
+                return false;
+            }
+        }
         double offset = cameraX - planeX;
         if (!this.burstArmed && Math.abs(offset) > BURST_REARM) {
             this.burstArmed = true;
@@ -276,6 +314,32 @@ public final class BandRiftSpring {
             return 0.0;
         }
         return PREVIEW_TARGET * smoothstep(profile.farDistance(), openNear, distance);
+    }
+
+    /**
+     * Which train window a box is in (item 8).
+     *
+     * <p>A fresh box is decided purely by where it is relative to the plane. Afterwards the window
+     * only flips {@value #SABLE_SIDE_HYSTERESIS} blocks past the plane either way, so a box
+     * straddling {@code slabX + 0.5} cannot strobe between the 88-block and 44-block springs.</p>
+     *
+     * @param reverse  previous decision (ignored for a fresh box)
+     * @param freshBox first frame of this box
+     * @param centreX  box centre in world X
+     * @param plane    the seam plane, {@code slabX + 0.5}
+     * @return true when the box is past the plane and must use {@link #SABLE_REVERSE}
+     */
+    public static boolean sableReverseWindow(boolean reverse, boolean freshBox, double centreX, double plane) {
+        if (freshBox) {
+            return centreX > plane;
+        }
+        if (!reverse && centreX > plane + SABLE_SIDE_HYSTERESIS) {
+            return true;
+        }
+        if (reverse && centreX < plane - SABLE_SIDE_HYSTERESIS) {
+            return false;
+        }
+        return reverse;
     }
 
     /** {@code smoothstep} that also accepts {@code edge0 > edge1} (descending ramp). */

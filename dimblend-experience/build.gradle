@@ -287,6 +287,13 @@ dependencies {
     if (project.hasProperty('withJade')) {
         localRuntime "maven.modrinth:jade:15.10.5+neoforge"
     }
+    // 酒类耐久 Mixin 与 WineDurabilityGameTests 的运行时验证：-PwithTavern 时把
+    // Kaleidoscope Tavern 提升进 dev 运行（默认为 compileOnly；batch1204GameTestModsDir
+    // 的整合包夹具不含 tavern，两个属性可叠加）。世界名酒仍按整合包 jar 提供。
+    // 用法：./gradlew :dimblend-experience:runGameTestServer -PwithTavern
+    if (project.hasProperty('withTavern')) {
+        localRuntime "maven.modrinth:kaleidoscopetavern:W9ILsQt7"
+    }
     // Exercise the optional DnDecor state mixin against an explicitly supplied mod jar.
     if (project.hasProperty('withHeadlights')) {
         if (!providers.gradleProperty('headlightDecorJar').isPresent()) {

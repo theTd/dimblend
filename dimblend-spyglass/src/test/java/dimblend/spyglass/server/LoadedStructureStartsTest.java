@@ -163,6 +163,18 @@ class LoadedStructureStartsTest {
     }
 
     @Test
+    void areaIsTheWindowCellCountAndEqualsTheFinishedProbeCount() {
+        StructureCandidates.ChunkWindow window = new StructureCandidates.ChunkWindow(-3, -2, 3, 2);
+        RecordingReader reader = new RecordingReader();
+        LoadedStructureStarts.Collector collector =
+                new LoadedStructureStarts.Collector(0, 0, window, reader, () -> false);
+
+        assertEquals(7L * 5L, collector.area(), "7x5 window: the area is derived from the window");
+        collector.drain();
+        assertEquals(collector.area(), collector.probes(), "every cell is probed exactly once");
+    }
+
+    @Test
     void aNegativeBudgetIsRejected() {
         assertThrows(
                 IllegalArgumentException.class,

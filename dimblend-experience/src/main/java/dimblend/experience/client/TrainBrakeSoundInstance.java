@@ -22,7 +22,7 @@ import net.minecraft.world.phys.Vec3;
  * 坐标再投影一次（那会在列车移动时抖动/漂移）。客户端没跟踪到该子层级（未加载/
  * 出范围）时退回包内的 {@code worldFallback} 静态坐标。</p>
  *
- * <p>音量固定 {@link #BASE_VOLUME}（0.5，音调 1.0）；收到同 epoch 的 STOP 后
+ * <p>音量固定 {@link #BASE_VOLUME}（1.0，音调 1.0；批次 1205 条目 14 从 0.5 恢复 ×2）；收到同 epoch 的 STOP 后
  * {@link #FADE_TICKS} tick 线性淡出到 0 再 {@code stop()}，不打断自然播完的节奏。
  * 自然播完不重播：状态机在服务端保持 PLAYED，只有真实松闸才重置周期。</p>
  */
@@ -30,8 +30,13 @@ public final class TrainBrakeSoundInstance extends AbstractTickableSoundInstance
 
     /** STOP 后的线性淡出时长（tick）。 */
     public static final int FADE_TICKS = 20;
-    /** 施闸音量：2026-09-23 用户条目"刹车音效音量减半"。 */
-    public static final float BASE_VOLUME = 0.5F;
+    /**
+     * 施闸音量（线性振幅）：2026-09-23 用户条目"刹车音效音量减半"曾改为 0.5；
+     * 批次 1205 条目 14（2026-12-05）恢复 ×2 → 1.0，正好是 vanilla
+     * {@code SoundEngine#calculateVolume} 的 clamp 上限，不再需要任何通道绕过。
+     * STOP 淡出按同一常量缩放。
+     */
+    public static final float BASE_VOLUME = 1.0F;
 
     private final ClientLevel level;
     private final TrainBrakeSoundPayload.Source source;

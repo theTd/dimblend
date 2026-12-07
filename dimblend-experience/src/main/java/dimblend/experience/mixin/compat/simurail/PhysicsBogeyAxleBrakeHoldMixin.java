@@ -9,36 +9,32 @@ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dimblend.experience.compat.simurail.MinimumSpeedBridge;
 import dimblend.experience.compat.simurail.PhysicsBogeyBrakeHoldRules;
 import net.minecraft.server.level.ServerLevel;
-import org.joml.Vector3dc;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
- * 制动保持的<b>车轴力层</b>：施闸且速度 &lt; 1 m/s 时切断驱动力的来源项（Item 7.1，2026-11-25）。
+ * 制动保持的<b>车轴力层</b>：施闸且未豁免时，全速域切断驱动力的来源项（批次 1205 · 条目 15）。
  *
- * <p>为什么单靠 {@code PhysicsBogeyZeroHoldMixin}（物理步末尾清速度）还不够看：车轴在
- * 轨上施力时会把反作用冲量也打给<b>轨道子层级</b>
- * （{@code PhysicsBogeyAxle#updateTrackForces} 字节码偏移 399 的第二条
- * {@code applyImpulseAtPoint}），清速度只清得掉自己那具刚体，清不掉被推的轨道体；
- * 而且低速时 {@code Math.clamp(speed,-1,1)} 的制动力与驱动力同阶，驱动项会让每次物理步
- * 都在 0 附近顶一下。把驱动项归零之后，"刹住"就不必靠事后对冲。</p>
+ * <p>旧口径是"施闸且速度 &lt; 1 m/s 才断驱动"。它永远等不到：刹车力
+ * {@code clamp(speed,-1,1)} 在 &gt; 1 m/s 已经饱和成常数，而驱动项是
+ * {@code min(|diff|,|target|) * stress * 0.5}（目标速度附近近似 {@code 4×(T−v)}），
+ * 普通车把信号压到 1/15 后均衡速度可能一直停在 &gt; 1 m/s，于是"进入刹车模式仍被外部输入
+ * 动力推着走"（R5 §3.2）。现在只要 {@code brakeStrength > 0} 且非豁免就断，与速度无关。</p>
  *
- * <p>实现选点（运行 jar {@code simurail-1.21.1-0.0.0-a+ecd2dd3.jar} 的
- * {@code javap -p -c} 核实）：两条施力路径 {@code updateTrackForces} 与
- * {@code updateWorldForces} 里各只有<b>一处</b>
- * {@code invokevirtual PhysicsBogeyBlockEntity.calculateStressApplied()F}
- * （偏移 213 / 582），它唯一落点就是 {@code driveMag}：
- * {@code min(|diffSpeed|, |targetSpeed|) * stress * axleDriveForceFactor}。
- * 把 {@code stress} 改为 0 即 {@code driveForce = 0}，而
- * {@code brakeForce}、目标速度与 {@code visualSpeed} 全部不受影响——
- * 比包 {@code Math.min} 稳（{@code updateWorldForces} 里还有两处区块边界用的
- * {@code Math.min}），也不依赖任何 LVT 名字。</p>
+ * <p>只改<b>施力调用点的实参</b>，不动 {@code calculateStressApplied()} 本体：Create 的
+ * {@code KineticNetwork#add} 会把该返回值缓存进 {@code members}，只有 split/merge 才重算；
+ * 全局改返回值不会即时生效，还会污染探头/护目镜读数。把这次的 {@code stress} 实参置 0
+ * 让 {@code driveMag = 0}，网络应力需求、牵引状态、制动力、车轮视觉与轨道反冲链全部保留。</p>
  *
- * <p>判据与 {@code PhysicsBogeyZeroHoldMixin} 完全同源（{@link PhysicsBogeyBrakeHoldRules}
- * +{@link MinimumSpeedBridge} 豁免），因此两层不会出现"一边钉住一边给力"的分歧。</p>
+ * <p>实现选点（运行 jar {@code simurail-1.21.1-0.0.0-a+ecd2dd3.jar} 的 {@code javap -p -c} 核实）：
+ * 两条施力路径 {@code updateTrackForces}/{@code updateWorldForces} 里各只有<b>一处</b>
+ * {@code invokevirtual PhysicsBogeyBlockEntity.calculateStressApplied()F}，
+ * 唯一落点就是 {@code driveMag}。{@code original.call(...)} 仍调用一次以保留原行为，
+ * 只在需要切断时返回 0。</p>
  *
- * <p>单测只覆盖规则本体；本混入必须在实机看车才算验证（见 AGENTS.md 的 mixin 纪律）。</p>
+ * <p>判据与 {@code PhysicsBogeyZeroHoldMixin} 同源（{@link PhysicsBogeyBrakeHoldRules}
+ * +{@link MinimumSpeedBridge} 豁免）。单测只覆盖规则本体；本混入必须实机看车才算验证。</p>
  */
 @Mixin(PhysicsBogeyAxle.class)
 public abstract class PhysicsBogeyAxleBrakeHoldMixin {
@@ -58,6 +54,9 @@ public abstract class PhysicsBogeyAxleBrakeHoldMixin {
      * 所以 {@code Operation<Float> original} 必须紧跟接收者 {@code bogey}，不能放到最后：
      * 放到最后时 Mixin 会把 {@code ServerSubLevel} 当成 {@code Operation} 的槽位，首次加载
      * 直接抛 {@code InvalidInjectionException}。
+     *
+     * <p>{@code handle}/{@code timeStep} 保持与已验证版本相同的完整外层签名形状（MixinExtras 的
+     * 捕获参数按顺序匹配），但新口径<b>不再读</b>速度：判据只看制动强度与豁免。</p>
      */
     @WrapOperation(
             method = TRACK_FORCES,
@@ -66,7 +65,7 @@ public abstract class PhysicsBogeyAxleBrakeHoldMixin {
             allow = 1)
     private float dimblend$cutTrackDrive(PhysicsBogeyBlockEntity bogey, Operation<Float> original,
                                          ServerSubLevel subLevel, RigidBodyHandle handle, double timeStep) {
-        return dimblend$driveStress(bogey, subLevel, handle, original.call(bogey));
+        return dimblend$driveStress(bogey, subLevel, original.call(bogey));
     }
 
     @WrapOperation(
@@ -76,22 +75,18 @@ public abstract class PhysicsBogeyAxleBrakeHoldMixin {
             allow = 1)
     private float dimblend$cutWorldDrive(PhysicsBogeyBlockEntity bogey, Operation<Float> original,
                                          ServerSubLevel subLevel, RigidBodyHandle handle, double timeStep) {
-        return dimblend$driveStress(bogey, subLevel, handle, original.call(bogey));
+        return dimblend$driveStress(bogey, subLevel, original.call(bogey));
     }
 
     @Unique
     private float dimblend$driveStress(PhysicsBogeyBlockEntity bogey, ServerSubLevel subLevel,
-                                       RigidBodyHandle handle, float originalStress) {
-        if (bogey == null || subLevel == null || handle == null) {
-            return originalStress;
-        }
-        Vector3dc linear = handle.getLinearVelocity();
-        if (linear == null) {
+                                       float originalStress) {
+        if (bogey == null || subLevel == null) {
             return originalStress;
         }
         ServerLevel serverLevel = subLevel.getLevel();
         boolean exempt = MinimumSpeedBridge.isExemptFromBrakeHold(serverLevel, subLevel.getUniqueId());
-        if (!PhysicsBogeyBrakeHoldRules.shouldHold(bogey.getBrakeStrength(), exempt, linear.length())) {
+        if (!PhysicsBogeyBrakeHoldRules.shouldCutDrive(bogey.getBrakeStrength(), exempt)) {
             return originalStress;
         }
         return 0.0F;
