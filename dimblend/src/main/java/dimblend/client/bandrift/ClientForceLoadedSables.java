@@ -48,10 +48,15 @@ public final class ClientForceLoadedSables {
      * @param centerZ box centre Z: the doorway's lateral centre
      */
     public record Box(long id, double minX, double maxX, double centerY, double centerZ) {
-        VolumetricRiftMath.Aperture aperture(double trackY, double trackZ, double open) {
-            var center = VolumetricRiftMath.shellCenter(centerY, centerZ, trackY, trackZ);
-            return new VolumetricRiftMath.Aperture(center.centerY(), center.centerZ(), open,
-                    BandRiftSpring.SABLE.apertureScale());
+        /**
+         * This box's doorway, centred exactly on the box (no track snapping): a train on a curve
+         * or stopped off the corridor centre line must still open its hole where it actually is.
+         *
+         * @param open  the spring's opening factor for the window the box is in
+         * @param scale aperture scale of that window (both Sable profiles are full size)
+         */
+        VolumetricRiftMath.Aperture aperture(double open, double scale) {
+            return new VolumetricRiftMath.Aperture(centerY, centerZ, open, scale);
         }
 
         /** Box centre X, for the approach-speed derivative. */

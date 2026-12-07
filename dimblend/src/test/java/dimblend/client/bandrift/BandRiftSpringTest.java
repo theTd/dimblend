@@ -23,15 +23,101 @@ class BandRiftSpringTest {
     }
 
     @Test
-    void sableSpringOpensTheAlignedFullSizeDoorWithThePlayerOutOfRange() {
+    void sableSpringOpensTheBoxCentredFullSizeDoorWithThePlayerOutOfRange() {
         var spring = new BandRiftSpring(BandRiftSpring.SABLE);
         run(spring, 1.0, 0.0, 3.0);
         var box = new ClientForceLoadedSables.Box(1, 95, 99, 75, 5);
-        var aperture = box.aperture(70, 0, spring.openFactor());
+        var aperture = box.aperture(spring.openFactor(), spring.profile().apertureScale());
         assertEquals(1.0, aperture.open(), 0.01);
         assertEquals(BandRiftSpring.SABLE.apertureScale(), aperture.scale());
-        assertEquals(70.0, aperture.centerY());
-        assertEquals(0.0, aperture.centerZ());
+        // No track snapping: the hole is centred on the box (75, 5), not on the corridor (70, 0).
+        assertEquals(75.0, aperture.centerY());
+        assertEquals(5.0, aperture.centerZ());
+    }
+
+    @Test
+    void sableReverseReusesThePlayerWindowAtFullDoorwaySize() {
+        assertEquals("sable_reverse", BandRiftSpring.SABLE_REVERSE.id());
+        assertEquals(44.0, BandRiftSpring.SABLE_REVERSE.farDistance(), 1.0E-9);
+        assertEquals(16.0, BandRiftSpring.SABLE_REVERSE.openNearBase(), 1.0E-9);
+        assertEquals(22.0, BandRiftSpring.SABLE_REVERSE.approachLeadMax(), 1.0E-9);
+        assertEquals(1.0, BandRiftSpring.SABLE_REVERSE.apertureScale(), 1.0E-9);
+        // Same window as the player, full-size doorway: the train loses the hole at the distance
+        // a player would, instead of carrying it 88 blocks into the next band.
+        assertEquals(BandRiftSpring.PLAYER.farDistance(), BandRiftSpring.SABLE_REVERSE.farDistance(), 1.0E-9);
+        assertEquals(BandRiftSpring.PLAYER.openNearBase(), BandRiftSpring.SABLE_REVERSE.openNearBase(), 1.0E-9);
+        assertEquals(BandRiftSpring.PLAYER.approachLeadMax(), BandRiftSpring.SABLE_REVERSE.approachLeadMax(), 1.0E-9);
+        assertEquals(38.0, BandRiftSpring.openNear(BandRiftSpring.SABLE_REVERSE, 500.0), 1.0E-9,
+                "16 + 22: the reverse lead is capped like the player's");
+
+        BandRiftSpring reverse = new BandRiftSpring(BandRiftSpring.SABLE_REVERSE);
+        run(reverse, 60.0, 0.0, 2.0);
+        assertTrue(reverse.openFactor() < 0.01, "past the plane the 44-block window is shut at 60");
+
+        BandRiftSpring approaching = new BandRiftSpring(BandRiftSpring.SABLE);
+        run(approaching, 60.0, 0.0, 2.0);
+        assertTrue(approaching.openFactor() > 0.1, "the approaching window still previews at 60");
+    }
+
+    @Test
+    void teleportJumpReanchorsInsteadOfFiringTheBurst() {
+        BandRiftSpring spring = new BandRiftSpring();
+        assertFalse(spring.updateBurst(0.0, 100.0, STEP), "first sample only records the camera");
+        assertTrue(spring.burstArmed());
+
+        // A respawn jumps a thousand blocks *across* the plane in one frame: it crosses without
+        // travelling through the seam, so no burst may fire and the sample re-anchors on the new
+        // position.
+        assertFalse(spring.updateBurst(1066.0, 100.0, STEP));
+        assertTrue(spring.burstIntensity() < 0.001, "no spurious crossing burst");
+        assertFalse(spring.burstArmed(), "the jump must not leave the pass armed");
+
+        // Ordinary driving from the new anchor still arms and fires, so the guard cannot swallow
+        // a real crossing: walking back 1066 -> 90 steps through the plane on the way.
+        boolean fired = false;
+        for (double x = 1065.0; x >= 90.0; x -= 1.0) {
+            fired |= spring.updateBurst(x, 100.0, STEP);
+        }
+        assertTrue(fired, "a real crossing after the jump fires");
+        assertTrue(spring.burstArmed(), "driving away from the plane re-armed the pass");
+    }
+
+    @Test
+    void sableWindowHysteresisFlipsOnlyTwoBlocksPastThePlane() {
+        double plane = 4096.5;
+        // First frame of a box: decided purely by where it is, no hysteresis yet.
+        assertTrue(BandRiftSpring.sableReverseWindow(false, true, plane + 0.01, plane));
+        assertFalse(BandRiftSpring.sableReverseWindow(true, true, plane - 0.01, plane));
+        assertFalse(BandRiftSpring.sableReverseWindow(true, true, plane, plane),
+                "exactly on the plane is still the forward side");
+
+        // Driving forward: nothing flips inside the ±2 band, everything flips just outside it.
+        assertFalse(BandRiftSpring.sableReverseWindow(false, false, plane + 1.9, plane),
+                "1.9 past the plane is still the 88-block window");
+        assertTrue(BandRiftSpring.sableReverseWindow(false, false, plane + 2.1, plane),
+                "2.1 past the plane swaps to the 44-block window");
+        // Driving back: same band in the other direction.
+        assertTrue(BandRiftSpring.sableReverseWindow(true, false, plane - 1.9, plane),
+                "1.9 before the plane is still the 44-block window");
+        assertFalse(BandRiftSpring.sableReverseWindow(true, false, plane - 2.1, plane),
+                "2.1 before the plane swaps back to the 88-block window");
+        // A box straddling the plane can never flip twice inside the band.
+        assertTrue(BandRiftSpring.sableReverseWindow(true, false, plane + 1.9, plane));
+        assertFalse(BandRiftSpring.sableReverseWindow(false, false, plane - 1.9, plane));
+        assertEquals(2.0, BandRiftSpring.SABLE_SIDE_HYSTERESIS, 1.0E-9);
+    }
+
+    @Test
+    void sableReverseIsAnIndependentSpringThatLatchesOnItsOwn() {
+        assertNotEquals(BandRiftSpring.SABLE_REVERSE, BandRiftSpring.PLAYER);
+        BandRiftSpring approaching = new BandRiftSpring(BandRiftSpring.SABLE);
+        BandRiftSpring reverse = new BandRiftSpring(BandRiftSpring.SABLE_REVERSE);
+        run(approaching, 20.0, 0.0, 1.5);
+        run(reverse, 60.0, 0.0, 1.5);
+        assertTrue(approaching.latched(), "the forward window still latches at 20");
+        assertFalse(reverse.latched(), "the reverse spring cannot borrow the forward latch at 60");
+        assertEquals(1.0, approaching.openFactor(), 0.01);
+        assertTrue(reverse.openFactor() < 0.01, "the reverse window is shut at 60");
     }
 
     @Test

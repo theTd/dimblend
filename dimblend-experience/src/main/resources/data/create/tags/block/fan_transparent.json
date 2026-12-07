@@ -1,6 +1,6 @@
 {
   "replace": false,
   "values": [
-    "dimblend_experience:mob_display_catalyst"
+    { "id": "dimblend_experience:mob_display_catalyst", "required": false }
   ]
 }

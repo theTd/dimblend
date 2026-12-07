@@ -77,11 +77,25 @@ public final class DragonChaseTuning {
         return isLoaded() ? Config.value(option) : option.defaultValue();
     }
 
-    public static void set(Option option, double value) {
+    /**
+     * Stages the value in memory only; the caller saves once after every owner has staged
+     * (panel batch transaction, so a failure can still be rolled back before anything hits disk).
+     */
+    public static void stage(Option option, double value) {
         if (!option.isValid(value)) {
             throw new IllegalArgumentException(option.id() + " out of range or off-step: " + value);
         }
         Config.setValue(option, value);
+    }
+
+    /** One {@code SPEC.save()} for the whole staged batch. */
+    public static void saveConfig() {
+        Config.SPEC.save();
+    }
+
+    public static void set(Option option, double value) {
+        stage(option, value);
+        saveConfig();
     }
 
     public static boolean speedFloorEnabled() { return get(Option.SPEED_FLOOR_ENABLED) >= 0.5D; }

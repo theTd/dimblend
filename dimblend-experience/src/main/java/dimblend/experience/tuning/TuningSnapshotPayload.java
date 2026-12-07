@@ -8,8 +8,15 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 
+/**
+ * Authoritative tuning values. {@code requestId} is the batch request this snapshot answers:
+ * {@code 0} means "unsolicited broadcast" (login, external config reload, another player's
+ * commit), and a client only treats an acknowledgement and draft clearing as valid when the id
+ * matches the batch it is still waiting for.
+ */
 public record TuningSnapshotPayload(boolean open, boolean editable, long availableMask,
-                                    List<Double> values, String acknowledged, String message) implements CustomPacketPayload {
+                                    List<Double> values, String acknowledged, String message,
+                                    int requestId) implements CustomPacketPayload {
     public static final Type<TuningSnapshotPayload> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath(DimBlend.MODID, "tuning_snapshot"));
     public static final StreamCodec<FriendlyByteBuf, TuningSnapshotPayload> STREAM_CODEC = StreamCodec.of(
@@ -22,6 +29,7 @@ public record TuningSnapshotPayload(boolean open, boolean editable, long availab
                 }
                 buffer.writeUtf(payload.acknowledged, TuningOption.MAX_ID_LENGTH);
                 buffer.writeUtf(payload.message, 64);
+                buffer.writeVarInt(payload.requestId);
             }, buffer -> {
                 boolean open = buffer.readBoolean();
                 boolean editable = buffer.readBoolean();
@@ -30,15 +38,30 @@ public record TuningSnapshotPayload(boolean open, boolean editable, long availab
                 for (TuningOption option : TuningOption.values()) {
                     values.add(buffer.readDouble());
                 }
+                String acknowledged = buffer.readUtf(TuningOption.MAX_ID_LENGTH);
+                String message = buffer.readUtf(64);
                 return new TuningSnapshotPayload(open, editable, availableMask, List.copyOf(values),
-                        buffer.readUtf(TuningOption.MAX_ID_LENGTH), buffer.readUtf(64));
+                        acknowledged, message, buffer.readVarInt());
             });
 
     public TuningSnapshotPayload {
         if (values.size() != TuningOption.values().length) {
             throw new IllegalArgumentException("Invalid tuning snapshot size");
         }
+        if (requestId < 0) {
+            throw new IllegalArgumentException("Invalid tuning snapshot request id");
+        }
         values = List.copyOf(values);
+    }
+
+    /**
+     * Wave 1 compatibility constructor: every existing call site (single-value replies, login and
+     * reload broadcasts, tests) keeps compiling with {@code requestId = 0}. Wave 2 replaces the
+     * production call sites with the seven-argument form.
+     */
+    public TuningSnapshotPayload(boolean open, boolean editable, long availableMask,
+                                 List<Double> values, String acknowledged, String message) {
+        this(open, editable, availableMask, values, acknowledged, message, 0);
     }
 
     public double value(TuningOption option) { return values.get(option.ordinal()); }

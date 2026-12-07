@@ -7,7 +7,6 @@ public enum TuningOption {
     SHAKE_INTERVAL("shake_interval", 1.0D, 0.2D, 32.0D, 1, "simurail", Section.MAIN),
     SHAKE_FORCE("shake_force", 100.0D, 1000.0D, 0, "simurail"),
     BRAKE_SIGNAL_CAP("brake_signal_cap", 1.0D, 1.0D, 15.0D, 0, "simurail", Section.MAIN),
-    DEADMAN_RADIUS("deadman_radius", 32.0D, 8.0D, 128.0D, 0, "simurail", Section.MAIN),
     BOGIE_ROLL_TORQUE("bogie_roll_torque", 5000.0D, 0.0D, 10000000.0D, 0, "simurail", Section.MAIN),
     SOILING_MULTIPLIER("soiling_multiplier", 0.5D, 1.0D, 2, "dimblend_carwash"),
     COUPLER_REDSTONE("coupler_redstone", 0.0D, "simurail"),
@@ -77,13 +76,28 @@ public enum TuningOption {
             "dimblend_dragonchase", Section.DRAGON_CHASE, 8.0D),
     // 默认开：HUD 的「前方到达」把随机抽到的末地区域也报成「末地」；固定 32–33 一直是脚本区，不受影响
     DRAGON_CHASE_REVEAL_END_REGION("dragon_chase_reveal_end_region", 1.0D, "dimblend_dragonchase",
-            Section.DRAGON_CHASE);
+            Section.DRAGON_CHASE),
+    // 死亡保留物品：唯一由原版游戏规则投影的开关，服务端配置仍是唯一真值（Config.KEEP_INVENTORY）。
+    // 必须追加在末尾：快照按 ordinal 逐位传值，插在中间会让旧客户端整列错位。
+    KEEP_INVENTORY("keep_inventory", 1.0D, ""),
+    // 批次 1205 Item 27：无人值守刹车宽限（秒，0=立即）。同样只能追加在末尾，理由同上。
+    // 纯 Sable 挂载值守：已失效的「判定半径」DEADMAN_RADIUS 随本批次删除。
+    DEADMAN_GRACE_SECONDS("deadman_grace_seconds", 8.0D, 0.0D, 30.0D, 1, "simurail", Section.MAIN),
+    // 批次 1205 Item 28：剪切销/过应力离合器配方开关（0/1，默认关）。
+    // 配方表只在数据包重载时重建，所以描述里钉死「修改后需 /reload 生效」，不热切换。
+    SHEAR_PIN_RECIPES("shear_pin_recipes", 0.0D, "dimblend_craft");
 
     /** Maximum UTF-8 character length for option identifiers on the tuning wire. */
     public static final int MAX_ID_LENGTH = 64;
 
     /** Display pages of the tuning screen; the snapshot still carries every option. */
     public enum Section { MAIN, SABLE, DRAGON_CHASE }
+
+    /**
+     * The config file that actually owns an option. A batch commit stages every owner first and
+     * then saves each dirty owner exactly once; rollback walks the same owners in reverse.
+     */
+    public enum Owner { EXPERIENCE, SABLE, SIMURAIL, CARWASH, DRAGON_CHASE }
 
     public static final String PREFIX = "screen.dimblend_experience.tuning.";
     private final String id;
@@ -160,6 +174,24 @@ public enum TuningOption {
      * and are only routed through that mod's api, never stored here.
      */
     public boolean dragonChase() { return section == Section.DRAGON_CHASE; }
+
+    /**
+     * Which owner persists this option. Pure routing: this method must never touch a bridge class,
+     * because it runs while a batch is being validated on the server.
+     */
+    public Owner owner() {
+        if (dragonChase()) {
+            return Owner.DRAGON_CHASE;
+        }
+        if (sable()) {
+            return Owner.SABLE;
+        }
+        return switch (this) {
+            case BOGIE_ROLL_TORQUE -> Owner.SIMURAIL;
+            case SOILING_MULTIPLIER -> Owner.CARWASH;
+            default -> Owner.EXPERIENCE;
+        };
+    }
 
     public boolean isValid(double value) {
         if (!Double.isFinite(value) || value < minimum || value > maximum) {

@@ -2,6 +2,7 @@ package dimblend.mirage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -73,6 +74,56 @@ class MirageServerStreamingTest {
         }
     }
 
+    /**
+     * Regression test for the 173-second Stage 4 warm-up stall: Item 9a's {@code nearRowsReady}
+     * gates S2 activation on every in-cap chunk of row 0 ({@code passageReady}) and rows 0-1
+     * ({@code tableauReady}). Outer row-0/row-1 chunks ({@code |dz| = 4..12}) must therefore stream
+     * strictly ahead of deeper rows ({@code depth >= 2}) instead of falling behind them.
+     */
+    @Test
+    void frontRowsZeroAndOneStreamStrictlyBeforeDeeperRows() {
+        for (byte side : new byte[]{WEST, MirageChunkKey.EAST_BAND_INTO_WEST}) {
+            List<MirageChunkKey> targets = new ArrayList<>();
+            int fromX = MirageCapGeometry.firstChunkX(SLAB, side, DEPTH);
+            int toX = MirageCapGeometry.lastChunkX(SLAB, side, DEPTH);
+            for (int chunkX = fromX; chunkX <= toX; chunkX++) {
+                for (int chunkZ = -MirageCapGeometry.MAX_HALF_WIDTH_Z;
+                     chunkZ <= MirageCapGeometry.MAX_HALF_WIDTH_Z; chunkZ++) {
+                    if (MirageCapGeometry.inCap(SLAB, side, 0, DEPTH,
+                            MirageCapGeometry.MAX_HALF_WIDTH_Z, chunkX, chunkZ)) {
+                        targets.add(new MirageChunkKey(SLAB, side, chunkX, chunkZ));
+                    }
+                }
+            }
+            double eyeX = side == WEST ? SLAB - 5.5 : SLAB + 6.5;
+            List<MirageChunkKey> ordered = MirageServerManager.orderKeysForStreaming(
+                    targets, SLAB, side, eyeX, 0.5);
+            int lastRow0 = -1;
+            int firstRow1 = Integer.MAX_VALUE;
+            int lastRow1 = -1;
+            int firstDeep = Integer.MAX_VALUE;
+            for (int i = 0; i < ordered.size(); i++) {
+                MirageChunkKey key = ordered.get(i);
+                int depth = side == WEST ? key.chunkX() - SEAM_CHUNK_X : SEAM_CHUNK_X - 1 - key.chunkX();
+                if (depth == 0) {
+                    lastRow0 = i;
+                } else if (depth == 1) {
+                    firstRow1 = Math.min(firstRow1, i);
+                    lastRow1 = i;
+                } else {
+                    firstDeep = Math.min(firstDeep, i);
+                }
+            }
+            assertTrue(lastRow0 >= 0 && firstRow1 < Integer.MAX_VALUE && firstDeep < Integer.MAX_VALUE);
+            assertTrue(lastRow0 < firstRow1,
+                    "side " + side + ": every row-0 chunk must finish before row 1 ("
+                            + lastRow0 + " vs " + firstRow1 + ")");
+            assertTrue(lastRow1 < firstDeep,
+                    "side " + side + ": every row-1 chunk must finish before depth >= 2 ("
+                            + lastRow1 + " vs " + firstDeep + ")");
+        }
+    }
+
     /** A 218-chunk cap becomes nineteen mini-batches, and the first one is the ordered head. */
     @Test
     void miniBatchesSplitTheCapIntoTwelveChunkStreams() {
@@ -122,18 +173,26 @@ class MirageServerStreamingTest {
         assertTrue(queue.isEmpty());
     }
 
-    /** Among equal priority the most recently submitted order runs, so a live view wins. */
     @Test
-    void equalPriorityRunsTheMostRecentOrder() {
-        MirageSchedulerQueue<String> queue =
-                new MirageSchedulerQueue<>(MirageServerManager.MINI_BATCH_SIZE);
-        queue.submit("older", 1L, false, keys(0, 20));
-        queue.submit("newer", 2L, false, keys(1, 20));
-        Set<MirageChunkKey> done = new HashSet<>();
-        MirageSchedulerQueue.Batch<String> first = queue.takeNext(done::contains);
-        assertNotNull(first);
-        assertEquals("newer", first.channel());
-        assertEquals(2L, first.seamId());
+    void doorwayFrontsRotateEvenWhileAnotherPlayerRefreshesTheirOrder() {
+        var queue = new MirageSchedulerQueue<String>(12);
+        var a = keys(0, 36);
+        var b = a.stream().map(k -> new MirageChunkKey(SLAB, WEST, SEAM_CHUNK_X, 100 + k.chunkZ())).toList();
+        var opposite = a.stream().map(k -> new MirageChunkKey(SLAB, MirageChunkKey.EAST_BAND_INTO_WEST,
+                SEAM_CHUNK_X - 1, k.chunkZ())).toList();
+        queue.submit("A", 1, true, a);
+        queue.submit("B", 1, true, b);
+        queue.submit("opposite", 2, false, opposite);
+        Set<MirageChunkKey> completed = new HashSet<>();
+        Set<String> served = new HashSet<>();
+        for (int turn = 0; turn < 3; turn++) {
+            queue.submit("B", 1, true, b);
+            var next = queue.takeNext(completed::contains);
+            assertNotNull(next);
+            served.add(next.channel());
+            completed.addAll(next.keys());
+        }
+        assertEquals(Set.of("A", "B", "opposite"), served);
     }
 
     /** Nothing already in the cache may be generated a second time. */
@@ -170,41 +229,166 @@ class MirageServerStreamingTest {
         assertTrue(queue.isEmpty(), "an exhausted order is removed");
     }
 
-    /** Same seam: queue kept. New seam: queue reset, stale batches refused. */
     @Test
-    void sameSeamUpdatesKeepQueuedPayloadsAndANewSeamResetsTheQueue() {
-        MirageServerManager.PlayerQueue queue = new MirageServerManager.PlayerQueue();
-        long seamA = seamId(SLAB, WEST);
-        long seamB = seamId(SLAB, MirageChunkKey.EAST_BAND_INTO_WEST);
+    void allCacheHitsLeavePollInFrontRowOrder() {
+        var ordered = orderedRd12Cap();
+        var queue = new MirageServerManager.PlayerQueue();
+        long seam = seamId(SLAB, WEST);
+        queue.retarget(seam, ordered);
+        queue.enqueueBatch(seam, ordered.reversed().stream().map(MirageServerStreamingTest::payload).toList());
+        assertEquals(262, queue.queuedCount());
+        for (int i = 0; i < ordered.size(); i++) {
+            var next = queue.poll();
+            assertNotNull(next);
+            assertEquals(ordered.get(i), next.key());
+            if (i < 25) assertEquals(0, next.key().row());
+            if (i >= 25 && i < 50) assertEquals(1, next.key().row());
+        }
+        assertNull(queue.poll());
+    }
 
-        queue.switchSeamIfNeeded(seamA);
-        assertEquals(seamA, queue.currentSeamId());
-        List<MirageChunkPayload> firstBatch = List.of(
-                payload(seamA, 0), payload(seamA, 1), payload(seamA, 2));
-        assertTrue(queue.enqueueBatch(seamA, firstBatch));
-        assertEquals(3, queue.queuedCount());
+    @Test
+    void aLateColdFrontKeepsHotDeeperRowsBehindIt() {
+        var ordered = orderedRd12Cap();
+        var queue = new MirageServerManager.PlayerQueue();
+        long seam = seamId(SLAB, WEST);
+        var late = Set.of(ordered.get(0), ordered.get(24), ordered.get(49));
+        queue.retarget(seam, ordered);
+        queue.enqueueBatch(seam, ordered.stream().filter(k -> !late.contains(k))
+                .map(MirageServerStreamingTest::payload).toList());
+        for (var key : ordered) {
+            if (late.contains(key)) {
+                assertNull(queue.poll(), "a cached deep column cannot pass a missing front");
+                queue.enqueueBatch(seam, List.of(payload(key)));
+            }
+            assertEquals(key, queue.poll().key());
+        }
+        assertNull(queue.poll());
+    }
 
-        // The player moved one chunk along Z / the cap grew: the queued payloads stay.
-        queue.switchSeamIfNeeded(seamA);
-        List<MirageChunkPayload> grown = List.of(payload(seamA, 2), payload(seamA, 3));
-        assertTrue(queue.enqueueBatch(seamA, grown));
-        assertEquals(4, queue.queuedCount(), "a duplicate key must not be queued twice");
-        assertTrue(queue.isQueued(new MirageChunkKey(SLAB, WEST, SEAM_CHUNK_X, 0)));
-        assertTrue(queue.isQueued(new MirageChunkKey(SLAB, WEST, SEAM_CHUNK_X, 3)));
+    @Test
+    void retargetReordersPendingHitsDropsStaleWingsAndRejectsLateBatches() {
+        var ordered = orderedRd12Cap();
+        var queue = new MirageServerManager.PlayerQueue();
+        long seam = seamId(SLAB, WEST);
+        queue.retarget(seam, ordered);
+        var hot = ordered.stream().map(MirageServerStreamingTest::payload).toList();
+        queue.enqueueBatch(seam, hot);
+        assertFalse(queue.enqueueBatch(seam, hot), "a cached replay only occupies one slot");
+        var shifted = ordered.stream().map(k -> new MirageChunkKey(SLAB, WEST, k.chunkX(), k.chunkZ() + 2)).toList();
+        var next = MirageServerManager.orderKeysForStreaming(shifted, SLAB, WEST, SLAB - 5.5, 32.5);
+        queue.retarget(seam, next);
+        queue.enqueueBatch(seam, hot);
+        queue.enqueueBatch(seam, next.stream().map(MirageServerStreamingTest::payload).toList());
+        for (var key : next) assertEquals(key, queue.poll().key());
+        assertNull(queue.poll());
+        long other = seamId(SLAB, MirageChunkKey.EAST_BAND_INTO_WEST);
+        queue.retarget(other, List.of());
+        assertFalse(queue.enqueueBatch(seam, hot));
+        assertNull(queue.poll());
+    }
 
-        // Crossing to another seam resets everything, and an in-flight batch of the old seam is
-        // refused instead of polluting the new one.
-        queue.switchSeamIfNeeded(seamB);
-        assertEquals(seamB, queue.currentSeamId());
-        assertEquals(0, queue.queuedCount());
-        List<MirageChunkPayload> staleSeamBatch = List.of(payload(seamA, 4));
-        assertFalse(queue.enqueueBatch(seamA, staleSeamBatch));
-        assertEquals(0, queue.queuedCount());
-        assertTrue(queue.enqueueBatch(seamB, List.of(payload(seamB, 0))));
+    @Test
+    void incrementalMaskNamesTheSameMissingColumnAfterAReverseSideShift() {
+        for (byte side : new byte[]{WEST, MirageChunkKey.EAST_BAND_INTO_WEST}) {
+            int center = -15;
+            var bits = new java.util.BitSet();
+            int missingZ = center + 12;
+            int x = side == WEST ? SEAM_CHUNK_X : SEAM_CHUNK_X - 1;
+            for (int row = 0; row < 12; row++) {
+                for (int dz = -12; dz <= 12; dz++) {
+                    if (row != 0 || center + dz != missingZ) bits.set(MirageGapRequestPayload.bitIndex(row, dz));
+                }
+            }
+            var wire = java.util.BitSet.valueOf(bits.toByteArray());
+            assertEquals(299, wire.cardinality());
+            assertFalse(wire.get(MirageGapRequestPayload.bitIndex(new MirageChunkKey(SLAB, side, x, missingZ).row(),
+                    missingZ - center)));
+            assertTrue(wire.get(MirageGapRequestPayload.bitIndex(new MirageChunkKey(SLAB, side, x + side, missingZ).row(),
+                    missingZ - center)));
+        }
+    }
 
-        MirageChunkPayload polled = queue.poll();
-        assertNotNull(polled);
-        assertEquals(0, queue.queuedCount(), "poll frees the queued key");
+    @Test
+    void generationFailureReleasesHealthySiblingsAndTheMissingColumnCanRetry() {
+        var keys = orderedRd12Cap().subList(0, 2);
+        var queue = new MirageServerManager.PlayerQueue();
+        long seam = seamId(SLAB, WEST);
+        queue.retarget(seam, keys);
+        queue.enqueueBatch(seam, List.of(payload(keys.get(1))));
+        queue.skipFailed(List.of(keys.getFirst()));
+        assertEquals(keys.get(1), queue.poll().key());
+        assertNull(queue.poll());
+        queue.retarget(seam, List.of(keys.getFirst()));
+        queue.enqueueBatch(seam, List.of(payload(keys.getFirst())));
+        assertEquals(keys.getFirst(), queue.poll().key(), "a valid empty payload is a successful reply");
+        var failed = new HashSet<Long>();
+        var pos = new net.minecraft.world.level.ChunkPos(255, -1);
+        MirageChunkGenerator.runCoreStep("surface", pos, failed, () -> { throw new IllegalStateException("once"); });
+        assertTrue(MirageChunkGenerator.touchesFailure(256, 0, failed), "the target uses the failed halo");
+        assertFalse(MirageChunkGenerator.touchesFailure(257, 0, failed), "independent terrain can complete");
+        var retry = new HashSet<Long>();
+        MirageChunkGenerator.runCoreStep("surface", pos, retry, () -> {});
+        assertFalse(MirageChunkGenerator.touchesFailure(256, 0, retry),
+                "a successful generation, including an all-air column, can now be encoded");
+    }
+
+    private static List<MirageChunkKey> orderedRd12Cap() {
+        var keys = new ArrayList<MirageChunkKey>();
+        for (int row = 0; row < 12; row++) {
+            for (int z = -12; z <= 12; z++) {
+                if (MirageCapGeometry.inCap(SLAB, WEST, 0, 12, 12, SEAM_CHUNK_X + row, z)) {
+                    keys.add(new MirageChunkKey(SLAB, WEST, SEAM_CHUNK_X + row, z));
+                }
+            }
+        }
+        return MirageServerManager.orderKeysForStreaming(keys, SLAB, WEST, SLAB - 5.5, 0.5);
+    }
+
+    /**
+     * Item 9(b): the warm-up is always exactly one region ahead, in the direction the request's
+     * side looks, and can never overflow into a different region or wrap around.
+     */
+    @Test
+    void nextPrefetchSlabIsExactlyOneRegionInTheRequestDirection() {
+        assertEquals(SLAB + BAND, MirageServerManager.nextPrefetchSlab(SLAB, WEST, BAND).orElseThrow(),
+                "west of the seam looks east: the next seam is +bandSize");
+        assertEquals(SLAB - BAND,
+                MirageServerManager.nextPrefetchSlab(SLAB, MirageChunkKey.EAST_BAND_INTO_WEST, BAND)
+                        .orElseThrow(),
+                "east of the seam looks west: the next seam is -bandSize");
+        // Symmetric: the same seam can be warmed from either neighbour.
+        assertEquals(SLAB, MirageServerManager.nextPrefetchSlab(SLAB + BAND,
+                MirageChunkKey.EAST_BAND_INTO_WEST, BAND).orElseThrow());
+
+        assertTrue(MirageServerManager.nextPrefetchSlab(Integer.MAX_VALUE - 1, WEST, BAND).isEmpty(),
+                "an addition past Integer.MAX_VALUE must not wrap");
+        assertTrue(MirageServerManager.nextPrefetchSlab(Integer.MIN_VALUE + 1,
+                MirageChunkKey.EAST_BAND_INTO_WEST, BAND).isEmpty(),
+                "a subtraction past Integer.MIN_VALUE must not wrap");
+        assertTrue(MirageServerManager.nextPrefetchSlab(SLAB, WEST, 0).isEmpty(),
+                "a zero band has no next seam");
+        assertTrue(MirageServerManager.nextPrefetchSlab(SLAB, WEST, -BAND).isEmpty(),
+                "a negative band has no next seam");
+        assertEquals(Integer.MAX_VALUE - BAND,
+                MirageServerManager.nextPrefetchSlab(Integer.MAX_VALUE - 2 * BAND, WEST, BAND)
+                        .orElseThrow(),
+                "the last in-range seam still works");
+    }
+
+    /** All players share one order per (epoch, next seam, side), so interest merges instead of duplicating. */
+    @Test
+    void prefetchChannelsMergePlayersAndSeparateEpochsSeamsAndSides() {
+        var first = new MirageServerManager.SeamSideKey(7L, SLAB + BAND, WEST);
+        var second = new MirageServerManager.SeamSideKey(7L, SLAB + BAND, WEST);
+        assertEquals(first, second, "the key has no player in it: two requests share one order");
+        assertEquals(first.hashCode(), second.hashCode());
+        assertNotEquals(first, new MirageServerManager.SeamSideKey(8L, SLAB + BAND, WEST),
+                "a new world epoch must not reuse the old order");
+        assertNotEquals(first, new MirageServerManager.SeamSideKey(7L, SLAB - BAND, WEST),
+                "different next seams are different orders");
+        assertNotEquals(first, new MirageServerManager.SeamSideKey(7L, SLAB + BAND,
+                MirageChunkKey.EAST_BAND_INTO_WEST), "each side of a seam has its own order");
     }
 
     private static List<MirageChunkKey> cap() {
@@ -230,9 +414,7 @@ class MirageServerStreamingTest {
         return keys;
     }
 
-    private static MirageChunkPayload payload(long seamId, int chunkZ) {
-        byte side = (seamId & 1L) == 1L ? WEST : MirageChunkKey.EAST_BAND_INTO_WEST;
-        MirageChunkKey key = new MirageChunkKey(SLAB, side, SEAM_CHUNK_X, chunkZ);
+    private static MirageChunkPayload payload(MirageChunkKey key) {
         return new MirageChunkPayload(key, 0, "twilight", "nether", 0, 0,
                 new byte[0], new short[0], new int[0]);
     }

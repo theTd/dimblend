@@ -12,6 +12,7 @@ import dimblend.coop.WarpGateReturnHandler;
 import dimblend.diagnostics.HangWatchdog;
 import dimblend.mirage.BandSeamInfoPayload;
 import dimblend.mirage.MirageChunkPayload;
+import dimblend.mirage.MirageGapRequestPayload;
 import dimblend.mirage.MirageRequestPayload;
 import dimblend.mirage.MirageServerManager;
 import dimblend.network.CorePlayerSync;
@@ -76,6 +77,13 @@ public final class DimBlend {
         container.registerConfig(ModConfig.Type.SERVER, PregenConfig.SPEC);
         container.registerConfig(ModConfig.Type.SERVER, RegionPurgeConfig.SPEC, RegionPurgeConfig.FILE_NAME);
         container.registerConfig(ModConfig.Type.CLIENT, dimblend.diagnostics.SkyTimeTraceSettings.SPEC);
+        // Client-local band-rift visual switch. Same safety shape as the SkyTimeTrace entry above:
+        // the spec class only touches ModConfigSpec + dimblend.api (BandRiftVisualTuning owns the
+        // published snapshot), so resolving it on a dedicated server loads no client engine class.
+        // CLIENT configs are only loaded on the client; on a server SPEC.isLoaded() stays false and
+        // BandRiftVisualSettings.enabled() reads as "on", which is the wanted default.
+        container.registerConfig(ModConfig.Type.CLIENT,
+                dimblend.client.bandrift.BandRiftVisualSettings.SPEC, "dimblend-bandrift.toml");
         NeoForge.EVENT_BUS.register(PREGEN);
         NeoForge.EVENT_BUS.addListener(DimBlend::onRegisterCommands);
         modBus.addListener(DimBlend::onRegisterPayloads);
@@ -204,6 +212,7 @@ public final class DimBlend {
         BandLanePayload.register(registrar);
         BandTrainPayload.register(registrar);
         MirageRequestPayload.register(registrar);
+        MirageGapRequestPayload.register(registrar.optional());
         MirageChunkPayload.register(registrar);
         BandSeamInfoPayload.register(registrar);
         dimblend.bandrift.ForceLoadedSablePayload.register(registrar);

@@ -10,7 +10,7 @@ Minecraft 1.21.1 / NeoForge 的望远镜远景建筑提示模块（mod id `dimbl
 - 每个在范围内、且通过来源开关的结构，在包围盒顶面中心上方显示一个标记：存档里读到它的 start 时是 `!`，只有种子重放算出来时是 `?`。
 - **放下望远镜后，只有被选中的那一个标记留在普通画面上**（见「选中」）。没选中的结构不会出现；顶部距离与边缘箭头仍只在举镜时画。
 - 准星对准一个**实际画出**的标记时，屏幕顶部显示 `~Nm`（四舍五入到 10 格）；移开即消失。举镜期间服务端还在扫描时，`测算中 / Measuring...` 显示在**准星下方**。
-- 边缘箭头见「边缘箭头」：有选中时只指向选中的结构，没有选中时沿用最近的 `?`。
+- 边缘箭头见「边缘箭头」：只有主动标记了某个结构、且它不在镜片内时才画，指向那个结构；没有标记就不画结构箭头。
 - 不显示结构名，也没有「（未生成）」后缀。
 - 相机在水下、岩浆、细雪里，或有失明/黑暗效果时，雾类型不是 `NONE`，本模组整体关闭显示（标记、距离、箭头都不画）。
 - 本模组**不画结构的方块**，也不做模板预览：画面上的内容只有标记、顶部距离与边缘箭头。
@@ -45,7 +45,7 @@ Minecraft 1.21.1 / NeoForge 的望远镜远景建筑提示模块（mod id `dimbl
 ## 边缘箭头
 
 - **有选中**：只指向选中的结构，且只有它不在镜片内缩矩形（24 像素）里时才画。选中标记即使被防重叠规则隐藏（`drawn = false`），箭头仍用它的投影方向定位，不受隐藏影响；快照里完全没有它（例如雾不可用导致本帧无标记）时不画，而不是改指别的结构。
-- **没有选中**：从 `?` 里取中心距离最近、且不在镜片内的一个；`!` 不参与。
+- **没有选中**：不画结构箭头。未标记的 `?` 不会被自动追踪，无论远近、是否在镜片内；它们仍照常画成标记，只取消箭头这一条自动回落路径。`!` 本来就不参与。
 - 目标在相机前方用透视方向，在身后按 `camX` 的符号取左/右（正后方固定指右）。箭头画在屏幕四边内侧、遮罩之上。
 
 ## 只读边界
@@ -72,11 +72,12 @@ region 表头在打开文件时快照、扇区稍后才读，服务端并发写�
 
 ## 协议与刷新
 
-协议版本为 `8`（`SpyglassNetwork`）。共四个包，**没有**结构方块/形状包：
+协议版本为 `10`（`SpyglassNetwork`；v8 删形状包、v9 加多人标记、v10 给扫描进度加整数百分比）。共六个包，**没有**结构方块/形状包：
 
 - S2C `SpyglassSnapshotPayload`：维度、序号、结构数，每个结构带结构键（id + start 区块坐标）、总包围盒（6 个 int）、部件数、各部件 BB，以及一个标志字节（bit 0 = 预测；未识别的位直接拒绝解码）。序号用于丢弃乱序/重复快照。
-- S2C `SpyglassBusyPayload`：一个布尔，“服务端仍在扫描”。客户端在举镜时于准星下方显示 `测算中 / Measuring...`。
-- S2C `SpyglassSourcesPayload` / C2S `SpyglassSourceEditPayload`：来源开关面板的目录与编辑请求。
+- S2C `SpyglassBusyPayload`：一个布尔“服务端仍在扫描” + 一个 `VAR_INT` 扫描百分比；客户端在举镜时于准星下方显示 `测算中 42% / Measuring 42%`。
+- S2C `SpyglassSourcesPayload` / C2S `SpyglassSourceEditPayload`：来源开关面板的目录与请求；写请求只在整批确认路径生效，旧的单条编辑只读目录并回 `confirm_required`。
+- S2C `SpyglassOtherMarksPayload` / C2S `SpyglassSetMarkPayload`：其他玩家的标记与本人的标记设置。
 
 服务端每 10 tick 轮询一次使用望远镜的玩家（`SpyglassRefreshPolicy.POLL_INTERVAL_TICKS`）。只在**服务端主线程**做：取玩家位置/维度、把白名单 tag 解析成结构 holder 与 id、向生成器要本次扫描窗口的结构状态、发送快照。快照在下述时机重建：开始使用望远镜、切换维度、相比上次构建快照的位置移动 ≥ **32 格**、距上次构建 ≥ **30 秒**（用于补上这段时间新存盘的结构）；扫描失败后 5 秒重试。候选区块枚举、region 读取与快照限量计算都在名为 `dimblend-spyglass-scan` 的单线程 executor 上执行（队列上限 64）。
 
@@ -100,7 +101,7 @@ region 读取的 IO、解析、坐标身份校验失败逐次计数，只跳过�
 
 白名单位于 `src/main/resources/data/dimblend_spyglass/tags/worldgen/structure/visible.json`，只列具体建筑 ID 或已核验的建筑 tag，不按整个 namespace 放行；模组 ID 与嵌套 tag 均使用 `{"id":"...","required":false}`，缺少对应模组时不会因可选条目报错。
 
-`SpyglassServerSettings` 是 SERVER 配置（`disabledSources`，存的是**被关闭**的 namespace，新模组默认开启；`minecraft` 永远开启且不会写入该表）。游戏内 `/dbx tune` → Spyglass 面板（需权限等级 2）通过 `SpyglassSourceService` 读写；手改配置文件由 reloading 监听器接住并让下一次扫描重建。客户端只拿到目录数据，编辑在服务端校验权限与 namespace。
+`SpyglassServerSettings` 是 SERVER 配置（`disabledSources`，存的是**被关闭**的 namespace，新模组默认开启；`minecraft` 永远开启且不会写入该表）。游戏内 `/dbx tune` → Spyglass 面板对所有人开放（共享的服务端控制面，不再要求权限等级 2）：读目录随时可用，写只能走整批确认（`TuningBatchEditPayload` → `SpyglassServerSettings.stageDisabledSources/saveDisabledSources`，失败按逆序回滚）；旧的单条 `SpyglassSourceEditPayload` 仅保留读目录路径，写请求一律回 `confirm_required`。手改配置文件由 reloading 监听器接住并让下一次扫描重建。客户端只拿到目录数据，namespace 由服务端校验。
 
 **不收录**：完全地下的内容（远古城市、要塞、试炼密室、所有 ID 带 `underground` 的条目、`#betterdungeons:better_dungeons`、`dungeons_arise:mining_system`）与废弃矿井（`minecraft:mineshaft` 系列、`#bettermineshafts:better_mineshafts`）：远景没有可看的外观，矿井还是每区块候选、部件海量的开销大户。仅由 Feature 生成的内容（如暮色森林的 `druid_hut`、`well`、`grove_ruins` 等）不伪造结构 ID。
 
@@ -111,7 +112,7 @@ region 读取的 IO、解析、坐标身份校验失败逐次计数，只跳过�
 - `SpyglassScopeGate#isScoping`：第一人称、无 screen、未隐藏 GUI、`player.isScoping()`。距离、箭头、`测算中` 与左键选择共用这个门控；标记图层放下望远镜后仍画选中的那一个。
 - `MarkFramePublisher`（AFTER_PARTICLES）→ `MarkFrame`：举镜时为本帧 64–1024 环内的全部结构与选中结构保存的锚点；放下时只有选中结构一项（`MarkFrame#selectedOnly`），没有选中就发布空帧。两种模式都带 `projection × modelView`、`modelView` 与相机位置，并在这里对选中做“真越距”检查（举镜看雾是否可用，放下只看距离）。
 - `StructureMarkLayer`（`CAMERA_OVERLAYS` 之下）→ `MarkScreenFrame`：只要未隐藏 GUI 且本帧有标记就投影、重叠、画 `?`/`!` 与 `[?]`/`[!]`，发布本帧的屏幕数据（含 `StructureKey`、框宽、是否画出、是否在镜片内、相机空间方向、发布时间）。
-- `CrosshairDistanceLayer` 与 `EdgeArrowLayer`（`CAMERA_OVERLAYS` 之上）读 `MarkScreenFrame` 画顶部距离与箭头；`MeasuringHud` 在准星下方画 `测算中`（`guiHeight / 2 + 10`；顶部距离在 `TOP_Y = 4`，两者不会重叠）。
+- `CrosshairDistanceLayer` 与 `EdgeArrowLayer`（`CAMERA_OVERLAYS` 之上）读 `MarkScreenFrame` 画顶部距离与箭头；`MeasuringHud` 在准星下方画 `测算中 N%`（按整数百分比缓存组件，`guiHeight / 2 + 10`；顶部距离在 `TOP_Y = 4`，两者不会重叠）。
 - `StructureSelection`：单选状态与纯决策（同键取消/异键替换、按键刷新、越距清除、clear）；`StructureMarkInput` + `MarkClickDecision`：左键 PRESS 的纯决策与取消；`MarkerGlyph`、`MarkLayout`、`LabelPlacement`、`CrosshairPicking`、`WorldToGuiProjection`、`EdgeArrowGeometry` 都是可单测的纯逻辑。
 - 服务端：`SpyglassServerService`（轮询、扫描线程、快照下发）、`StructureCandidates`/`StructurePredictor`/`PredictionContext`（候选、重放）、`ReadOnlyRegionScanner`/`ReadOnlyRegionFile`（只读 region）、`SpyglassSnapshotLimiter`（上限）。
 

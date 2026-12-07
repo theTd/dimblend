@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.DoubleStream;
@@ -223,5 +225,119 @@ class TrainDeadmanMathTest {
                 consist -> TrainDeadmanMath.isUnattended(consist, bothOccupied)));
         assertEquals(latched, TrainDeadmanMath.updateLatches(latched, consists, Set.of(),
                 consist -> TrainDeadmanMath.isUnattended(consist, bothOccupied)));
+    }
+
+    @Test
+    void graceWindowEndsExactlyOnTheConfiguredSecond() {
+        assertEquals(0L, TrainDeadmanMath.graceTicks(0.0D));
+        assertEquals(150L, TrainDeadmanMath.graceTicks(7.5D));
+        assertEquals(160L, TrainDeadmanMath.graceTicks(8.0D));
+        assertEquals(600L, TrainDeadmanMath.graceTicks(30.0D));
+        assertEquals(0L, TrainDeadmanMath.graceTicks(-1.0D), "a negative value must never mean 'already elapsed'");
+
+        var consist = oneFastCarriage();
+        Map<UUID, Long> since = new HashMap<>();
+        assertFalse(TrainDeadmanMath.advanceGrace(since, consist, true, false, false, 100, 160),
+                "the streak starts silently");
+        assertFalse(TrainDeadmanMath.advanceGrace(since, consist, true, false, false, 100 + 150, 160),
+                "150 ticks (7.5 s) is still inside the 8 s window");
+        assertTrue(TrainDeadmanMath.advanceGrace(since, consist, true, false, false, 100 + 160, 160),
+                "160 ticks (8.0 s) latches");
+        assertTrue(since.isEmpty(), "the latch takes over, so the timers start over after any release");
+    }
+
+    @Test
+    void zeroGraceLatchesOnTheVeryFirstScan() {
+        var consist = oneFastCarriage();
+        Map<UUID, Long> since = new HashMap<>();
+        assertTrue(TrainDeadmanMath.advanceGrace(since, consist, true, false, false, 0, 0),
+                "grace 0 keeps the old 'brake immediately' behaviour");
+        assertTrue(since.isEmpty());
+    }
+
+    @Test
+    void boardingAgainRestartsTheWholeEightSecondWindow() {
+        var consist = oneFastCarriage();
+        Map<UUID, Long> since = new HashMap<>();
+        assertFalse(TrainDeadmanMath.advanceGrace(since, consist, true, false, false, 0, 160));
+        assertFalse(TrainDeadmanMath.advanceGrace(since, consist, true, false, false, 100, 160));
+        // 第 7 秒有人上车：计时清零
+        assertFalse(TrainDeadmanMath.advanceGrace(since, consist, false, false, false, 140, 160));
+        assertTrue(since.isEmpty(), "getting back on board drops the streak");
+        assertFalse(TrainDeadmanMath.advanceGrace(since, consist, true, false, false, 140, 160));
+        assertFalse(TrainDeadmanMath.advanceGrace(since, consist, true, false, false, 140 + 159, 160),
+                "a fresh 8 s window starts when the player leaves again");
+        assertTrue(TrainDeadmanMath.advanceGrace(since, consist, true, false, false, 140 + 160, 160));
+    }
+
+    @Test
+    void slowingToTheSpeedGateAndAnyRedstoneChangeBothClearTheTimers() {
+        var fast = twoCarriageConsist(10);
+        var slow = twoCarriageConsist(4.0);
+        Map<UUID, Long> since = new HashMap<>();
+        assertFalse(TrainDeadmanMath.advanceGrace(since, fast, true, false, false, 0, 160));
+        assertFalse(TrainDeadmanMath.advanceGrace(since, fast, true, false, false, 100, 160));
+        assertEquals(Set.of(id(1), id(2)), since.keySet());
+
+        // 编组降到 ≤4 m/s：清零，之后重新加速也要重新计满 8 秒
+        assertFalse(TrainDeadmanMath.advanceGrace(since, slow, false, false, false, 140, 160));
+        assertTrue(since.isEmpty(), "4.0 m/s is not 'moving' and must drop the whole group");
+        assertFalse(TrainDeadmanMath.advanceGrace(since, fast, true, false, false, 140, 160));
+
+        // 任意车架红石等级变化：同样清零
+        assertFalse(TrainDeadmanMath.advanceGrace(since, fast, true, false, false, 200, 160));
+        assertEquals(Set.of(id(1), id(2)), since.keySet());
+        assertFalse(TrainDeadmanMath.advanceGrace(since, fast, true, true, false, 200, 160));
+        assertTrue(since.isEmpty());
+    }
+
+    @Test
+    void mergingInAnAttendedCarriageRestartsTheGroupInsteadOfBrakingIt() {
+        // 车 1 已无人值守 200 tick，车 2 刚联挂进来（此前有人值守）：Math.max ⇒ 整组按现在重新计时，
+        // 不能用 Math.min——那会让一台长期无人的车厢把刚挂上的有值守车厢直接刹死。
+        var merged = TrainDeadmanMath.cluster(List.of(
+                carriage(1, List.of(2), 10),
+                carriage(2, List.of(1), 10)));
+        Map<UUID, Long> since = new HashMap<>();
+        since.put(id(1), 0L);
+        assertFalse(TrainDeadmanMath.advanceGrace(since, merged.getFirst(), true, false, false, 200, 160),
+                "the freshly coupled carriage must not be braked the second it is hooked on");
+        assertEquals(200L, since.get(id(1)));
+        assertEquals(200L, since.get(id(2)), "the whole group shares the latest start tick");
+        assertFalse(TrainDeadmanMath.advanceGrace(since, merged.getFirst(), true, false, false, 359, 160));
+        assertTrue(TrainDeadmanMath.advanceGrace(since, merged.getFirst(), true, false, false, 360, 160));
+    }
+
+    @Test
+    void anExistingLatchIsNeverReopenedByTheGraceWindow() {
+        var consist = oneFastCarriage();
+        Map<UUID, Long> since = new HashMap<>();
+        assertFalse(TrainDeadmanMath.advanceGrace(since, consist, true, false, true, 0, 160),
+                "an latched consist never starts a grace streak");
+        assertTrue(since.isEmpty());
+        assertEquals(Set.of(id(1)), TrainDeadmanMath.updateLatches(Set.of(id(1)),
+                List.of(consist), Set.of(), group -> false),
+                "the old rule stands: only a redstone change (or uncoupling) releases a latch");
+    }
+
+    @Test
+    void clearGraceDropsEveryCarriageOfTheConsistOnly() {
+        var consist = twoCarriageConsist(10);
+        Map<UUID, Long> since = new HashMap<>();
+        since.put(id(1), 5L);
+        since.put(id(2), 5L);
+        since.put(id(9), 5L);
+        TrainDeadmanMath.clearGrace(since, consist);
+        assertEquals(Set.of(id(9)), since.keySet(), "other consists keep their own timers");
+    }
+
+    private static TrainDeadmanMath.Consist oneFastCarriage() {
+        return TrainDeadmanMath.cluster(List.of(carriage(1, List.of(), 10))).getFirst();
+    }
+
+    private static TrainDeadmanMath.Consist twoCarriageConsist(double speed) {
+        return TrainDeadmanMath.cluster(List.of(
+                carriage(1, List.of(2), speed),
+                carriage(2, List.of(1)))).getFirst();
     }
 }

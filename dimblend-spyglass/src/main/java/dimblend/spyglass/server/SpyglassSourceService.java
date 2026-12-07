@@ -1,6 +1,5 @@
 package dimblend.spyglass.server;
 
-import dimblend.spyglass.DimBlendSpyglass;
 import dimblend.spyglass.api.SourceCatalog;
 import dimblend.spyglass.net.SpyglassSourcesPayload;
 import dimblend.spyglass.structure.SpyglassStructureTags;
@@ -22,73 +21,40 @@ import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
- * Server side of the source switch panel: builds the catalog, checks permission, writes the config
+ * Server side of the source switch panel: builds the catalog, stages and publishes source edits,
  * and forces scoping players to rebuild.
  *
- * <p>Server thread only (the payload handlers run on the main thread). Reading the catalog is
- * permission-gated too: the panel only opens from {@code /dbx tune} (level 2), but a forged packet
- * is still checked here.
+ * <p>Server thread only (the payload handlers run on the main thread). Reading the catalog and
+ * editing sources are open to every player: the panel is a shared server control surface, so a
+ * forged packet needs no permission check. Edits themselves only arrive through the tuning batch
+ * (all-or-nothing with the rest of the panel); the legacy single-source payload can still read the
+ * catalog but refuses to write.
  */
 public final class SpyglassSourceService {
     private static final AtomicLong configRevision = new AtomicLong();
     private static final Set<UUID> viewers = new LinkedHashSet<>();
 
     public static void open(ServerPlayer player) {
-        if (!player.hasPermissions(2)) {
-            sendCatalog(player, "no_permission");
-            return;
-        }
         addViewer(player.getUUID());
         sendCatalog(player, "");
     }
 
     public static void edit(ServerPlayer player, String namespace, boolean enabled) {
-        if (!player.hasPermissions(2)) {
-            sendCatalog(player, "no_permission");
-            return;
-        }
-        if (!SpyglassSourceFilter.isValidNamespace(namespace)) {
-            sendCatalog(player, "invalid_source");
-            return;
-        }
-        List<SourceCatalog.Source> sources = catalog(player.serverLevel());
-        boolean known = false;
-        for (SourceCatalog.Source source : sources) {
-            if (source.namespace().equals(namespace)) {
-                known = true;
-                break;
-            }
-        }
-        if (!known) {
-            sendCatalog(player, "unknown_source");
-            return;
-        }
-        Set<String> disabled = new LinkedHashSet<>(SpyglassServerSettings.disabledSources());
-        if (enabled) {
-            disabled.remove(namespace);
-        } else {
-            disabled.add(namespace);
-        }
-        try {
-            SpyglassServerSettings.setDisabledSources(disabled);
-        } catch (RuntimeException failure) {
-            DimBlendSpyglass.LOGGER.error("Could not save spyglass source settings", failure);
-            sendCatalog(player, "save_failed");
-            return;
-        }
-        DimBlendSpyglass.LOGGER.info(
-                "Spyglass sources changed: disabled={} by {}",
-                SpyglassServerSettings.disabledSources(),
-                player.getGameProfile().getName());
-        catalogChanged(player.serverLevel().getServer(), player.getUUID());
-        sendCatalog(player, "saved");
+        // A single-source write would bypass the panel's confirm-and-rollback transaction. Keep the
+        // read path of the legacy payload, but never let it mutate the config on its own.
+        sendCatalog(player, namespace.isEmpty() ? "" : "confirm_required");
+    }
+
+    /** Publishes a committed source batch: revision, snapshot invalidation and open catalogs. */
+    public static void applyCommittedSources(MinecraftServer server, UUID editor) {
+        catalogChanged(server, editor);
     }
 
     static void catalogChanged(MinecraftServer server, UUID editor) {
         recordEdit();
         SpyglassServerService.invalidateAll();
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            if (!player.getUUID().equals(editor) && isViewer(player.getUUID(), player.hasPermissions(2))) {
+            if (!player.getUUID().equals(editor) && isViewer(player.getUUID())) {
                 sendCatalog(player, "");
             }
         }
@@ -106,8 +72,8 @@ public final class SpyglassSourceService {
         viewers.add(player);
     }
 
-    static boolean isViewer(UUID player, boolean operator) {
-        return operator && viewers.contains(player);
+    static boolean isViewer(UUID player) {
+        return viewers.contains(player);
     }
 
     static void removeViewer(UUID player) {
@@ -144,7 +110,7 @@ public final class SpyglassSourceService {
     private static void sendCatalog(ServerPlayer player, String message) {
         List<SourceCatalog.Source> sources = catalog(player.serverLevel());
         PacketDistributor.sendToPlayer(
-                player, new SpyglassSourcesPayload(sources, player.hasPermissions(2), message));
+                player, new SpyglassSourcesPayload(sources, SpyglassServerSettings.SPEC.isLoaded(), message));
     }
 
     private SpyglassSourceService() {

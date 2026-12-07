@@ -163,6 +163,11 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".compat.fluid.CopperTapCookeryFillMixin")) {
             return isLoaded("fluid") && isLoaded("kaleidoscope_cookery");
         }
+        // 铜龙头只允许手动：目标类与「create:fluid」的运行包同名但必须按类存在性再确认，
+        // 且这条精确分支必须在下面的 .compat.fluid. 兜底组之前，否则只会走 isLoaded("fluid")。
+        if (mixinClassName.endsWith(".compat.fluid.CopperTapRedstoneMixin")) {
+            return isLoaded("fluid") && classPresent("com.adonis.fluid.block.CopperTap.CopperTapBlock");
+        }
         if (mixinClassName.endsWith(".compat.yat.CopperSinkBottlePurityMixin")) {
             return isLoaded("fluid") && isLoaded("yet_another_thirst");
         }
@@ -228,11 +233,18 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         }
         if (mixinClassName.endsWith(".compat.cdg.DieselEngineRampMixin")
                 || mixinClassName.endsWith(".compat.cdg.HugeDieselEngineMixin")
+                // 巨型机单轴归属（2026-12-07）：引擎侧 getShaft 闸门 + 曲轴侧登记表收敛
+                || mixinClassName.endsWith(".compat.cdg.HugeDieselEngineSingleShaftMixin")
+                || mixinClassName.endsWith(".compat.cdg.PoweredEngineShaftSingleEngineMixin")
                 || mixinClassName.endsWith(".compat.cdg.CdgEngineTankCapacityMixin")
                 || mixinClassName.endsWith(".compat.cdg.CdgModularEngineTankCapacityMixin")
                 || mixinClassName.endsWith(".compat.cdg.EngineThrottleLockMixin")
                 || mixinClassName.endsWith(".compat.cdg.ModularEngineRedstoneMixin")
                 || mixinClassName.endsWith(".compat.cdg.CdgEngineGoggleFuelHintMixin")
+                // 目标分别是 Create 的 GeneratingKineticBlockEntity 与 CDG 的巨型机，
+                // handler 以 instanceof / 目标类限定三款柴油机，按 CDG 在场性过滤
+                || mixinClassName.endsWith(".compat.cdg.CdgEngineStressBreakdownMixin")
+                || mixinClassName.endsWith(".compat.cdg.CdgHugeEngineStressBreakdownMixin")
                 || mixinClassName.endsWith(".compat.cdg.OilChunksSavedDataMixin")
                 || mixinClassName.endsWith(".compat.cdg.OilScannerItemMixin")
                 || mixinClassName.endsWith(".compat.cdg.EngineFuelGateMixin")) {
@@ -272,6 +284,11 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".compat.create.StockKeeperRequestScreenOrderMixin")) {
             return isLoaded("create");
         }
+        // SimuRail 调参面板经 catnip 的 ConfigBase$CValue 读写：catnip 来自 Create，目标类
+        // 只有两者同时在场才存在，单独 SimuRail（缺 Create）时本 accessor 一律不应用。
+        if (mixinClassName.endsWith(".compat.simurail.CatnipConfigValueAccessor")) {
+            return isLoaded("simurail") && isLoaded("create");
+        }
         // simurail 硬性依赖 sable（mods.toml required），在场性蕴含 sable 在场
         if (mixinClassName.endsWith(".compat.simurail.PhysicsBogeyInteractionMixin")
                 || mixinClassName.endsWith(".compat.simurail.PhysicsBogeyBrakeSoundMixin")
@@ -287,7 +304,11 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                 || mixinClassName.endsWith(".compat.simurail.AutomaticCouplerChargeMixin")
                 || mixinClassName.endsWith(".compat.simurail.AutomaticCouplerChargeParticleMixin")
                 || mixinClassName.endsWith(".compat.simurail.AutomaticCouplerWrenchMixin")
-                || mixinClassName.endsWith(".compat.simurail.AutomaticCouplerTypeAccessor")) {
+                || mixinClassName.endsWith(".compat.simurail.AutomaticCouplerTypeAccessor")
+                // E 组刹车零保持的轴/轨道访问器：引用 PhysicsBogeyAxle / TrackSegment / Frame3d /
+                // Pose3dc，缺 SimuRail 时类都不存在，必须与其余 simurail mixin 同门控（否则
+                // plugin 默认的 return true 会让 accessor 无条件应用）。
+                || mixinClassName.endsWith(".compat.simurail.PhysicsBogeyAxleTrackAccessor")) {
             return isLoaded("simurail");
         }
         if (mixinClassName.endsWith(".compat.simurail.PhysicsBogeyOptionsStressCapMixin")) {

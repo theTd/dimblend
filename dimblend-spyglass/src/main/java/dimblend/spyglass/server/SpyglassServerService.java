@@ -383,8 +383,13 @@ public final class SpyglassServerService {
         }
 
         /**
-         * Sends the client's "scan in flight" flag whenever it changes, so the indicator covers the
+         * Sends the client's "scan in flight" state whenever it changes, so the indicator covers the
          * in-memory sweep, the worker and the queued completion of one request as one period.
+         *
+         * <p>The payload carries {@code (busy, percent)}: only a state change or an integer percentage
+         * change sends anything, so one batch costs at most 101 small packets and the common tick
+         * costs one volatile read and one int compare (the flag was already compared every tick).
+         * {@code percent} is forced to zero while not busy, which is what the client's clear expects.
          */
         private void syncBusy() {
             if (this.closed) {
@@ -392,16 +397,20 @@ public final class SpyglassServerService {
             }
             for (PlayerState state : this.states.values()) {
                 boolean busy;
+                int percent;
                 synchronized (state.lock) {
                     busy = state.scoping && state.busy;
+                    SpyglassScanProgress progress = state.progress;
+                    percent = busy && progress != null ? progress.percent() : 0;
                 }
-                if (busy == state.busySent) {
+                if (busy == state.busySent && percent == state.percentSent) {
                     continue;
                 }
                 state.busySent = busy;
+                state.percentSent = percent;
                 ServerPlayer player = this.server.getPlayerList().getPlayer(state.playerId);
                 if (player != null) {
-                    SpyglassBusyPayload.sendTo(player, busy);
+                    SpyglassBusyPayload.sendTo(player, busy, percent);
                 }
             }
         }
@@ -432,7 +441,11 @@ public final class SpyglassServerService {
                 if (job == null) {
                     continue;
                 }
-                if (!job.collector.advance(this.budget)) {
+                // One volatile write per player per tick: the sweep's own probe counter and the
+                // window area cached at collector construction, no extra scanning.
+                boolean finished = job.collector.advance(this.budget);
+                job.progress.loadedChunks(job.collector.probes(), job.collector.area());
+                if (!finished) {
                     continue;
                 }
                 state.active = null;
@@ -526,6 +539,9 @@ public final class SpyglassServerService {
                         () -> isCancelled(state, sequence));
 
                 state.pending = null;
+                // Every job owns its own progress, so a continuation batch starts the line at zero
+                // and a stale worker can never write into the current batch's numbers.
+                SpyglassScanProgress progress = new SpyglassScanProgress(sequence);
                 state.active = new Job(
                         sequence,
                         start.world(),
@@ -535,7 +551,9 @@ public final class SpyglassServerService {
                         targets,
                         bands,
                         prediction,
-                        collector);
+                        collector,
+                        progress);
+                state.progress = progress;
                 if (start.newChain()) {
                     // A poll-initiated request opens a new chain. A continuation keeps the same
                     // accumulation, so its results land on top of the previous batches instead of
@@ -650,8 +668,10 @@ public final class SpyglassServerService {
         /** Scan executor: candidate enumeration, read-only scans and the seed replay. */
         private void runOne(PlayerState state) {
             StructureScanRequest request;
+            SpyglassScanProgress progress;
             synchronized (state.lock) {
                 request = state.latest;
+                progress = state.progress;
                 state.latest = null;
             }
             SpyglassScanOutcome outcome = null;
@@ -665,7 +685,8 @@ public final class SpyglassServerService {
                     this.predictor.clear();
                     this.predictorRevision = revision;
                 }
-                outcome = enumerateAndScan(request, () -> isCancelled(state, sequence));
+                outcome = enumerateAndScan(
+                        request, () -> isCancelled(state, sequence), progressFor(sequence, progress));
             } catch (RuntimeException exception) {
                 if (request != null && !isCancelled(state, sequence)) {
                     state.failedNanos = System.nanoTime();
@@ -697,6 +718,18 @@ public final class SpyglassServerService {
         }
 
         /**
+         * The progress object of the job whose request this is.
+         *
+         * <p>Progress is per job, never per player: if the object captured from the state does not
+         * belong to this request (a cancel replaced the state while the request was queued), the scan
+         * runs against a detached instance whose numbers nobody reads, instead of writing into the
+         * object of a batch the client is no longer waiting for.
+         */
+        private static SpyglassScanProgress progressFor(long sequence, @Nullable SpyglassScanProgress captured) {
+            return captured != null && captured.belongsTo(sequence) ? captured : new SpyglassScanProgress(sequence);
+        }
+
+        /**
          * Scan executor: candidates → in-memory evidence → disk reads → seed replay.
          *
          * <p>Candidates whose chunk the in-memory sweep proved loaded never reach the disk scan: the
@@ -706,7 +739,10 @@ public final class SpyglassServerService {
          * can never invent it (now or in a later batch of the same chain).
          */
         @Nullable
-        private SpyglassScanOutcome enumerateAndScan(StructureScanRequest request, BooleanSupplier cancelled) {
+        private SpyglassScanOutcome enumerateAndScan(
+                StructureScanRequest request,
+                BooleanSupplier cancelled,
+                SpyglassScanProgress progress) {
             long started = System.nanoTime();
             List<StructureCandidate> candidates = StructureCandidates.find(
                     request.targets(), request.bands());
@@ -747,7 +783,7 @@ public final class SpyglassServerService {
 
             RegionReadErrors errors = new RegionReadErrors();
             ReadOnlyRegionScanner.ScanOutcome disk = ReadOnlyRegionScanner.scanOutcome(
-                    request.region(), diskCandidates, errors, cancelled);
+                    request.region(), diskCandidates, errors, cancelled, progress::regionFiles);
             if (cancelled.getAsBoolean()) {
                 return null;
             }
@@ -757,10 +793,21 @@ public final class SpyglassServerService {
             }
 
             long predictStarted = System.nanoTime();
-            StructurePredictor.Prediction prediction = request.prediction() == null
-                    ? StructurePredictor.Prediction.empty()
-                    : this.predictor.predict(
-                            request.prediction(), disk.unknownAbsent(), request.playerX(), request.playerZ(), cancelled);
+            StructurePredictor.Prediction prediction;
+            if (request.prediction() == null) {
+                // No honest replay for this level: the phase has no work, so the line advances to its
+                // own end instead of stalling at the band start.
+                prediction = StructurePredictor.Prediction.empty();
+                progress.seedReplay(0, 0);
+            } else {
+                prediction = this.predictor.predict(
+                        request.prediction(),
+                        disk.unknownAbsent(),
+                        request.playerX(),
+                        request.playerZ(),
+                        cancelled,
+                        progress::seedReplay);
+            }
             if (cancelled.getAsBoolean()) {
                 return null;
             }
@@ -801,6 +848,8 @@ public final class SpyglassServerService {
                     prediction.cacheHits(),
                     prediction.skippedChunks(),
                     prediction.failedChunks());
+            // The batch produced its outcome: none of its work is left, whatever the phases counted.
+            progress.finish();
             return new SpyglassScanOutcome(
                     List.copyOf(outlines),
                     Set.copyOf(generatedAbsent),
@@ -1134,6 +1183,9 @@ public final class SpyglassServerService {
                 state.latest = null;
                 state.chainedBatches = 0;
                 state.busy = false;
+                // Cancelling forgets the line: the client is told (false, 0) on the next tick, and a
+                // worker still finishing the old batch only owns its detached progress object.
+                state.progress = null;
                 if (this.executor.remove(state.drain)) {
                     state.running = false;
                 }
@@ -1179,6 +1231,8 @@ public final class SpyglassServerService {
         @Nullable
         private final PredictionContext prediction;
         private final LoadedStructureStarts.Collector collector;
+        /** This job's own progress; never shared with a newer or older job of the same player. */
+        private final SpyglassScanProgress progress;
 
         private Job(
                 long sequence,
@@ -1189,7 +1243,8 @@ public final class SpyglassServerService {
                 List<StructureTarget> targets,
                 List<StructureStateBand> bands,
                 @Nullable PredictionContext prediction,
-                LoadedStructureStarts.Collector collector) {
+                LoadedStructureStarts.Collector collector,
+                SpyglassScanProgress progress) {
             this.sequence = sequence;
             this.world = world;
             this.dimension = dimension;
@@ -1199,6 +1254,7 @@ public final class SpyglassServerService {
             this.bands = bands;
             this.prediction = prediction;
             this.collector = collector;
+            this.progress = progress;
         }
 
         private StructureScanRequest toRequest(UUID playerId) {
@@ -1230,6 +1286,13 @@ public final class SpyglassServerService {
         private boolean running;
         /** A scan lifecycle is in flight: sweep, worker, queued complete, or chained continuation. */
         private boolean busy;
+        /**
+         * Progress of the job/request that currently owns this player's slot, or {@code null} when
+         * nothing is in flight. Written on the server tick thread (job creation, cancel), read there
+         * by {@link #syncBusy()} and on the scan executor when a request starts; the object itself is
+         * never shared between jobs, so a stale worker can only ever write its own instance.
+         */
+        private volatile SpyglassScanProgress progress;
         /** Chained continuations started since the last poll, capped by {@code MAX_CHAINED_BATCHES}. */
         private int chainedBatches;
         private volatile long newestSequence;
@@ -1244,6 +1307,8 @@ public final class SpyglassServerService {
         private volatile long failedNanos;
         /** Server tick thread only: the busy flag last sent to the client. */
         private boolean busySent;
+        /** Server tick thread only: the percentage last sent, always 0 while {@link #busySent} is false. */
+        private int percentSent;
         /** Server tick thread only: the accumulated outlines of the current chain. */
         private List<StructureOutline> chain = List.of();
 

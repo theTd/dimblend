@@ -238,6 +238,11 @@ public final class ColdSweatHeatSources {
         if (ModList.get().isLoaded("create")) {
             Create.register(event);
         }
+
+        // Create Propulsion：推进器类型全部运行时反射，只在模组在场时加载内部类。
+        if (ModList.get().isLoaded("createpropulsion")) {
+            Propulsion.register(event);
+        }
     }
 
     private static void registerStoves(BlockTempRegisterEvent event) {
@@ -484,6 +489,48 @@ public final class ColdSweatHeatSources {
         }
     }
 
+    /**
+     * Create Propulsion 推进器热源（用户 2026-12-07 口径：{@code each_block_1x_lava} +
+     * {@code base_two_only}）。整类只在 {@code createpropulsion} 在场时被加载；推进器自身的
+     * 类型访问全部在 {@link PropulsionHeatCompat} 里走运行时反射，本类源码不含
+     * {@code dev.propulsionteam} 类型。
+     *
+     * <p>只注册两种基础推进器：燃油 {@code createpropulsion:thruster} 与离子
+     * {@code createpropulsion:ion_thruster}（都复用 {@link #LAVA_EQUIVALENT}，每格精确 1× 岩浆）。
+     * 矢量/创造推进器不注册。</p>
+     *
+     * <p><b>为什么 {@code registerFirst}</b>：{@code BlockTempModifier} 命中同格第一条有效热源就跳出，
+     * 未来版本的 {@code create_cold_sweat} 若也给推进器补条目，我们仍要保证这条 1× 岩浆不被截胡
+     * （当前 1.1.2 的 blockeffects 不含推进器，这里只是防回归）。监听本身已在
+     * {@link EventPriority#LOWEST}。</p>
+     *
+     * <p><b>多方块每一格都热</b>：本内部类只按<b>方块</b>注册一条
+     * {@code BlockTemp}；{@code isValid} 对任意一格都解析 controller 后判定，所以 2×2×2 / 3×3×3 的
+     * 每一格都成立，由 Cold Sweat 的对数叠加自然形成体积热度。</p>
+     */
+    private static final class Propulsion {
+
+        private static void register(BlockTempRegisterEvent event) {
+            // 注册期解析反射句柄：失败只记一次 warn，之后热源永远“未运行”，不在扫描期刷日志。
+            PropulsionHeatCompat.initialize();
+
+            Block thruster = PropulsionHeatCompat.thrusterBlock();
+            if (thruster != null) {
+                event.registerFirst(ColdSweatHeatBlockTemps.thruster(
+                        (level, pos, state) -> PropulsionHeatCompat.isRunningThruster(level, pos), thruster));
+            }
+
+            Block ionThruster = PropulsionHeatCompat.ionThrusterBlock();
+            if (ionThruster != null) {
+                event.registerFirst(ColdSweatHeatBlockTemps.thruster(
+                        (level, pos, state) -> PropulsionHeatCompat.isRunningThruster(level, pos), ionThruster));
+            }
+        }
+
+        private Propulsion() {
+        }
+    }
+
     private ColdSweatHeatSources() {
     }
 }
@@ -514,6 +561,15 @@ final class ColdSweatHeatBlockTemps {
     /** 蒸汽引擎过载排气（{@link ColdSweatHeatSources#STEAM_ENGINE_EXHAUST}，logarithmic，8× 岩浆）。 */
     static BlockTemp steamEngineExhaust(ColdSweatHeatSources.StateGate gate, Block... blocks) {
         return new Gated(ColdSweatHeatSources.STEAM_ENGINE_EXHAUST, gate, blocks);
+    }
+
+    /**
+     * 推进器（燃油/离子，共用一套）：每格精确 1× 岩浆（{@link ColdSweatHeatSources#LAVA_EQUIVALENT}，
+     * logarithmic），<b>不做倍数放大也不做体积折算</b>——多方块体积热度交给 Cold Sweat 的
+     * {@code ^0.52} 叠加曲线。
+     */
+    static BlockTemp thruster(ColdSweatHeatSources.StateGate gate, Block... blocks) {
+        return new Gated(ColdSweatHeatSources.LAVA_EQUIVALENT, gate, blocks);
     }
 
     private static final class Gated extends BlockTemp {

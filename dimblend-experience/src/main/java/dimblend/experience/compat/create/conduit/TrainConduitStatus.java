@@ -7,16 +7,20 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 
 /**
- * 车载潮涌核心的运行状态机（优先级从高到低，{@link #ordinal()} 直接落进同步 tag）。
+ * 车载潮涌核心的运行状态机。
  *
- * <p>判定顺序与 {@code TrainConduitRules#resolve} 一一对应：</p>
+ * <p><b>判定优先级</b>与 {@code TrainConduitRules#resolve} 一一对应：</p>
  * <ol>
  *   <li>{@link #NO_FRAME} 42 格框架不完整；</li>
- *   <li>{@link #OBSTRUCTED} 26 格内部有非白名单方块；</li>
  *   <li>{@link #NO_DRAIN} 正下方不是 {@code create:item_drain} 方块实体；</li>
+ *   <li>{@link #OBSTRUCTED} 26 格内部有非白名单方块；</li>
  *   <li>{@link #NO_WATER} 分液池水不足 10 mB；</li>
  *   <li>{@link #ACTIVE} 全部满足且本 tick 已付费。</li>
  * </ol>
+ *
+ * <p><b>声明顺序 / {@link #ordinal()} 与上面的优先级是两套顺序</b>：ordinal 只是
+ * {@code getUpdateTag} 的同步编码（仅在本会话内传输，磁盘上不存），所以改判定优先级
+ * 时<b>不要</b>重排常量——重排会让混版本会话把提示读反。这个编码一经发布即冻结。</p>
  *
  * <p>护目镜文案集中在本类（{@link #goggleLines(boolean)}），服务端/客户端共用同一份
  * 键名，避免两处各写一套字符串。</p>

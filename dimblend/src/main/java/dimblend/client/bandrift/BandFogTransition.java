@@ -1,6 +1,7 @@
 package dimblend.client.bandrift;
 
 import dimblend.DimBlendRegistries;
+import dimblend.api.BandRiftVisualTuning;
 import dimblend.client.ClientBandLane;
 import dimblend.client.ClientBandProgress;
 import java.util.Locale;
@@ -44,6 +45,17 @@ public final class BandFogTransition {
         Minecraft minecraft = Minecraft.getInstance();
         ClientLevel level = minecraft.level;
         int bandSize = ClientBandProgress.bandSize();
+        if (!BandRiftVisualTuning.enabled()) {
+            // Visual off: keep watching the band identity so switching back on mid-crossing
+            // re-arms on the next frame, but drop any blend that was in flight.
+            reset();
+            if (!rotating(level) || bandSize <= 0) {
+                return;
+            }
+            int region = Math.floorDiv(Mth.floor(minecraft.gameRenderer.getMainCamera().getPosition().x), bandSize);
+            STATE.observe(region, ClientBandLane.lane(), System.nanoTime());
+            return;
+        }
         if (!rotating(level) || bandSize <= 0) {
             reset();
             return;
@@ -54,6 +66,10 @@ public final class BandFogTransition {
 
     /** Game-bus listener at {@code EventPriority.LOW}. */
     public static void onComputeFogColor(ViewportEvent.ComputeFogColor event) {
+        if (!BandRiftVisualTuning.enabled()) {
+            // No blended fog colour while the rift visual is off; the dimension's own colour wins.
+            return;
+        }
         ClientLevel level = Minecraft.getInstance().level;
         // ComputeFogColor carries no FogType; the camera is the same source FogRenderer reads.
         if (!rotating(level) || event.getCamera().getFluidInCamera() != FogType.NONE) {
@@ -77,6 +93,10 @@ public final class BandFogTransition {
 
     /** Game-bus listener at {@code EventPriority.LOW}. */
     public static void onRenderFog(ViewportEvent.RenderFog event) {
+        if (!BandRiftVisualTuning.enabled()) {
+            // Not cancelled: the fog plane stays the dimension's own, with zero blend work.
+            return;
+        }
         ClientLevel level = Minecraft.getInstance().level;
         if (!rotating(level) || event.getType() != FogType.NONE) {
             return;

@@ -1,8 +1,9 @@
 package dimblend.experience.compat.simurail;
 
 import java.util.ArrayList;
-import java.util.List;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
@@ -87,6 +88,65 @@ public final class TrainDeadmanMath {
 
     static boolean isUnattended(Consist consist, Set<UUID> occupiedCarriages) {
         return hasFast(consist.bogeys()) && consist.carriageIds().stream().noneMatch(occupiedCarriages::contains);
+    }
+
+    /**
+     * The unattended-brake grace window in ticks: {@code graceSeconds × 20} (20 TPS), rounded and
+     * never negative. Zero means "latch on the very first scan", i.e. the pre-batch-1205 behaviour.
+     */
+    public static long graceTicks(double graceSeconds) {
+        return Math.max(0L, Math.round(graceSeconds * 20.0D));
+    }
+
+    /**
+     * Drops this consist's grace timers: someone got back on board, the consist fell to ≤4 m/s,
+     * a raw redstone level changed on it, or the consist is already latched.
+     */
+    public static void clearGrace(Map<UUID, Long> unattendedSince, Consist consist) {
+        for (UUID id : consist.carriageIds()) {
+            unattendedSince.remove(id);
+        }
+    }
+
+    /**
+     * Advances the per-carriage unattended timers for one consist and reports whether its grace
+     * window has now elapsed (i.e. the consist may latch this scan).
+     *
+     * <p>{@code unattendedSince} maps carriage UUID → the tick its current unattended streak
+     * started; the caller owns it per level and drops unloaded carriages.
+     *
+     * <p>While the streak runs the whole group shares one start tick — the <b>latest</b> start of
+     * its carriages ({@link Math#max}), and a carriage with no entry counts as starting now. That
+     * {@code max} is deliberate: a carriage freshly coupled in, still attended by its own driver,
+     * restarts the window for the merged consist instead of being braked the second it is hooked
+     * on. Never use {@code min}: that would let a long-unattended car drag a just-attended one
+     * straight into a latch.
+     */
+    public static boolean advanceGrace(Map<UUID, Long> unattendedSince, Consist consist,
+                                       boolean unattended, boolean reset, boolean latched,
+                                       long nowTick, long graceTicks) {
+        List<UUID> ids = consist.carriageIds();
+        if (ids.isEmpty()) {
+            return false;
+        }
+        if (reset || latched || !unattended) {
+            clearGrace(unattendedSince, consist);
+            return false;
+        }
+        long groupStart = Long.MIN_VALUE;
+        for (UUID id : ids) {
+            // A carriage with no entry started being unattended right now, so it resets the group.
+            groupStart = Math.max(groupStart, unattendedSince.getOrDefault(id, nowTick));
+        }
+        for (UUID id : ids) {
+            unattendedSince.put(id, groupStart);
+        }
+        if (nowTick - groupStart >= graceTicks) {
+            // The latch takes over from here, so the timers start over after any release.
+            clearGrace(unattendedSince, consist);
+            return true;
+        }
+        return false;
     }
 
     /** Initial observation establishes a baseline; any subsequent raw signal-level change is an edge. */

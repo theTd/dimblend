@@ -5,11 +5,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dimblend.TestSourceTree;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -98,6 +100,27 @@ class SodiumRiftShaderSourceTest {
                 "the same 7.5-block margin as VolumetricRiftMath.SECTION_CENTER_MARGIN");
         assertTrue(injected.contains("dimblendRiftKeeps(u_RiftMode, dimblendNear, dimblendRift.x > 0.5)"));
         assertEquals(7.5F, VolumetricRiftMath.SECTION_CENTER_MARGIN, 1.0E-6F);
+    }
+
+    @Test
+    void bothTerrainPassesUseTheSameHalfOpenCameraRelativeZStrip() throws IOException {
+        var window = new dimblend.client.mirage.MirageDisplayWindow(-4, 4);
+        VolumetricRiftState.setDisplayWindow(window, 0.5);
+        try {
+            for (int mode : new int[]{VolumetricRiftMath.MODE_NEAR_REAL, VolumetricRiftMath.MODE_NEAR_MIRAGE}) {
+                VolumetricRiftState.setMode(mode);
+                assertEquals(-64.5f, VolumetricRiftState.style()[0]);
+                assertEquals(79.5f, VolumetricRiftState.style()[1]);
+            }
+            String real = SodiumRiftShaderSource.inject(false, FRAGMENT);
+            assertNotNull(real);
+            assertTrue(real.contains("v_WorldRel.z >= u_RiftStyle.x && v_WorldRel.z < u_RiftStyle.y"));
+            assertTrue(real.contains("(u_RiftMode != 1 || dimblendCovered)"));
+            String mirage = Files.readString(TestSourceTree.mainFile("resources/assets/dimblend/shaders/core/mirage_terrain.fsh"));
+            assertTrue(mirage.contains("u_RiftMode == 3 && (v_WorldRel.z < u_RiftStyle.x || v_WorldRel.z >= u_RiftStyle.y)"));
+        } finally {
+            VolumetricRiftState.deactivate();
+        }
     }
 
     @Test
@@ -191,6 +214,61 @@ class SodiumRiftShaderSourceTest {
         assertTrue(main.contains("clip.w <= 0.0 || abs(clip.z) > clip.w"));
         assertTrue(main.contains("gl_FragDepth = 0.5 * (clip.z / clip.w) + 0.5"));
         assertTrue(main.contains("fragColor = vec4(color, 1.0)"));
+        // Item 6: the reverse warning film must stay translucent so the starfield doorway behind
+        // it is still visible; the alpha is baked into the shader (no uniform, by design).
+        assertTrue(main.contains("fragColor.a = 0.60;"),
+                "the reverse film must resolve to 0.60 alpha after the opaque base assignment");
+    }
+
+    /**
+     * P0 regression: a {@code @Inject(at = RETURN, cancellable = true)} + {@code setReturnValue}
+     * pair on Sodium's {@code parseShader} does not just replace the value — Sponge Mixin treats
+     * the cancellation as the end of the method, so every {@code RETURN} handler of lower priority
+     * (e.g. {@code dimblend_antimoire}'s, or any other mod wrapping the parsed shader) is skipped.
+     * The hook must therefore stay a MixinExtras {@code @ModifyReturnValue} that hands the original
+     * value straight back whenever it has nothing to rewrite.
+     */
+    @Test
+    void parserHookWrapsTheReturnValueInsteadOfCancellingIt() throws IOException {
+        Path mixin = TestSourceTree.mainFile(
+                "java/dimblend/mixin/sodium/ShaderParserInjectionMixin.java");
+        Assumptions.assumeTrue(Files.isRegularFile(mixin), "source tree not available: " + mixin);
+        String code = stripComments(Files.readString(mixin));
+
+        assertTrue(code.contains("import com.llamalad7.mixinextras.injector.ModifyReturnValue;"),
+                "the hook must be a MixinExtras @ModifyReturnValue");
+        assertTrue(code.contains("@ModifyReturnValue("), "the injection annotation itself is required");
+        // The descriptor is written as two concatenated literals in the source, so pin both halves.
+        assertTrue(code.contains(
+                        "parseShader(Ljava/lang/String;Lnet/caffeinemc/mods/sodium/client/gl/shader/ShaderConstants;)"),
+                "the hook must target parseShader(String, ShaderConstants)");
+        assertTrue(code.contains("Lnet/caffeinemc/mods/sodium/client/gl/shader/ShaderParser$ParsedShader;"),
+                "the descriptor must resolve to the ParsedShader return type, not the void overload");
+        assertTrue(code.contains("private static ShaderParser.ParsedShader dimblend$injectRiftMask("),
+                "the handler must return the parsed shader directly");
+
+        assertFalse(code.contains("cancellable"),
+                "cancellable RETURN injections short-circuit every lower-priority RETURN handler");
+        assertFalse(code.contains("setReturnValue"),
+                "setReturnValue is the short-circuiting write; the handler must return the value");
+        assertFalse(code.contains("CallbackInfoReturnable"),
+                "the @Inject callback API must not come back to this hook");
+        assertFalse(code.contains("@Inject"),
+                "@Inject at RETURN is exactly the short-circuit this regression pins");
+
+        // Semantics that must survive the rewrite: the bridge still hears about every outcome and
+        // the rewritten shader keeps Sodium's include ids.
+        for (String call : List.of("notePresent(", "noteAnchor(", "noteFailure(", "noteInjection(")) {
+            assertTrue(code.contains("SodiumRiftBridge." + call), "bridge must still report " + call);
+        }
+        assertTrue(code.contains("new ShaderParser.ParsedShader(injected, original.includeIds())"),
+                "the rewritten shader must retain the original include ids");
+    }
+
+    /** Drops block and line comments so a doc mention of a banned API cannot fake a pass. */
+    private static String stripComments(String text) {
+        return Pattern.compile("/\\*.*?\\*/", Pattern.DOTALL).matcher(text).replaceAll("")
+                .replaceAll("(?m)//.*$", "");
     }
 
     private static List<Path> riftCopies() {

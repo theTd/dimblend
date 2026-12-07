@@ -67,13 +67,19 @@ class TrainConduitRulesTest {
     }
 
     @Test
-    void statusPriorityIsFrameThenObstructedThenDrainThenWater() {
+    void statusPriorityIsFrameThenDrainThenObstructedThenWater() {
         assertSame(TrainConduitStatus.NO_FRAME, TrainConduitRules.resolve(41, true, false, 0));
         assertSame(TrainConduitStatus.NO_FRAME, TrainConduitRules.resolve(0, false, true, 500));
-        assertSame(TrainConduitStatus.OBSTRUCTED, TrainConduitRules.resolve(42, true, false, 0),
-                "框架满但内部被挡：先报遮挡，再报分液池");
+        assertSame(TrainConduitStatus.NO_DRAIN, TrainConduitRules.resolve(42, true, false, 0),
+                "框架满但没有分液池：必须先报缺池子，内圈被挡也得等池子装上再说");
+        assertSame(TrainConduitStatus.NO_DRAIN, TrainConduitRules.resolve(42, true, false, 100_000),
+                "池子缺失压过一切后续条件（内圈、水位都不该先报）");
         assertSame(TrainConduitStatus.NO_DRAIN, TrainConduitRules.resolve(42, false, false, 0),
                 "没分液池就说缺水会误导（先修池子）");
+        assertSame(TrainConduitStatus.OBSTRUCTED, TrainConduitRules.resolve(42, true, true, 100),
+                "池子装好了才轮到内圈遮挡（水够也要先清障碍）");
+        assertSame(TrainConduitStatus.OBSTRUCTED, TrainConduitRules.resolve(42, true, true, 0),
+                "内圈遮挡压过缺水：先报能看见的那一项");
         assertSame(TrainConduitStatus.NO_WATER, TrainConduitRules.resolve(42, false, true, 9),
                 "9 mB 不够一次 10 mB 的整付");
         assertSame(TrainConduitStatus.ACTIVE, TrainConduitRules.resolve(42, false, true, 10),
@@ -93,6 +99,8 @@ class TrainConduitRulesTest {
 
     @Test
     void statusOrdinalsAreStableForSync() {
+        // 这一段钉的是「同步编码」，不是判定优先级：resolve 的顺序已改成
+        // NO_FRAME → NO_DRAIN → OBSTRUCTED → NO_WATER，而常量声明顺序必须保持原样。
         TrainConduitStatus[] values = TrainConduitStatus.values();
         assertEquals(5, values.length);
         assertEquals(TrainConduitStatus.NO_FRAME, values[0]);

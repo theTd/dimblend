@@ -37,6 +37,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * Bogey ticks only collect samples. The level's post-tick scans a complete fleet, using actual
  * carriage/coupler topology and current Sable player attachments.
  * Latches are scoped to connected consists; any raw redstone level change resets that whole consist.
+ *
+ * <p>Batch 1205: the unattended latch waits {@code trainDeadmanGraceSeconds} (default 8 s,
+ * 0 = immediate) after a fast consist loses every onboard player. The wait is per carriage (so a
+ * re-coupled, still-attended carriage restarts the whole group's window via max-of-starts) and
+ * completely silent — no action bar, no warning sound. The Dragon Chase ender latch
+ * ({@link #latchConsist}) deliberately bypasses it and stays instant.
  */
 public final class TrainDeadmanBrake {
     private static final int CHECK_INTERVAL_TICKS = 10;
@@ -87,6 +93,11 @@ public final class TrainDeadmanBrake {
     private static final class Fleet {
         final Map<PhysicsBogeyBlockEntity, Sample> samples = new WeakHashMap<>();
         final Map<PhysicsBogeyBlockEntity, Integer> lastSignal = new WeakHashMap<>();
+        /**
+         * 无人值守宽限计时（per-carriage，carriage UUID → 本段连续无人值守的起始 tick）。
+         * 与 {@link #FLEETS} 同生命周期：维度卸载、停服、关开关、编组解散/车厢卸载即清。
+         */
+        final Map<UUID, Long> unattendedSince = new HashMap<>();
     }
 
     /** Called only when Simurail (and its required Sable dependency) is installed. */
@@ -435,6 +446,11 @@ public final class TrainDeadmanBrake {
         }
         Set<UUID> ender = enderLatched(level.dimension());
         if (!Config.TRAIN_DEADMAN_BRAKE.get()) {
+            Fleet off = FLEETS.get(level);
+            if (off != null) {
+                // 关开关=全部解除：宽限计时一并作废，下次开启重新计时。
+                off.unattendedSince.clear();
+            }
             if (ender.isEmpty()) {
                 if (LATCHED.remove(level.dimension()) != null) {
                     DeadmanLatchPayload.sendToDimension(level, Set.of());
@@ -493,8 +509,36 @@ public final class TrainDeadmanBrake {
         }
         var consists = TrainDeadmanMath.cluster(snapshotCarriages(level, fleet));
         Set<UUID> previous = latchedCarriages(level.dimension());
+        // A raw redstone level change ends the streak even on a non-scan tick (the release may
+        // land between scans), so the next streak must start its full grace window from scratch.
+        if (!signalChanges.isEmpty()) {
+            for (TrainDeadmanMath.Consist consist : consists) {
+                if (consist.carriageIds().stream().anyMatch(signalChanges::contains)) {
+                    TrainDeadmanMath.clearGrace(fleet.unattendedSince, consist);
+                }
+            }
+        }
+        Set<UUID> graceReady = new HashSet<>();
+        if (scan) {
+            long graceTicks = TrainDeadmanMath.graceTicks(Config.TRAIN_DEADMAN_GRACE_SECONDS.get());
+            Set<UUID> present = new HashSet<>();
+            for (TrainDeadmanMath.Consist consist : consists) {
+                present.addAll(consist.carriageIds());
+                boolean consistLatched = consist.carriageIds().stream().anyMatch(previous::contains);
+                boolean reset = consist.carriageIds().stream().anyMatch(signalChanges::contains);
+                // Silent grace: the only new condition on the way to a latch. Nothing is
+                // announced during the window; an ender latch (latchConsist) never comes here.
+                if (TrainDeadmanMath.advanceGrace(fleet.unattendedSince, consist,
+                        TrainDeadmanMath.isUnattended(consist, occupiedCarriages),
+                        reset, consistLatched, now, graceTicks)) {
+                    graceReady.addAll(consist.carriageIds());
+                }
+            }
+            // Unloaded carriages leave the snapshot entirely, so their streak dies with the chunk.
+            fleet.unattendedSince.keySet().retainAll(present);
+        }
         Set<UUID> next = TrainDeadmanMath.updateLatches(previous, consists, signalChanges,
-                consist -> scan && TrainDeadmanMath.isUnattended(consist, occupiedCarriages));
+                consist -> scan && graceReady.containsAll(consist.carriageIds()));
         if (!next.equals(previous)) {
             applyLatch(level, next);
         }

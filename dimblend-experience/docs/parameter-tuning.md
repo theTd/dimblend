@@ -1,23 +1,31 @@
 # Parameter Tuning
 
 Open the live panel with `/dbx tune` or the unbound **Parameter Tuning** key in
-Controls. Changing server settings requires permission level 2. The screen does
-not pause the game. Labels, descriptions, validation and status messages support
-English (`en_us`) and Simplified Chinese (`zh_cn`) through Minecraft's language
-selection.
+Controls. Anyone may open it and edit: the panel is a shared server control
+surface, not an operator tool, so there is no permission-level gate (the
+Performance checklist keeps its own level-2 check). The screen does not pause the
+game. Labels, descriptions, validation and status messages ship in English
+(`en_us`), Simplified Chinese (`zh_cn`) and Traditional Chinese (`zh_tw`)
+through Minecraft's language selection.
 
-Validated numeric input is submitted after a short typing delay. Checkboxes,
-steppers and per-setting resets apply immediately. Each request edits one setting;
-the server validates bounds and precision, saves it, then broadcasts the current
-values. Changes also reach other open panels and client-side coupler prediction.
-Missing optional mods leave their controls disabled.
+Every edit is a local draft. **Confirm** sends one batch that the server applies
+as a single transaction (bounded values are validated, every owner's config is
+saved once, and a failure rolls the whole batch back); **Cancel** or a second
+Esc discards the drafts. The status line counts unconfirmed changes. Missing
+optional mods leave their controls disabled.
+
+There are now 54 server-owned options (the bulk on the main page, the rest on
+carwash, dragon chase, spyglass and Sable sub-pages) plus two client-only
+switches that never leave this machine: **sky time trace** and **band rift
+visuals** (`bandRiftVisual`, default on; the latter also lives in
+`config/dimblend-bandrift.toml`).
 
 | Setting | Default | Valid values | Owner |
 | --- | --- | --- | --- |
 | Train shaking draw interval | 1.0 seconds | 0 = disabled; 0.2-32.0, step 0.1 (picks one random bogey per Sable) | experience |
 | Train additional lateral force | 100 pN | 0-1000, step 1 | experience |
 | Bogie redstone signal cap | 1 | 1-15, step 1; signals above the cap are clamped to it, 15 restores vanilla scaling | experience |
-| Deadman brake radius | 32 | 8-128 blocks, step 1; rotating only: a moving consist with nobody within this radius of its nearest bogie force-brakes that consist; any raw redstone level change on any bogie releases its entire connected consist | experience |
+| Unattended brake grace | 8.0 seconds | 0.0-30.0, step 0.1; rotating only: a moving consist (>4 m/s on any bogie) with no living, non-spectator player Sable-mounted on any of its carriages must stay unattended for this long before the whole consist force-brakes. Completely silent; getting back on board, dropping to ≤4 m/s or any raw redstone level change on any bogie resets it; a freshly coupled carriage takes the group's latest start (max), never braked on hooking. 0 = brake on the first scan. The Dragon Chase ender latch ignores it. Applies live | experience |
 | Bogie roll torque cap | 5000 | 0-10000000, step 1; 0 = no roll spring (cars rest on the 15° roll stop) | simurail |
 | Dirtiness probability multiplier | 0.5 | 0.00-1.00, step 0.01; 0 = no soiling draws | carwash |
 | Allow coupler redstone activation | true | Checkbox; the panel shows the positive "allow" meaning, so the config key `couplerRedstone` is inverted (default false) | experience |
@@ -37,6 +45,8 @@ Missing optional mods leave their controls disabled.
 | Radio End voice volume | 0.75 | 0.00-2.00, step 0.01; 0.5 = former hard-coded loudness, 0 = no voices (music not ducked) | radio |
 | Radio acoustic simulation intensity | 1.00 | 0.00-2.00, step 0.01; 0 = no simulated echo | radio |
 | Experience clear ratio on respawn | 1.00 | 0.00-1.00, step 0.01; rotating dimension only, ignores keepInventory, no experience orb drops | experience |
+| Keep inventory on death | on | Checkbox; the server mirrors this value into the vanilla `keepInventory` game rule for every dimension. The config key `keepInventory` is the single source of truth | experience |
+| Shear pin / overstress clutch recipes | off | Checkbox; on keeps `create:cutting/shaft` (shear pin) and `dimblend_craft:overstress_clutch_from_deepsilver` (overstress clutch), off removes both from the recipe table and neither item has any other source. Needs `dimblend_craft`. The recipe table is rebuilt only on a datapack reload, so **this needs `/reload` (or a world reopen) to take effect** — the panel never hot-swaps recipes | experience |
 | Rotating monster density (% of vanilla) | 50 | 0-100, step 1; 100 = vanilla density, 0 = no covered monster spawns; natural spawns scale the global cap and keep each spawn with probability p, spawner/trial spawner/structure/chunk generation/patrol/reinforcement cancel with 1-p; bosses and player-caused spawns are never suppressed; other dimensions unaffected | experience |
 | Item drain growth boost water cost | 20 mB | 0-1500, step 1; drained per successful boost, 0 = free | experience |
 | Connectable carriages a surface station may generate | 6 | 3-11, step 1; R6 gate. Counts force-loaded Sable structures containing chassis-frame blocks (`dimblend_blocks:creative_copycat_panel` / `creative_copycat_slab` / `creative_clean_copycat_slab`), across every level of the save, this mod's own pre-placed cars included. At or above the limit the surface station skips its free carriage chassis; the new-world power chassis at X=32 is not limited | experience |
@@ -82,7 +92,7 @@ chunk reloads and vehicle assembly retain activation. Iris still disables this r
 
 The Sable page includes ten **experience-owned, server-authoritative** options.
 Edits persist in `serverconfig/dimblend_experience-server.toml` and broadcast to
-all clients through the tuning snapshot (protocol 32, 64-bit availability mask).
+all clients through the tuning snapshot (protocol 37, 64-bit availability mask).
 Option identifiers and snapshot acknowledgements use a shared UTF-8 wire limit of
 `TuningOption.MAX_ID_LENGTH = 64` characters.
 
@@ -362,13 +372,33 @@ Radio follows the same pattern through `dimblend.radio.api.RadioTuning` and its
 own `serverconfig/dimblend_radio-server.toml`. Its settings are heard on each
 client, so remote clients also apply the broadcast radio values in memory
 (NeoForge already sends the config at login). The snapshot carries one value
-per option, so each added or removed option bumps the protocol version (now `35`; the
-option and acknowledgement UTF-8 wire limit is 64 characters; see the
+per option, so each added or removed option bumps the protocol version (now `37`;
+the option and acknowledgement UTF-8 wire limit is 64 characters; see the
 performance checklist below). v35 removes the retired **Brake sound speed threshold**:
 batch 1204 replaced the one-shot speed gate with the consist-level 4 m/s start / 2 m/s
 fade state machine (`TrainBrakeSoundState`), so the rule is a constant and no longer
 tunable; the old `trainBrakeSoundSpeedThreshold` key is dropped from the server
-config on load like every removed key.
+config on load like every removed key. v36 added the draft/confirm batch transaction.
+v37 (batch 1205) drops **Deadman brake radius** — it never had a reader, because
+attendance is a pure Sable mount (a player standing or riding on the consist) — and
+appends **Unattended brake grace** and **Shear pin recipes** at the tail. New options
+may only be appended: the snapshot carries one value per ordinal, so inserting one in
+the middle would shift every older option on the wire.
+
+### When a change takes effect
+
+Almost every option is read at the moment it is used, so it applies live: the
+capture samples for shake/force, the per-physics-step reads for roll torque, the
+next one-second carwash settlement, the next spawn/structure generation for the
+monster density and station limit, the next block tick for flags, the next
+frame/level tick for headlights and void fit, and the next tick for overload and
+portable-engine limits. Dragon Chase values are read live through its `api`.
+Two exceptions:
+
+- **Health multiplier** is fixed at spawn; existing generations keep their health.
+- **Shear pin / overstress clutch recipes** needs `/reload` (or a world reopen):
+  the recipe table only exists per datapack reload and the panel deliberately
+  does not hot-swap it or broadcast a recipe payload.
 
 Dragon Chase follows the same pattern through
 `dimblend.dragonchase.api.DragonChaseTuning` and its own
@@ -471,10 +501,10 @@ largest tick stall first, from the 2026-10 TrainTripWorld spark captures.
 
 The JVM steps run in the process they describe: in singleplayer only the
 server's results are shown (same JVM); a client connected to a remote server
-also lists its own collector, heap and memory. Server steps and the spark fix use
-the same permission gate as the panel (level 2) and travel on two extra payloads
-(`perf_check_request`, `perf_check_report`), which also bumped the tuning
-protocol version (now `27`, see above). The thresholds live in `PerfRules` and are unit-tested;
+also lists its own collector, heap and memory. The checklist keeps its own
+permission gate (level 2, independent of the now-open tuning panel) and travels
+on two extra payloads (`perf_check_request`, `perf_check_report`), which also
+bumped the tuning protocol version (now `37`, see above). The thresholds live in `PerfRules` and are unit-tested;
 `PerfChecklistTranslationsTest` checks both languages cover every step, advice
 and fix label.
 
@@ -507,6 +537,7 @@ Run `gradlew.bat :dimblend-experience:build :dimblend-carwash:build` with JDK 21
 Tests cover numeric bounds and precision, translations, configurable grime and
 force math, and clearing diesel overload state without changing its RPM state.
 
-In game, check both languages and GUI scales, persistence after reconnect,
-permission rejection, each rule's live effect, and the disabled carwash row when
+In game, check all three languages and GUI scales, persistence after reconnect,
+the confirm/cancel draft flow (including a failed batch's rollback), each rule's
+live effect, the checklist's level-2 rejection, and the disabled carwash row when
 carwash is absent. Test worlds should enable cheats for permission level 2.

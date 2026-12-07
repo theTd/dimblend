@@ -1,7 +1,9 @@
 package dimblend.experience.tuning;
 
 import dimblend.experience.Config;
+import net.minecraft.server.MinecraftServer;
 import net.neoforged.fml.ModList;
+import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
 public final class TuningSettings {
     public static boolean available(TuningOption option) {
@@ -31,7 +33,8 @@ public final class TuningSettings {
             case SHAKE_INTERVAL -> Config.TRAIN_SHAKE_INTERVAL_SECONDS.get();
             case SHAKE_FORCE -> Config.TRAIN_SHAKE_FORCE_PN.get();
             case BRAKE_SIGNAL_CAP -> Config.TRAIN_BRAKE_SIGNAL_CAP.get();
-            case DEADMAN_RADIUS -> Config.TRAIN_DEADMAN_RADIUS.get();
+            case DEADMAN_GRACE_SECONDS -> Config.TRAIN_DEADMAN_GRACE_SECONDS.get();
+            case SHEAR_PIN_RECIPES -> Config.SHEAR_PIN_RECIPES_ENABLED.get() ? 1.0D : 0.0D;
             case BOGIE_ROLL_TORQUE -> available(option) ? SimurailTuningBridge.get() : option.defaultValue();
             case SOILING_MULTIPLIER -> available(option) ? CarwashTuningBridge.get() : option.defaultValue();
             case COUPLER_REDSTONE -> Config.COUPLER_REDSTONE.get() ? 0.0D : 1.0D;
@@ -72,6 +75,8 @@ public final class TuningSettings {
                     DRAGON_CHASE_FIREBALL_DAMAGE_THRESHOLD, DRAGON_CHASE_DAMAGE_CAP_PERCENT,
                     DRAGON_CHASE_KEEP_AWAY_DISTANCE, DRAGON_CHASE_REVEAL_END_REGION ->
                     available(option) ? DragonChaseTuningBridge.get(option) : option.defaultValue();
+            // Projected onto the vanilla keepInventory game rule by KeepInventoryConfigSync.
+            case KEEP_INVENTORY -> Config.KEEP_INVENTORY.get() ? 1.0D : 0.0D;
         };
     }
 
@@ -91,6 +96,46 @@ public final class TuningSettings {
         } else {
             applyExperience(option, value);
             Config.save();
+            // Single-option compatibility path (no production panel caller since the batch UI landed):
+            // keep the game rule in step instead of leaving it until the next reload.
+            if (option == TuningOption.KEEP_INVENTORY) {
+                KeepInventoryConfigSync.push(ServerLifecycleHooks.getCurrentServer());
+            }
+        }
+    }
+
+    /**
+     * Stage one value in memory without persisting anything. The batch transaction calls this for
+     * every option first, so a later failure can still restore the captured originals.
+     */
+    static void stage(TuningOption option, double value) {
+        if (!option.isValid(value) || !available(option)) {
+            throw new IllegalArgumentException("Invalid or unavailable tuning option");
+        }
+        switch (option.owner()) {
+            case EXPERIENCE -> applyExperience(option, value);
+            case SABLE -> SableTuningBridge.stage(option, value);
+            case SIMURAIL -> SimurailTuningBridge.stage(value);
+            case CARWASH -> CarwashTuningBridge.stage(value);
+            case DRAGON_CHASE -> DragonChaseTuningBridge.stage(option, value);
+        }
+    }
+
+    /** Persists every staged value of one owner with a single config save. Server thread. */
+    static void persist(TuningOption.Owner owner) {
+        switch (owner) {
+            case EXPERIENCE -> Config.save();
+            case SABLE -> SableTuningBridge.persist();
+            case SIMURAIL -> SimurailTuningBridge.persist();
+            case CARWASH -> CarwashTuningBridge.persist();
+            case DRAGON_CHASE -> DragonChaseTuningBridge.persist();
+        }
+    }
+
+    /** Runtime projection that cannot be expressed by the config file itself. Server thread. */
+    static void project(TuningOption.Owner owner, MinecraftServer server) {
+        if (owner == TuningOption.Owner.SABLE) {
+            SableTuningBridge.project(server);
         }
     }
 
@@ -101,7 +146,8 @@ public final class TuningSettings {
             case SHAKE_INTERVAL -> Config.TRAIN_SHAKE_INTERVAL_SECONDS.set(value);
             case SHAKE_FORCE -> Config.TRAIN_SHAKE_FORCE_PN.set((int) value);
             case BRAKE_SIGNAL_CAP -> Config.TRAIN_BRAKE_SIGNAL_CAP.set((int) value);
-            case DEADMAN_RADIUS -> Config.TRAIN_DEADMAN_RADIUS.set(value);
+            case DEADMAN_GRACE_SECONDS -> Config.TRAIN_DEADMAN_GRACE_SECONDS.set(value);
+            case SHEAR_PIN_RECIPES -> Config.SHEAR_PIN_RECIPES_ENABLED.set(enabled);
             case COUPLER_REDSTONE -> Config.COUPLER_REDSTONE.set(!enabled);
             case COUPLER_SURVIVAL -> Config.ALLOW_SURVIVAL_COUPLER_INTERACTION.set(enabled);
             case LIMITED_WATER -> Config.LIMITED_WATER.set(enabled);
@@ -129,6 +175,7 @@ public final class TuningSettings {
             case ROTATING_MONSTER_CAP -> Config.ROTATING_MONSTER_DENSITY.set(value / 100.0D);
             case ITEM_DRAIN_GROWTH_COST -> Config.ITEM_DRAIN_GROWTH_COST_MB.set((int) value);
             case STATION_CARRIAGE_LIMIT -> Config.STATION_CARRIAGE_LIMIT.set((int) value);
+            case KEEP_INVENTORY -> Config.KEEP_INVENTORY.set(enabled);
             case BOGIE_ROLL_TORQUE, SOILING_MULTIPLIER -> { }
             // Owned by dimblend-dragonchase's server config; the bridge writes them on the server.
             case DRAGON_CHASE_SPEED_FLOOR_ENABLED, DRAGON_CHASE_GENERATION_SPEED_STEP,
@@ -142,10 +189,22 @@ public final class TuningSettings {
         }
     }
 
+    /**
+     * Item 28 bridge for {@code dimblend-craft}: it has no compile dependency on experience and
+     * reads this switch through {@code Class.forName} + reflection, so the method must stay
+     * public/static and must never throw.
+     *
+     * @return true only when the server config is loaded and the switch is on; false otherwise
+     */
+    public static boolean isShearPinRecipesEnabled() {
+        return Config.isLoaded() && Config.SHEAR_PIN_RECIPES_ENABLED.get();
+    }
+
     /** Optional owners' SERVER values are shown in the panel from the snapshot itself. */
     public static boolean hasClientRuntimeValue(TuningOption option) {
+        // KEEP_INVENTORY is a server game-rule projection: a remote client must never write its own copy.
         return !option.sable() && !option.dragonChase() && option != TuningOption.SOILING_MULTIPLIER
-                && option != TuningOption.BOGIE_ROLL_TORQUE;
+                && option != TuningOption.BOGIE_ROLL_TORQUE && option != TuningOption.KEEP_INVENTORY;
     }
 
     private TuningSettings() {

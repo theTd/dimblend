@@ -42,6 +42,11 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  *
  * <p>不加 {@code @GameTestHolder}：NeoForge 会按扫描数据自动注册所有带该注解的类，
  * 无 CDG 时加载本类即 NoClassDefFoundError；只由 DimBlend 在 CDG 在场时显式注册。</p>
+ *
+ * <p>本类同时承载 2026-12-07「同一格曲轴最多 1 台巨型柴油机出力」的运行时验证
+ * （{@link #twoHugeEnginesOnSameShaftOnlyOneOwns} / {@link #adjacentShaftsKeepTheirOwnEngine}）：
+ * 归属闸门与曲轴侧登记表都依赖 CDG 的真实方块实体，只能在 CDG 进 dev 运行时才注册，
+ * 复用本类的注册条件即可。</p>
  */
 @PrefixGameTestTemplate(false)
 public final class CdgPlacementGuardGameTests {
@@ -144,6 +149,116 @@ public final class CdgPlacementGuardGameTests {
                 helper.succeed();
             });
         });
+    }
+
+    // ------------------------------------------------------------------
+    // 单轴归属（2026-12-07「同一格曲轴最多 1 台巨型柴油机出力」）
+    // ------------------------------------------------------------------
+
+    /**
+     * 同一格曲轴上摆两台巨型机：只有主方向那台能拿到轴，第二台 {@code getShaft() == null}；
+     * 曲轴侧 {@code update(...)} 也只接受当前 owner，登记表恒 ≤ 1 条。
+     *
+     * <p>方向取 {@code PoweredEngineShaftBlockEntity#isEngineForConnectorDisplay} 固定顺序
+     * （{@code axis=Z} → UP、DOWN、EAST、WEST）里的 UP 与 EAST：UP 那台是主方向。
+     * 两台都没加油时 CDG 的 {@code tick()} 不会调 {@code update}，所以这里用引擎的世界坐标
+     * 手动调 {@code update} 模拟出力登记，验证曲轴侧硬不变量。</p>
+     *
+     * <p>模板 {@code train_conduit} 是 7×7×7 全空气，坐标直接用模板内相对坐标。</p>
+     */
+    @GameTest(template = "train_conduit", templateNamespace = "dimblend_experience", timeoutTicks = 100,
+            batch = "cdg_shaft_ownership")
+    public static void twoHugeEnginesOnSameShaftOnlyOneOwns(GameTestHelper helper) {
+        BlockPos shaftPos = new BlockPos(3, 3, 3);
+        BlockPos primaryPos = new BlockPos(3, 5, 3);  // UP 方向 = 连杆展示主方向
+        BlockPos secondaryPos = new BlockPos(5, 3, 3); // EAST 方向 = 非主方向
+        // 曲轴的 stillValid 要求 2 格外有朝向自己的巨型机，所以引擎先放、曲轴最后放
+        helper.setBlock(primaryPos, hugeEngine(Direction.DOWN));
+        helper.setBlock(secondaryPos, hugeEngine(Direction.WEST));
+        helper.setBlock(shaftPos, poweredShaft(Direction.Axis.Z));
+
+        helper.runAfterDelay(4, () -> {
+            PoweredEngineShaftBlockEntity shaft = shaftAt(helper, shaftPos);
+            HugeDieselEngineBlockEntity primary = engineAt(helper, primaryPos);
+            HugeDieselEngineBlockEntity secondary = engineAt(helper, secondaryPos);
+            helper.assertTrue(shaft != null, "precondition: powered engine shaft block entity");
+            helper.assertTrue(primary != null && secondary != null,
+                    "precondition: both huge engines must exist after setBlock");
+            helper.assertTrue(primary.getShaft() != null,
+                    "the UP engine is the connector-display primary and must own the shaft");
+            helper.assertTrue(secondary.getShaft() == null,
+                    "a second engine on the same shaft must be denied (getShaft == null)");
+            helper.assertTrue(shaft.engines.size() <= 1,
+                    "registry must never hold more than one engine, got " + shaft.engines.size());
+
+            // 曲轴侧收敛：第一台登记成功，第二台写不进登记表
+            shaft.update(helper.absolutePos(primaryPos), 1, 40.0F, 64.0F);
+            helper.assertTrue(shaft.engines.size() == 1,
+                    "first engine must register, got " + shaft.engines.size());
+            shaft.update(helper.absolutePos(secondaryPos), 1, 40.0F, 64.0F);
+            helper.assertTrue(shaft.engines.size() == 1,
+                    "second engine must be rejected by the shaft, got " + shaft.engines.size());
+            helper.assertTrue(shaft.engines.get(0).getFirst().equals(helper.absolutePos(primaryPos)),
+                    "the registered owner must still be the first engine");
+            helper.succeed();
+        });
+    }
+
+    /**
+     * 相邻两格曲轴各接 1 台巨型机：归属按格独立，不能被「同一格最多 1 台」误伤；
+     * 别格曲轴上的引擎也写不进本格登记表。
+     */
+    @GameTest(template = "train_conduit", templateNamespace = "dimblend_experience", timeoutTicks = 100,
+            batch = "cdg_shaft_ownership")
+    public static void adjacentShaftsKeepTheirOwnEngine(GameTestHelper helper) {
+        BlockPos leftShaft = new BlockPos(2, 3, 3);
+        BlockPos rightShaft = new BlockPos(3, 3, 3);
+        BlockPos leftEngine = new BlockPos(2, 5, 3);
+        BlockPos rightEngine = new BlockPos(3, 5, 3);
+        helper.setBlock(leftEngine, hugeEngine(Direction.DOWN));
+        helper.setBlock(rightEngine, hugeEngine(Direction.DOWN));
+        helper.setBlock(leftShaft, poweredShaft(Direction.Axis.Z));
+        helper.setBlock(rightShaft, poweredShaft(Direction.Axis.Z));
+
+        helper.runAfterDelay(4, () -> {
+            PoweredEngineShaftBlockEntity left = shaftAt(helper, leftShaft);
+            PoweredEngineShaftBlockEntity right = shaftAt(helper, rightShaft);
+            HugeDieselEngineBlockEntity leftOwner = engineAt(helper, leftEngine);
+            HugeDieselEngineBlockEntity rightOwner = engineAt(helper, rightEngine);
+            helper.assertTrue(left != null && right != null, "precondition: two powered engine shafts");
+            helper.assertTrue(leftOwner != null && rightOwner != null, "precondition: two huge engines");
+            helper.assertTrue(leftOwner.getShaft() != null, "left engine must own its own shaft");
+            helper.assertTrue(rightOwner.getShaft() != null, "right engine must own its own shaft");
+
+            left.update(helper.absolutePos(leftEngine), 1, 40.0F, 64.0F);
+            right.update(helper.absolutePos(rightEngine), 1, 40.0F, 64.0F);
+            helper.assertTrue(left.engines.size() == 1, "left shaft must hold exactly its own engine");
+            helper.assertTrue(right.engines.size() == 1, "right shaft must hold exactly its own engine");
+            left.update(helper.absolutePos(rightEngine), 1, 40.0F, 64.0F);
+            helper.assertTrue(left.engines.size() == 1,
+                    "an engine registered on another shaft must not enter this shaft's registry");
+            helper.succeed();
+        });
+    }
+
+    private static PoweredEngineShaftBlockEntity shaftAt(GameTestHelper helper, BlockPos rel) {
+        return helper.getLevel().getBlockEntity(helper.absolutePos(rel)) instanceof PoweredEngineShaftBlockEntity shaft
+                ? shaft : null;
+    }
+
+    private static HugeDieselEngineBlockEntity engineAt(GameTestHelper helper, BlockPos rel) {
+        return helper.getLevel().getBlockEntity(helper.absolutePos(rel)) instanceof HugeDieselEngineBlockEntity engine
+                ? engine : null;
+    }
+
+    private static BlockState hugeEngine(Direction facing) {
+        return CDGBlocks.HUGE_DIESEL_ENGINE.get().defaultBlockState()
+                .setValue(BlockStateProperties.FACING, facing);
+    }
+
+    private static BlockState poweredShaft(Direction.Axis axis) {
+        return CDGBlocks.POWERED_ENGINE_SHAFT.get().defaultBlockState()
+                .setValue(BlockStateProperties.AXIS, axis);
     }
 
     private static BlockState motor(Direction facing) {

@@ -169,6 +169,8 @@ void main() {
     // the mirage match the near terrain's light level (and what lets the far pass swap tables).
     color.rgb *= texture(Sampler2, v_Light).rgb;
 
+    // Complement of the Sodium near-real pass. Both bounds are camera-relative and half-open.
+    if (u_RiftMode == 3 && (v_WorldRel.z < u_RiftStyle.x || v_WorldRel.z >= u_RiftStyle.y)) discard;
     vec2 rift = dimblendEvalRift(v_WorldRel);
     if (u_RiftMode != 0) {
         // Flat section centre first: the mirage is baked per 16-block section, and a section wall

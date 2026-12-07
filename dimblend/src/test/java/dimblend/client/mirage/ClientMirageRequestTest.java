@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import dimblend.mirage.MirageCapGeometry;
 import dimblend.mirage.MirageChunkKey;
@@ -152,6 +153,196 @@ class ClientMirageRequestTest {
         assertFalse(MirageRequestPlanner.streamActive(0L, 500L), "nothing received yet");
         assertTrue(MirageRequestPlanner.streamActive(100L, 159L), "59 ticks later: still streaming");
         assertFalse(MirageRequestPlanner.streamActive(100L, 160L), "60 ticks later: silent again");
+    }
+
+    /**
+     * Item 9 gate: the tableau may only activate once the rows the player actually looks through
+     * (depth 0, the seam wall, then depth 1) have their full in-cap chunk set baked. Rows past the
+     * requested depth are not required — the server truncated the cap, so they will never arrive.
+     */
+    @Test
+    void theReadyGateNeedsTheFrontRowsOfTheRequestedCapAndNothingBeyondIt() {
+        int slabX = 4096;
+        int centerChunkZ = 5;
+        int depth = 4;
+        int halfWidth = 3;
+        byte west = MirageChunkKey.WEST_BAND_INTO_EAST;
+
+        assertTrue(ClientMirageManager.rowsComplete(west, slabX, centerChunkZ, depth, halfWidth, 1,
+                        inCapOfRows(west, slabX, centerChunkZ, depth, halfWidth, 1)),
+                "row 0 alone is enough for a depth-0 gate");
+        assertFalse(ClientMirageManager.rowsComplete(west, slabX, centerChunkZ, depth, halfWidth, 2,
+                        inCapOfRows(west, slabX, centerChunkZ, depth, halfWidth, 1)),
+                "the depth-1 gate must wait for row 1");
+        assertTrue(ClientMirageManager.rowsComplete(west, slabX, centerChunkZ, depth, halfWidth, 2,
+                        inCapOfRows(west, slabX, centerChunkZ, depth, halfWidth, 2)),
+                "rows 0 and 1 complete: the depth-1 gate opens");
+
+        // Asking for more rows than the cap holds must clamp to the cap, never look past it.
+        assertTrue(ClientMirageManager.rowsComplete(west, slabX, centerChunkZ, depth, halfWidth, 99,
+                        inCapOfRows(west, slabX, centerChunkZ, depth, halfWidth, depth)),
+                "rows past the requested depth were never generated and cannot be required");
+        assertFalse(ClientMirageManager.rowsComplete(west, slabX, centerChunkZ, depth, halfWidth, 99,
+                        inCapOfRows(west, slabX, centerChunkZ, depth, halfWidth, depth - 1)),
+                "the last requested row is still part of the gate");
+
+        // The reverse side walks the other way: row 0 is the chunk just west of the seam.
+        byte east = MirageChunkKey.EAST_BAND_INTO_WEST;
+        assertTrue(ClientMirageManager.rowsComplete(east, slabX, centerChunkZ, depth, halfWidth, 1,
+                        inCapOfRows(east, slabX, centerChunkZ, depth, halfWidth, 1)),
+                "the reverse side uses seamChunkX - 1 - row");
+        assertFalse(ClientMirageManager.rowsComplete(east, slabX, centerChunkZ, depth, halfWidth, 1,
+                        inCapOfRows(west, slabX, centerChunkZ, depth, halfWidth, 1)),
+                "west-side chunks must not satisfy the east-side gate");
+
+        // Trimmed corners are never demanded: the server never generated them, so a presence
+        // function that reports them (and only them) as missing must still open the gate.
+        MirageRequestPlanner.Presence corners = (chunkX, chunkZ) -> MirageCapGeometry.inCap(
+                slabX, west, centerChunkZ, depth, halfWidth, chunkX, chunkZ);
+        assertTrue(ClientMirageManager.rowsComplete(west, slabX, centerChunkZ, depth, halfWidth, 1, corners),
+                "a trimmed corner reported missing must not block the gate");
+    }
+
+    private static final byte WEST = MirageChunkKey.WEST_BAND_INTO_EAST;
+    private static final byte EAST = MirageChunkKey.EAST_BAND_INTO_WEST;
+
+    @Test
+    void approachAndRetreatPreserveCertifiedWidthUntilBothNewWingsBake() {
+        var before = inCapOfRows(WEST, 4096, 0, 2, 8, 2);
+        var visible = MirageDisplayWindow.select(null, 4096, WEST, 0, 2, 8, 0, false, false, before);
+        assertEquals(new MirageDisplayWindow(-8, 8), visible);
+        var wider = inCapOfRows(WEST, 4096, 0, 4, 10, 2);
+        for (double distance : new double[]{191.9, 192.1, 191.9}) {
+            var shape = MirageCapGeometry.capShape(distance, 12);
+            visible = MirageDisplayWindow.select(visible, 4096, WEST, 0, shape.depthX(), shape.halfWidthZ(),
+                    0, false, false, (x,z) -> z != 10 && wider.has(x,z));
+            assertEquals(new MirageDisplayWindow(-8, 8), visible);
+            assertFalse(visible.contains(10), "the delayed wing keeps its ordinary wall");
+        }
+        visible = MirageDisplayWindow.select(visible, 4096, WEST, 0, 4, 10, 0, false, false, wider);
+        assertEquals(new MirageDisplayWindow(-10, 10), visible);
+    }
+
+    @Test
+    void zBoundaryRoundTripRetainsTheCertifiedStripAndProtectsTheUnbakedEdge() {
+        var baked = inCapOfRows(WEST, 4096, 0, 12, 12, 2);
+        MirageDisplayWindow visible = null;
+        for (double z : new double[]{15.9, 16.1, 15.9, 16.1}) {
+            int center = (int) Math.floor(z / 16);
+            visible = MirageDisplayWindow.select(visible, 4096, WEST, center, 12, 12, center, false, false, baked);
+            assertEquals(new MirageDisplayWindow(-12, 12), visible);
+            assertTrue(visible.relativeStart(z) <= 0 && visible.relativeEnd(z) > 0);
+            assertEquals((float) (208.0 - z), visible.relativeEnd(z), "chunk +13 is outside the mask");
+        }
+        assertNull(MirageDisplayWindow.select(visible, 4096, WEST, 40, 12, 12, 40, true, false, baked));
+    }
+
+    @Test
+    void crossingRequiresTheNewSidesBakedCoreEvenWhenTheOldSideIsWarm() {
+        var west = inCapOfRows(WEST, 4096, 0, 12, 12, 2);
+        assertEquals(new MirageDisplayWindow(-12,12),
+                MirageDisplayWindow.select(null, 4096, WEST, 0, 12, 12, 0, false, false, west));
+        assertNull(MirageDisplayWindow.select(null, 4096, EAST, 0, 12, 12, 0, true, true, west));
+        var prefetched = inCapOfRows(EAST, 4096, 0, 4, 5, 1);
+        var east = MirageDisplayWindow.select(null, 4096, EAST, 0, 12, 12, 0, false, true, prefetched);
+        assertEquals(new MirageDisplayWindow(-4, 4), east);
+        assertEquals(east, MirageDisplayWindow.select(east, 4096, EAST, 0, 12, 12, 0, false, false, prefetched));
+    }
+
+    @Test
+    void firstRowStaysVisibleAsThePassageClosesButAnEmptyOrSingleColumnCannotStartIt() {
+        var row0 = inCapOfRows(WEST, 4096, 0, 12, 12, 1);
+        assertNull(MirageDisplayWindow.select(null, 4096, WEST, 0, 12, 12, 0, true, false, (x,z) -> false));
+        assertNull(MirageDisplayWindow.select(null, 4096, WEST, 0, 12, 12, 0, true, false, (x,z) -> z == 0));
+        assertNull(MirageDisplayWindow.select(null, 4096, WEST, 0, 12, 12, 0, false, false, row0));
+        MirageDisplayWindow visible = null;
+        for (double open : new double[]{0.003, 0.002, 0.001, 0.0, 0.003}) {
+            visible = MirageDisplayWindow.select(visible, 4096, WEST, 0, 12, 12, 0, open > 0.002, false, row0);
+            assertEquals(new MirageDisplayWindow(-12, 12), visible);
+        }
+    }
+
+    @Test
+    void onlyThisSidesFrontProgressCanDeferItsMissingColumnRetry() {
+        var seam = new ClientMirageManager.Seam(4096);
+        var east = seam.request(EAST);
+        east.depth = 4;
+        east.halfWidth = 5;
+        east.centerChunkZ = 0;
+        var a = seam.request(WEST).retry;
+        var b = east.retry;
+        a.sent(1);
+        b.sent(1);
+        for (int now : new int[]{101, 201, 301}) {
+            seam.noteReceived(new MirageChunkKey(4096, EAST, 255, now / 100), now - 1);
+            assertEquals(now != 201, a.due(now), "A retries at 101 and 301 despite traffic on B");
+            if (a.due(now)) a.retried(now);
+        }
+        assertTrue(b.due(301), "even this side's progress cannot pass the hard retry deadline");
+        b.sent(301);
+        seam.noteReceived(new MirageChunkKey(6144, EAST, 383, 0), 398);
+        seam.noteReceived(new MirageChunkKey(4096, EAST, 252, 0), 398);
+        assertTrue(b.due(401), "foreign seams and deep rows do not refresh this front");
+        seam.noteReceived(new MirageChunkKey(4096, EAST, 255, -1), 399);
+        assertFalse(b.due(401));
+        assertTrue(b.due(459), "retry when this side's front has been quiet for 60 ticks");
+    }
+
+    @Test
+    void firstFrontBakeBeatsEvenAnEntireScanOfLoadedNeighbourRebakes() {
+        record Job(MirageChunkKey key, int section, boolean hasMesh, boolean loaded) {}
+        var request = new ClientMirageManager.Request();
+        request.centerChunkZ = 0;
+        request.depth = 12;
+        request.halfWidth = 12;
+        var queue = new MirageBakeQueue<Job>(job -> request.bakePriority(job.key(), job.hasMesh()));
+        var centerKey = new MirageChunkKey(4096, WEST, 256, 0);
+        for (int i = 0; i < 40; i++) queue.add(new Job(centerKey, i, true, true));
+        var row1 = new Job(new MirageChunkKey(4096, WEST, 257, 0), 0, false, false);
+        var wing = new Job(new MirageChunkKey(4096, WEST, 256, 12), 0, false, false);
+        var core = new Job(centerKey, 41, false, false);
+        queue.add(row1);
+        queue.add(wing);
+        queue.add(core);
+        assertEquals(core, queue.poll(Job::loaded));
+        assertEquals(wing, queue.poll(Job::loaded));
+        assertEquals(row1, queue.poll(Job::loaded));
+        assertTrue(queue.poll(Job::loaded).loaded());
+    }
+
+    @Test
+    void diagnosticsDescribeTheRequestedSideIncludingAMissingNegativeSectionY() {
+        var baked = ClientMirageManager.ColumnProgress.BAKED;
+        var missing = ClientMirageManager.ColumnProgress.MISSING;
+        var section = new ClientMirageManager.ColumnProgress(true, -3);
+        String ready = ClientMirageManager.describeRow(4096, WEST, 0, 4, 4, 0, z -> baked);
+        assertTrue(ready.contains("9/9/9 firstMissing=none"));
+        String cold = ClientMirageManager.describeRow(4096, EAST, 0, 4, 4, 0,
+                z -> z == -4 ? missing : z == 0 ? section : baked);
+        assertTrue(cold.contains("9/8/7 firstMissing=255,-4/payload"));
+        String baking = ClientMirageManager.describeRow(4096, EAST, 0, 4, 4, 1,
+                z -> z == 0 ? section : baked);
+        assertTrue(baking.contains("9/9/8 firstMissing=254,0/sectionY=-3"));
+        assertTrue(ClientMirageManager.describeRow(4096, EAST, 0, 4, 4, 0, z -> baked)
+                .contains("9/9/9 firstMissing=none"));
+    }
+
+    /** Presence of rows {@code 0..rows-1} under the cap, trimmed corners implicitly absent. */
+    private static MirageRequestPlanner.Presence inCapOfRows(byte side, int slabX, int centerChunkZ,
+            int depth, int halfWidth, int rows) {
+        Set<Long> present = new HashSet<>();
+        int seamChunkX = slabX >> 4;
+        for (int row = 0; row < rows; row++) {
+            int chunkX = side == MirageChunkKey.WEST_BAND_INTO_EAST
+                    ? seamChunkX + row : seamChunkX - 1 - row;
+            for (int dz = -halfWidth; dz <= halfWidth; dz++) {
+                int chunkZ = centerChunkZ + dz;
+                if (MirageCapGeometry.inCap(slabX, side, centerChunkZ, depth, halfWidth, chunkX, chunkZ)) {
+                    present.add(key(chunkX, chunkZ));
+                }
+            }
+        }
+        return (chunkX, chunkZ) -> present.contains(key(chunkX, chunkZ));
     }
 
     private static long key(int chunkX, int chunkZ) {

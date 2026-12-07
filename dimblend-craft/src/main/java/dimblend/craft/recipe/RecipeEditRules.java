@@ -236,8 +236,25 @@ public final class RecipeEditRules {
                 Set.of(ResourceLocation.parse("create:sequenced_assembly")), false));
 
         // —— 3.5 Create Diesel Generators ——
-        edits.add(modify("大型柴油引擎", "createdieselgenerators:huge_diesel_engine")
-                .slots(Set.of(1, 3), RecipeIngredient.item("eternal_starlight:golem_steel_ingot"))
+        // 2026-12-07：巨型柴油机合成里两格黄铜板改原版活塞（需求）。
+        // 上游 data/createdieselgenerators/recipe/crafting/huge_diesel_engine.json 已从 jar 逐字核实：
+        // pattern "AFA"/"SES"/"PBP"，key.S = {"tag": "c:plates/brass"}（图案里两处 S：第 4、6 槽），
+        // 其余 E=create:steam_engine、F=minecraft:flint_and_steel、A=create:andesite_alloy、
+        // P=create:fluid_pipe、B={"tag": "c:storage_blocks/brass"}（黄铜块，不在本次需求内）。
+        // 写成互斥的 {"item": "..."} 整值覆盖，tag 字段不残留。
+        //
+        // 必须与既有「A 位改格金锭」（原网格规则 slots 1、3，即两处 key.A）合并成同一条字段规则：
+        // RecipeEditApplicator 先匹配字段规则、命中即 continue，网格规则永远看不到这条配方
+        //（与 3.25.1 同一原因）。拆成两条会让旧的 A 规则静默失效，且规则表自检不允许这种矛盾。
+        //
+        // 走字段规则而不是 ModifyShapedGrid，是为了不重建成普通 ShapedRecipe 而丢掉额外字段
+        //（与 3.2 电动马达同理）。材料含可选 mod 的格金锭，声明 requiredItems：
+        // 开发实例缺 eternal_starlight 时整条规则跳过、保留上游配方，零解码错误。
+        edits.add(modifyFields("大型柴油引擎黄铜板改活塞",
+                "createdieselgenerators:crafting/huge_diesel_engine")
+                .setJson("key.A", "{\"item\": \"eternal_starlight:golem_steel_ingot\"}")
+                .setJson("key.S", "{\"item\": \"minecraft:piston\"}")
+                .requireItems("eternal_starlight:golem_steel_ingot")
                 .build());
         edits.add(modify("可控燃烧室", "createdieselgenerators:burner")
                 .slots(Set.of(7, 9), RecipeIngredient.item("eternal_starlight:golem_steel_ingot"))

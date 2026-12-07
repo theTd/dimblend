@@ -29,8 +29,12 @@ public final class SpyglassNetwork {
      * Version 8 also adds the {@link SpyglassBusyPayload} scan flag.
      *
      * <p>Version 9 adds multiplayer structure mark updates.
+     *
+     * <p>Version 10 widens {@link SpyglassBusyPayload} with the scan progress percentage (a
+     * trailing {@code VAR_INT}): a protocol-9 client would read that number as the prefix of the
+     * next packet, so the two versions must not talk to each other.
      */
-    private static final String PROTOCOL_VERSION = "9";
+    private static final String PROTOCOL_VERSION = "10";
 
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {

@@ -2,7 +2,9 @@
 
 // Band-rift membrane fragment stage.
 //
-// RiftOpen = (openFactor, solidRadius, glitchDensity, curtainAlpha)
+// RiftOpen = (openFactor, solidRadius, glitchDensity, layerAlpha)
+//   layerAlpha > 0: the membrane curtain's own alpha (fades on carriage overlap).
+//   layerAlpha < 0: a reverse-side red-film draw; |layerAlpha| is the film alpha (max 0.60).
 // RiftFx   = (chunkReady, burst, seed, bulge)
 // RiftTint = lane-tinted energy halo colour
 //
@@ -61,7 +63,8 @@ void main() {
     float open = clamp(RiftOpen.x, 0.0, 1.0);
     float solid = clamp(RiftOpen.y, 0.0, 1.4);
     float glitch = clamp(RiftOpen.z, 0.0, 1.0);
-    float curtain = clamp(RiftOpen.w, 0.0, 1.0);
+    float layerAlpha = RiftOpen.w;
+    float curtain = clamp(layerAlpha, 0.0, 1.0);
     float ready = RiftFx.x;
     float burst = clamp(RiftFx.y, 0.0, 1.0);
     float seed = RiftFx.z;
@@ -75,6 +78,18 @@ void main() {
     // Seamless Cartesian fBM (no atan -pi/+pi seam) animated in real seconds.
     float wobble = fbm2(n * 2.8 + vec2(seed * 3.1, -seconds * 0.55));
     float tear = radius * (0.78 + 0.55 * wobble);
+
+    if (layerAlpha < -0.001) {
+        // Reverse-side warning film. Negative RiftOpen.y (< -0.5) tints the full exposed vault
+        // doorway while S2 is inactive (no cloaking shell has hidden the outer gate cells yet).
+        // Non-negative RiftOpen.y tints the torn membrane hole (tear < solid) in membrane fallback
+        // mode. The membrane's own discard below must NOT run here.
+        if (RiftOpen.y < -0.5 || tear < solid) {
+            fragColor = vec4(0.86, 0.055, 0.045, -layerAlpha) * ColorModulator;
+            return;
+        }
+        discard;
+    }
 
     float glitchTick = floor(seconds * 12.0);
     vec2 cell = floor(vBlock * 4.0);

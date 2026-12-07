@@ -31,14 +31,21 @@ class VolumetricRiftMathTest {
     // ---- stationary aperture ------------------------------------------------------------------
 
     @Test
-    void sableBoxUsesVaultLockBlendAndFreeCenter() {
+    void sableBoxApertureIsCentredOnTheBoxAndNeverSnapsToTheTrack() {
+        // Item 7: the Sable hole follows the box, not the corridor. A train on a curve or stopped
+        // off the centre line must open its doorway where it actually is.
         for (int offset : new int[]{0, 16, 22, 28, 36}) {
             var box = new ClientForceLoadedSables.Box(1, 2, 5, 70, 4 + offset);
-            var aperture = box.aperture(70, 4, 0.8);
-            double expected = offset <= 16 ? 0 : offset == 22 ? 11 : offset;
-            assertEquals(4 + expected, aperture.centerZ(), 1e-6);
+            var aperture = box.aperture(0.8, 1.0);
+            assertEquals(4 + offset, aperture.centerZ(), 1e-6,
+                    "offset " + offset + ": the hole stays on the box centre");
             assertEquals(70, aperture.centerY(), 1e-6);
+            assertEquals(0.8, aperture.open(), 1e-6);
+            assertEquals(1.0, aperture.scale(), 1e-6);
         }
+        // The old snapping blend still exists as a function (it has its own tests below), it is
+        // just no longer reachable from a Sable box.
+        assertEquals(0.0F, VolumetricRiftMath.shellCenterBlend(16.0F, 0.0F, 0.0F, 0.0F), 1.0E-6F);
     }
 
     @Test

@@ -1,5 +1,6 @@
 {
   "dimblend_spyglass.label.measuring": "Measuring...",
+  "dimblend_spyglass.label.measuring_percent": "Measuring %s%%",
   "dimblend_spyglass.label.not_generated": "(not generated)",
   "dimblend_spyglass.structure.minecraft.ancient_city": "Ancient City",
   "dimblend_spyglass.structure.minecraft.bastion_remnant": "Bastion Remnant",

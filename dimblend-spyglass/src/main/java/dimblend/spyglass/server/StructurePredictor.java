@@ -108,9 +108,30 @@ final class StructurePredictor {
             double playerX,
             double playerZ,
             BooleanSupplier cancelled) {
+        return predict(context, absent, playerX, playerZ, cancelled, SpyglassScanProgress.PhaseProgress.NONE);
+    }
+
+    /**
+     * Same prediction, reporting the replay phase's chunk progress.
+     *
+     * <p>The denominator is the number of chunks the replay can still reach
+     * ({@link #replayReachBlocks()}), and every one of them is finalized exactly once: a cached
+     * answer, a chunk generated here, a chunk its per-scan budget skips, and a chunk whose generation
+     * throws all advance the count, so the phase always ends at its own denominator. Candidates
+     * farther out are not work this batch can do and are not counted.
+     */
+    Prediction predict(
+            PredictionContext context,
+            List<StructureCandidate> absent,
+            double playerX,
+            double playerZ,
+            BooleanSupplier cancelled,
+            SpyglassScanProgress.PhaseProgress progress) {
         if (absent.isEmpty() || !context.shouldGenerateStructures()) {
             // A level created without structure generation will never contain these structures;
-            // predicting would invent buildings the world does not have.
+            // predicting would invent buildings the world does not have. An empty input is the same
+            // "no work" case for the progress line: the phase advances to its own end.
+            progress.phaseAdvanced(0, 0);
             return Prediction.empty();
         }
 
@@ -123,17 +144,24 @@ final class StructurePredictor {
 
         // Only chunks close enough to place a visible outline are worth generating. The outer display
         // edge plus the snapshot pad plus the piece extent gives that reach.
-        double reachBlocks = SpyglassDistance.MAX_BLOCKS
-                + SpyglassRefreshPolicy.SNAPSHOT_PAD_BLOCKS
-                + START_CHUNK_MARGIN_BLOCKS;
+        double reachBlocks = replayReachBlocks();
         List<Map.Entry<Long, List<StructureCandidate>>> ordered = new ArrayList<>(byChunk.entrySet());
         ordered.sort(Comparator.comparingDouble(entry -> chunkDistance(playerX, playerZ, entry.getKey())));
+
+        int eligible = 0;
+        for (Map.Entry<Long, List<StructureCandidate>> entry : ordered) {
+            if (chunkDistance(playerX, playerZ, entry.getKey()) <= reachBlocks) {
+                eligible++;
+            }
+        }
+        progress.phaseAdvanced(0, eligible);
 
         List<StructureOutline> outlines = new ArrayList<>();
         int generated = 0;
         int hits = 0;
         int skipped = 0;
         int failed = 0;
+        int finished = 0;
         for (Map.Entry<Long, List<StructureCandidate>> entry : ordered) {
             if (cancelled.getAsBoolean()) {
                 return Prediction.empty();
@@ -145,27 +173,37 @@ final class StructurePredictor {
             Map<ResourceLocation, StructureOutline> generatedHere = this.cache.get(key);
             if (generatedHere != null) {
                 hits++;
+            } else if (generated >= MAX_CHUNKS_PER_SCAN) {
+                // Budget spent: the chunk is finalized as skipped (no generation, no outline).
+                skipped++;
             } else {
-                if (generated >= MAX_CHUNKS_PER_SCAN) {
-                    skipped++;
-                    continue;
-                }
                 generated++;
                 generatedHere = generate(context, entry.getKey(), entry.getValue());
                 if (generatedHere == null) {
                     failed++;
-                    continue;
-                }
-                put(key, generatedHere);
-            }
-            for (StructureCandidate candidate : entry.getValue()) {
-                StructureOutline outline = generatedHere.get(candidate.id());
-                if (outline != null) {
-                    outlines.add(outline);
+                } else {
+                    put(key, generatedHere);
                 }
             }
+            if (generatedHere != null) {
+                for (StructureCandidate candidate : entry.getValue()) {
+                    StructureOutline outline = generatedHere.get(candidate.id());
+                    if (outline != null) {
+                        outlines.add(outline);
+                    }
+                }
+            }
+            finished++;
+            progress.phaseAdvanced(finished, eligible);
         }
         return new Prediction(outlines, generated, hits, skipped, failed);
+    }
+
+    /** Distance (blocks) within which a start chunk can still produce an outline inside the ring. */
+    static double replayReachBlocks() {
+        return SpyglassDistance.MAX_BLOCKS
+                + SpyglassRefreshPolicy.SNAPSHOT_PAD_BLOCKS
+                + START_CHUNK_MARGIN_BLOCKS;
     }
 
     /** Drops cached results built for an older source configuration. */

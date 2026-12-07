@@ -1,5 +1,6 @@
 package dimblend.client.bandrift;
 
+import dimblend.client.mirage.MirageDisplayWindow;
 import java.util.Locale;
 
 /**
@@ -41,6 +42,10 @@ public final class VolumetricRiftState {
     private static final float[] CENTER = {0.0F, 0.0F, 0.0F, 0.0F};
     private static final float[] RADII = {1.0F, 1.0F, 1.0F, 0.0F};
     private static final float[] STYLE = {0.55F, 0.80F, 1.0F, 0.0F};
+    // Near passes use style.xy for the certified camera-relative Z interval; only far passes
+    // consume style.rgb as a glow colour. All passes use style.w as the shader clock.
+    private static final float[] NEAR_STYLE = new float[4];
+    private static MirageDisplayWindow displayWindow;
     private static final float[] CAM = {0.0F, 0.0F, 0.0F, VolumetricRiftMath.RIM_WIDTH};
 
     private static boolean active;
@@ -87,10 +92,16 @@ public final class VolumetricRiftState {
         distance = seamDistance;
         open = openFactor;
         glitch = glitchDensity;
-        setShellUniforms(shell, glowRed, glowGreen, glowBlue);
+        setShellUniforms(shell, seamSlabX, glowRed, glowGreen, glowBlue);
     }
 
-    static void setShellUniforms(VolumetricRiftMath.Params shell, float glowRed, float glowGreen, float glowBlue) {
+    static void setShellUniforms(VolumetricRiftMath.Params shell, int seamSlabX,
+                                 float glowRed, float glowGreen, float glowBlue) {
+        // Keep the shell for reveals() even when S2 is not active: the Phase-1 membrane fallback
+        // publishes its aperture through here, and its gateway cubes have to be culled against the
+        // same hole the membrane tears (otherwise the starfield covers the whole seam).
+        params = shell;
+        slabX = seamSlabX;
         PLANE[0] = shell.normalX();
         PLANE[1] = shell.secCenterY();
         PLANE[2] = shell.secCenterZ();
@@ -115,6 +126,7 @@ public final class VolumetricRiftState {
 
     /** No active seam (or S2 not usable this frame): every mask is off. */
     public static void deactivate() {
+        displayWindow = null;
         active = false;
         params = null;
         mode = VolumetricRiftMath.MODE_OFF;
@@ -131,6 +143,17 @@ public final class VolumetricRiftState {
 
     public static boolean active() {
         return active;
+    }
+
+    /**
+     * True when this frame published a shell at all, active (S2) or fallback (MEMBRANE).
+     *
+     * <p>{@link #reveals} works off this rather than {@link #active}: the membrane fallback is not
+     * S2, but it still owns a real aperture on the same plane, and the gateway cubes in front of it
+     * must be culled to that hole instead of being drawn as 293 independent doorways.</p>
+     */
+    public static boolean hasShell() {
+        return params != null;
     }
 
     public static int mode() {
@@ -210,7 +233,17 @@ public final class VolumetricRiftState {
         return RADII;
     }
 
+    static void setDisplayWindow(MirageDisplayWindow window, double cameraZ) {
+        displayWindow = window;
+        NEAR_STYLE[0] = window.relativeStart(cameraZ);
+        NEAR_STYLE[1] = window.relativeEnd(cameraZ);
+    }
+
     public static float[] style() {
+        if (mode == VolumetricRiftMath.MODE_NEAR_REAL || mode == VolumetricRiftMath.MODE_NEAR_MIRAGE) {
+            NEAR_STYLE[3] = STYLE[3];
+            return NEAR_STYLE;
+        }
         return STYLE;
     }
 
@@ -234,9 +267,11 @@ public final class VolumetricRiftState {
     public static boolean reveals(double cameraX, double cameraY, double cameraZ,
                                   double x, double y, double z) {
         VolumetricRiftMath.Params shell = params;
-        if (!active || shell == null) {
+        if (shell == null) {
             return false;
         }
+        // Outside certified S2 coverage the real wall and its gateway cells still own the image.
+        if (active && displayWindow != null && !displayWindow.contains((int) Math.floor(z / 16.0))) return true;
         return VolumetricRiftMath.reveals(shell,
                 (float) (x - cameraX), (float) (y - cameraY), (float) (z - cameraZ));
     }

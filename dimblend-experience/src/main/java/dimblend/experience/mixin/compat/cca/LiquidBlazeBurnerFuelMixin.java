@@ -19,27 +19,31 @@ import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import net.neoforged.neoforge.fluids.capability.templates.FluidTank;
 
 /**
- * Create Crafts & Additions 鐨勬恫浣撶儓鐒颁汉鐐夛細瀹归噺 1000mB銆佹嫆缁濅竴鍒囧浐浣撶噧鏂欍€? *
- * <p>鐢ㄦ埛鍙ｅ緞锛?026-11-25锛夛細娑蹭綋鐐夋棦鐒跺彧鐑ф祦浣擄紝灏卞埆鍐嶅仛"濉炵叅涔熻兘鐑?鐨勯檷绾ц矾寰勨€斺€? * 鍘熺増 {@code tryUpdateFuel} 閲屽浐浣撶噧鏂欙紙鐓?鏈ㄧ偔/鐑堢劙铔嬬硶/鐑啺鈥︼級鑳芥敼鍙?{@code activeFuel}
- * 涓庣噧鐑ф椂闂达紝绛変簬鎶婃恫浣撶倝褰撴垚鏅€氱儓鐒颁汉鐐夌敤锛岀牬鍧忎簡"娑蹭綋鐕冩枡涓撶敤"鐨勮璁°€?/p>
+ * Create Crafts & Additions 的液体烈焰人炉：容量 1000mB、拒绝一切固体燃料。
  *
- * <p>涓夊鏀瑰姩锛坽@code javap -p -c} 鏍稿疄锛夛細</p>
+ * <p>用户口径（2026-11-25）：液体炉既然只烧流体，就别再做「塞固体燃料也能烧」的降级路径——
+ * 原版 {@code tryUpdateFuel} 里固体燃料（煤炭/木炭/烈焰蛋糕/热冰…）能改写 {@code activeFuel}
+ * 与燃烧时间，等于把液体炉当成普通烈焰人炉用，破坏了「液体燃料专用」的设计。</p>
+ *
+ * <p>三处改动（{@code javap -p -c} 核实）：</p>
  * <ul>
- *   <li>{@code createInventory}锛歿@code sipush 4000}锛坽@code MAX_HEAT_CAPACITY} 琚唴鑱旓級
- *       鈫?{@code 1000}锛屾补绠卞閲?1000mB锛?/li>
- *   <li>{@code read} TAIL锛氳€佸瓨妗ｉ噷 4000mB 鐨勫瓨閲忚澶瑰埌 1000锛屽惁鍒?tank 鐨?amount 浼氳秴杩囨柊瀹归噺
- *       锛坽@code FluidTank} 鍙嶅簭鍒楀寲涓嶆寜瀹归噺澶癸級锛?/li>
- *   <li>{@code tryUpdateFuel} HEAD锛氭暣浣撳彇娑堬紝鐩存帴杞粰 {@code tryUpdateLiquid}
- *       锛堟恫浣撶噧鏂欒矾寰勶級銆傚垱閫犳ā寮忕儓鐒拌泲绯曞湪 {@code tryInsert} 閲屾洿鏃╁鐞嗭紝涓嶇粡杩囪繖閲岋紝淇濇寔鍘熸牱銆?/li>
+ *   <li>{@code createInventory}：{@code sipush 4000}（{@code MAX_HEAT_CAPACITY} 被内联）
+ *       → {@code 1000}，油箱容量 1000mB；</li>
+ *   <li>{@code read} TAIL：老存档里 4000mB 的存量要夹到 1000，否则 tank 的 amount 会超过
+ *       新容量（{@code FluidTank} 反序列化不按容量夹）；</li>
+ *   <li>{@code tryUpdateFuel} HEAD：整体取消，直接转给 {@code tryUpdateLiquid}
+ *       （液体燃料路径）。创造模式烈焰蛋糕在 {@code tryInsert} 里更早处理，不经过这里，
+ *       保持原样。</li>
  * </ul>
  *
- * <p>{@code tryUpdateLiquid} 鏄?{@code private}锛氱敤 {@code @Shadow} 鎷垮埌锛堝悓涓€鐩爣绫诲唴鍚堝苟鍚? * 灏辨槸鏅€?INVOKESPECIAL锛屼笉闇€瑕佸弽灏勶級銆?/p>
+ * <p>{@code tryUpdateLiquid} 是 {@code private}：用 {@code @Shadow} 拿到（同一目标类内合并后
+ * 就是普通 INVOKESPECIAL，不需要反射）。</p>
  */
 @Pseudo
 @Mixin(value = LiquidBlazeBurnerBlockEntity.class, remap = false)
 public abstract class LiquidBlazeBurnerFuelMixin {
 
-    /** 鏂板閲忥紙mB锛夈€?*/
+    /** 新容量（mB）。 */
     private static final int dimblend$CAPACITY_MB = 1000;
 
     @Shadow
@@ -72,7 +76,7 @@ public abstract class LiquidBlazeBurnerFuelMixin {
             require = 1, allow = 1)
     private void dimblend$onlyLiquidFuel(ItemStack stack, boolean doNotConsume, boolean forceOverflow,
             CallbackInfoReturnable<Boolean> cir) {
-        // 鍥轰綋鐕冩枡涓€寰嬭蛋"褰撴恫浣撹瘯涓€涓?锛氫笉鏄恫浣撳氨鏄?false锛屼笉鍐嶆敼 activeFuel / burnTime銆?        cir.setReturnValue(this.tryUpdateLiquid(stack, doNotConsume));
+        // 固体燃料一律走「当液体试一下」：不是液体就是 false，不再改 activeFuel / burnTime。
+        cir.setReturnValue(this.tryUpdateLiquid(stack, doNotConsume));
     }
 }
-

@@ -8,17 +8,21 @@ import org.junit.jupiter.api.Test;
 
 class TuningSignBitTest {
     @Test
-    void snapshotProtocolIsThirtyFiveAfterRemovingTheBrakeSoundSpeedThreshold() {
+    void snapshotProtocolIsThirtySevenAfterTheBatch1205Options() {
         // The snapshot carries one value per option, so the wire length changed when OBSERVER_BLAZE_RADIUS was
         // added (v28), when STATION_CARRIAGE_LIMIT was (v29), when the four radio knobs left for the
         // jukebox screen (v30), and when the eight Dragon Chase options arrived (v31); v32 only widened the
         // identifier limit to 64, v33 added the ninth Dragon Chase option (nest keep-away distance), v34 added
-        // the tenth (the HUD's random End-region reveal switch), and v35 removes the brake sound speed threshold
-        // (batch 1204 moved the one-shot rule into TrainBrakeSoundState): any client still speaking an older
-        // version would mis-decode the tail of the list and be rejected.
-        assertEquals("35", TuningNetwork.PROTOCOL_VERSION);
+        // the tenth (the HUD's random End-region reveal switch), v35 removed the brake sound speed threshold
+        // (batch 1204 moved the one-shot rule into TrainBrakeSoundState), and v36 appends the trailing
+        // requestId plus registers the TuningBatchEditPayload: any client still speaking an older version
+        // would mis-decode the tail of the snapshot and be rejected. v37 drops deadman_radius (it never had
+        // a reader) and appends deadman_grace_seconds + shear_pin_recipes at the tail.
+        assertEquals("37", TuningNetwork.PROTOCOL_VERSION);
         assertNull(TuningOption.byId("brake_sound_speed_threshold"),
                 "the retired brake sound speed threshold must not come back on the wire");
+        assertNull(TuningOption.byId("deadman_radius"),
+                "the unattended radius never had a reader; the pure Sable mount replaced it");
         for (var option : TuningOption.values()) {
             assertTrue(option.id().length() <= TuningOption.MAX_ID_LENGTH, option.id());
         }
@@ -29,6 +33,10 @@ class TuningSignBitTest {
                 "the last Dragon Chase option still fits the availability mask");
         assertTrue(TuningOption.DRAGON_CHASE_REVEAL_END_REGION.ordinal() < Long.SIZE,
                 "the newest Dragon Chase option still fits the availability mask");
+        assertTrue(TuningOption.DEADMAN_GRACE_SECONDS.ordinal() < Long.SIZE,
+                "the unattended grace option still fits the availability mask");
+        assertTrue(TuningOption.SHEAR_PIN_RECIPES.ordinal() < Long.SIZE,
+                "the shear-pin recipe switch still fits the availability mask");
     }
 
     @Test
@@ -55,15 +63,24 @@ class TuningSignBitTest {
                 | (1L << TuningOption.SABLE_HEADLIGHT_FOG_SAMPLES.ordinal())
                 | (1L << TuningOption.SABLE_HEADLIGHT_OCCLUSION.ordinal());
         var original = new TuningSnapshotPayload(true, true, mask,
-                Arrays.stream(TuningOption.values()).map(TuningOption::defaultValue).toList(), "sable_headlight_fog_samples", "saved");
+                Arrays.stream(TuningOption.values()).map(TuningOption::defaultValue).toList(), "sable_headlight_fog_samples", "saved", 7);
         FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
         try {
             TuningSnapshotPayload.STREAM_CODEC.encode(buffer, original);
-            assertEquals(original, TuningSnapshotPayload.STREAM_CODEC.decode(buffer));
+            var decoded = TuningSnapshotPayload.STREAM_CODEC.decode(buffer);
+            assertEquals(original, decoded);
+            assertEquals(7, decoded.requestId(), "the v37 ack correlation id must survive the round trip");
             assertFalse(buffer.isReadable());
         } finally {
             buffer.release();
         }
+    }
+
+    @Test
+    void legacySixArgumentSnapshotConstructionStillMeansRequestIdZero() {
+        var six = new TuningSnapshotPayload(false, true, 0L,
+                Arrays.stream(TuningOption.values()).map(TuningOption::defaultValue).toList(), "", "saved");
+        assertEquals(0, six.requestId(), "broadcast/login/open snapshots carry no correlation id");
     }
 
     @Test

@@ -14,8 +14,20 @@ import net.minecraft.client.renderer.ShaderInstance;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL14;
+import org.lwjgl.opengl.GL20;
 
-/** Draws the opaque aperture using the same world-space ray test as the terrain mask. */
+/**
+ * Draws the reverse-side warning film over the aperture, using the same world-space ray test as the
+ * terrain mask.
+ *
+ * <p>Called only from {@code BandRiftRenderer}'s {@code AFTER_BLOCK_ENTITIES} reverse path (item 5/6):
+ * the forward side shows the End Gateway starfield doorway untouched, the reverse side covers
+ * exactly that doorway with a 60 % red film so 40 % of the starfield still reads through it. The
+ * shader writes the ray/plane hit depth unconditionally while the caller keeps
+ * {@code depthMask(false)}, so nearer geometry still occludes the film without the film ever
+ * writing depth.</p>
+ */
 public final class BandFarSkyRenderer {
     private static final Matrix4f INVERSE = new Matrix4f();
 
@@ -54,8 +66,14 @@ public final class BandFarSkyRenderer {
 
         RenderSystem.enableDepthTest();
         RenderSystem.depthFunc(GL11.GL_LEQUAL);
-        RenderSystem.depthMask(true);
-        RenderSystem.disableBlend();
+        // Translucent film: blend against the starfield already in the colour buffer and never
+        // write depth (the shader still writes gl_FragDepth, so the depth test sees the doorway).
+        RenderSystem.depthMask(false);
+        RenderSystem.enableBlend();
+        RenderSystem.blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA,
+                GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        RenderSystem.blendEquation(GL14.GL_FUNC_ADD);
+        GL20.glBlendEquationSeparate(GL14.GL_FUNC_ADD, GL14.GL_FUNC_ADD);
         RenderSystem.disableCull();
         try {
             shader.apply();

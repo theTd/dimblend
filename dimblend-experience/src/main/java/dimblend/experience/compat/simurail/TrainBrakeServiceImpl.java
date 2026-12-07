@@ -29,8 +29,16 @@ public final class TrainBrakeServiceImpl implements TrainBrakeService {
 
     /** Announcement volume of the chase brake car coupling (I21). */
     private static final float NORMAL_VOLUME = 0.5F;
-    /** Ender brake announcement volume; slightly louder than the ordinary one (I22). */
-    private static final float ENDER_VOLUME = 0.65F;
+    /**
+     * Ender brake announcement volume (I22), batch 1205 item 17: 2.60 = +8.30 dB linear gain,
+     * ~4× the ordinary 0.65 the event carried before. The remastered {@code train_break_ender.ogg}
+     * is limited so this stays under −0.5 dBTP (see {@code build/audio-backup} measurements).
+     *
+     * <p>Public because {@code TrainBrakeSoundEngineVolumeMixin} (client) caps the engine gain at
+     * this same value: one constant, no second 2.60 to drift. vanilla {@code SoundEngine}
+     * clamps at 1.0, so the mixin is required — this constant alone would only reach 1.0.</p>
+     */
+    public static final float ENDER_VOLUME = 2.60F;
 
     /** Called next to {@code TrainDeadmanBrake.register()} behind the same Simurail gate. */
     public static void register() {
@@ -87,9 +95,11 @@ public final class TrainBrakeServiceImpl implements TrainBrakeService {
      * <p>Deliberately <b>not</b> gated on speed: the train may already be stopped by the latch,
      * yet the debuff must still be audible. Uses the dedicated {@code ender_brake} event
      * ({@code train_break_ender.ogg}) at the recorded pitch
-     * {@link TrainSpeedGateMath#EMERGENCY_BRAKE_PITCH} (1.0), at a slightly higher volume than an
-     * ordinary application so the latch announcement is distinguishable from the bogey's own edge
-     * sound.</p>
+     * {@link TrainSpeedGateMath#EMERGENCY_BRAKE_PITCH} (1.0), at {@link #ENDER_VOLUME} (2.60,
+     * ~4× and +8.3 dB over the old 0.65) so the latch announcement is unmistakably heavier than
+     * the bogey's own ordinary brake edge sound. The engine-side clamp is bypassed for this
+     * event only by {@code TrainBrakeSoundEngineVolumeMixin}; the channel-level
+     * {@code AL_MAX_GAIN} raise is the existing {@code TrainHornChannelGainMixin}.</p>
      */
     public static void playGlobalEnderBrakeSound(ServerLevel level) {
         broadcast(level, ModSounds.ENDER_BRAKE, ENDER_VOLUME, TrainSpeedGateMath.EMERGENCY_BRAKE_PITCH);

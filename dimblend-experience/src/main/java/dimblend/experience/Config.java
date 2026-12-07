@@ -46,7 +46,8 @@ public final class Config {
             .defineInRange("rotatingMonsterCapMultiplier", 0.5D, 0.0D, 1.0D);
 
     public static final ModConfigSpec.BooleanValue GLOBAL_BEACON = BUILDER
-            .comment("信标全图广播（A7，全局功能不受维度约束）：激活的信标效果广播至其所在维度的全体玩家")
+            .comment("信标全图广播（A7，仅列车）：只有位于列车（Sable 子世界）上的信标才把效果广播至该维度全体玩家；"
+                    + "地面信标一律按原版半径生效")
             .define("globalBeacon", true);
 
     public static final ModConfigSpec.BooleanValue NICKNAME = BUILDER
@@ -210,19 +211,27 @@ public final class Config {
             .define("wideGaugeParticles", true);
 
     // 键名 offStructureTeleport（v1.8 E7 离结构传送）随 v1.18 机制重做废弃：旧键被自动清除，
-    // 新机制（无人值守刹车锁存）用 trainDeadmanBrake / trainDeadmanRadius 两键
+    // 新机制（无人值守刹车锁存）用 trainDeadmanBrake / trainDeadmanGraceSeconds 两键。
+    // v1.19 作废的 trainDeadmanRadius（判定半径）已随值守口径改为纯 Sable 挂载而删除：
+    // 全仓没有任何检测代码读它，面板/文档同步移除，避免留一个无效旋钮。
     public static final ModConfigSpec.BooleanValue TRAIN_DEADMAN_BRAKE = BUILDER
-            .comment("E 板块 E7'：旋转维度内编组在动（存在 >4 m/s 车架）且编组上离每个玩家最近的"
-                    + "车架都超出半径时，该编组全列车架强制满刹锁存；任意车架红石信号等级变化"
-                    + "即解除所在编组全部紧急刹车（上升、下降、正强度间变化均有效）。"
+            .comment("E 板块 E7'：旋转维度内编组在动（存在 >4 m/s 车架）且没有任何玩家通过 Sable 挂载"
+                    + "站在/乘在该编组车厢上时，连续保持 trainDeadmanGraceSeconds 秒（默认 8，0=首次扫描即触发）"
+                    + "后该编组全列车架强制满刹锁存（宽限期内完全静默：不发动作栏、不播预警音）；"
+                    + "任意车架红石信号等级变化即解除所在编组全部紧急刹车（上升、下降、正强度间变化均有效）。"
                     + "锁存期间强制驱动网络过载（按网络容量×1.5 反算转向架应力），触发动力源"
-                    + "柴油机过载惩罚——掉下车=事故。需要 Simurail+Sable 在场")
+                    + "柴油机过载惩罚——掉下车=事故。末影龙龙息幕墙的末影刹车是另一入口，始终立即触发、不受本值影响。"
+                    + "需要 Simurail+Sable 在场")
             .define("trainDeadmanBrake", true);
 
-    public static final ModConfigSpec.DoubleValue TRAIN_DEADMAN_RADIUS = BUILDER
-            .comment("E 板块 E7' 配套：无人值守判定半径（格，8-128，默认 32）——对整列编组量距离，"
-                    + "编组上离玩家最近的车架在该半径内即算已值守（不看该架速度）。经 /dbx 面板可调")
-            .defineInRange("trainDeadmanRadius", 32.0D, 8.0D, 128.0D);
+    public static final ModConfigSpec.DoubleValue TRAIN_DEADMAN_GRACE_SECONDS = BUILDER
+            .comment("E 板块 E7' 配套：无人值守刹车宽限（秒，0.0-30.0，默认 8.0）——"
+                    + "编组在动（存在 >4 m/s 车架）且无人值守（没有任何活着的非旁观玩家经 Sable 挂载"
+                    + "站在/乘在该编组任一车厢上）需连续保持该时长才满刹锁存；"
+                    + "宽限期内完全静默，玩家回到车上、编组降到 ≤4 m/s 或任意车架红石等级变化都清零重计；"
+                    + "新联挂进来的车厢取整组最晚开始时间（Math.max），不会刚挂上就被误刹。"
+                    + "0.0 = 保持旧行为（首次扫描即触发）；30.0 为上限。经 /dbx 面板可调")
+            .defineInRange("trainDeadmanGraceSeconds", 8.0D, 0.0D, 30.0D);
 
     public static final ModConfigSpec.BooleanValue TRAIN_LATERAL_FORCE = BUILDER
             .comment("E 板块 E8：车架速度大于 4 m/s 时以 速度/20 的概率施加横向力；每个 Sable 结构每轮仅随机"
@@ -436,6 +445,30 @@ public final class Config {
                     + "范围 3-11，默认 6，精度 1。按整存档计（不限维度），本 mod 预置的底盘同样计数。"
                     + "仅在到达阈值时跳过站场那台；动力底盘（X=32）不受此限制。")
             .defineInRange("stationCarriageLimit", 6, 3, 11);
+
+    /**
+     * 死亡保留物品（item 11）：默认开，镜像到原版 {@code keepInventory} 游戏规则。
+     * 面板改动走批事务（{@code TuningBatchHandler}）后再由 {@code KeepInventoryConfigSync} 投影；
+     * 必须定义在 {@code BUILDER.build()} 之前。
+     */
+    public static final ModConfigSpec.BooleanValue KEEP_INVENTORY = BUILDER
+            .comment("Keep inventory on death. Mirrored onto the vanilla keepInventory game rule.")
+            .define("keepInventory", true);
+
+    /**
+     * Item 28：剪切销 / 过应力离合器配方开关（默认关 = 两个物品都没有获取途径）。
+     *
+     * <p>配方表在数据包重载时重建，所以本值<b>只在 {@code /reload}（或重开存档）后生效</b>，
+     * 面板不做运行时热改表/广播配方包（用户拍板的 Option 3）。{@code dimblend_craft} 通过反射读
+     * {@code TuningSettings.isShearPinRecipesEnabled()}，因此该 getter 必须能在未加载时安全返回 false。
+     */
+    public static final ModConfigSpec.BooleanValue SHEAR_PIN_RECIPES_ENABLED = BUILDER
+            .comment("Item 28：剪切销（create:cutting/shaft）与过应力离合器"
+                    + "（dimblend_craft:overstress_clutch_from_deepsilver）配方开关，默认关。"
+                    + "开启后两条配方保留；关闭则两条都从配方表移除，两个物品没有任何获取途径"
+                    + "（上游过应力离合器配方早已被无条件删除，所以本开关是它们唯一的存在条件）。"
+                    + "需要 dimblend_craft 在场才有效果。修改后需执行 /reload 生效（不热切换）")
+            .define("shearPinRecipes", false);
 
     static final ModConfigSpec SPEC = BUILDER.build();
 

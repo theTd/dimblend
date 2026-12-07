@@ -137,6 +137,19 @@ Legacy `meshGate`, `cancelOnPoolBacklog`, `backlogCancelStreak`, `yieldToForeign
 `foreignYieldCancelStreak`, and `foreignYieldResumeTicks` keys are retained for config
 compatibility; mandatory admission protection and `recoverySeconds` supersede them.
 
+## Client config
+
+Client-only files never reach a dedicated server:
+
+- `config/dimblend-client.toml` — the sky/time diagnostic trace switches.
+- `config/dimblend-bandrift.toml` — `bandRiftVisual` (default true) for the band
+  rift visuals beyond the train wall: the far tableau, its red reverse film, the
+  fog blend and the mirage requests those need. Turning it off touches neither the
+  physical wall nor the warp gate. The same switch is the Main page's
+  **Band rift visuals** row in the tuning panel, also client-only; a player clone
+  only resets the renderer's transient meshes so a respawn cannot latch a
+  full-screen glitch.
+
 `serverconfig/dimblend-purge-server.toml` controls **region purge**: since players
 travel steadily along X, region files far from everyone are deleted online, one
 `r.X.Z.mca` at a time across `region/`, `entities/` and `poi/`, and regenerate from

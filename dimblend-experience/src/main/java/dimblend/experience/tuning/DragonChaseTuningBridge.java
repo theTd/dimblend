@@ -43,7 +43,18 @@ final class DragonChaseTuningBridge {
 
     /** Server thread: the owning config saves itself. */
     static void set(TuningOption option, double value) {
-        DragonChaseTuning.set(target(option), value);
+        stage(option, value);
+        persist();
+    }
+
+    /** In-memory write only; the batch transaction calls one save per owner afterwards. */
+    static void stage(TuningOption option, double value) {
+        DragonChaseTuning.stage(target(option), value);
+    }
+
+    /** One config save for every staged Dragon Chase value. Server thread. */
+    static void persist() {
+        DragonChaseTuning.saveConfig();
     }
 
     private static DragonChaseTuning.Option target(TuningOption option) {
