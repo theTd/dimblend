@@ -43,8 +43,7 @@ public final class CorridorLavaSources {
     /** All possible feature writers of the source halo have finished before this call. */
     public static void finish(WorldGenRegion level, ChunkAccess origin, RotatingChunkGenerator rotating) {
         if (level.getLevel().dimension() != DimBlendRegistries.ROTATING_LEVEL || !isNewProto(origin)
-                || CorridorLavaOriginals.finished(origin)
-                || !CorridorLavaPlan.touchesOutput(origin.getPos().getMinBlockZ(), origin.getPos().getMaxBlockZ())) return;
+                || !touchesOutput(origin.getPos())) return;
         // The existing radius-2 FEATURES barrier precedes every transaction here.
         // No source scan, snapshot, output request or block write runs in FEATURES.
         synchronized (rotating) {
@@ -62,10 +61,20 @@ public final class CorridorLavaSources {
                     }
                 }
             }
-            IntPredicate lane = x -> NetherLavaFlow.isNetherSpeedLane(
-                    BandLayout.laneName(rotating.delegateForBlockX(x)));
-            finishStableChunks(origin, chunks, lane, x -> RegionBoundaryWall.ownsBoundaryColumn(rotating, x));
+            finishStableChunks(origin, chunks, rotating);
         }
+    }
+
+    public static void finishStableChunks(ChunkAccess origin, Map<Long, ChunkAccess> chunks, RotatingChunkGenerator rotating) {
+        IntPredicate shaftLane = x -> NetherLavaFlow.isNetherSpeedLane(BandLayout.laneName(rotating.delegateForBlockX(x)));
+        finishWithShaftLanes(origin, chunks, rotating.bandSize(), shaftLane, x -> RegionBoundaryWall.ownsBoundaryColumn(rotating, x));
+    }
+
+    private static boolean touchesOutput(ChunkPos chunk) {
+        int minZ = chunk.getMinBlockZ();
+        int maxZ = chunk.getMaxBlockZ();
+        return CorridorLavaPlan.touchesOutput(minZ, maxZ)
+                || (maxZ >= -RegionStartLavaPlan.HALF_WIDTH - 1 && minZ <= RegionStartLavaPlan.HALF_WIDTH + 1);
     }
 
     /**
@@ -75,8 +84,13 @@ public final class CorridorLavaSources {
      */
     public static void finishStableChunks(ChunkAccess origin, Map<Long, ChunkAccess> chunks,
             IntPredicate lane, IntPredicate boundaryColumn) {
-        if (!isNewProto(origin) || CorridorLavaOriginals.finished(origin)
-                || !CorridorLavaPlan.touchesOutput(origin.getPos().getMinBlockZ(), origin.getPos().getMaxBlockZ())) return;
+        finishWithShaftLanes(origin, chunks, BandIndex.DEFAULT_BAND_SIZE, lane, boundaryColumn);
+    }
+
+    private static void finishWithShaftLanes(ChunkAccess origin, Map<Long, ChunkAccess> chunks,
+            int bandSize, IntPredicate lane, IntPredicate boundaryColumn) {
+        if (!awaitingFinish(origin) || !touchesOutput(origin.getPos())) return;
+        RegionStartLavaPlan area = new RegionStartLavaPlan(bandSize, origin.getMaxBuildHeight(), boundaryColumn);
         ChunkPos center = origin.getPos();
         OriginalView view = new OriginalView(chunks, origin.getMinBuildHeight(), origin.getHeight());
         List<BlockPos> sources = new ArrayList<>();
@@ -103,6 +117,7 @@ public final class CorridorLavaSources {
                         if (CorridorLavaPlan.inSourceRange(pos.getY(), pos.getZ())) candidates.add(pos.immutable());
                     });
             for (BlockPos source : candidates) {
+                if (area.contains(source.getX(), source.getY(), source.getZ())) continue;
                 if (!CorridorLavaPlan.inSourceRange(source.getY(), source.getZ()) || !lane.test(source.getX())) continue;
                 if (source.getX() < center.getMinBlockX() - 1
                         || source.getX() > center.getMaxBlockX() + 1
@@ -112,7 +127,7 @@ public final class CorridorLavaSources {
                 if (!fluid.is(FluidTags.LAVA) || !fluid.isSource()) continue;
                 sources.add(source);
                 // Preserve only the stable state before our own final writes.
-                CorridorLavaOriginals.remember(chunk, source, view.getBlockState(source));
+                remember(view, chunks, source);
                 for (Direction direction : OUTLETS) {
                     BlockPos neighbor = source.relative(direction);
                     remember(view, chunks, neighbor);
@@ -122,12 +137,13 @@ public final class CorridorLavaSources {
             }
         }
         CorridorLavaPlan plan = plan(view, sources);
-        plan.forEachClear(cell -> write(chunks, origin, boundaryColumn, cell, Blocks.AIR.defaultBlockState()));
-        plan.forEachGlass(cell -> write(chunks, origin, boundaryColumn, cell, Blocks.RED_STAINED_GLASS.defaultBlockState()));
+        plan.forEachClear(cell -> write(chunks, origin, area, cell, Blocks.AIR.defaultBlockState()));
+        plan.forEachGlass(cell -> write(chunks, origin, area, cell, Blocks.RED_STAINED_GLASS.defaultBlockState()));
         // These requests come exclusively from other stable final transactions.
         // A source owner may already be FULL; no rescan of that chunk is needed.
         CorridorLavaOriginals.outputs(origin).forEach((pos, state) ->
-                write(chunks, origin, boundaryColumn, cell(pos), state));
+                write(chunks, origin, area, cell(pos), state));
+        RegionStartLavaClearer.finish(origin, chunks, area);
         // Publish before INITIALIZE_LIGHT: later neighboring tasks must not mutate
         // metadata that can already have moved into a FULL chunk.
         CorridorLavaOriginals.markFinished(origin);
@@ -137,6 +153,11 @@ public final class CorridorLavaSources {
     public static boolean isNewProto(ChunkAccess chunk) {
         return chunk instanceof ProtoChunk && !(chunk instanceof ImposterProtoChunk)
                 && chunk.getPersistedStatus().isBefore(ChunkStatus.FULL) && !chunk.isUpgrading();
+    }
+
+    static boolean awaitingFinish(ChunkAccess chunk) {
+        return isNewProto(chunk) && chunk.getPersistedStatus().isBefore(ChunkStatus.INITIALIZE_LIGHT)
+                && !CorridorLavaOriginals.finished(chunk);
     }
 
     /** Shared with GameTests: all decisions are taken before any world mutation. */
@@ -179,19 +200,18 @@ public final class CorridorLavaSources {
 
     private static void remember(OriginalView view, Map<Long, ChunkAccess> chunks, BlockPos pos) {
         ChunkAccess chunk = chunks.get(ChunkPos.asLong(Math.floorDiv(pos.getX(), 16), Math.floorDiv(pos.getZ(), 16)));
-        if (chunk != null && isNewProto(chunk)) {
+        if (chunk != null && awaitingFinish(chunk)) {
             CorridorLavaOriginals.remember(chunk, pos, view.getBlockState(pos));
         }
     }
 
     private static void write(Map<Long, ChunkAccess> chunks, ChunkAccess origin,
-            IntPredicate boundaryColumn, CorridorLavaPlan.Cell cell, BlockState replacement) {
+            RegionStartLavaPlan area, CorridorLavaPlan.Cell cell, BlockState replacement) {
+        if (area.contains(cell.x(), cell.y(), cell.z()) || area.boundaryColumn().test(cell.x())) return;
         ChunkAccess target = chunks.get(ChunkPos.asLong(Math.floorDiv(cell.x(), 16), Math.floorDiv(cell.z(), 16)));
-        if (target == null || !isNewProto(target)
-                || boundaryColumn.test(cell.x())) return;
+        if (target == null || !awaitingFinish(target)) return;
         BlockPos pos = new BlockPos(cell.x(), cell.y(), cell.z());
         if (target != origin) {
-            if (CorridorLavaOriginals.finished(target)) return;
             // A neighbor may reach FULL before us; leave its source's cross-edge
             // request on our proto chunk now, while both are still new terrain.
             CorridorLavaOriginals.remember(target, pos, CorridorLavaOriginals.state(target, pos));
@@ -203,7 +223,7 @@ public final class CorridorLavaSources {
 
     /** Actual no-drop application; shared by generation and isolated real-ProtoChunk GameTests. */
     public static void applyToNewProto(ChunkAccess target, BlockPos pos, BlockState replacement) {
-        if (!isNewProto(target) || CorridorLavaOriginals.finished(target)
+        if (!awaitingFinish(target)
                 || !target.getPos().equals(new ChunkPos(pos)) || target.isOutsideBuildHeight(pos)) return;
         CorridorLavaOriginals.remember(target, pos, CorridorLavaOriginals.state(target, pos));
         replacement = CorridorLavaOriginals.request(target, pos, replacement);

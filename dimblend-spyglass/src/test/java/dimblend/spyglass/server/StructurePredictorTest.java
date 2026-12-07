@@ -104,4 +104,22 @@ class StructurePredictorTest {
         assertTrue(prediction.outlines().isEmpty());
         assertEquals(0, prediction.generatedChunks());
     }
+
+    @Test
+    void anEmptyReplayReportsNothingPending() {
+        // The batch total of a scan with no absent candidates must stay 1/1: the reporter gets an
+        // explicit zero instead of being skipped, so the caller never keeps a stale estimate.
+        List<Integer> reported = new ArrayList<>();
+        StructurePredictor.Prediction prediction = new StructurePredictor().predict(
+                null,
+                List.of(),
+                0.0,
+                0.0,
+                () -> false,
+                SpyglassScanProgress.PhaseProgress.NONE,
+                reported::add);
+
+        assertEquals(List.of(0), reported);
+        assertTrue(prediction.outlines().isEmpty());
+    }
 }

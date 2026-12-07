@@ -1,0 +1,30 @@
+{
+	"textures": {
+		"0": "dimblend_blocks:block/oil_pipe",
+		"particle": "dimblend_blocks:block/oil_pipe"
+	},
+	"elements": [
+		{
+			"from": [4, 0, 4],
+			"to": [12, 16, 12],
+			"faces": {
+				"north": {
+					"texture": "#0",
+					"uv": [0, 0, 8, 16]
+				},
+				"east": {
+					"texture": "#0",
+					"uv": [0, 0, 8, 16]
+				},
+				"south": {
+					"texture": "#0",
+					"uv": [0, 0, 8, 16]
+				},
+				"west": {
+					"texture": "#0",
+					"uv": [0, 0, 8, 16]
+				}
+			}
+		}
+	]
+}

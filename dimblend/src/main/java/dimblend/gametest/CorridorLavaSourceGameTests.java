@@ -1,8 +1,12 @@
 package dimblend.gametest;
 
+import com.mojang.serialization.JsonOps;
+import dimblend.worldgen.BandLayout;
 import dimblend.worldgen.CorridorLavaOriginals;
 import dimblend.worldgen.CorridorLavaPlan;
 import dimblend.worldgen.CorridorLavaSources;
+import dimblend.worldgen.RotatingChunkGenerator;
+import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -11,6 +15,8 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.GsonHelper;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
@@ -18,7 +24,9 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.ImposterProtoChunk;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.UpgradeData;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
@@ -260,6 +268,124 @@ public final class CorridorLavaSourceGameTests {
             CorridorLavaSources.applyToNewProto(target, pos, Blocks.RED_STAINED_GLASS.defaultBlockState());
             helper.assertTrue(live.getBlockState(pos) == before, "old FULL terrain unchanged");
         }
+        helper.succeed();
+    }
+
+    @GameTest(template = TEMPLATE, templateNamespace = "dimblend", batch = BATCH, timeoutTicks = 40)
+    public static void regionStartsClearSurfaceAndDeeperDarkerAboveTrack(GameTestHelper helper) throws IOException {
+        var level = helper.getLevel();
+        // GameTestServer only creates the flat preset's levels. Decode the pack's real rotating
+        // generator against the server registries and use its seeded lane and wall lookup.
+        var resource = ResourceLocation.fromNamespaceAndPath("dimblend", "dimension/rotating.json");
+        RotatingChunkGenerator rotating;
+        try (var reader = level.getServer().getResourceManager().openAsReader(resource)) {
+            rotating = (RotatingChunkGenerator) ChunkGenerator.CODEC.parse(
+                    level.registryAccess().createSerializationContext(JsonOps.INSTANCE),
+                    GsonHelper.parse(reader).get("generator")).getOrThrow();
+        }
+        rotating.createState(level.registryAccess().lookupOrThrow(Registries.STRUCTURE_SET),
+                level.getChunkSource().randomState(), level.getSeed());
+        for (int region : new int[]{0, -19}) {
+            int x = region * rotating.bandSize() + 8;
+            String expected = region == 0 ? "surface" : "deeperdarker";
+            helper.assertTrue(BandLayout.laneName(rotating.delegateForBlockX(x)).equals(expected), "fixture lane " + expected);
+            Map<Long, ChunkAccess> chunks = stableChunks(helper, x >> 4, 0);
+            BlockPos source = new BlockPos(x, 65, 0);
+            BlockPos seam = source.west(8);
+            ChunkAccess origin = chunk(chunks, source);
+            BlockPos flowing = new BlockPos(x, origin.getMaxBuildHeight() - 1, 11);
+            put(chunks, source, Blocks.LAVA.defaultBlockState());
+            put(chunks, seam, Blocks.LAVA.defaultBlockState());
+            put(chunks, source.below(), Blocks.LAVA.defaultBlockState());
+            put(chunks, flowing, Fluids.FLOWING_LAVA.getFlowing(4, true).createLegacyBlock());
+            put(chunks, flowing.below(), Blocks.CHEST.defaultBlockState());
+            put(chunks, source.east(), Blocks.WATER.defaultBlockState());
+            CorridorLavaSources.finishStableChunks(origin, chunks, rotating);
+            helper.assertTrue(origin.getBlockState(seam).is(region == 0 ? Blocks.AIR : Blocks.LAVA),
+                    "clear shared surface seam and preserve the Deeper and Darker boundary wall");
+            helper.assertTrue(origin.getBlockState(source).isAir(), expected + " centerline source at 65");
+            helper.assertTrue(origin.getBlockState(flowing).isAir(), expected + " flowing lava at world top");
+            helper.assertTrue(origin.getBlockState(source.below()).is(Blocks.LAVA), expected + " track elevation");
+            helper.assertTrue(origin.getBlockState(flowing.below()).is(Blocks.CHEST), expected + " solid preserved");
+            helper.assertTrue(origin.getBlockState(source.east()).is(Blocks.WATER), expected + " water preserved");
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = TEMPLATE, templateNamespace = "dimblend", batch = BATCH, timeoutTicks = 40)
+    public static void regionCornerQueuesBothOuterSealsAndTheySurviveReload(GameTestHelper helper) {
+        BlockPos inner = new BlockPos(255, 80, -16);
+        BlockPos east = inner.east();
+        BlockPos north = inner.north();
+        Map<Long, ChunkAccess> chunks = stableChunks(helper, 15, -1);
+        BlockState flowing = Fluids.FLOWING_LAVA.getFlowing(5, false).createLegacyBlock();
+        put(chunks, inner, Blocks.LAVA.defaultBlockState());
+        put(chunks, east, flowing);
+        put(chunks, north, flowing);
+        put(chunks, east.east(), flowing);
+        put(chunks, east.above(2), Blocks.LAVA.defaultBlockState()); // legacy shaft crosses the requested seal
+        put(chunks, inner.below(), Blocks.BASALT.defaultBlockState());
+        finish(chunks, 15, -1);
+        helper.assertTrue(chunk(chunks, inner).getBlockState(inner).isAir(), "clear the inside of the corner");
+        helper.assertTrue(chunk(chunks, inner).getBlockState(inner.below()).is(Blocks.BASALT), "no shaft under the cleared source");
+        for (BlockPos outer : List.of(east, north)) {
+            ChunkAccess target = chunk(chunks, outer);
+            helper.assertTrue(target.getBlockState(outer) == flowing, "no cross-chunk block write at " + outer);
+            var saved = target.writeAttachmentsToNBT(helper.getLevel().registryAccess());
+            helper.assertTrue(saved != null, "edge request persisted at " + outer);
+            ProtoChunk reloaded = proto(helper, target.getPos().x, target.getPos().z);
+            reloaded.setPersistedStatus(ChunkStatus.FEATURES);
+            chunks.put(target.getPos().toLong(), reloaded);
+            reloaded.setBlockState(outer, flowing, false);
+            if (outer.equals(east)) {
+                reloaded.setBlockState(east.above(2), Blocks.LAVA.defaultBlockState(), false);
+                reloaded.setBlockState(east.east(), flowing, false);
+            }
+            reloaded.readAttachmentsFromNBT(helper.getLevel().registryAccess(), saved);
+            finish(chunks, reloaded.getPos().x, reloaded.getPos().z);
+            helper.assertTrue(reloaded.getBlockState(outer).is(Blocks.RED_STAINED_GLASS), "replayed edge seal " + outer);
+        }
+        helper.assertTrue(chunk(chunks, east).getBlockState(east.east()) == flowing, "unexposed lava past X=256");
+        helper.succeed();
+    }
+
+    @GameTest(template = TEMPLATE, templateNamespace = "dimblend", batch = BATCH, timeoutTicks = 40)
+    public static void fullAndFinishedLavaNeighborsSealOnlyTheInnerEdge(GameTestHelper helper) {
+        BlockPos inner = new BlockPos(255, 75, 0);
+        BlockPos outer = inner.east();
+        for (boolean promoted : new boolean[]{false, true}) {
+            Map<Long, ChunkAccess> chunks = stableChunks(helper, 15, 0);
+            put(chunks, inner, Fluids.FLOWING_LAVA.getFlowing(6, false).createLegacyBlock());
+            put(chunks, outer, Blocks.LAVA.defaultBlockState());
+            ProtoChunk neighbor = (ProtoChunk) chunk(chunks, outer);
+            finish(chunks, 16, 0);
+            if (promoted) {
+                var live = new ImposterProtoChunk(new LevelChunk(helper.getLevel(), neighbor, null), false);
+                chunks.put(neighbor.getPos().toLong(), live);
+            }
+            finish(chunks, 15, 0);
+            helper.assertTrue(chunk(chunks, inner).getBlockState(inner).is(Blocks.RED_STAINED_GLASS), "inner seal, FULL=" + promoted);
+            helper.assertTrue(chunk(chunks, outer).getBlockState(outer).is(Blocks.LAVA), "finished neighbor unchanged");
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = TEMPLATE, templateNamespace = "dimblend", batch = BATCH, timeoutTicks = 40)
+    public static void regionSealsSameChunkLavaAndSkipsTheWallColumn(GameTestHelper helper) {
+        Map<Long, ChunkAccess> chunks = stableChunks(helper, 0, 1);
+        BlockPos inner = new BlockPos(8, 85, 16);
+        BlockPos wall = new BlockPos(0, 85, 16);
+        for (BlockPos pos : List.of(inner, inner.south(), wall, wall.south())) put(chunks, pos, Blocks.LAVA.defaultBlockState());
+        put(chunks, inner.below(), Blocks.STONE.defaultBlockState());
+        put(chunks, inner.east(), Blocks.NETHER_PORTAL.defaultBlockState());
+        ChunkAccess origin = chunk(chunks, inner);
+        CorridorLavaSources.finishStableChunks(origin, chunks, x -> true, x -> x == 0);
+        helper.assertTrue(origin.getBlockState(inner).isAir(), "overlapping shaft band clears only liquid lava");
+        helper.assertTrue(origin.getBlockState(inner.below()).is(Blocks.STONE), "solid below inside source");
+        helper.assertTrue(origin.getBlockState(inner.east()).is(Blocks.NETHER_PORTAL), "portal survives");
+        helper.assertTrue(origin.getBlockState(inner.south()).is(Blocks.RED_STAINED_GLASS), "Z=17 same-chunk seal");
+        helper.assertTrue(origin.getBlockState(wall).is(Blocks.LAVA) && origin.getBlockState(wall.south()).is(Blocks.LAVA),
+                "even lava in a wall-owned column is left untouched");
         helper.succeed();
     }
 

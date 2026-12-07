@@ -30,15 +30,23 @@ public final class TrainBrakeServiceImpl implements TrainBrakeService {
     /** Announcement volume of the chase brake car coupling (I21). */
     private static final float NORMAL_VOLUME = 0.5F;
     /**
-     * Ender brake announcement volume (I22), batch 1205 item 17: 2.60 = +8.30 dB linear gain,
-     * ~4× the ordinary 0.65 the event carried before. The remastered {@code train_break_ender.ogg}
-     * is limited so this stays under −0.5 dBTP (see {@code build/audio-backup} measurements).
+     * Ender brake announcement volume (I22). 2.60 is <b>+8.30 dB</b> over unity linear gain
+     * ({@code 20*log₁₀(2.60)}), which is <b>~4×</b> the ordinary {@code 0.65} the event carried
+     * before batch 1205 ({@code 20*log₁₀(2.60/0.65) = +12.04 dB}). Batch 1205's javadoc presented
+     * those two ratios as one statement; they are two different references, not one conversion:
+     * +8.30 dB is measured against 1.0, the 4× factor against the old 0.65.
+     *
+     * <p>Batch 1207 downmixed {@code train_break_ender.ogg} to mono at the same −13.7 LUFS,
+     * true peak −6.4 dBTP, so the 2.60 engine gain still has 6.4 dB of headroom in the file.</p>
      *
      * <p>Public because {@code TrainBrakeSoundEngineVolumeMixin} (client) caps the engine gain at
-     * this same value: one constant, no second 2.60 to drift. vanilla {@code SoundEngine}
-     * clamps at 1.0, so the mixin is required — this constant alone would only reach 1.0.</p>
+     * this same value: one constant, no second 2.60 to drift. It is a compile-time constant, so the
+     * client mixin inlines it and never has to load this {@code dimblend.api}-implementing class.
+     * vanilla {@code SoundEngine} clamps at 1.0, so the mixin is required — this constant alone
+     * would only reach 1.0. The value itself lives in {@link GlobalTrainSoundSender#ENDER_VOLUME},
+     * the api-free class both this service and {@link TrainDeadmanBrake} can call.</p>
      */
-    public static final float ENDER_VOLUME = 2.60F;
+    public static final float ENDER_VOLUME = GlobalTrainSoundSender.ENDER_VOLUME;
 
     /** Called next to {@code TrainDeadmanBrake.register()} behind the same Simurail gate. */
     public static void register() {
@@ -73,10 +81,17 @@ public final class TrainBrakeServiceImpl implements TrainBrakeService {
      *
      * <p>User decision of 2026-11-18: "whole map" is literally every online player in every
      * dimension ({@code existing_low_pitch_all_dims}), not only the players of the level the car
-     * coupled in. {@code level.playSound} only reaches clients within the sound's linear range
-     * (about 16 blocks), so this sends the packet to each player at their own position with a
-     * shared seed: the volume does not fall off with distance and everyone hears the same
-     * one-shot.</p>
+     * coupled in. {@code level.playSound} only reaches clients within the sound's linear range,
+     * so this sends the packet to each player at their own position with a shared seed: every
+     * client gets its own copy and everyone hears the same one-shot.</p>
+     *
+     * <p>That per-listener position is still a <b>static</b> source with vanilla linear
+     * attenuation ({@code SoundEngine} uses {@code max(volume,1) × attenuationDistance}, i.e.
+     * about 16 blocks at {@link #NORMAL_VOLUME}); a fast train walks out of it in a second or two.
+     * This is acceptable for the coupling announcement (a short "clank" heard when the car couples
+     * next to you) and is deliberately <b>not</b> how the ender brake is played any more — since
+     * batch 1207 the ender brake goes through {@link GlobalTrainSoundSender} with
+     * {@code Attenuation.NONE}.</p>
      *
      * <p>Batch 1204: this is the <b>chase brake car coupling</b> announcement and keeps the
      * legacy {@code train_brake.ogg} through the dedicated {@code brake_car_couple} sound event;
@@ -89,20 +104,29 @@ public final class TrainBrakeServiceImpl implements TrainBrakeService {
     }
 
     /**
-     * I22: the ender brake announcement, played exactly once per ender-latch rising edge
-     * ({@link TrainDeadmanBrake#latchConsist} when carriages newly enter the ender set).
+     * I22: the ender brake announcement, played once per latch rising edge — the Dragon Chase
+     * ({@code TrainDeadmanBrake#latchConsist} when carriages newly enter the ender set) <b>and</b>
+     * the unattended 8 s deadman latch ({@code TrainDeadmanBrake#onLevelTick}, only on the
+     * unlatched → latched transition of a consist, batch 1207 item 16).
      *
      * <p>Deliberately <b>not</b> gated on speed: the train may already be stopped by the latch,
      * yet the debuff must still be audible. Uses the dedicated {@code ender_brake} event
-     * ({@code train_break_ender.ogg}) at the recorded pitch
-     * {@link TrainSpeedGateMath#EMERGENCY_BRAKE_PITCH} (1.0), at {@link #ENDER_VOLUME} (2.60,
-     * ~4× and +8.3 dB over the old 0.65) so the latch announcement is unmistakably heavier than
-     * the bogey's own ordinary brake edge sound. The engine-side clamp is bypassed for this
-     * event only by {@code TrainBrakeSoundEngineVolumeMixin}; the channel-level
-     * {@code AL_MAX_GAIN} raise is the existing {@code TrainHornChannelGainMixin}.</p>
+     * ({@code train_break_ender.ogg}, mono since batch 1207) at the recorded pitch
+     * {@link TrainSpeedGateMath#EMERGENCY_BRAKE_PITCH} (1.0), at {@link #ENDER_VOLUME} (2.60 =
+     * +8.30 dB over 1.0, ~4× the old 0.65) so the latch announcement is unmistakably heavier than
+     * the bogey's own ordinary brake edge sound.</p>
+     *
+     * <p>Batch 1207: no longer a per-listener {@code ClientboundSoundPacket} pinned to the
+     * player's position. {@link GlobalTrainSoundSender} sends {@link GlobalTrainSoundPayload}
+     * and the client plays it as {@code Attenuation.NONE}, {@code relative = true},
+     * {@code x = y = z = 0} — a train running at 40 m/s can never walk out of the 41.6-block
+     * linear range mid-sample again. The engine-side clamp is bypassed for this event only by
+     * {@code TrainBrakeSoundEngineVolumeMixin} (it keys on the {@code ender_brake} registration
+     * id, not on the instance class); the channel-level {@code AL_MAX_GAIN} raise is the existing
+     * {@code TrainHornChannelGainMixin}.</p>
      */
     public static void playGlobalEnderBrakeSound(ServerLevel level) {
-        broadcast(level, ModSounds.ENDER_BRAKE, ENDER_VOLUME, TrainSpeedGateMath.EMERGENCY_BRAKE_PITCH);
+        GlobalTrainSoundSender.playEnderBrake(level);
     }
 
     /**

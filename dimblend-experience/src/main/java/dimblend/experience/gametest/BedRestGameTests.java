@@ -1,6 +1,8 @@
 package dimblend.experience.gametest;
 
 import com.mojang.authlib.GameProfile;
+import com.momosoftworks.coldsweat.api.util.Temperature.Trait;
+import com.momosoftworks.coldsweat.common.capability.handler.EntityTempManager;
 import dimblend.experience.Config;
 import dimblend.experience.exploration.BedRestRules;
 import java.util.ArrayList;
@@ -35,6 +37,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.phys.BlockHitResult;
+import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 /** Run with -PwithSleepRest; exercises the actual woven player/world paths. */
@@ -53,8 +56,8 @@ public final class BedRestGameTests {
             level.updateSkyBrightness();
             useBed(player, pos);
             helper.assertTrue(player.isSleeping(), "daytime bed interaction must start resting");
-            tick(player, 110);
-            helper.assertTrue(player.isSleeping(), "daytime must not wake a resting player");
+            tick(player, BedRestRules.REST_AUTO_WAKE_TICKS - 1);
+            helper.assertTrue(player.isSleeping(), "daytime must not wake a resting player before the 4s mark");
             player.stopSleepInBed(true, true);
 
             level.setDayTime(18000);
@@ -97,7 +100,7 @@ public final class BedRestGameTests {
     }
 
     @GameTest(template = "empty", templateNamespace = "dimblend_sleep", timeoutTicks = 60)
-    public static void peacefulRestGrantsMaxRegenerationImmediatelyThenWakesAfterEightSeconds(GameTestHelper helper) {
+    public static void peacefulRestGrantsMaxRegenerationImmediatelyThenWakesAfterFourSeconds(GameTestHelper helper) {
         var level = helper.getLevel();
         var difficulty = level.getDifficulty();
         var player = player(helper);
@@ -121,7 +124,7 @@ public final class BedRestGameTests {
                     "regeneration X heals the ten missing health points within ten ticks");
             tick(player, BedRestRules.REST_AUTO_WAKE_TICKS - 11);
             helper.assertTrue(!player.isSleeping(),
-                    "the server must end an eight-second rest automatically");
+                    "the server must end a four-second rest automatically");
             helper.succeed();
         } finally {
             if (player.isSleeping()) player.stopSleepInBed(true, true);
@@ -204,12 +207,13 @@ public final class BedRestGameTests {
 
             player.setHealth(player.getMaxHealth());
             tick(player, BedRestRules.REST_AUTO_WAKE_TICKS - 21);
-            helper.assertTrue(hearts.size() == 8,
-                    "an eight-second rest emits eight bursts, got " + hearts.size());
+            int expectedBursts = BedRestRules.heartBurstsInFullRest();
+            helper.assertTrue(hearts.size() == expectedBursts,
+                    "a four-second rest emits " + expectedBursts + " bursts, got " + hearts.size());
             helper.assertTrue(!player.isSleeping(),
-                    "the automatic wake-up lands on the same tick as the eight-second mark");
+                    "the automatic wake-up lands on the same tick as the four-second mark");
             tick(player, 20);
-            helper.assertTrue(hearts.size() == 8, "awake players must not emit rest particles");
+            helper.assertTrue(hearts.size() == expectedBursts, "awake players must not emit rest particles");
             helper.succeed();
         } finally {
             if (player.isSleeping()) player.stopSleepInBed(true, true);
@@ -265,8 +269,8 @@ public final class BedRestGameTests {
         }
     }
 
-    @GameTest(template = "empty", templateNamespace = "dimblend_sleep", timeoutTicks = 60)
-    public static void fullSleepQuorumNeverSkipsTimeOrForcesWakeUp(GameTestHelper helper) {
+    @GameTest(template = "empty", templateNamespace = "dimblend_sleep", timeoutTicks = 60, batch = "bed_rest_clock")
+    public static void fourSecondRestNeverSkipsTimeAndWakesBeforeVanillaQuorum(GameTestHelper helper) {
         var level = helper.getLevel();
         var rules = level.getGameRules();
         boolean daylight = rules.getBoolean(GameRules.RULE_DAYLIGHT);
@@ -279,32 +283,37 @@ public final class BedRestGameTests {
         level.setDayTime(18000);
         level.updateSkyBrightness();
         level.players().add(player);
-        player.startSleepInBed(pos);
-        tick(player, 110);
-        helper.assertTrue(player.isSleepingLongEnough(), "fixture must reach vanilla deep-sleep quorum");
-        level.updateSleepingPlayerList();
-        long started = level.getGameTime();
-        helper.runAfterDelay(5, () -> {
-            try {
-                helper.assertTrue(level.getDayTime() == 18000 + level.getGameTime() - started,
-                        "all players sleeping must leave the normal day/night clock running");
-                helper.assertTrue(player.isSleeping(), "reaching the sleep quorum must not force wake-up");
-                rules.getRule(GameRules.RULE_DAYLIGHT).set(false, level.getServer());
-                long stopped = level.getDayTime();
-                helper.runAfterDelay(5, () -> {
-                    try {
-                        helper.assertTrue(level.getDayTime() == stopped && player.isSleeping(),
-                                "disabled daylight cycle must not repeatedly force sleepers awake");
-                        helper.succeed();
-                    } finally {
-                        cleanupTimeTest(helper, player, daylight, percentage, time);
-                    }
-                });
-            } catch (RuntimeException | Error failure) {
-                cleanupTimeTest(helper, player, daylight, percentage, time);
-                throw failure;
-            }
-        });
+        try {
+            var sleep = player.startSleepInBed(pos);
+            helper.assertTrue(sleep.right().isPresent(), "rest must start: " + sleep);
+            tick(player, BedRestRules.REST_AUTO_WAKE_TICKS - 1);
+            helper.assertTrue(player.isSleeping(), "fixture must still rest at tick 79");
+            helper.assertFalse(player.isSleepingLongEnough(),
+                    "four-second rest must stay below the vanilla 100-tick deep-sleep quorum");
+
+            level.updateSleepingPlayerList();
+            long startedGameTime = level.getGameTime();
+            long startedDayTime = level.getDayTime();
+            helper.runAfterDelay(5, () -> {
+                try {
+                    helper.assertTrue(level.getDayTime() == startedDayTime + level.getGameTime() - startedGameTime,
+                            "sleeping must leave the normal day/night clock running");
+                    helper.assertTrue(player.isSleeping(),
+                            "level ticking must not force-wake a player below the vanilla quorum");
+                    tick(player, 1);
+                    helper.assertFalse(player.isSleeping(),
+                            "the 80th rest tick must wake the player before vanilla's 100-tick quorum");
+                    helper.assertTrue(level.getGameTime() - startedGameTime <= 6,
+                            "waking must not stall the server tick loop");
+                    helper.succeed();
+                } finally {
+                    cleanupTimeTest(helper, player, daylight, percentage, time);
+                }
+            });
+        } catch (RuntimeException | Error failure) {
+            cleanupTimeTest(helper, player, daylight, percentage, time);
+            throw failure;
+        }
     }
 
     @GameTest(template = "empty", templateNamespace = "dimblend_sleep", timeoutTicks = 60)
@@ -360,7 +369,7 @@ public final class BedRestGameTests {
         return player(helper, packet -> { });
     }
 
-    private static ServerPlayer player(GameTestHelper helper, Consumer<Packet<?>> packets) {
+    static ServerPlayer player(GameTestHelper helper, Consumer<Packet<?>> packets) {
         var level = helper.getLevel();
         var player = new ServerPlayer(level.getServer(), level,
                 new GameProfile(UUID.randomUUID(), "bed-rest-test"), ClientInformation.createDefault());
@@ -370,7 +379,20 @@ public final class BedRestGameTests {
         };
         player.gameMode.changeGameModeForPlayer(GameType.SURVIVAL);
         player.setPos(helper.absolutePos(HEAD).getCenter().add(0, 1, 0));
+        if (ModList.get().isLoaded("cold_sweat")) {
+            ColdSweatFixture.initializeTemperatures(player);
+        }
         return player;
+    }
+
+    private static final class ColdSweatFixture {
+        private static void initializeTemperatures(ServerPlayer player) {
+            // Mock players have not joined the world or had their temperature calculated yet.
+            var cap = EntityTempManager.getTemperatureCap(player).orElseThrow();
+            cap.setTrait(Trait.FREEZING_POINT, -1);
+            cap.setTrait(Trait.WORLD, 0);
+            cap.setTrait(Trait.BURNING_POINT, 1);
+        }
     }
 
     static void tick(ServerPlayer player, int ticks) {

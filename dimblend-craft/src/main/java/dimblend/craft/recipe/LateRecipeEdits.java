@@ -26,6 +26,9 @@ public final class LateRecipeEdits {
             SentryAmmoStonecutting.apply(manager, registries);
             // 需求 28：剪切销 / 过载离合器的配方门控，只按本轮的开关值裁剪（不热改、不发包）。
             ShearPinRecipeGate.apply(manager, registries);
+            // 需求 7b 的兜底：动态注入的配方（如上面恢复的弹药切削）若还引用 minecraft:ice，
+            // 在本阶段最后再改写一次；常规重载期已经替换干净，第二遍 0 命中不刷汇总行。
+            FragileIceRecipeSwap.apply(manager, registries, false);
         });
     }
 

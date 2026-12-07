@@ -386,10 +386,11 @@ public final class SpyglassServerService {
          * Sends the client's "scan in flight" state whenever it changes, so the indicator covers the
          * in-memory sweep, the worker and the queued completion of one request as one period.
          *
-         * <p>The payload carries {@code (busy, percent)}: only a state change or an integer percentage
-         * change sends anything, so one batch costs at most 101 small packets and the common tick
-         * costs one volatile read and one int compare (the flag was already compared every tick).
-         * {@code percent} is forced to zero while not busy, which is what the client's clear expects.
+         * <p>The payload carries {@code (busy, percent, batchIndex, totalBatches)}: only a change of
+         * any of the four sends anything, so one batch costs at most 101 small packets plus the few
+         * batch-total refinements, and the common tick costs one volatile read and four int compares
+         * (the flag was already compared every tick). {@code percent} is forced to zero and the batch
+         * numbers to {@code 1/1} while not busy, which is what the client's clear expects.
          */
         private void syncBusy() {
             if (this.closed) {
@@ -398,19 +399,28 @@ public final class SpyglassServerService {
             for (PlayerState state : this.states.values()) {
                 boolean busy;
                 int percent;
+                int batchIndex;
+                int totalBatches;
                 synchronized (state.lock) {
                     busy = state.scoping && state.busy;
                     SpyglassScanProgress progress = state.progress;
                     percent = busy && progress != null ? progress.percent() : 0;
+                    batchIndex = busy && progress != null ? progress.batchIndex() : 1;
+                    totalBatches = busy && progress != null ? progress.totalBatches() : 1;
                 }
-                if (busy == state.busySent && percent == state.percentSent) {
+                if (busy == state.busySent
+                        && percent == state.percentSent
+                        && batchIndex == state.batchIndexSent
+                        && totalBatches == state.totalBatchesSent) {
                     continue;
                 }
                 state.busySent = busy;
                 state.percentSent = percent;
+                state.batchIndexSent = batchIndex;
+                state.totalBatchesSent = totalBatches;
                 ServerPlayer player = this.server.getPlayerList().getPlayer(state.playerId);
                 if (player != null) {
-                    SpyglassBusyPayload.sendTo(player, busy, percent);
+                    SpyglassBusyPayload.sendTo(player, busy, percent, batchIndex, totalBatches);
                 }
             }
         }
@@ -539,9 +549,14 @@ public final class SpyglassServerService {
                         () -> isCancelled(state, sequence));
 
                 state.pending = null;
-                // Every job owns its own progress, so a continuation batch starts the line at zero
-                // and a stale worker can never write into the current batch's numbers.
-                SpyglassScanProgress progress = new SpyglassScanProgress(sequence);
+                // Every job owns its own progress, so a continuation batch starts its percentage at
+                // zero and a stale worker can never write into the current batch's numbers. The batch
+                // number and the cycle's total do carry across the chain: a long scan keeps counting
+                // 1/N, 2/N ... instead of restarting at 1 on every batch.
+                int regionIndex = RegionLanes.regionOfBlockX(level, playerBlockX);
+                int batchIndex = claimBatchIndex(state, start, start.dimension(), regionIndex);
+                SpyglassScanProgress progress =
+                        new SpyglassScanProgress(sequence, batchIndex, state.chainTotalBatches);
                 state.active = new Job(
                         sequence,
                         start.world(),
@@ -565,7 +580,8 @@ public final class SpyglassServerService {
                 }
                 DimBlendSpyglass.LOGGER.debug(
                         "Spyglass job started player={} seq={} world={},{},{} chunk={},{} dimension={} "
-                                + "whitelisted={} bands={} windowX=[{},{}] chunks={} prediction={} newChain={}",
+                                + "whitelisted={} bands={} windowX=[{},{}] chunks={} prediction={} newChain={} "
+                                + "batch={}/{}",
                         state.playerId,
                         sequence,
                         start.world().x,
@@ -580,7 +596,9 @@ public final class SpyglassServerService {
                         window.maxX(),
                         (window.maxX() - window.minX() + 1) * (long) (window.maxZ() - window.minZ() + 1),
                         prediction != null,
-                        start.newChain());
+                        start.newChain(),
+                        batchIndex,
+                        state.chainTotalBatches);
             } catch (RuntimeException exception) {
                 state.failedNanos = System.nanoTime();
                 state.pending = null;
@@ -597,6 +615,44 @@ public final class SpyglassServerService {
                     }
                 }
             }
+        }
+
+        /**
+         * 1-based number of the batch this job is, and the chain's running estimate of how many
+         * batches the whole scan cycle takes.
+         *
+         * <p>A continuation batch always follows its predecessor. A poll-initiated request normally
+         * opens a new cycle ({@code 1/1}), but two cases must <b>not</b> reset the count while the
+         * window is still the same: the per-poll chain budget ({@code MAX_CHAINED_BATCHES}) ran out
+         * with skipped chunks pending, or a slow batch outlived the ten-tick poll and a same-window
+         * request got queued behind it. Both are the same scan to the player, so the numbering
+         * continues. Resetting is reserved for a genuinely new window (another dimension or lane, or a
+         * position past the refresh threshold), a cancelled/disconnected scan (which clears the chain
+         * fields) and a finished one ({@code skipped == 0}, see {@code afterBatch}).
+         *
+         * <p>Server tick thread only.
+         */
+        private int claimBatchIndex(
+                PlayerState state, PendingStart start, ResourceKey<Level> dimension, int region) {
+            boolean resumes = start.newChain()
+                    && state.chainOpen
+                    && SpyglassBatchLifecycle.sameWindow(
+                            state.chainDimension,
+                            state.chainRegion,
+                            state.chainAnchor,
+                            dimension,
+                            region,
+                            start.world());
+            if (start.newChain() && !resumes) {
+                state.chainOpen = false;
+                state.chainTotalBatches = 1;
+            }
+            state.chainBatchIndex =
+                    SpyglassBatchLifecycle.batchIndexFor(state.chainBatchIndex, start.newChain(), resumes);
+            state.chainDimension = dimension;
+            state.chainRegion = region;
+            state.chainAnchor = start.world();
+            return state.chainBatchIndex;
         }
 
         /**
@@ -806,7 +862,10 @@ public final class SpyglassServerService {
                         request.playerX(),
                         request.playerZ(),
                         cancelled,
-                        progress::seedReplay);
+                        progress::seedReplay,
+                        // At the start of the replay the pending generation count is already known,
+                        // so the HUD shows e.g. 90%-1/14 instead of 1/1 until this batch finishes.
+                        progress::replayPending);
             }
             if (cancelled.getAsBoolean()) {
                 return null;
@@ -838,18 +897,21 @@ public final class SpyglassServerService {
                         request.playerId(),
                         request.bandSize());
             }
+            // The batch produced its outcome: none of its work is left, whatever the phases counted.
+            // Its skipped chunks also finalize the cycle's batch total (the next batch carries it).
+            progress.finish(prediction.skippedChunks());
             DimBlendSpyglass.LOGGER.debug(
                     "Spyglass scan timings player={} predict={}ms(predicted={} generated={} cached={} "
-                            + "skipped={} failed={})",
+                            + "skipped={} failed={}) batch={}/{}",
                     request.playerId(),
                     predictNanos / 1_000_000L,
                     prediction.outlines().size(),
                     prediction.generatedChunks(),
                     prediction.cacheHits(),
                     prediction.skippedChunks(),
-                    prediction.failedChunks());
-            // The batch produced its outcome: none of its work is left, whatever the phases counted.
-            progress.finish();
+                    prediction.failedChunks(),
+                    progress.batchIndex(),
+                    progress.totalBatches());
             return new SpyglassScanOutcome(
                     List.copyOf(outlines),
                     Set.copyOf(generatedAbsent),
@@ -1036,11 +1098,39 @@ public final class SpyglassServerService {
         }
 
         /**
+         * Records what the accepted batch leaves behind: the cycle's refined total, and whether the
+         * cycle stays open (skipped work left) or finished (next request is a new {@code 1/N} cycle).
+         *
+         * <p>Called before the handoff to a queued request, so a same-window request that was queued
+         * while this batch ran continues the numbering instead of reading as a brand-new scan.
+         */
+        private void recordBatchWork(PlayerState state, SpyglassScanOutcome outcome) {
+            synchronized (state.lock) {
+                int skipped = outcome.prediction().skippedChunks();
+                state.chainTotalBatches =
+                        SpyglassBatchLifecycle.totalBatches(state.chainBatchIndex, skipped);
+                if (skipped <= 0) {
+                    state.chainOpen = false;
+                    state.chainBatchIndex = 1;
+                    state.chainTotalBatches = 1;
+                    state.chainAnchor = null;
+                    state.chainDimension = null;
+                    state.chainRegion = null;
+                } else {
+                    state.chainOpen = true;
+                }
+            }
+        }
+
+        /**
          * After a batch was handled: prefer the queued position over chaining another batch around
          * an old centre, then fall back to the chained-scan rule.
          */
         private void afterBatch(PlayerState state, StructureScanRequest request, SpyglassScanOutcome outcome) {
             ServerPlayer player = this.server.getPlayerList().getPlayer(state.playerId);
+            // Record what this batch leaves behind before any handoff: a queued same-window request
+            // promoted just below must already see the chain as open, or it would restart at 1/N.
+            recordBatchWork(state, outcome);
             if (state.pending != null && state.scoping && player != null && player.isScoping()) {
                 promoteIfIdle(state);
                 if (state.active != null) {
@@ -1183,8 +1273,16 @@ public final class SpyglassServerService {
                 state.latest = null;
                 state.chainedBatches = 0;
                 state.busy = false;
-                // Cancelling forgets the line: the client is told (false, 0) on the next tick, and a
-                // worker still finishing the old batch only owns its detached progress object.
+                // A cancellation (logout, dimension/region change, source reload, shutdown) also
+                // closes the numbering cycle: the next request is a new scan and starts at 1/N.
+                state.chainBatchIndex = 1;
+                state.chainTotalBatches = 1;
+                state.chainOpen = false;
+                state.chainDimension = null;
+                state.chainRegion = null;
+                state.chainAnchor = null;
+                // Cancelling forgets the line: the client is told (false, 0, 1/1) on the next tick,
+                // and a worker still finishing the old batch only owns its detached progress object.
                 state.progress = null;
                 if (this.executor.remove(state.drain)) {
                     state.running = false;
@@ -1295,6 +1393,22 @@ public final class SpyglassServerService {
         private volatile SpyglassScanProgress progress;
         /** Chained continuations started since the last poll, capped by {@code MAX_CHAINED_BATCHES}. */
         private int chainedBatches;
+        /**
+         * Server tick thread only: 1-based number of the batch the current scan cycle is on.
+         *
+         * <p>Reset to 1 when the window changes, the scan is cancelled and the scan finishes; a
+         * continuation batch, a resume after the per-poll chain budget, and a same-window poll that
+         * was queued behind a slow batch all increment it (see {@code claimBatchIndex}).
+         */
+        private int chainBatchIndex = 1;
+        /** Server tick thread only: the chain's estimate of how many batches the cycle takes. */
+        private int chainTotalBatches = 1;
+        /** Server tick thread only: the last batch left prediction work for at least one more batch. */
+        private boolean chainOpen;
+        /** Server tick thread only: dimension/lane/anchor of the numbered chain, for the resume test. */
+        private ResourceKey<Level> chainDimension;
+        private Integer chainRegion;
+        private Vec3 chainAnchor;
         private volatile long newestSequence;
         /** Monotonic per-player sequence source; every request gets a larger number than the last. */
         private long sequenceCounter;
@@ -1309,6 +1423,9 @@ public final class SpyglassServerService {
         private boolean busySent;
         /** Server tick thread only: the percentage last sent, always 0 while {@link #busySent} is false. */
         private int percentSent;
+        /** Server tick thread only: the batch numbers last sent, always {@code 1/1} while not busy. */
+        private int batchIndexSent = 1;
+        private int totalBatchesSent = 1;
         /** Server tick thread only: the accumulated outlines of the current chain. */
         private List<StructureOutline> chain = List.of();
 

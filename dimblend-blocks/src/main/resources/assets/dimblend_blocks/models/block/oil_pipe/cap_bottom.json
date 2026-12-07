@@ -1,0 +1,19 @@
+{
+	"textures": {
+		"0": "dimblend_blocks:block/oil_pipe",
+		"particle": "dimblend_blocks:block/oil_pipe"
+	},
+	"elements": [
+		{
+			"from": [4, 0, 4],
+			"to": [12, 4, 12],
+			"faces": {
+				"down": {
+					"texture": "#0",
+					"uv": [8, 8, 16, 16],
+					"cullface": "down"
+				}
+			}
+		}
+	]
+}

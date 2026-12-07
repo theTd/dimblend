@@ -1,0 +1,9 @@
+{
+	"replace": false,
+	"values": [
+		{
+			"id": "dimblend_blocks:oil_pipe",
+			"required": false
+		}
+	]
+}

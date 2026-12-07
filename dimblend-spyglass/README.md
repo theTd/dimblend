@@ -9,7 +9,7 @@ Minecraft 1.21.1 / NeoForge 的望远镜远景建筑提示模块（mod id `dimbl
 - **显示范围固定为总包围盒中心水平距离 64–1024 格（含两端）**。内沿不随渲染距离或雾变化；64 格以内不标，避免挡住眼前的东西。
 - 每个在范围内、且通过来源开关的结构，在包围盒顶面中心上方显示一个标记：存档里读到它的 start 时是 `!`，只有种子重放算出来时是 `?`。
 - **放下望远镜后，只有被选中的那一个标记留在普通画面上**（见「选中」）。没选中的结构不会出现；顶部距离与边缘箭头仍只在举镜时画。
-- 准星对准一个**实际画出**的标记时，屏幕顶部显示 `~Nm`（四舍五入到 10 格）；移开即消失。举镜期间服务端还在扫描时，`测算中 / Measuring...` 显示在**准星下方**。
+- 准星对准一个**实际画出**的标记时，屏幕顶部显示 `~Nm`（四舍五入到 10 格）；移开即消失。举镜期间服务端还在扫描时，`测算中 50%-2/14 / Measuring 50%-2/14` 显示在**准星下方**（批次进度%-批次编号/该轮预估总批次）。
 - 边缘箭头见「边缘箭头」：只有主动标记了某个结构、且它不在镜片内时才画，指向那个结构；没有标记就不画结构箭头。
 - 不显示结构名，也没有「（未生成）」后缀。
 - 相机在水下、岩浆、细雪里，或有失明/黑暗效果时，雾类型不是 `NONE`，本模组整体关闭显示（标记、距离、箭头都不画）。
@@ -72,10 +72,10 @@ region 表头在打开文件时快照、扇区稍后才读，服务端并发写�
 
 ## 协议与刷新
 
-协议版本为 `10`（`SpyglassNetwork`；v8 删形状包、v9 加多人标记、v10 给扫描进度加整数百分比）。共六个包，**没有**结构方块/形状包：
+协议版本为 `11`（`SpyglassNetwork`；v8 删形状包、v9 加多人标记、v10 给扫描进度加整数百分比、v11 再加批次编号与预估总批次）。共六个包，**没有**结构方块/形状包：
 
 - S2C `SpyglassSnapshotPayload`：维度、序号、结构数，每个结构带结构键（id + start 区块坐标）、总包围盒（6 个 int）、部件数、各部件 BB，以及一个标志字节（bit 0 = 预测；未识别的位直接拒绝解码）。序号用于丢弃乱序/重复快照。
-- S2C `SpyglassBusyPayload`：一个布尔“服务端仍在扫描” + 一个 `VAR_INT` 扫描百分比；客户端在举镜时于准星下方显示 `测算中 42% / Measuring 42%`。
+- S2C `SpyglassBusyPayload`：一个布尔“服务端仍在扫描” + 三个 `VAR_INT`（扫描百分比、1 起的批次编号、该轮扫描的预估总批次，总批次不小于批次编号）；客户端在举镜时于准星下方显示 `测算中 50%-2/14 / Measuring 50%-2/14`。一次扫描是一串批次（每批最多预演 24 个区块），编号跨续批、跨 poll 连续；只有窗口/维度/来源变化、停止举镜或扫描完成才回到 `1/1`。
 - S2C `SpyglassSourcesPayload` / C2S `SpyglassSourceEditPayload`：来源开关面板的目录与请求；写请求只在整批确认路径生效，旧的单条编辑只读目录并回 `confirm_required`。
 - S2C `SpyglassOtherMarksPayload` / C2S `SpyglassSetMarkPayload`：其他玩家的标记与本人的标记设置。
 
@@ -112,7 +112,7 @@ region 读取的 IO、解析、坐标身份校验失败逐次计数，只跳过�
 - `SpyglassScopeGate#isScoping`：第一人称、无 screen、未隐藏 GUI、`player.isScoping()`。距离、箭头、`测算中` 与左键选择共用这个门控；标记图层放下望远镜后仍画选中的那一个。
 - `MarkFramePublisher`（AFTER_PARTICLES）→ `MarkFrame`：举镜时为本帧 64–1024 环内的全部结构与选中结构保存的锚点；放下时只有选中结构一项（`MarkFrame#selectedOnly`），没有选中就发布空帧。两种模式都带 `projection × modelView`、`modelView` 与相机位置，并在这里对选中做“真越距”检查（举镜看雾是否可用，放下只看距离）。
 - `StructureMarkLayer`（`CAMERA_OVERLAYS` 之下）→ `MarkScreenFrame`：只要未隐藏 GUI 且本帧有标记就投影、重叠、画 `?`/`!` 与 `[?]`/`[!]`，发布本帧的屏幕数据（含 `StructureKey`、框宽、是否画出、是否在镜片内、相机空间方向、发布时间）。
-- `CrosshairDistanceLayer` 与 `EdgeArrowLayer`（`CAMERA_OVERLAYS` 之上）读 `MarkScreenFrame` 画顶部距离与箭头；`MeasuringHud` 在准星下方画 `测算中 N%`（按整数百分比缓存组件，`guiHeight / 2 + 10`；顶部距离在 `TOP_Y = 4`，两者不会重叠）。
+- `CrosshairDistanceLayer` 与 `EdgeArrowLayer`（`CAMERA_OVERLAYS` 之上）读 `MarkScreenFrame` 画顶部距离与箭头；`MeasuringHud` 在准星下方画 `测算中 N%-a/b`（按 `(百分比, 批次, 总批次)` 查一张 8 格定长缓存，命中即复用组件，查表只做 int 比较；`guiHeight / 2 + 10`；顶部距离在 `TOP_Y = 4`，两者不会重叠）。
 - `StructureSelection`：单选状态与纯决策（同键取消/异键替换、按键刷新、越距清除、clear）；`StructureMarkInput` + `MarkClickDecision`：左键 PRESS 的纯决策与取消；`MarkerGlyph`、`MarkLayout`、`LabelPlacement`、`CrosshairPicking`、`WorldToGuiProjection`、`EdgeArrowGeometry` 都是可单测的纯逻辑。
 - 服务端：`SpyglassServerService`（轮询、扫描线程、快照下发）、`StructureCandidates`/`StructurePredictor`/`PredictionContext`（候选、重放）、`ReadOnlyRegionScanner`/`ReadOnlyRegionFile`（只读 region）、`SpyglassSnapshotLimiter`（上限）。
 
@@ -126,7 +126,7 @@ region 读取的 IO、解析、坐标身份校验失败逐次计数，只跳过�
 
 JAR 输出到 `dimblend-spyglass/build/libs/dimblend_spyglass-0.1.0.jar`。
 
-单测覆盖：标记身份与选中切换（同键取消/异键替换/`?`→`!` 保持键）、距离依据与 64/1024 边界清除、雾禁用不误清、`clear` 复位、举镜与放下两种帧的标记过滤（放下只含选中项、无选中则空帧、保存锚点与距离）、`测算中` 基线（准星下方、不压准星框）、输入纯决策（PRESS/RELEASE/长按锁存/各门控/空白与过期帧）、屏幕框命中（只认已画出的、选中宽框、最近优先）、箭头目标（选中优先、镜片内无箭头、被隐藏仍可定位）、字形与框宽、投影与快照编解码。
+单测覆盖：标记身份与选中切换（同键取消/异键替换/`?`→`!` 保持键）、距离依据与 64/1024 边界清除、雾禁用不误清、`clear` 复位、举镜与放下两种帧的标记过滤（放下只含选中项、无选中则空帧、保存锚点与距离）、`测算中 N%-a/b` 基线（准星下方、不压准星框）、三语模板与三元组缓存、批次编号（`ceilDiv` 边界、14 批链路 1/14→14/14、总批次不低于当前批次、同窗口续编号/换窗口复位）、输入纯决策（PRESS/RELEASE/长按锁存/各门控/空白与过期帧）、屏幕框命中（只认已画出的、选中宽框、最近优先）、箭头目标（选中优先、镜片内无箭头、被隐藏仍可定位）、字形与框宽、投影与快照编解码。
 
 ## 已知局限
 

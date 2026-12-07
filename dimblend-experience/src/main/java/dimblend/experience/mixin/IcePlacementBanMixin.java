@@ -11,10 +11,10 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.context.BlockPlaceContext;
 
 /**
- * G3 配套冰放置禁令的拦截点：原版 {@code BlockItem#place(BlockPlaceContext)} 入口。
- * 玩家右键与 Create 机械手最终都经 {@code BlockItem#useOn} 进入此方法
- * （机械手点空气时不发 {@code RightClickBlock}，事件层拦不全）。判定见
- * {@link IcePlacementRules}；命中返回 {@link InteractionResult#FAIL}，不写方块、不扣物品。
+ * G3 冰放置禁令的历史拦截点（批次 1207 条目 5 已停用）。
+ *
+ * <p>保留注入点是为了不改 mixin 配置、也不引入跨批次冲突：{@link IcePlacementRules#shouldBlock}
+ * 现在恒 false，因此本 mixin 不再取消任何放置。真正决定放行的是规则类，不是这里。</p>
  */
 @Mixin(BlockItem.class)
 public abstract class IcePlacementBanMixin {

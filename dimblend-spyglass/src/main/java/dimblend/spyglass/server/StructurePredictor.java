@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.IntConsumer;
 import javax.annotation.Nullable;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -108,7 +109,7 @@ final class StructurePredictor {
             double playerX,
             double playerZ,
             BooleanSupplier cancelled) {
-        return predict(context, absent, playerX, playerZ, cancelled, SpyglassScanProgress.PhaseProgress.NONE);
+        return predict(context, absent, playerX, playerZ, cancelled, SpyglassScanProgress.PhaseProgress.NONE, null);
     }
 
     /**
@@ -127,11 +128,35 @@ final class StructurePredictor {
             double playerZ,
             BooleanSupplier cancelled,
             SpyglassScanProgress.PhaseProgress progress) {
+        return predict(context, absent, playerX, playerZ, cancelled, progress, null);
+    }
+
+    /**
+     * Same prediction, additionally reporting how many chunks still need a generation.
+     *
+     * <p>That count is known <b>before</b> the loop runs (it is the eligible chunks the cache cannot
+     * answer), so the caller can derive how many batches the remaining work takes while the first
+     * batch is still at 90 % — instead of showing "batch 1 of 1" until the batch finishes.
+     *
+     * @param pendingReporter receives the pending chunk count once per call, right after the phase
+     *                        denominator is published; {@code null} when nobody displays it
+     */
+    Prediction predict(
+            PredictionContext context,
+            List<StructureCandidate> absent,
+            double playerX,
+            double playerZ,
+            BooleanSupplier cancelled,
+            SpyglassScanProgress.PhaseProgress progress,
+            @Nullable IntConsumer pendingReporter) {
         if (absent.isEmpty() || !context.shouldGenerateStructures()) {
             // A level created without structure generation will never contain these structures;
             // predicting would invent buildings the world does not have. An empty input is the same
             // "no work" case for the progress line: the phase advances to its own end.
             progress.phaseAdvanced(0, 0);
+            if (pendingReporter != null) {
+                pendingReporter.accept(0);
+            }
             return Prediction.empty();
         }
 
@@ -155,6 +180,9 @@ final class StructurePredictor {
             }
         }
         progress.phaseAdvanced(0, eligible);
+        if (pendingReporter != null) {
+            pendingReporter.accept(countPending(context, ordered, playerX, playerZ, reachBlocks));
+        }
 
         List<StructureOutline> outlines = new ArrayList<>();
         int generated = 0;
@@ -204,6 +232,28 @@ final class StructurePredictor {
         return SpyglassDistance.MAX_BLOCKS
                 + SpyglassRefreshPolicy.SNAPSHOT_PAD_BLOCKS
                 + START_CHUNK_MARGIN_BLOCKS;
+    }
+
+    /**
+     * Eligible chunks this batch still has to generate: within reach and not already answered by the
+     * per-chunk cache. Cache hits cost no budget, so they are not pending work.
+     */
+    private int countPending(
+            PredictionContext context,
+            List<Map.Entry<Long, List<StructureCandidate>>> ordered,
+            double playerX,
+            double playerZ,
+            double reachBlocks) {
+        int pending = 0;
+        for (Map.Entry<Long, List<StructureCandidate>> entry : ordered) {
+            if (chunkDistance(playerX, playerZ, entry.getKey()) > reachBlocks) {
+                continue;
+            }
+            if (!this.cache.containsKey(new ChunkKey(context.dimension(), entry.getKey()))) {
+                pending++;
+            }
+        }
+        return pending;
     }
 
     /** Drops cached results built for an older source configuration. */

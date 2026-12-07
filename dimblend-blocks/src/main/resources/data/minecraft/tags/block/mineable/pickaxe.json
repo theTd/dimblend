@@ -16,6 +16,14 @@
     {
       "id": "dimblend_blocks:dump_belt_funnel",
       "required": false
+    },
+    {
+      "id": "dimblend_blocks:fragile_ice",
+      "required": false
+    },
+    {
+      "id": "dimblend_blocks:oil_pipe",
+      "required": false
     }
   ]
 }

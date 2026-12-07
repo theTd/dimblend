@@ -411,11 +411,15 @@
   "screen.dimblend_experience.tuning.local_save_failed": "Could not save locally.",
   "screen.dimblend_experience.tuning.keep_inventory": "Keep inventory on death",
   "screen.dimblend_experience.tuning.keep_inventory.description": "Default: on. Players keep their items when they die; the server mirrors this value into the vanilla keepInventory game rule for every dimension.",
-  "screen.dimblend_experience.tuning.shear_pin_recipes": "Shear pin / overstress clutch recipes",
-  "screen.dimblend_experience.tuning.shear_pin_recipes.description": "Default: off (neither item has any way to be obtained). On keeps both recipes: the shear pin (create:cutting/shaft) and the overstress clutch (dimblend_craft:overstress_clutch_from_deepsilver). Off removes both from the recipe table. Requires dimblend_craft. The recipe table is rebuilt only on a datapack reload, so this needs /reload (or a world reopen) to take effect; the panel never hot-swaps recipes.",
+  "screen.dimblend_experience.tuning.shear_pin_recipes": "Shear pin / overstress clutch / kinetic bridge recipes",
+  "screen.dimblend_experience.tuning.shear_pin_recipes.description": "Default: off (none of the three items has any way to be obtained). On keeps all three recipes: the shear pin (create:cutting/shaft), the overstress clutch (dimblend_craft:overstress_clutch_from_deepsilver) and the kinetic bridge (create_connected:crafting/kinetics/kinetic_bridge). Off removes all three from the recipe table. Requires dimblend_craft. The recipe table is rebuilt only on a datapack reload, so this needs /reload (or a world reopen) to take effect; the panel never hot-swaps recipes.",
   "screen.dimblend_experience.tuning.band_rift_visual": "Band rift visuals",
   "screen.dimblend_experience.tuning.band_rift_visual.description": "Default: on. This client only: turning it off stops drawing the far tableau, the red reverse film and the fog blend beyond the train wall, and stops the mirage requests sent for them. The physical wall and the warp gate stay untouched.",
   "screen.dimblend_experience.spyglass_sources.status.confirm_required": "Confirm the change in the panel to submit it as a batch",
   "tooltip.dimblend_experience.diesel_stress_max": "Max Stress Capacity:",
+  "tooltip.dimblend_experience.pumpjack_hole.fracturing_water": "Requires 1:1 fracturing water",
+  "tooltip.dimblend_experience.pumpjack_hole.water": "Fracturing water: %1$s / %2$s mB",
+  "tooltip.dimblend_experience.pumpjack_hole.water_with_credit": "Fracturing water: %1$s / %2$s mB (+%3$s mB)",
+  "tooltip.dimblend_experience.pumpjack_hole.anchored": "Anchored",
   "tooltip.dimblend_experience.diesel_stress_actual": "Actual Stress Capacity:"
 }

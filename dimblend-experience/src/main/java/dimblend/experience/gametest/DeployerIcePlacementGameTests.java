@@ -13,9 +13,9 @@ import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 /**
- * G3 配套冰放置禁令的机械手半边：{@link DeployerFakePlayer} 经 {@code ItemStack#useOn}
- * 放冰/浮冰/蓝冰被拦，放普通方块不受影响。引用 Create 类型，仅 Create 在场时注册。
- * 用例体同步执行，finally 还原配置（同 {@link LimitedWaterGameTests}）。
+ * 批次 1207 条目 5：冰放置禁令已解除，Create 机械手也能放置三种原版冰。
+ * 这里故意把旧配置键 {@code icePlacementBan} 设为 true，验证禁令确实不再读取。
+ * 引用 Create 类型，仅 Create 在场时注册。
  */
 @GameTestHolder("dimblend_experience")
 @PrefixGameTestTemplate(false)
@@ -23,18 +23,18 @@ public final class DeployerIcePlacementGameTests {
 
     @GameTest(template = "item_drain_refill", templateNamespace = "dimblend_experience",
             timeoutTicks = 100, batch = "limited_water")
-    public static void deployerCannotPlaceIce(GameTestHelper helper) {
+    public static void deployerCanPlaceAllIceAfterBanRetired(GameTestHelper helper) {
         GameTestSableRules.acquire();
         boolean iceBan = Config.ICE_PLACEMENT_BAN.get();
         Config.ICE_PLACEMENT_BAN.set(true);
         try {
             DeployerFakePlayer deployer = new DeployerFakePlayer(helper.getLevel(), null);
-            // 对照组先行：机械手在本环境能放普通方块，才说明下面放冰失败来自禁令
             LimitedWaterGameTests.Placement stone = LimitedWaterGameTests.tryPlaceIntoAir(helper, deployer, Items.STONE);
             helper.assertTrue(stone.placed(), "the Deployer still places other blocks (" + stone + ")");
             for (Item ice : List.of(Items.ICE, Items.PACKED_ICE, Items.BLUE_ICE)) {
                 LimitedWaterGameTests.Placement placement = LimitedWaterGameTests.tryPlaceIntoAir(helper, deployer, ice);
-                helper.assertFalse(placement.placed(), "the Deployer must not place " + ice + " (" + placement + ")");
+                helper.assertTrue(placement.placed(),
+                        "the Deployer must place " + ice + " after the ban is retired (" + placement + ")");
             }
             helper.succeed();
         } finally {
