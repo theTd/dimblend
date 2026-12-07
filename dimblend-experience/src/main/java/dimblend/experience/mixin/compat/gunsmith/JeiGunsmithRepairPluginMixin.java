@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * （1/2/1/3/4/3/1）的 {@code create:precision_mechanism}。
  *
  * <p>目标 {@code getGunRecipes} 的参数类型均属 JEI（不在编译 classpath 上），
- * 采用零目标参数的 {@code @Inject(RETURN)} 避免编译期类型引用。</p>
+ * 采用零目标参数的 RETURN 注入（可取消）避免编译期类型引用。</p>
  */
 @Pseudo
 @Mixin(targets = "mod.cdv.gdb.jei.JeiRepairPlugin", remap = false)
