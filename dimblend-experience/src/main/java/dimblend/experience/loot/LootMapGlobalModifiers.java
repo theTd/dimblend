@@ -25,6 +25,11 @@ public final class LootMapGlobalModifiers {
             MapCodec<PaperInsteadOfMapsLootModifier>> PAPER_INSTEAD_OF_MAPS =
             SERIALIZERS.register("paper_instead_of_maps", () -> PaperInsteadOfMapsLootModifier.CODEC);
 
+    /** 批次 1207 条目 7c：JSON 类型 id {@code dimblend_experience:fragile_ice_instead_of_ice}。 */
+    public static final DeferredHolder<MapCodec<? extends IGlobalLootModifier>,
+            MapCodec<FragileIceInsteadOfIceLootModifier>> FRAGILE_ICE_INSTEAD_OF_ICE =
+            SERIALIZERS.register("fragile_ice_instead_of_ice", () -> FragileIceInsteadOfIceLootModifier.CODEC);
+
     private LootMapGlobalModifiers() {
     }
 }

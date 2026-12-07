@@ -5,6 +5,8 @@ import dev.minhnh.yetanotherthirst.core.effect.ModEffects;
 import dev.minhnh.yetanotherthirst.core.thirst.ThirstConfig;
 import dev.minhnh.yetanotherthirst.core.thirst.ThirstStorage;
 import dev.minhnh.yetanotherthirst.core.thirst.ThirstTicker;
+
+import dimblend.experience.exploration.BedRestRules;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.effect.MobEffectInstance;
@@ -32,18 +34,19 @@ public final class ThirstBedRestGameTests {
         try {
             helper.assertTrue(player.startSleepInBed(pos).right().isPresent(), "rest must start");
             helper.assertTrue(ThirstCompat.suspendsThirst(player), "rest uses YAT's existing suspension policy");
-            BedRestGameTests.tick(player, 100);
+            BedRestGameTests.tick(player, BedRestRules.REST_AUTO_WAKE_TICKS - 1);
             helper.assertTrue(thirst.getThirst() == 12 && thirst.getQuenched() == 3
                             && thirst.getExhaustion() == exhaustion,
                     "sleep freezes thirst, quenched reserve and exhaustion despite thirsty/hunger/nausea effects");
 
             thirst.setThirst(0);
             thirst.setQuenched(0);
-            BedRestGameTests.tick(player, Math.max(100, ThirstConfig.DAMAGE_INTERVAL_TICKS + 1));
-            helper.assertTrue(player.isSleeping() && player.getHealth() >= 12,
-                    "zero thirst must not inflict dehydration damage while resting");
-            player.stopSleepInBed(true, true);
-            helper.assertTrue(!ThirstCompat.suspendsThirst(player), "normal thirst rules resume after waking");
+            BedRestGameTests.tick(player, 1);
+            helper.assertTrue(!player.isSleeping(),
+                    "the 80th rest tick auto-wakes the player");
+            helper.assertTrue(player.getHealth() >= 12,
+                    "zero thirst must not inflict dehydration damage during the 4-second rest");
+            helper.assertFalse(ThirstCompat.suspendsThirst(player), "normal thirst rules resume after waking");
             thirst.setThirst(12);
             thirst.setQuenched(3);
             thirst.setExhaustion(ThirstConfig.EXHAUSTION_LIMIT + 1);

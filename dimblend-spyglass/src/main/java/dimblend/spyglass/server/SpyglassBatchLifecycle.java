@@ -8,6 +8,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import javax.annotation.Nullable;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * What the server does with the busy flag once a batch's payload has been sent.
@@ -65,6 +69,100 @@ final class SpyglassBatchLifecycle {
             return AfterBatch.DROP_BUSY;
         }
         return AfterBatch.CONTINUE_BATCH;
+    }
+
+    /**
+     * Ceiling division used by the batch estimate.
+     *
+     * <p>Negative and zero dividends count as "no chunks left", so a caller can pass a count that
+     * was clamped to zero without special-casing it. The remainder is compared instead of adding
+     * {@code divisor - 1} to the dividend, so a large count cannot overflow the intermediate sum.
+     *
+     * @throws IllegalArgumentException when {@code divisor <= 0}
+     */
+    static int ceilDiv(int value, int divisor) {
+        if (divisor <= 0) {
+            throw new IllegalArgumentException("Non-positive divisor: " + divisor);
+        }
+        if (value <= 0) {
+            return 0;
+        }
+        return value / divisor + (value % divisor == 0 ? 0 : 1);
+    }
+
+    /**
+     * How many batches a chained scan takes in total: the batch that is running, plus one more batch
+     * per {@link StructurePredictor#MAX_CHUNKS_PER_SCAN} chunks it could not finish.
+     *
+     * <p>{@code remainingChunks} is the work <b>after</b> the current batch (the predictor's
+     * {@code skippedChunks} count, or its pending count minus one batch's budget). The result never
+     * drops below {@code batchIndex}: a total smaller than the current batch would read as
+     * "batch 3 of 2" on the HUD.
+     *
+     * @throws IllegalArgumentException when {@code batchIndex < 1}
+     */
+    static int totalBatches(int batchIndex, int remainingChunks) {
+        if (batchIndex < 1) {
+            throw new IllegalArgumentException("Batch index must be 1-based: " + batchIndex);
+        }
+        return Math.max(
+                batchIndex,
+                batchIndex + ceilDiv(remainingChunks, StructurePredictor.MAX_CHUNKS_PER_SCAN));
+    }
+
+    /**
+     * The 1-based batch number of a job that is about to start.
+     *
+     * <p>A poll-initiated job that does not resume the previous window opens a new cycle at 1;
+     * a continuation batch and a same-window poll both continue the count. Kept here, not in the
+     * server class, so the rule is pinned by tests instead of by a running server.
+     *
+     * @param previousIndex the batch index of the chain so far, 1 when no batch ran yet
+     * @param newChain      true for a poll-initiated request, false for a continuation batch
+     * @param resumesSameWindow whether the poll-initiated request continues the previous window
+     * @throws IllegalArgumentException when {@code previousIndex < 1}
+     */
+    static int batchIndexFor(int previousIndex, boolean newChain, boolean resumesSameWindow) {
+        if (previousIndex < 1) {
+            throw new IllegalArgumentException("Previous batch index must be 1-based: " + previousIndex);
+        }
+        if (newChain && !resumesSameWindow) {
+            return 1;
+        }
+        return previousIndex + 1;
+    }
+
+    /**
+     * True when a poll-initiated request continues the scan window of the previous chain instead of
+     * opening a new one.
+     *
+     * <p>A window is "the player's region around their position": the same dimension, the same
+     * rotating lane and a distance inside {@link SpyglassRefreshPolicy#MOVE_THRESHOLD_BLOCKS}
+     * describe the very same scan the refresh policy reuses. Anything else — another dimension or
+     * lane, or a position the refresh policy itself would treat as a new request — is a new window.
+     *
+     * <p>Used only for the batch numbering: a poll that resumes the same window (the per-poll chain
+     * budget ran out, or a slow batch outlived the poll) must keep counting up instead of restarting
+     * at 1, which would read as a brand-new scan to the player.
+     */
+    static boolean sameWindow(
+            @Nullable ResourceKey<Level> chainDimension,
+            @Nullable Integer chainRegion,
+            @Nullable Vec3 chainAnchor,
+            ResourceKey<Level> dimension,
+            int region,
+            Vec3 position) {
+        if (chainDimension == null || chainRegion == null || chainAnchor == null) {
+            return false;
+        }
+        if (!chainDimension.location().equals(dimension.location())) {
+            return false;
+        }
+        if (chainRegion != region) {
+            return false;
+        }
+        double threshold = SpyglassRefreshPolicy.MOVE_THRESHOLD_BLOCKS;
+        return chainAnchor.distanceToSqr(position) < threshold * threshold;
     }
 
     /**

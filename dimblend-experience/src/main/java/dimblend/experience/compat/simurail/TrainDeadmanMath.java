@@ -174,6 +174,52 @@ public final class TrainDeadmanMath {
         return Set.copyOf(next);
     }
 
+    /**
+     * True when at least one consist of this snapshot crossed <b>unlatched → latched</b> in this
+     * scan, i.e. the one-shot latch announcement is due (batch 1207 item 16).
+     *
+     * <p>Consist-level, not carriage-level, on purpose: a carriage that merely coupled into an
+     * <b>already</b> latched consist is a new UUID in {@code next}, but its consist already held a
+     * latch before, so it must stay silent. Steady-state ticks repeat the same set, so this is
+     * {@code false} on every tick after the edge; a redstone release empties the consist out of
+     * {@code previous}, so the next latch is a fresh rising edge and plays again.</p>
+     *
+     * <p>Pure: no world access, no side effects, {@code consists} is the same snapshot the latch
+     * update was computed from.</p>
+     */
+    public static boolean newLatchRisingEdge(Set<UUID> previous, Set<UUID> next, List<Consist> consists) {
+        for (Consist consist : consists) {
+            List<UUID> ids = consist.carriageIds();
+            if (ids.isEmpty()) {
+                continue;
+            }
+            boolean wasLatched = ids.stream().anyMatch(previous::contains);
+            boolean isLatched = ids.stream().anyMatch(next::contains);
+            if (!wasLatched && isLatched) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether one brake-sound group must keep the ordinary local sound silent: true when
+     * <b>any</b> carriage of the consist sits in the latch table.
+     *
+     * <p>The caller passes {@link TrainDeadmanBrake#latchedCarriages}, which is the shared
+     * {@code LATCHED} set — {@code TrainDeadmanBrake#latchConsist} writes the ender brake into the
+     * same table as the unattended 8 s deadman latch, so both causes are covered by one query and
+     * cannot drift apart.</p>
+     */
+    public static boolean consistLatched(Set<UUID> latched, List<UUID> carriageIds) {
+        for (UUID id : carriageIds) {
+            if (latched.contains(id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static int find(int[] parent, int i) {
         while (parent[i] != i) {
             parent[i] = parent[parent[i]];

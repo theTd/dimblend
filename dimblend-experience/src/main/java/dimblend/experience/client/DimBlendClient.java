@@ -37,6 +37,7 @@ public final class DimBlendClient {
         TrainDeadmanNetwork.LATCH_RECEIVER.install(payload -> ClientDeadmanLatch.set(payload.dim(), payload.carriages()));
         // 批次 1204：普通刹车持续声的 START/STOP 收件人（同一 registrar "3"）
         TrainDeadmanNetwork.BRAKE_SOUND_RECEIVER.install(TrainBrakeSoundClient::apply);
+        TrainDeadmanNetwork.GLOBAL_SOUND_RECEIVER.install(TrainBrakeSoundClient::playGlobal);
         MinimumSpeedSync.ACTIVE_RECEIVER.install(ClientMinimumSpeedState::accept);
         NicknameNetwork.SYNC_RECEIVER.install(payload -> ClientNicknames.replaceAll(payload.nicknames()));
         ExplorationNetwork.TIER_RECEIVER.install(payload -> ClientFarCurseTier.set(payload.tier()));
@@ -64,6 +65,14 @@ public final class DimBlendClient {
         // CameraCapture 相机提示（同样只按注册名判定，不解析第三方类型）
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(CameraTooltips::onItemTooltip));
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(NvgTooltips::onItemTooltip));
+        if (net.neoforged.fml.ModList.get().isLoaded("createdieselgenerators")) {
+            event.enqueueWork(() -> {
+                NeoForge.EVENT_BUS.addListener(
+                        dimblend.experience.client.cdg.OilScannerChunkBorderRenderer::onRenderLevelStage);
+                NeoForge.EVENT_BUS.addListener(
+                        dimblend.experience.client.cdg.CdgPumpjackTooltips::onItemTooltip);
+            });
+        }
         // E5c 万用表：日历帧接收槽（MultimeterHud 引用 ColdSweat 类型，仅在场时安装；
         // 未安装时 ClientPayloadReceiver 的默认 sink 是空操作，包照收不误）
         if (net.neoforged.fml.ModList.get().isLoaded("cold_sweat")) {
@@ -133,7 +142,7 @@ public final class DimBlendClient {
     @SubscribeEvent
     public static void onRegisterGuiLayers(RegisterGuiLayersEvent event) {
         // 睡眠变黑遮罩交还原版（2026-10-31 用户口径）：休息维度不再跳过 SLEEP_OVERLAY，
-        // 闭眼时照常渐暗；8 秒后服务端自动起身，遮罩随原版起床退场。
+        // 闭眼时照常渐暗；4 秒后服务端自动起身，遮罩随原版起床退场。
         // 包住盔甲层、在盔甲行渲染完立刻画条，
         // render 内读到的 leftHeight 即盔甲行刚用过的值，不跨层漂移。
         event.wrapLayer(VanillaGuiLayers.ARMOR_LEVEL, layer -> (graphics, partialTick) -> {

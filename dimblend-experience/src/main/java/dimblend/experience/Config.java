@@ -282,9 +282,9 @@ public final class Config {
                     + "只拦新写入，已存在的水与世界生成不动；Sable 载具上的玩家与方块按真实世界坐标计距")
             .define("limitedWater", true);
 
+    /** 已停用（批次 1207 条目 5 解除禁令）；键保留只为旧配置兼容，代码不再读取。 */
     public static final ModConfigSpec.BooleanValue ICE_PLACEMENT_BAN = BUILDER
-            .comment("G 板块 G3 配套：旋转维度内生存模式玩家与 Create 机械手不能放置冰/浮冰/蓝冰；"
-                    + "其它模式玩家、其它机器/假玩家不拦")
+            .comment("已停用（批次 1207 解除冰放置禁令，三种原版冰全部可放置）；保留键避免旧配置报错")
             .define("icePlacementBan", true);
 
     public static final ModConfigSpec.BooleanValue SABLE_STRUCTURE_VOID_FIT = BUILDER
@@ -456,16 +456,18 @@ public final class Config {
             .define("keepInventory", true);
 
     /**
-     * Item 28：剪切销 / 过应力离合器配方开关（默认关 = 两个物品都没有获取途径）。
+     * Item 28 / 批次 1207 Item 14：剪切销 / 过应力离合器 / 动力桥接器配方开关
+     * （默认关 = 三个物品都没有获取途径）。
      *
      * <p>配方表在数据包重载时重建，所以本值<b>只在 {@code /reload}（或重开存档）后生效</b>，
      * 面板不做运行时热改表/广播配方包（用户拍板的 Option 3）。{@code dimblend_craft} 通过反射读
      * {@code TuningSettings.isShearPinRecipesEnabled()}，因此该 getter 必须能在未加载时安全返回 false。
      */
     public static final ModConfigSpec.BooleanValue SHEAR_PIN_RECIPES_ENABLED = BUILDER
-            .comment("Item 28：剪切销（create:cutting/shaft）与过应力离合器"
-                    + "（dimblend_craft:overstress_clutch_from_deepsilver）配方开关，默认关。"
-                    + "开启后两条配方保留；关闭则两条都从配方表移除，两个物品没有任何获取途径"
+            .comment("Item 28 / 批次 1207 Item 14：剪切销（create:cutting/shaft）、过应力离合器"
+                    + "（dimblend_craft:overstress_clutch_from_deepsilver）与动力桥接器"
+                    + "（create_connected:crafting/kinetics/kinetic_bridge）配方开关，默认关。"
+                    + "开启后三条配方保留；关闭则三条都从配方表移除，三个物品没有任何获取途径"
                     + "（上游过应力离合器配方早已被无条件删除，所以本开关是它们唯一的存在条件）。"
                     + "需要 dimblend_craft 在场才有效果。修改后需执行 /reload 生效（不热切换）")
             .define("shearPinRecipes", false);

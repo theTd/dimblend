@@ -201,6 +201,32 @@ class RecipeEditRulesTest {
         }
     }
 
+    /**
+     * 2026-12-07 需求 14：动力桥接器不得再出现在 {@link RecipeEditRules#edits()} 的任何无条件删除
+     * 规则里。它现在只由 {@link ShearPinRecipeGate} 按 {@code shearPinRecipes} 开关裁剪，
+     * 否则「默认关」之外的语义会再次被旧需求覆盖。
+     */
+    @Test
+    void kineticBridgeIsNoLongerUnconditionallyDeleted() {
+        ResourceLocation bridgeRecipe =
+                ResourceLocation.parse("create_connected:crafting/kinetics/kinetic_bridge");
+        ResourceLocation bridgeItem = ResourceLocation.parse("create_connected:kinetic_bridge");
+        for (RecipeEdit edit : RecipeEditRules.edits()) {
+            if (edit instanceof RecipeEdit.DeleteByResultId delete) {
+                assertFalse(delete.resultIds().matches(bridgeItem),
+                        "动力桥接器不能按产物无条件删除（规则：" + delete.label() + "）");
+            }
+            if (edit instanceof RecipeEdit.DeleteByRecipeId delete) {
+                assertFalse(delete.recipeIds().contains(bridgeRecipe),
+                        "动力桥接器的配方 ID 不能出现在无条件删除集合里");
+            }
+        }
+        // 门控目标里必须能看到它（与 ShearPinRecipeGateTest 互为镜像，防止两边只改一处）。
+        assertTrue(ShearPinRecipeGate.TARGETS.stream()
+                .anyMatch(target -> target.recipeId().equals(bridgeRecipe)
+                        && target.resultId().equals(bridgeItem)));
+    }
+
     /** 超热黄铜配方保持原样：随包数据仍声明超级加热与 x2，且不被任何规则改写。 */
     @Test
     void superheatedBrassRecipeIsStandaloneAndStillSuperheated() throws Exception {

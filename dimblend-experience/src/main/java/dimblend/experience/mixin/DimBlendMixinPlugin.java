@@ -15,6 +15,36 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (mixinClassName.endsWith(".compat.coldsweat.ColdSweatIceDropsMixin")) {
+            return isLoaded("cold_sweat")
+                    && classPresent("com.momosoftworks.coldsweat.common.event.IceBreakingEvents");
+        }
+        if (mixinClassName.endsWith(".compat.create.CreateIceMovementMixin")) {
+            return isLoaded("create")
+                    && classPresent("com.simibubi.create.impl.contraption.BlockMovementChecksImpl");
+        }
+        if (mixinClassName.endsWith(".compat.create.CreateIceBreakMixin")) {
+            return isLoaded("create")
+                    && classPresent("com.simibubi.create.foundation.utility.BlockHelper");
+        }
+        if (mixinClassName.endsWith(".compat.cdg.PumpjackHoleBlockEntityMixin")) {
+            return isLoaded("createdieselgenerators") && isLoaded("create")
+                    && classPresent("com.jesz.createdieselgenerators.content.pumpjack.PumpjackHoleBlockEntity");
+        }
+        if (mixinClassName.endsWith(".compat.cdg.PumpjackHeadMovementMixin")) {
+            return isLoaded("createdieselgenerators") && isLoaded("create")
+                    && classPresent("com.jesz.createdieselgenerators.contraption.PumpjackHeadMovementBehaviour")
+                    && classPresent("com.jesz.createdieselgenerators.content.pumpjack.PumpjackHoleBlockEntity");
+        }
+        if (mixinClassName.endsWith(".compat.cdg.PumpjackHoleWrenchMixin")) {
+            return isLoaded("createdieselgenerators") && isLoaded("create")
+                    && classPresent("com.jesz.createdieselgenerators.content.pumpjack.PumpjackHoleBlock");
+        }
+        if (mixinClassName.endsWith(".compat.cdg.PumpjackExplosionDropsMixin")) {
+            return isLoaded("createdieselgenerators") && isLoaded("create")
+                    && classPresent("net.minecraft.world.level.block.state.BlockBehaviour")
+                    && classPresent("com.jesz.createdieselgenerators.content.pumpjack.PumpjackHoleBlockEntity");
+        }
         if (mixinClassName.contains(".compat.simulated.")) {
             return isLoaded("simulated");
         }

@@ -16,7 +16,9 @@ import dimblend.blocks.compat.copycats.CreativeCopycats;
 import dimblend.blocks.compat.create.CreativeKinetics;
 import dimblend.blocks.compat.enderstorage.TrainEnderChests;
 import dimblend.blocks.compat.enderstorage.client.TrainEnderChestClient;
+import dimblend.blocks.fragile.FragileIces;
 import dimblend.blocks.fragile.FragileStones;
+import dimblend.blocks.oil.OilPipes;
 import dimblend.blocks.gametest.CableBracketGameTest;
 import dimblend.blocks.gametest.CreativeCopycatHidingGameTest;
 import dimblend.blocks.gametest.TrainEnderChestGameTest;
@@ -50,6 +52,12 @@ public class DimBlendBlocks {
         // 易碎石头家族：无外部依赖，常驻注册
         FragileStones.init();
 
+        // 脆冰：无外部依赖，常驻注册（融化/破坏的产品口径完全由本类决定）
+        FragileIces.init();
+
+        // 抽油管道：无外部依赖，常驻注册（连接判定只认 id/tag，Create 类引用只出现在守卫之后）
+        OilPipes.init();
+
         // 贝壳标记：无外部依赖，常驻注册（藏宝箱 X 标记由 dimblend-experience 摆）
         ShellMarker.init();
 
@@ -67,6 +75,10 @@ public class DimBlendBlocks {
         // 与 C 板块守卫独立——copycats 缺席时传动件仍应可用）
         if (ModList.get().isLoaded("create")) {
             CreativeKinetics.register(modEventBus);
+
+            // 抽油管道对 Create 装置不可捕捉：Create 6 的 isMovementAllowed 兜底不读
+            // PushReaction，必须显式登记 FAIL（OilPipeMovement 硬引用 Create API，仅此处触达）
+            dimblend.blocks.compat.create.OilPipeMovement.register();
 
             // 卸料漏斗双形态（Create 漏斗子类 + 装置内卸料行为）
             dimblend.blocks.compat.create.funnel.DumpFunnels.register(modEventBus);

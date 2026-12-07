@@ -25,21 +25,21 @@ import net.neoforged.neoforge.event.entity.player.CanPlayerSleepEvent;
  * <p>2026-11-25 (LOCKED #5 {@code bed_surface_only_skip}): in {@code dimblend:rotating} only the
  * Overworld {@code surface} band may still skip night/thunder. Every time-locked band
  * (twilight / aether / nether / end / starlight / deeperdarker / voidscape / underground) always
- * suppresses the skip so the full 8s healing rest plays out. The band of a bed on a Sable vehicle
+ * suppresses the skip so the full 4s healing rest plays out. The band of a bed on a Sable vehicle
  * is judged at its <b>projected world position</b>.</p>
  */
 @EventBusSubscriber(modid = DimBlend.MODID)
 public final class BedRestRules {
     /** 生命恢复 X 的 amplifier（9 即界面显示等级 10）。 */
     public static final int REST_REGENERATION_AMPLIFIER = 9;
-    /** 生命恢复 X 的时长：160 tick（8 秒），与自动起身对齐，本段睡眠只给一次。 */
+    /** 生命恢复 X 的时长：160 tick（8 秒），躺下即给一次；休息 4 秒后仍会自然跑完。 */
     public static final int REST_REGENERATION_DURATION_TICKS = 160;
     /** 爱心粒子的播放间隔：躺下第 1 tick 起每 20 tick（1 秒）一次。 */
     public static final int HEART_PARTICLE_INTERVAL_TICKS = 20;
     /** 每次播放的爱心个数。 */
     public static final int HEART_PARTICLE_COUNT = 3;
-    /** 满 160 tick（8 秒）由服务端让玩家自动起身。 */
-    public static final int REST_AUTO_WAKE_TICKS = 160;
+    /** 满 80 tick（4 秒）由服务端让玩家自动起身（批次 1207：160 → 80）。 */
+    public static final int REST_AUTO_WAKE_TICKS = 80;
 
     /** 纯规则：本段睡眠第 1 tick 给一次回血，之后不再给。 */
     public static boolean grantsRegenerationOnTick(int restTicks) {
@@ -56,6 +56,12 @@ public final class BedRestRules {
         return restTicks >= REST_AUTO_WAKE_TICKS;
     }
 
+    /** 一整段休息（第 1 tick 到自动起身那 tick）会播几次爱心。 */
+    public static int heartBurstsInFullRest() {
+        int lastTick = REST_AUTO_WAKE_TICKS - 1;
+        return (lastTick - 1) / HEART_PARTICLE_INTERVAL_TICKS + 1;
+    }
+
     public static boolean applies(Level level) {
         return level.dimension().equals(Level.OVERWORLD)
                 || (Config.isLoaded() && RotatingDimension.is(level));
@@ -65,7 +71,7 @@ public final class BedRestRules {
      * 跳夜抑制口径（2026-11-25 LOCKED #5 重写）：主世界永不跳夜（纯休息式睡眠）；
      * rotating 里<b>只有 surface 带的床</b>保留原版的「夜晚/雷雨跳早晨」语义，
      * 其余所有时间锁带（twilight/aether/nether/end/starlight/deeperdarker/voidscape/underground）
-     * 一律抑制跳夜，让 8 秒回血休息完整跑完。其余维度不动原版行为。
+     * 一律抑制跳夜，让 4 秒回血休息完整跑完。其余维度不动原版行为。
      */
     public static boolean suppressesTimeSkip(Level level) {
         boolean overworld = level.dimension().equals(Level.OVERWORLD);
@@ -83,7 +89,7 @@ public final class BedRestRules {
             boolean thundering, boolean surfaceSleeper) {
         if (overworld) return true;
         if (rotating) {
-            // 没有 surface 带的睡眠者 = 全在时间锁带：一律不跳夜，保证 8 秒休息完整。
+            // 没有 surface 带的睡眠者 = 全在时间锁带：一律不跳夜，保证 4 秒休息完整。
             if (!surfaceSleeper) return true;
             return isDay && !thundering;
         }

@@ -2,16 +2,21 @@ package dimblend.spyglass.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dimblend.spyglass.server.SpyglassBatchLifecycle.AfterBatch;
 import dimblend.spyglass.structure.OutlineBox;
 import dimblend.spyglass.structure.StructureKey;
 import dimblend.spyglass.structure.StructureOutline;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -164,6 +169,149 @@ class SpyglassBatchLifecycleTest {
 
         assertEquals(List.of(realNear), kept,
                 "predictions and out-of-ring outlines must not be delivered for a stale centre");
+    }
+
+    @Test
+    void ceilDivisionNeverRoundsUpPastTheRequiredBatches() {
+        assertEquals(0, SpyglassBatchLifecycle.ceilDiv(0, 24));
+        assertEquals(0, SpyglassBatchLifecycle.ceilDiv(-5, 24), "a negative count is no work");
+        assertEquals(1, SpyglassBatchLifecycle.ceilDiv(1, 24));
+        assertEquals(1, SpyglassBatchLifecycle.ceilDiv(24, 24), "a full budget still fits one batch");
+        assertEquals(2, SpyglassBatchLifecycle.ceilDiv(25, 24), "one chunk past the budget needs another");
+        assertEquals(13, SpyglassBatchLifecycle.ceilDiv(312, 24));
+        assertEquals(100, SpyglassBatchLifecycle.ceilDiv(2400, 24));
+        assertEquals(Integer.MAX_VALUE, SpyglassBatchLifecycle.ceilDiv(Integer.MAX_VALUE, 1));
+    }
+
+    @Test
+    void ceilDivisionRejectsANonPositiveDivisor() {
+        assertThrows(IllegalArgumentException.class, () -> SpyglassBatchLifecycle.ceilDiv(10, 0));
+        assertThrows(IllegalArgumentException.class, () -> SpyglassBatchLifecycle.ceilDiv(10, -24));
+    }
+
+    @Test
+    void theBatchTotalCountsTheCurrentBatchPlusTheSkippedOnes() {
+        assertEquals(1, SpyglassBatchLifecycle.totalBatches(1, 0));
+        assertEquals(1, SpyglassBatchLifecycle.totalBatches(1, -3));
+        assertEquals(2, SpyglassBatchLifecycle.totalBatches(1, 24));
+        assertEquals(2, SpyglassBatchLifecycle.totalBatches(1, 1), "one skipped chunk is one more batch");
+        assertEquals(14, SpyglassBatchLifecycle.totalBatches(1, 312), "the user's 1/14 example");
+        assertEquals(3, SpyglassBatchLifecycle.totalBatches(3, 0), "a finished third batch is 3/3");
+        assertEquals(14, SpyglassBatchLifecycle.totalBatches(14, 0));
+        assertEquals(15, SpyglassBatchLifecycle.totalBatches(14, 24));
+    }
+
+    @Test
+    void aBatchTotalNeverDropsBelowTheBatchIndex() {
+        for (int batchIndex = 1; batchIndex <= 20; batchIndex++) {
+            for (int remaining : new int[] {-24, 0, 1, 12, 24, 25, 312}) {
+                assertTrue(
+                        SpyglassBatchLifecycle.totalBatches(batchIndex, remaining) >= batchIndex,
+                        "batch " + batchIndex + " with " + remaining + " skipped");
+            }
+        }
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> SpyglassBatchLifecycle.totalBatches(0, 0));
+    }
+
+    @Test
+    void aFourteenBatchChainCountsOneToFourteen() {
+        // 312 skipped chunks, 24 per batch: the label must walk 1/14, 2/14 ... 14/14, never reset
+        // and never read "13 of 12" when the estimate is recomputed from the remaining work.
+        int remainingAfterBatch = 312;
+        List<String> labels = new ArrayList<>();
+        for (int batch = 1; batch <= 14; batch++) {
+            labels.add(batch + "/" + SpyglassBatchLifecycle.totalBatches(batch, remainingAfterBatch));
+            remainingAfterBatch = Math.max(0, remainingAfterBatch - StructurePredictor.MAX_CHUNKS_PER_SCAN);
+        }
+
+        List<String> expected = new ArrayList<>();
+        for (int batch = 1; batch <= 14; batch++) {
+            expected.add(batch + "/14");
+        }
+        assertEquals(expected, labels);
+        assertEquals(0, remainingAfterBatch, "fourteen batches must drain the 312 skipped chunks");
+    }
+
+    @Test
+    void theSameWindowResumesOnlyInsideTheRefreshThreshold() {
+        ResourceKey<Level> overworld = Level.OVERWORLD;
+        Vec3 anchor = new Vec3(100.0, 70.0, 100.0);
+        double threshold = SpyglassRefreshPolicy.MOVE_THRESHOLD_BLOCKS;
+
+        assertTrue(SpyglassBatchLifecycle.sameWindow(
+                overworld, 2, anchor, overworld, 2, new Vec3(100.0, 70.0, 100.0)));
+        // The threshold itself is the refresh policy's "new request" edge: strictly inside resumes.
+        assertTrue(SpyglassBatchLifecycle.sameWindow(
+                overworld, 2, anchor, overworld, 2, new Vec3(100.0 + threshold - 0.001, 70.0, 100.0)));
+        assertFalse(SpyglassBatchLifecycle.sameWindow(
+                overworld, 2, anchor, overworld, 2, new Vec3(100.0 + threshold, 70.0, 100.0)));
+        assertFalse(SpyglassBatchLifecycle.sameWindow(
+                overworld, 2, anchor, overworld, 3, anchor), "another rotating lane is another window");
+        assertFalse(SpyglassBatchLifecycle.sameWindow(
+                overworld, 2, anchor, Level.NETHER, 2, anchor), "another dimension is another window");
+        assertFalse(SpyglassBatchLifecycle.sameWindow(
+                null, null, null, overworld, 2, anchor), "a chain that never started cannot resume");
+        assertFalse(SpyglassBatchLifecycle.sameWindow(
+                overworld, 2, null, overworld, 2, anchor));
+        assertFalse(SpyglassBatchLifecycle.sameWindow(
+                overworld, null, anchor, overworld, 2, anchor));
+    }
+
+    @Test
+    void theSameWindowIsADistanceNotOneAxis() {
+        Vec3 anchor = new Vec3(0.0, 70.0, 0.0);
+        double threshold = SpyglassRefreshPolicy.MOVE_THRESHOLD_BLOCKS;
+        Vec3 diagonal = new Vec3(threshold * 0.8, 70.0, threshold * 0.8);
+        assertFalse(SpyglassBatchLifecycle.sameWindow(
+                Level.OVERWORLD, 0, anchor, Level.OVERWORLD, 0, diagonal),
+                "a diagonal step past the radius is a new window");
+    }
+
+    @Test
+    void aNewChainStartsAtOneAndEverythingElseCountsUp() {
+        // A poll-initiated request for a new window opens a new cycle.
+        assertEquals(1, SpyglassBatchLifecycle.batchIndexFor(1, true, false));
+        assertEquals(1, SpyglassBatchLifecycle.batchIndexFor(9, true, false));
+        // A continuation follows its predecessor.
+        assertEquals(2, SpyglassBatchLifecycle.batchIndexFor(1, false, false));
+        assertEquals(4, SpyglassBatchLifecycle.batchIndexFor(3, false, false));
+        // The poll that resumes the same window after the chain budget ran out counts up, too.
+        assertEquals(3, SpyglassBatchLifecycle.batchIndexFor(2, true, true));
+        assertEquals(25, SpyglassBatchLifecycle.batchIndexFor(24, true, true));
+        // A continuation is never a new chain, even if the flag is passed inconsistently.
+        assertEquals(2, SpyglassBatchLifecycle.batchIndexFor(1, false, true));
+        assertThrows(IllegalArgumentException.class,
+                () -> SpyglassBatchLifecycle.batchIndexFor(0, false, false));
+    }
+
+    @Test
+    void aChainCutByTheBatchBudgetKeepsItsNumbersOnTheNextPoll() {
+        // Simulates the handoff the server does at MAX_CHAINED_BATCHES: 24 chained batches on one
+        // window, then a same-window poll re-request. The count must go 25/29, not back to 1.
+        int index = 1;
+        int remaining = 696;
+        for (int batch = 0; batch < 24; batch++) {
+            index = SpyglassBatchLifecycle.batchIndexFor(index, batch == 0, false);
+            remaining = Math.max(0, remaining - StructurePredictor.MAX_CHUNKS_PER_SCAN);
+        }
+        assertEquals(24, index, "24 batches ran inside one poll");
+        int total = SpyglassBatchLifecycle.totalBatches(index, remaining);
+        assertEquals(index + 5, total, "120 chunks left is five more batches");
+
+        boolean resumesSameWindow = SpyglassBatchLifecycle.sameWindow(
+                Level.OVERWORLD, 3, new Vec3(16.0, 64.0, 16.0),
+                Level.OVERWORLD, 3, new Vec3(40.0, 64.0, 16.0));
+        assertTrue(resumesSameWindow);
+        int resumed = SpyglassBatchLifecycle.batchIndexFor(index, true, resumesSameWindow);
+        assertEquals(25, resumed, "the next poll continues at 25, not 1");
+        assertEquals(30, SpyglassBatchLifecycle.totalBatches(resumed, 120));
+        // Moving past the refresh threshold is a new window and a new cycle.
+        assertFalse(SpyglassBatchLifecycle.sameWindow(
+                Level.OVERWORLD, 3, new Vec3(16.0, 64.0, 16.0),
+                Level.OVERWORLD, 3, new Vec3(80.0, 64.0, 16.0)));
+        assertEquals(1, SpyglassBatchLifecycle.batchIndexFor(resumed, true, false));
     }
 
     private static final ResourceLocation HOUSE = ResourceLocation.fromNamespaceAndPath("test", "house");

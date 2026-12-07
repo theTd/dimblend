@@ -46,7 +46,7 @@ visuals** (`bandRiftVisual`, default on; the latter also lives in
 | Radio acoustic simulation intensity | 1.00 | 0.00-2.00, step 0.01; 0 = no simulated echo | radio |
 | Experience clear ratio on respawn | 1.00 | 0.00-1.00, step 0.01; rotating dimension only, ignores keepInventory, no experience orb drops | experience |
 | Keep inventory on death | on | Checkbox; the server mirrors this value into the vanilla `keepInventory` game rule for every dimension. The config key `keepInventory` is the single source of truth | experience |
-| Shear pin / overstress clutch recipes | off | Checkbox; on keeps `create:cutting/shaft` (shear pin) and `dimblend_craft:overstress_clutch_from_deepsilver` (overstress clutch), off removes both from the recipe table and neither item has any other source. Needs `dimblend_craft`. The recipe table is rebuilt only on a datapack reload, so **this needs `/reload` (or a world reopen) to take effect** — the panel never hot-swaps recipes | experience |
+| Shear pin / overstress clutch / kinetic bridge recipes | off | Checkbox; on keeps `create:cutting/shaft` (shear pin), `dimblend_craft:overstress_clutch_from_deepsilver` (overstress clutch) and `create_connected:crafting/kinetics/kinetic_bridge` (kinetic bridge), off removes all three from the recipe table and none of the three items has any other source. Needs `dimblend_craft`. The recipe table is rebuilt only on a datapack reload, so **this needs `/reload` (or a world reopen) to take effect** — the panel never hot-swaps recipes | experience |
 | Rotating monster density (% of vanilla) | 50 | 0-100, step 1; 100 = vanilla density, 0 = no covered monster spawns; natural spawns scale the global cap and keep each spawn with probability p, spawner/trial spawner/structure/chunk generation/patrol/reinforcement cancel with 1-p; bosses and player-caused spawns are never suppressed; other dimensions unaffected | experience |
 | Item drain growth boost water cost | 20 mB | 0-1500, step 1; drained per successful boost, 0 = free | experience |
 | Connectable carriages a surface station may generate | 6 | 3-11, step 1; R6 gate. Counts force-loaded Sable structures containing chassis-frame blocks (`dimblend_blocks:creative_copycat_panel` / `creative_copycat_slab` / `creative_clean_copycat_slab`), across every level of the save, this mod's own pre-placed cars included. At or above the limit the surface station skips its free carriage chassis; the new-world power chassis at X=32 is not limited | experience |
@@ -396,7 +396,7 @@ portable-engine limits. Dragon Chase values are read live through its `api`.
 Two exceptions:
 
 - **Health multiplier** is fixed at spawn; existing generations keep their health.
-- **Shear pin / overstress clutch recipes** needs `/reload` (or a world reopen):
+- **Shear pin / overstress clutch / kinetic bridge recipes** needs `/reload` (or a world reopen):
   the recipe table only exists per datapack reload and the panel deliberately
   does not hot-swap it or broadcast a recipe payload.
 

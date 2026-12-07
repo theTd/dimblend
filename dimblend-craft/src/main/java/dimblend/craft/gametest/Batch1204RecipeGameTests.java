@@ -63,6 +63,9 @@ public final class Batch1204RecipeGameTests {
     @SubscribeEvent
     public static void register(RegisterGameTestsEvent event) {
         event.register(Batch1204RecipeGameTests.class);
+        if (Boolean.getBoolean("dimblend.test.batch1207")) {
+            event.register(Batch1207RecipeGameTests.class);
+        }
     }
 
     /**

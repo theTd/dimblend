@@ -94,6 +94,10 @@
 > 其它获取途径）。`dimblend_craft` 无编译依赖，经反射读 `TuningSettings.isShearPinRecipesEnabled()`
 > 决定是否重载；配方表只在数据包重载时重建，故该开关 **修改后需 /reload 生效**，面板不做
 > 运行时热切换或配方包广播（用户拍板的 Option 3）。
+> 2026-12-07（批次 1207，Item 14）：动力桥接器 `create_connected:crafting/kinetics/kinetic_bridge`
+> 不再被 `RecipeEditRules` 无条件删除，改为 `ShearPinRecipeGate` 的第三项目标，与上述两项共用
+> `shearPinRecipes`：默认关时三项一起移除，开启后三项同时保留（上游 `create_connected`
+> 的 `feature_enabled` 条件若关掉该功能则配方本就不存在，门控静默跳过）。
 
 ## 0. 环境基线
 
@@ -786,7 +790,7 @@
 |---|---|---|
 | `bogey_track_loop.ogg` | E2 行进声（每秒脉冲；2026-09-24 素材换 `train-running (2)`，1.14 秒立体声） | 单次短音 |
 | `train_break_normal.ogg` | E3 普通刹车持续声（用户 2026-12-05 交付的定稿素材，10.01 秒单声道；事件 `train_brake`，音量 0.5、音调 1.0） | 单次长音（状态机，自然播完不重播） |
-| `train_break_ender.ogg` | 末影刹车播报（用户 2026-12-05 交付的定稿素材，5.01 秒立体声；事件 `ender_brake`，音量 0.65、音调 1.0、全服、无速度门） | 单次音（one-shot） |
+| `train_break_ender.ogg` | 末影刹车播报（用户 2026-12-05 交付的定稿素材；批次 1207 降混为 5.011 秒单声道，−13.7 LUFS / −6.4 dBTP；事件 `ender_brake`，音量 2.60、音调 1.0、全服、`Attenuation.NONE` 无衰减；无人值守 8 s 锁存与龙追末影锁存各在自己的上升沿播一次） | 单次音（one-shot） |
 | `train_brake.ogg` | 龙追刹车车厢钩挂播报（事件 `brake_car_couple`，保留旧素材；批次 1204 起不再映射 `train_brake` 事件） | 触发式 |
 | `brake_release.ogg` | E4 泄气阀 | 触发式 |
 | `electric_motor_loop.ogg` | D4 马达运转（须单声道：立体声不做距离衰减；2026-09-24 素材换 `motor_running (1)`，1.32 秒，降混 + 增益 +11dB） | 单次音，运转期间每 5 tick 起一条（忽略时长） |
@@ -1152,7 +1156,7 @@
 | itemDrainPipeRefill | N3（分液池管道补水：放开 forbidInsertion + 追加 UP 面流体接口，关闭恢复原版） | true |
 | itemDrainNetherEvaporation | N6（下界群系分液池蒸干存水，只蒸水；Sable 载具按世界位置判群系） | true |
 | itemDrainNetherEvaporationMbPerSecond | N6 配套（mB/秒，0–1500，默认 50；每 10 tick 结算，余数跨拍累加） | 50 |
-| shearPinRecipes | Item 28（剪切销/过应力离合器配方开关，默认关；由 dimblend_craft 反射读 `TuningSettings.isShearPinRecipesEnabled()`，**修改后需 /reload 生效**） | false |
+| shearPinRecipes | Item 28 + 1207 Item 14（剪切销/过应力离合器/动力桥接器配方开关，默认关；由 dimblend_craft 反射读 `TuningSettings.isShearPinRecipesEnabled()`，**修改后需 /reload 生效**） | false |
 | observerBlazeRadius | G12（观察者烈焰人标记岩浆探测半径，16–64 格，默认 32；/dbx 面板可调，需 sableHeadlight 与 sableHeadlightLavaHighlight 同开） | 32 |
 | rotatingDimensionId | A1–A6 作用域维度 id | "dimblend:rotating" |
 

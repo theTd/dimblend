@@ -27,6 +27,10 @@ public final class CreativeTabContents {
         if (event.getTabKey() != CreativeModeTabs.BUILDING_BLOCKS) {
             return;
         }
+
+        // 脆冰与抽油管道：无外部依赖，常驻登记
+        event.accept(dimblend.blocks.fragile.FragileIces.FRAGILE_ICE_ITEM);
+        event.accept(dimblend.blocks.oil.OilPipes.OIL_PIPE_ITEM);
         if (ModList.get().isLoaded("copycats")) {
             event.accept(CreativeCopycats.CREATIVE_COPYCAT_SLAB_ITEM);
             event.accept(CreativeCopycats.CREATIVE_COPYCAT_BEAM_ITEM);

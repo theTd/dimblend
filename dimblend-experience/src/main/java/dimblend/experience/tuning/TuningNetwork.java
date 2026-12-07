@@ -33,8 +33,8 @@ public final class TuningNetwork {
      * server-side transaction. The single-value edit path survives only to reject old clients with
      * {@code batch_required}. v37 removes the dead {@code deadman_radius} (the unattended check is a pure Sable
      * mount, never a radius) and appends two options at the very end: {@code deadman_grace_seconds} (the silent
-     * 8 s unattended-brake grace, 0 = immediate) and {@code shear_pin_recipes} (the shear-pin / overstress-clutch
-     * recipe switch, {@code /reload} territory).
+     * 8 s unattended-brake grace, 0 = immediate) and {@code shear_pin_recipes} (the shear-pin / overstress-clutch /
+     * kinetic-bridge recipe switch, {@code /reload} territory).
      */
     public static final String PROTOCOL_VERSION = "37";
 

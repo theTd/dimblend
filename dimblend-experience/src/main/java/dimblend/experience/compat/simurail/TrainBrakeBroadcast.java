@@ -176,8 +176,10 @@ public final class TrainBrakeBroadcast {
 
     /**
      * One aggregation per {@code ServerLevel} per tick: real consists -> pure state machine ->
-     * at most one START / STOP per edge. Runs after {@link TrainDeadmanBrake}'s own level tick
-     * (registered first), so an ender latch applied this tick already suppresses the normal sound.
+     * at most one START / STOP per edge. Runs after {@code TrainDeadmanBrake}'s own level tick
+     * (registered first), so a latch applied this tick — the Dragon Chase ender brake or the
+     * unattended 8 s deadman latch alike (batch 1207 · item 16) — already suppresses the normal
+     * sound: {@code brakeSoundGroups} flags any consist sitting in the shared latch table.
      */
     private static void onLevelTick(LevelTickEvent.Post event) {
         if (!(event.getLevel() instanceof ServerLevel level) || !Config.isLoaded()) {

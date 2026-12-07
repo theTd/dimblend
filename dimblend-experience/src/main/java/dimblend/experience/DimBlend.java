@@ -43,6 +43,9 @@ import dimblend.experience.gametest.TrainHornCdgGameTests;
 import dimblend.experience.gametest.TrainHornGameTests;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
+import net.minecraft.gametest.framework.GameTestInfo;
+import net.minecraft.gametest.framework.GlobalTestReporter;
+import net.minecraft.gametest.framework.LogTestReporter;
 
 // The value here should match an entry in the META-INF/neoforge.mods.toml file
 @Mod(DimBlend.MODID)
@@ -74,6 +77,7 @@ public class DimBlend {
 
         // A10 第三层：地图→纸的全局战利品修饰器序列化器（无条件，规则本体由 Config 门控）
         LootMapGlobalModifiers.SERIALIZERS.register(modEventBus);
+        dimblend.experience.loot.UnvisitedLootParticles.register();
 
         // 探索限制板块的数据附件（远行诅咒层级、村民职业记录等）
         ExplorationAttachments.ATTACHMENTS.register(modEventBus);
@@ -86,6 +90,10 @@ public class DimBlend {
             CdgAttachments.ATTACHMENTS.register(modEventBus);
             dimblend.experience.compat.cdg.CdgNewOilChunksSavedData.register();
             dimblend.experience.compat.cdg.CdgEngineDamageEvents.register();
+            if (ModList.get().isLoaded("create")) {
+                net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
+                        dimblend.experience.compat.cdg.PumpjackAnchorEvents::onBlockDrops);
+            }
         }
         if (ModList.get().isLoaded("yet_another_thirst")) {
             modEventBus.addListener(dimblend.experience.compat.yat.ThirstFilterBalance::setup);
@@ -97,6 +105,7 @@ public class DimBlend {
             dimblend.experience.compat.coldsweat.ThermolithModeRules.register();
             if (ModList.get().isLoaded("dimblend_blocks")) {
                 dimblend.experience.compat.coldsweat.HotIceColdSweatFuel.register(modEventBus);
+                dimblend.experience.compat.coldsweat.FragileIceColdSweatCompat.register(modEventBus);
             }
         }
 
@@ -195,12 +204,30 @@ public class DimBlend {
 
     private void commonSetup(FMLCommonSetupEvent event) {
         LOGGER.info("DimBlend Experience common setup");
+        if (ModList.get().isLoaded("createdieselgenerators") && ModList.get().isLoaded("create")) {
+            event.enqueueWork(dimblend.experience.compat.cdg.PumpjackAnchorEvents::registerMovementCheck);
+        }
         if (ModList.get().isLoaded("create") && ModList.get().isLoaded("hardcore_nvg")) {
             event.enqueueWork(dimblend.experience.compat.create.NvgGogglesCompat::register);
         }
     }
 
     private static void onRegisterGameTests(RegisterGameTestsEvent event) {
+        if (Boolean.getBoolean("dimblend.test.batch1207")) {
+            GlobalTestReporter.replaceWith(new LogTestReporter() {
+                @Override
+                public void onTestSuccess(GameTestInfo test) {
+                    LOGGER.info("GameTest passed: {}", test.getTestName());
+                }
+
+                @Override
+                public void onTestFailed(GameTestInfo test) {
+                    super.onTestFailed(test);
+                    LOGGER.debug("GameTest failure stack: {}", test.getTestName(), test.getError());
+                }
+            });
+            event.register(dimblend.experience.gametest.Batch1207ColdSweatGameTests.class);
+        }
         if (Boolean.getBoolean("dimblend.test.supplementDeath") && ModList.get().isLoaded("solcarrot")) {
             if (ModList.get().isLoaded("kaleidoscope_grilling")) {
                 event.register(dimblend.experience.gametest.BackpackTotemGameTests.class);
@@ -231,14 +258,20 @@ public class DimBlend {
         if (ModList.get().isLoaded("kaleidoscope_cookery")) {
             event.register(dimblend.experience.gametest.Batch1203CompatibilityGameTests.CookedRice.class);
         }
-        // G3 有限水/冰放置禁令（玩家半边）只用原版类型，无条件注册
+        // G3 有限水与冰放置测试只用原版类型，无条件注册
         event.register(LimitedWaterGameTests.class);
+        if (ModList.get().isLoaded("dimblend_blocks")) {
+            event.register(dimblend.experience.gametest.Batch1207LootAndIceGameTests.class);
+        }
         // A10 战利品地图过滤只碰原版战利品类型，无条件注册
         event.register(LootMapFilterGameTests.class);
         // GameTest 引用 Create 的 CopycatPanel/BE/机械手假玩家，仅 Create 在场时注册，避免无 Create 环境类加载失败
         if (ModList.get().isLoaded("create")) {
             event.register(CopycatObsidianHardnessGameTests.class);
             event.register(DeployerIcePlacementGameTests.class);
+            if (ModList.get().isLoaded("dimblend_blocks")) {
+                event.register(dimblend.experience.gametest.Batch1207CreateIceGameTests.class);
+            }
             event.register(ItemDrainPipeRefillGameTests.class);
             event.register(ItemDrainHudSyncGameTests.class);
             event.register(ItemDrainGrowthFireGameTests.class);
@@ -276,6 +309,9 @@ public class DimBlend {
             event.register(CdgPlacementGuardGameTests.class);
             event.register(CdgTankCapacityGameTests.class);
             event.register(TrainHornCdgGameTests.class);
+            if (ModList.get().isLoaded("create") && ModList.get().isLoaded("dimblend_blocks")) {
+                event.register(dimblend.experience.gametest.Batch1207PumpjackGameTests.class);
+            }
         }
         // 引用 CCA 类：仅 CCA 在场（dev 下 -PwithCca）时注册
         if (ModList.get().isLoaded("createaddition")) {

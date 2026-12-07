@@ -194,11 +194,15 @@ public final class TrainDeadmanBrake {
         }
         ResourceKey<Level> dim = level.dimension();
         List<TrainBrakeSoundState.Group> groups = new ArrayList<>();
+        Set<UUID> latchedHere = latchedCarriages(dim);
         for (TrainDeadmanMath.Consist consist : TrainDeadmanMath.cluster(carriages)) {
             List<TrainBrakeSoundState.Sample> probes = new ArrayList<>();
-            boolean ender = false;
+            // 批次 1207 · 条目 16：只要编组里任一节被锁存就抑制本编组的普通持续刹车声，
+            // 免得短促的本地嘶声盖住/抢拍 5 秒的全服末影播报。共享 LATCHED 表是
+            // 「无人值守 8 s 宽限 + 龙追末影」的并集，一次查询就覆盖两种锁存；
+            // ENDER_LATCHED 只保留给采样门控与 token 代。
+            boolean latched = TrainDeadmanMath.consistLatched(latchedHere, consist.carriageIds());
             for (UUID id : consist.carriageIds()) {
-                ender |= isEnderLatched(dim, id);
                 double[] aggregate = aggregates.get(id);
                 if (aggregate == null || nonCrew.contains(id)) {
                     continue;
@@ -206,7 +210,7 @@ public final class TrainDeadmanBrake {
                 probes.add(new TrainBrakeSoundState.Sample(aggregate[1] > 0.0D, aggregate[0]));
             }
             if (!probes.isEmpty()) {
-                groups.add(new TrainBrakeSoundState.Group(consist.carriageIds(), probes, ender));
+                groups.add(new TrainBrakeSoundState.Group(consist.carriageIds(), probes, latched));
             }
         }
         groups.addAll(standalone);
@@ -291,7 +295,9 @@ public final class TrainDeadmanBrake {
         if (!newlyEnder.isEmpty()) {
             // I22：末影锁存从无到有的那一 tick 播一次末影刹车播报（1.0 音调、全服、无速度门控）。
             // 即使无人值守锁存已经存在也要发；已在末影锁存中的编组再穿云不重复播。
-            TrainBrakeServiceImpl.playGlobalEnderBrakeSound(level);
+            // 只走 api-free 的 GlobalTrainSoundSender：本类在核心 dimblend 缺席时也会加载
+            // （DimBlend.java:139 只对 TrainBrakeServiceImpl 做 gate）。
+            GlobalTrainSoundSender.playEnderBrake(level);
         }
         for (PhysicsBogeyBlockEntity bogey : bogeysIn(level, consist.carriageIds())) {
             forceImpact(bogey);
@@ -541,6 +547,12 @@ public final class TrainDeadmanBrake {
                 consist -> scan && graceReady.containsAll(consist.carriageIds()));
         if (!next.equals(previous)) {
             applyLatch(level, next);
+        }
+        // I22（批次 1207 · 条目 16）：无人值守 8 s 宽限到期的锁存，和龙追的末影锁存一样，
+        // 是末影刹车播报的一个上升沿。只发一次：稳态 tick 的 previous 已含该编组，helper 为 false；
+        // 龙追 latchConsist 在本 tick 之前就把车厢写进了 LATCHED，previous 里同样有，不会双响。
+        if (TrainDeadmanMath.newLatchRisingEdge(previous, next, consists)) {
+            GlobalTrainSoundSender.playEnderBrake(level);
         }
         // A redstone release drops the shared latch, so the service's record drops with it.
         pruneEnderLatches(level.dimension(), next);

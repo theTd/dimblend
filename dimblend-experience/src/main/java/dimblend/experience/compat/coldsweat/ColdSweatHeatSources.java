@@ -572,6 +572,11 @@ final class ColdSweatHeatBlockTemps {
         return new Gated(ColdSweatHeatSources.LAVA_EQUIVALENT, gate, blocks);
     }
 
+    /** 常驻环境温度（无 lit/powered 条件）：例如脆冰的固定 -10°F 制冷。 */
+    static BlockTemp ambient(ColdSweatHeatSources.HeatProfile profile, Block... blocks) {
+        return new Gated(profile, (level, pos, state) -> true, blocks);
+    }
+
     private static final class Gated extends BlockTemp {
 
         private final double temperatureMc;

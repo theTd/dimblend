@@ -331,6 +331,77 @@ class TrainDeadmanMathTest {
         assertEquals(Set.of(id(9)), since.keySet(), "other consists keep their own timers");
     }
 
+    @Test
+    void aNewLatchIsOneRisingEdgeAndSteadyStateIsSilent() {
+        // 批次 1207 · 条目 16：末影刹车播报只在「无锁存 → 新锁存」的那一刻发一次。
+        var consists = TrainDeadmanMath.cluster(List.of(carriage(1, List.of(2)), carriage(2, List.of())));
+        Set<UUID> empty = Set.of();
+        Set<UUID> latched = Set.of(id(1), id(2));
+
+        assertTrue(TrainDeadmanMath.newLatchRisingEdge(empty, latched, consists),
+                "the transition itself is the rising edge");
+        assertFalse(TrainDeadmanMath.newLatchRisingEdge(latched, latched, consists),
+                "every following tick repeats the same set and must stay silent");
+        assertFalse(TrainDeadmanMath.newLatchRisingEdge(latched, empty, consists),
+                "a release is a falling edge, not an announcement");
+    }
+
+    @Test
+    void aLatchThatComesBackAfterAReleaseFiresAgain() {
+        var consists = List.of(twoCarriageConsist(10));
+        // 编组先被锁存，车 1 的红石变化解除锁存，再次无人值守时产生新的上升沿。
+        Set<UUID> first = TrainDeadmanMath.updateLatches(Set.of(), consists, Set.of(), group -> true);
+        assertEquals(Set.of(id(1), id(2)), first);
+        assertTrue(TrainDeadmanMath.newLatchRisingEdge(Set.of(), first, consists));
+        assertFalse(TrainDeadmanMath.newLatchRisingEdge(first, first, consists));
+
+        Set<UUID> released = TrainDeadmanMath.updateLatches(first, consists, Set.of(id(1)), group -> false);
+        assertTrue(released.isEmpty(), "the redstone change drops the whole consist");
+        assertFalse(TrainDeadmanMath.newLatchRisingEdge(first, released, consists));
+
+        Set<UUID> again = TrainDeadmanMath.updateLatches(released, consists, Set.of(), group -> true);
+        assertTrue(TrainDeadmanMath.newLatchRisingEdge(released, again, consists),
+                "a relatch after a release is a fresh rising edge and must announce again");
+    }
+
+    @Test
+    void couplingIntoAnAlreadyLatchedConsistIsNotARisingEdge() {
+        var joined = TrainDeadmanMath.cluster(List.of(carriage(1, List.of(2)), carriage(2, List.of())));
+        // 车 1 早就锁存；车 2 刚挂上来。next 多了 id(2)，但这一编组并不是「从无锁存到有锁存」。
+        assertFalse(TrainDeadmanMath.newLatchRisingEdge(Set.of(id(1)), Set.of(id(1), id(2)), joined),
+                "a carriage added to an already braked consist must not replay the 5 s announcement");
+    }
+
+    @Test
+    void oneTrainLatchingDoesNotSwallowAnotherTrainsEdge() {
+        var consists = TrainDeadmanMath.cluster(List.of(
+                carriage(1, List.of(2)), carriage(2, List.of()),
+                carriage(3, List.of(4)), carriage(4, List.of())));
+        assertTrue(TrainDeadmanMath.newLatchRisingEdge(Set.of(id(3), id(4)), Set.of(id(1), id(2), id(3), id(4)),
+                consists), "the newly latched train is its own edge");
+
+        var alreadyLatched = TrainDeadmanMath.cluster(List.of(carriage(1, List.of(2)), carriage(2, List.of())));
+        assertFalse(TrainDeadmanMath.newLatchRisingEdge(Set.of(id(1), id(2)), Set.of(id(1), id(2)),
+                alreadyLatched), "a consist that stayed latched has no edge");
+        assertFalse(TrainDeadmanMath.newLatchRisingEdge(Set.of(), Set.of(), List.of()),
+                "an empty snapshot has no edge to announce");
+    }
+
+    @Test
+    void anyLatchedCarriageSuppressesTheConsistsLocalBrakeSound() {
+        // 共享 LATCHED 表把「无人值守 8 s 宽限」和「龙追末影」写在一起，所以这一层只看
+        // 车厢是否在集合里：两种锁存都能让普通持续声闭嘴（批次 1207 · 条目 16）。
+        List<UUID> consist = List.of(id(1), id(2), id(3));
+        assertFalse(TrainDeadmanMath.consistLatched(Set.of(), consist));
+        assertFalse(TrainDeadmanMath.consistLatched(Set.of(id(9)), consist),
+                "another consist's latch must not silence this one");
+        assertTrue(TrainDeadmanMath.consistLatched(Set.of(id(3)), consist),
+                "any single carriage is enough for the whole consist");
+        assertTrue(TrainDeadmanMath.consistLatched(Set.of(id(1), id(2), id(3)), consist));
+        assertFalse(TrainDeadmanMath.consistLatched(Set.of(id(1)), List.of()));
+    }
+
+
     private static TrainDeadmanMath.Consist oneFastCarriage() {
         return TrainDeadmanMath.cluster(List.of(carriage(1, List.of(), 10))).getFirst();
     }

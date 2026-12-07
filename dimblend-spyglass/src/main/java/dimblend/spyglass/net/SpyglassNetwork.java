@@ -33,8 +33,12 @@ public final class SpyglassNetwork {
      * <p>Version 10 widens {@link SpyglassBusyPayload} with the scan progress percentage (a
      * trailing {@code VAR_INT}): a protocol-9 client would read that number as the prefix of the
      * next packet, so the two versions must not talk to each other.
+     *
+     * <p>Version 11 widens {@link SpyglassBusyPayload} again with the batch index and the estimated
+     * total batches (two more {@code VAR_INT}s), so the HUD can show {@code 50%-2/14}: a protocol-10
+     * client would read those two numbers as the prefix of the next packet.
      */
-    private static final String PROTOCOL_VERSION = "10";
+    private static final String PROTOCOL_VERSION = "11";
 
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {

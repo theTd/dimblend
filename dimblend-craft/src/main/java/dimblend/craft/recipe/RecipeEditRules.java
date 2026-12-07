@@ -167,6 +167,21 @@ import com.google.gson.JsonPrimitive;
  *       </ul>
  *       魂火灯的容量与工具提示属 experience 侧（{@code compat.coldsweat}），不在本模块；
  *       本模块只改配方。</li>
+ *   <li>2026-12-07 批次（需求 3 / 7b / 10 / 14）：
+ *       <ul>
+ *         <li>填充地图 → 空地图是随包资源配方
+ *             {@code data/dimblend_craft/recipe/empty_map_from_filled_map.json}
+ *             （1 张 filled_map 无序合成 1 张空地图），不在规则表里；</li>
+ *         <li>脆冰全量替换由 {@link FragileIceRecipeSwap} 在规则表跑完后对存活配方做深度改写，
+ *             不在这张表里（它需要逐条编码 JSON、且必须在所有删除规则之后执行）；</li>
+ *         <li>抽油机井口（{@code createdieselgenerators:crafting/pumpjack_hole}）：图案
+ *             {@code " P " / "cCc" / " P "} → {@code "cSc" / "cCc" / "cPc"}，新增 key.S
+ *             为坚固板，四角与两侧锁链；铜机壳与流体管道位不变；</li>
+ *         <li>动力桥接器不再由本表无条件删除，改与剪切销 / 过应力离合器共用
+ *             {@code shearPinRecipes} 开关，见 {@link ShearPinRecipeGate}。</li>
+ *       </ul>
+ *       冰升级三条删除规则（3.23.1）保持不变；脆冰替换只改引用了 {@code minecraft:ice}
+ *       的位置，{@code packed_ice} / {@code blue_ice} / 标签与流体 ID 一律不碰。</li>
  * </ul>
  */
 public final class RecipeEditRules {
@@ -222,8 +237,8 @@ public final class RecipeEditRules {
                 .build());
 
         // —— 3.3 Create Connected ——
-        edits.add(new RecipeEdit.DeleteByResultId("动力桥接器",
-                ResultIdFilter.exact("create_connected:kinetic_bridge"), Set.of(), false));
+        // 2026-12-07（需求 14）：动力桥接器不再在这里无条件删除，改由 ShearPinRecipeGate 与
+        // 剪切销 / 过应力离合器共用 shearPinRecipes 开关（默认关时三项一起不可合成）。
         edits.add(modify("动力电池", "create_connected:kinetic_battery")
                 .resultCount(1)
                 .build());
@@ -258,6 +273,27 @@ public final class RecipeEditRules {
                 .build());
         edits.add(modify("可控燃烧室", "createdieselgenerators:burner")
                 .slots(Set.of(7, 9), RecipeIngredient.item("eternal_starlight:golem_steel_ingot"))
+                .build());
+        // 2026-12-07（需求 10）：抽油机井口「配重改造」。上游
+        // data/createdieselgenerators/recipe/crafting/pumpjack_hole.json（CDG 1.3.15 jar 逐字核实）：
+        // pattern " P " / "cCc" / " P "，key.C = create:copper_casing、key.c = minecraft:chain、
+        // key.P = create:fluid_pipe。新图案 cSc / cCc / cPc：四角 + 两侧共 6 格锁链（c），
+        // 上中换坚固板（S，create:sturdy_sheet），中中铜机壳、下中流体管道保持不变。
+        //
+        // 走字段规则而不是 ModifyShapedGrid：图案与符号表一起换，网格规则只能在既有符号上
+        // 改材料，无法新增 key.S；字段规则能一次写 pattern + key 四项，并保留 crafting_shaped
+        // 的 serializer 与 result 数量（与 3.2 电动马达同理）。
+        // requiredItems 守卫：四样物品任一缺席（CDG / Create 未装或换材料）只跳过本规则、
+        // 保留上游原配方，不把不存在的 ID 写进 JSON。
+        edits.add(modifyFields("抽油机井口配重改造",
+                "createdieselgenerators:crafting/pumpjack_hole")
+                .setJson("pattern", "[\"cSc\", \"cCc\", \"cPc\"]")
+                .setJson("key.c", "{\"item\": \"minecraft:chain\"}")
+                .setJson("key.S", "{\"item\": \"create:sturdy_sheet\"}")
+                .setJson("key.C", "{\"item\": \"create:copper_casing\"}")
+                .setJson("key.P", "{\"item\": \"create:fluid_pipe\"}")
+                .requireItems("minecraft:chain", "create:sturdy_sheet",
+                        "create:copper_casing", "create:fluid_pipe")
                 .build());
         edits.add(new RecipeEdit.DeleteByRecipeId("植物油获取途径",
                 Set.of(ResourceLocation.parse("createdieselgenerators:compacting/plant_oil"))));

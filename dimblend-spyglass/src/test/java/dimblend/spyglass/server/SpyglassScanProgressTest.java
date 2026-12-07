@@ -120,4 +120,73 @@ class SpyglassScanProgressTest {
                     "published outside 0..100: " + progress.percent());
         }
     }
+
+    @Test
+    void aSingleBatchJobStartsAtOneOfOne() {
+        SpyglassScanProgress progress = new SpyglassScanProgress(11L);
+        assertEquals(1, progress.batchIndex());
+        assertEquals(1, progress.totalBatches());
+        progress.loadedChunks(1, 1);
+        assertEquals(60, progress.percent(), "the batch numbers must not touch the percentage");
+        assertEquals(1, progress.batchIndex());
+        assertEquals(1, progress.totalBatches());
+    }
+
+    @Test
+    void aJobKeepsTheBatchNumbersItWasCreatedWith() {
+        SpyglassScanProgress progress = new SpyglassScanProgress(12L, 3, 14);
+        assertEquals(3, progress.batchIndex(), "a batch number never changes inside its own job");
+        assertEquals(14, progress.totalBatches());
+        progress.replayPending(0);
+        assertEquals(3, progress.totalBatches(), "nothing pending leaves only this batch (3 of 3)");
+        progress.finish(96);
+        assertEquals(3 + 4, progress.totalBatches(), "96 skipped chunks need four more batches");
+        assertEquals(3, progress.batchIndex());
+        assertEquals(100, progress.percent());
+    }
+
+    @Test
+    void theTotalIsNeverBelowTheBatchIndex() {
+        SpyglassScanProgress progress = new SpyglassScanProgress(13L, 5, 1);
+        assertEquals(5, progress.totalBatches(), "a too-small given total is raised to the batch index");
+        progress.remainingBatches(0);
+        assertEquals(5, progress.totalBatches());
+        progress.remainingBatches(1);
+        assertEquals(6, progress.totalBatches(), "one chunk past the last batch opens a new one");
+    }
+
+    @Test
+    void theReplayPlanUsesOneBatchBudget() {
+        SpyglassScanProgress first = new SpyglassScanProgress(14L, 1, 1);
+        first.replayPending(0);
+        assertEquals(1, first.totalBatches(), "nothing pending: this batch is the whole cycle");
+        first.replayPending(1);
+        assertEquals(1, first.totalBatches(), "a single chunk is still inside this batch's budget");
+        first.replayPending(StructurePredictor.MAX_CHUNKS_PER_SCAN);
+        assertEquals(1, first.totalBatches(), "exactly one budget fits in this batch");
+        first.replayPending(StructurePredictor.MAX_CHUNKS_PER_SCAN + 1);
+        assertEquals(2, first.totalBatches(), "one chunk past the budget needs a second batch");
+        first.replayPending(StructurePredictor.MAX_CHUNKS_PER_SCAN * 14);
+        assertEquals(14, first.totalBatches(), "the example: 14 batches with one batch of the budget");
+
+        SpyglassScanProgress third = new SpyglassScanProgress(15L, 3, 14);
+        third.replayPending(StructurePredictor.MAX_CHUNKS_PER_SCAN * 12);
+        assertEquals(14, third.totalBatches(), "batch 3 plus 11 more skipped batches is 14");
+    }
+
+    @Test
+    void aNegativeBatchIndexIsRejected() {
+        assertThrows(IllegalArgumentException.class, () -> new SpyglassScanProgress(16L, 0, 1));
+        assertThrows(IllegalArgumentException.class, () -> new SpyglassScanProgress(16L, -2, 1));
+    }
+
+    @Test
+    void aStaleJobCannotWriteTheNewJobsBatchNumbers() {
+        SpyglassScanProgress current = new SpyglassScanProgress(20L, 2, 14);
+        SpyglassScanProgress stale = new SpyglassScanProgress(19L, 9, 9);
+        stale.remainingBatches(240);
+        assertEquals(2, current.batchIndex(), "the new job keeps its own batch number");
+        assertEquals(14, current.totalBatches(), "and its own estimate");
+        assertEquals(19, stale.totalBatches(), "the stale object only ever writes itself");
+    }
 }

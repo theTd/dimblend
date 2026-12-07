@@ -205,6 +205,35 @@ class TrainBrakeSoundStateTest {
     }
 
     @Test
+    void aLatchedConsistKeepsTheLocalSoundSilentForBothLatchCauses() {
+        // 批次 1207 · 条目 16：锁存原因（无人值守 8 s 宽限 / 龙追末影）在服务端已经并成同一个
+        // 标志——两种都必须让普通持续声闭嘴，免得短促的本地嘶声盖住 5 秒的全服末影播报。
+        var state = new TrainBrakeSoundState(GRACE);
+        UUID unattended = carriage(20);
+        UUID ender = carriage(21);
+        assertTrue(state.update(1L, List.of(group(true, 30.0D, true, unattended)), true).isEmpty(),
+                "a deadman-latched group never starts the local hiss");
+        assertEquals(Phase.ARMED, state.phaseOf(unattended));
+        assertTrue(state.update(2L, List.of(group(true, 30.0D, true, ender)), true).isEmpty(),
+                "an ender-latched group never starts it either");
+        assertEquals(Phase.ARMED, state.phaseOf(ender));
+    }
+
+    @Test
+    void latchingMidPlaybackStopsTheLocalSoundExactlyOnce() {
+        var state = new TrainBrakeSoundState(GRACE);
+        UUID car = carriage(22);
+        long epoch = state.update(1L, List.of(group(true, 30.0D, false, car)), true).getFirst().epoch();
+
+        var stop = state.update(2L, List.of(group(true, 30.0D, true, car)), true);
+        assertEquals(1, stop.size(), "the running local hiss fades out once when the latch arrives");
+        assertEquals(Action.STOP, stop.get(0).action());
+        assertEquals(epoch, stop.get(0).epoch());
+        assertTrue(state.update(3L, List.of(group(true, 30.0D, true, car)), true).isEmpty(),
+                "further latched ticks must not re-STOP");
+    }
+
+    @Test
     void commandAndSampleRejectInvalidInput() {
         UUID car = carriage(16);
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,

@@ -1,0 +1,25 @@
+{
+	"multipart": [
+		{
+			"apply": {
+				"model": "dimblend_blocks:block/oil_pipe/body"
+			}
+		},
+		{
+			"when": {
+				"up": "false"
+			},
+			"apply": {
+				"model": "dimblend_blocks:block/oil_pipe/cap_top"
+			}
+		},
+		{
+			"when": {
+				"down": "false"
+			},
+			"apply": {
+				"model": "dimblend_blocks:block/oil_pipe/cap_bottom"
+			}
+		}
+	]
+}

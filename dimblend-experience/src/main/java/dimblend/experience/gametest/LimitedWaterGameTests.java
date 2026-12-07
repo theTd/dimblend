@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.List;
 
 import dimblend.experience.Config;
-import dimblend.experience.exploration.IcePlacementRules;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
@@ -273,10 +272,6 @@ public final class LimitedWaterGameTests {
         return new BlockHitResult(Vec3.atCenterOf(base).add(0, 0.5, 0), Direction.UP, base, false);
     }
 
-    private static BlockPlaceContext placeContext(GameTestHelper helper, Player player) {
-        return new BlockPlaceContext(new UseOnContext(player, InteractionHand.MAIN_HAND, standTopHit(helper)));
-    }
-
     /**
      * 机械手式放置：命中点就是目标空气格本身（机械手点的是面前那格）。Create 的
      * {@code BlockItemMixin#fixDeployerPlacement} 在命中格不可替换时对机械手返回 PASS，
@@ -306,9 +301,8 @@ public final class LimitedWaterGameTests {
     }
 
     /**
-     * 在 STAND_REL 石头顶面直接调 {@code BlockItem#place} 放一次（禁令挂在这里；玩家右键与
-     * 机械手的 {@code ItemStack#useOn} 最终都进这个方法），不经 {@code useOn} 外层的事件与
-     * 建造权限分支，只验本规则。机械手用例改用 {@link #tryPlaceIntoAir}。
+     * 通过 {@link ItemStack#useOn} 在 STAND_REL 石头顶面放一次，覆盖真实建造权限检查。
+     * 机械手用例使用 {@link #tryPlaceIntoAir}。
      */
     static Placement tryPlace(GameTestHelper helper, Player player, Item item) {
         ServerLevel level = helper.getLevel();
@@ -318,14 +312,15 @@ public final class LimitedWaterGameTests {
         level.setBlock(target, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
         ItemStack stack = new ItemStack(item);
         player.setItemInHand(InteractionHand.MAIN_HAND, stack);
-        InteractionResult result = ((BlockItem) item).place(placeContext(helper, player));
+        InteractionResult result = stack.useOn(new UseOnContext(player, InteractionHand.MAIN_HAND,
+                standTopHit(helper)));
         boolean placed = level.getBlockState(target).is(((BlockItem) item).getBlock());
         level.setBlock(target, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
         return new Placement(result, placed);
     }
 
     @GameTest(template = TEMPLATE, templateNamespace = NAMESPACE, timeoutTicks = 100, batch = BATCH)
-    public static void iceBanOnlyStopsSurvivalPlayers(GameTestHelper helper) {
+    public static void allGameModesCanPlaceAllIceAfterBanRetired(GameTestHelper helper) {
         SavedConfig saved = enableRules();
         try {
             Vec3 away = helper.absolutePos(STAND_REL).getCenter().add(4, 1, 0);
@@ -333,18 +328,20 @@ public final class LimitedWaterGameTests {
             ServerPlayer creative = GameTestPlayers.create(helper, GameType.CREATIVE, away);
             ServerPlayer adventure = GameTestPlayers.create(helper, GameType.ADVENTURE, away);
             for (Item ice : List.of(Items.ICE, Items.PACKED_ICE, Items.BLUE_ICE)) {
+                // 旧配置键仍为 true（enableRules 设置），验证禁令确实不再读取。
                 Placement bySurvival = tryPlace(helper, survival, ice);
-                helper.assertFalse(bySurvival.placed(), "survival must not place " + ice + " (" + bySurvival + ")");
+                helper.assertTrue(bySurvival.placed(), "survival must place " + ice + " (" + bySurvival + ")");
                 Placement byCreative = tryPlace(helper, creative, ice);
                 helper.assertTrue(byCreative.placed(), "creative may place " + ice + " (" + byCreative + ")");
-                // 冒险模式原版就不能放方块（useOn 的 mayBuild 闸），这里只断言本规则不针对它
-                helper.assertFalse(IcePlacementRules.shouldBlock((BlockItem) ice, placeContext(helper, adventure)),
-                        "adventure is not targeted by the ban: " + ice);
+                // 冒险模式仍是原版 mayBuild 闸，不是本模组的禁令。
+                Placement byAdventure = tryPlace(helper, adventure, ice);
+                helper.assertFalse(byAdventure.placed(),
+                        "adventure is still blocked by vanilla mayBuild, not by a mod ban (" + byAdventure + ")");
             }
             Placement stone = tryPlace(helper, survival, Items.STONE);
-            helper.assertTrue(stone.placed(), "the ban only covers the three ice blocks (" + stone + ")");
+            helper.assertTrue(stone.placed(), "the retired ban must not affect other blocks (" + stone + ")");
             Placement byFake = tryPlace(helper, FakePlayerFactory.getMinecraft(helper.getLevel()), Items.ICE);
-            helper.assertTrue(byFake.placed(), "fake players other than the Deployer are not blocked (" + byFake + ")");
+            helper.assertTrue(byFake.placed(), "fake players are not blocked by the retired ban (" + byFake + ")");
 
             Config.ICE_PLACEMENT_BAN.set(false);
             Placement switchedOff = tryPlace(helper, survival, Items.ICE);

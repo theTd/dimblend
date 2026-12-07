@@ -1,6 +1,6 @@
 {
   "dimblend_spyglass.label.measuring": "测算中",
-  "dimblend_spyglass.label.measuring_percent": "测算中 %s%%",
+  "dimblend_spyglass.label.measuring_batch": "测算中 %s%%-%s/%s",
   "dimblend_spyglass.label.not_generated": "（未生成）",
   "dimblend_spyglass.structure.minecraft.ancient_city": "远古城市",
   "dimblend_spyglass.structure.minecraft.bastion_remnant": "堡垒遗迹",

@@ -31,7 +31,7 @@ public abstract class PlayerBedRestMixin {
         int ticks = ++this.dimblend$bedRestTicks;
         if (BedRestRules.grantsRegenerationOnTick(ticks)) {
             // 躺下第 1 tick 就给一次生命恢复 X（amplifier 9 → 界面显示等级 10），
-            // 时长 8 秒与自动起身对齐；血量交给效果自然结算，不做任何血量检测。
+            // 时长 160 tick（8 秒）；4 秒自动起身后效果仍会自然跑完，不做血量检测。
             player.addEffect(new MobEffectInstance(MobEffects.REGENERATION,
                     BedRestRules.REST_REGENERATION_DURATION_TICKS,
                     BedRestRules.REST_REGENERATION_AMPLIFIER));
@@ -40,7 +40,7 @@ public abstract class PlayerBedRestMixin {
             BedRestRules.showRestHearts(player);
         }
         if (BedRestRules.autoWakesOnTick(ticks)) {
-            // 服务端权威：满 8 秒让玩家起身（原版黎明起床同一路径，客户端收到动画包后退出床界面）。
+            // 服务端权威：满 4 秒（80 tick）让玩家起身（原版黎明起床同一路径，客户端收到动画包后退出床界面）。
             player.stopSleepInBed(false, true);
         }
     }

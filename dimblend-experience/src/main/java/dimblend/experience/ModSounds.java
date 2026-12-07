@@ -24,7 +24,12 @@ public final class ModSounds {
     /** 批次 1204：龙追刹车车厢钩挂播报（沿用旧 `train_brake.ogg`，只由 `playGlobalNormalBrakeSound` 使用）。 */
     public static final DeferredHolder<SoundEvent, SoundEvent> BRAKE_CAR_COUPLE =
             register("brake_car_couple");
-    /** 批次 1204：末影刹车播报（新素材 `train_break_ender.ogg`，全服、无速度门、1.0 音调）。 */
+    /**
+     * 批次 1204：末影刹车播报（素材 `train_break_ender.ogg`，全服、无速度门、1.0 音调）。
+     * 批次 1207：素材降混为单声道（−13.7 LUFS / −6.4 dBTP / 5.011 s），播报改走
+     * {@code GlobalTrainSoundPayload} 的 {@code Attenuation.NONE} 听者相对播放，
+     * 不再被列车速度甩出线性衰减半径。
+     */
     public static final DeferredHolder<SoundEvent, SoundEvent> ENDER_BRAKE =
             register("ender_brake");
     /** E4：松闸泄气（刹车强度 正→0 沿）。 */

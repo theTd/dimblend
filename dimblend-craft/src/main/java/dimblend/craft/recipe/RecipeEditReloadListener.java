@@ -37,6 +37,9 @@ public final class RecipeEditReloadListener extends SimplePreparableReloadListen
         // 伪装方块切石机互转（需求 8）：必须在规则编辑之后，分组才反映本轮规则结果；
         // 又必须在原料过滤 defer 之前，让本轮最终配方集合一次性生效（初始加载与 /reload 都走这里）。
         StonecutterInterchange.inject(this.recipeManager, this.registries);
+        // 需求 7b：规则表跑完之后对「存活配方」做一次脆冰全量替换（已删除的配方不在表里，
+        // 不会被复活）；放在切石机互转之后，互转新生成的配方也一并覆盖。
+        FragileIceRecipeSwap.apply(this.recipeManager, this.registries, true);
         RecipeIngredientReloadFilter.defer(this.recipeManager, this.registries);
     }
 }

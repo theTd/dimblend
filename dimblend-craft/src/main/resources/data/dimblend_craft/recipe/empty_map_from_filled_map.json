@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "minecraft:filled_map"
+    }
+  ],
+  "result": {
+    "id": "minecraft:map",
+    "count": 1
+  }
+}

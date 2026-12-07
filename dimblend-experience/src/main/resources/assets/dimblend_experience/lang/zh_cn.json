@@ -411,11 +411,15 @@
 	"screen.dimblend_experience.tuning.local_save_failed": "本地保存失败。",
 	"screen.dimblend_experience.tuning.keep_inventory": "死亡保留物品",
 	"screen.dimblend_experience.tuning.keep_inventory.description": "默认：开启。开启后玩家死亡不掉落物品；服务端按此值写入原版 keepInventory 游戏规则，对所有维度生效。",
-	"screen.dimblend_experience.tuning.shear_pin_recipes": "剪切销/过应力离合器配方",
-	"screen.dimblend_experience.tuning.shear_pin_recipes.description": "默认：关闭（两个物品都没有获取途径）。开启后保留剪切销（create:cutting/shaft）与过应力离合器（dimblend_craft:overstress_clutch_from_deepsilver）两条配方；关闭则两条都从配方表移除。需要 dimblend_craft 在场。配方表只在数据包重载时重建：修改后需执行 /reload 生效（或重开存档），面板不做热切换。",
+	"screen.dimblend_experience.tuning.shear_pin_recipes": "剪切销/过应力离合器/动力桥接器配方",
+	"screen.dimblend_experience.tuning.shear_pin_recipes.description": "默认：关闭（三个物品都没有获取途径）。开启后保留剪切销（create:cutting/shaft）、过应力离合器（dimblend_craft:overstress_clutch_from_deepsilver）与动力桥接器（create_connected:crafting/kinetics/kinetic_bridge）三条配方；关闭则三条都从配方表移除。需要 dimblend_craft 在场。配方表只在数据包重载时重建：修改后需执行 /reload 生效（或重开存档），面板不做热切换。",
 	"screen.dimblend_experience.tuning.band_rift_visual": "隔墙视觉效果",
 	"screen.dimblend_experience.tuning.band_rift_visual.description": "默认：开启。仅本机生效；关闭后不再绘制列车隔墙外的远景天幕、红色反向薄膜与雾过渡，也不再为此发送假景请求。物理墙与传送门不受影响。",
 	"screen.dimblend_experience.spyglass_sources.status.confirm_required": "请在面板中确认后整批提交",
 	"tooltip.dimblend_experience.diesel_stress_max": "最大应力量：",
+	"tooltip.dimblend_experience.pumpjack_hole.fracturing_water": "需要提供1:1消耗压裂用水",
+	"tooltip.dimblend_experience.pumpjack_hole.water": "压裂用水：%1$s / %2$s mB",
+	"tooltip.dimblend_experience.pumpjack_hole.water_with_credit": "压裂用水：%1$s / %2$s mB（+%3$s mB）",
+	"tooltip.dimblend_experience.pumpjack_hole.anchored": "已锚定",
 	"tooltip.dimblend_experience.diesel_stress_actual": "实际应力量："
 }

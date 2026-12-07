@@ -83,7 +83,7 @@ public enum TuningOption {
     // 批次 1205 Item 27：无人值守刹车宽限（秒，0=立即）。同样只能追加在末尾，理由同上。
     // 纯 Sable 挂载值守：已失效的「判定半径」DEADMAN_RADIUS 随本批次删除。
     DEADMAN_GRACE_SECONDS("deadman_grace_seconds", 8.0D, 0.0D, 30.0D, 1, "simurail", Section.MAIN),
-    // 批次 1205 Item 28：剪切销/过应力离合器配方开关（0/1，默认关）。
+    // 批次 1205 Item 28 / 批次 1207 Item 14：剪切销 / 过应力离合器 / 动力桥接器配方开关（0/1，默认关）。
     // 配方表只在数据包重载时重建，所以描述里钉死「修改后需 /reload 生效」，不热切换。
     SHEAR_PIN_RECIPES("shear_pin_recipes", 0.0D, "dimblend_craft");
 

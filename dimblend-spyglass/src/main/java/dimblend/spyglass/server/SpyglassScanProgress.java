@@ -1,7 +1,8 @@
 package dimblend.spyglass.server;
 
 /**
- * Weighted integer percentage of one scan batch, owned by the job that started it.
+ * Weighted integer percentage of one scan batch, owned by the job that started it, plus the batch's
+ * position in the player's scan cycle.
  *
  * <p><b>Why per job and not per player.</b> A player can have an executor job finishing while a newer
  * one is already queued (a continuation batch, a region crossing, a cancel followed by a re-request).
@@ -9,6 +10,14 @@ package dimblend.spyglass.server;
  * client is no longer waiting for, so every job gets its own instance: the server only reads the
  * instance that belongs to the state's current sequence, and a stale worker can therefore only ever
  * change its own object.
+ *
+ * <p><b>Batches, not just percentages.</b> One requested scan is a chain of batches, and each batch
+ * restarts its own percentage at zero; that is honest for one batch but reads as "the scan reset"
+ * when a long scan takes fourteen of them. The HUD therefore shows {@code percentage%-batchIndex/
+ * totalBatches}: the batch number is fixed for this job's lifetime, and {@link #totalBatches()} is
+ * the chain's estimate, refined while the batch runs (see {@link #replayPending(int)} and
+ * {@link #remainingBatches(int)}). Both are assigned by the chain owner on the server tick thread
+ * before the job is published, so a stale job can never move the visible numbers of a newer one.
  *
  * <p><b>Phases and weights.</b> The scan is three sequential phases whose cost differs by orders of
  * magnitude, so each phase owns a band of the 0..100 range instead of an equal share:
@@ -32,8 +41,8 @@ package dimblend.spyglass.server;
  * each update is one {@code volatile int} write. Nothing here scans, loads or re-reads anything.
  *
  * <p>{@code percent()} is written by the server tick thread (P1) or the scan executor (P2/P3) and is
- * read by the server tick thread, hence {@code volatile}; every other field is written once before
- * the job is published.
+ * read by the server tick thread, hence {@code volatile}; the batch total is refined the same way.
+ * {@code jobSequence} and {@code batchIndex} are written once before the job is published.
  */
 final class SpyglassScanProgress {
     /** End of the loaded-chunk sweep band. The sweep owns the first 60 % of the bar. */
@@ -59,15 +68,59 @@ final class SpyglassScanProgress {
     }
 
     private final long jobSequence;
+    /** 1-based position of this batch inside the player's scan cycle; fixed for the job's lifetime. */
+    private final int batchIndex;
+    /** Estimated number of batches the whole scan cycle takes, never below {@link #batchIndex}. */
+    private volatile int totalBatches;
     private volatile int percent;
 
     SpyglassScanProgress(long jobSequence) {
+        this(jobSequence, 1, 1);
+    }
+
+    SpyglassScanProgress(long jobSequence, int batchIndex, int totalBatches) {
+        if (batchIndex < 1) {
+            throw new IllegalArgumentException("Batch index must be 1-based: " + batchIndex);
+        }
         this.jobSequence = jobSequence;
+        this.batchIndex = batchIndex;
+        this.totalBatches = Math.max(batchIndex, totalBatches);
     }
 
     /** True when this progress belongs to the request with {@code sequence}. */
     boolean belongsTo(long sequence) {
         return this.jobSequence == sequence;
+    }
+
+    /** 1-based position of this batch inside the player's scan cycle. */
+    int batchIndex() {
+        return this.batchIndex;
+    }
+
+    /**
+     * Estimated number of batches the whole scan cycle takes. Refined while the batch runs, but never
+     * below {@link #batchIndex()}, so the HUD can never print "batch 3 of 2".
+     */
+    int totalBatches() {
+        return this.totalBatches;
+    }
+
+    /**
+     * Re-estimates the cycle's total from the chunks <b>this batch leaves</b> to the next ones (the
+     * predictor's {@code skippedChunks} count).
+     */
+    void remainingBatches(int remainingChunks) {
+        this.totalBatches = SpyglassBatchLifecycle.totalBatches(this.batchIndex, remainingChunks);
+    }
+
+    /**
+     * P3 entry: {@code pendingChunks} chunks still need a generation, and one batch spends at most
+     * {@link StructurePredictor#MAX_CHUNKS_PER_SCAN} of them. That makes the cycle's total known
+     * <b>before</b> the first generation runs, so even the first batch can already show
+     * {@code 90%-1/14} instead of {@code 1/1} until it finishes.
+     */
+    void replayPending(int pendingChunks) {
+        remainingBatches(Math.max(0, pendingChunks - StructurePredictor.MAX_CHUNKS_PER_SCAN));
     }
 
     /** Last published percentage, always 0..100. Safe to read from the server tick thread. */
@@ -93,16 +146,22 @@ final class SpyglassScanProgress {
     /**
      * The batch produced its outcome, so none of its work is left whatever was counted: an early
      * return that stopped publishing can never leave the line short of 100 % while the client still
-     * waits for the snapshot.
+     * waits for the snapshot. The total is finalized from the work the batch could not finish.
      */
+    void finish(int remainingChunks) {
+        remainingBatches(remainingChunks);
+        publish(REPLAY_END);
+    }
+
+    /** Same outcome without a remaining-work count: the estimate stays as last planned. */
     void finish() {
         publish(REPLAY_END);
     }
 
     private void publish(int value) {
         // Monotonic inside one job: a late P1 write after P2 started, or a coarser count, must not
-        // move the line backwards. A continuation batch is a new instance and legitimately starts
-        // at zero again.
+        // move the line backwards. A continuation batch is a new instance and legitimately starts its
+        // percentage at zero again; only the batch numbers carry across the chain.
         if (value > this.percent) {
             this.percent = value;
         }

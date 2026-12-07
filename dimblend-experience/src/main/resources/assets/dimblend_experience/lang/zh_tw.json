@@ -112,12 +112,16 @@
 	"screen.dimblend_experience.tuning.keep_inventory.description": "預設：開啟。開啟後玩家死亡不掉落物品；伺服器端按此值寫入原版 keepInventory 遊戲規則，對所有維度生效。",
 	"screen.dimblend_experience.tuning.deadman_grace_seconds": "無人值守寬限",
 	"screen.dimblend_experience.tuning.deadman_grace_seconds.description": "預設：8.0 秒。範圍：0.0-30.0，精度：0.1。僅旋轉維度：編組在動（存在 >4 m/s 車架）且沒有任何活著的非旁觀玩家經 Sable 掛載站在/乘在該編組任一車廂上時，需連續保持該時長才全列滿剎鎖存；寬限期內完全靜默（不發動作列、不播預警音）。玩家回到車上、編組降到 ≤4 m/s、或任意車架原始紅石等級變化都清零重計；新聯掛進來的車廂取整組最晚開始時間，不會剛掛上就被誤剎。0 = 首次掃描即觸發（舊行為）；末影龍龍息幕牆的末影剎車不受本值影響、始終立即觸發。修改後立即生效。",
-	"screen.dimblend_experience.tuning.shear_pin_recipes": "剪切銷/過應力離合器配方",
-	"screen.dimblend_experience.tuning.shear_pin_recipes.description": "預設：關閉（兩個物品都沒有取得途徑）。開啟後保留剪切銷（create:cutting/shaft）與過應力離合器（dimblend_craft:overstress_clutch_from_deepsilver）兩條配方；關閉則兩條都從配方表移除。需要 dimblend_craft 在場。配方表只在資料包重載時重建：修改後需執行 /reload 生效（或重開存檔），面板不做熱切換。",
+	"screen.dimblend_experience.tuning.shear_pin_recipes": "剪切銷/過應力離合器/動力橋接器配方",
+	"screen.dimblend_experience.tuning.shear_pin_recipes.description": "預設：關閉（三個物品都沒有取得途徑）。開啟後保留剪切銷（create:cutting/shaft）、過應力離合器（dimblend_craft:overstress_clutch_from_deepsilver）與動力橋接器（create_connected:crafting/kinetics/kinetic_bridge）三條配方；關閉則三條都從配方表移除。需要 dimblend_craft 在場。配方表只在資料包重載時重建：修改後需執行 /reload 生效（或重開存檔），面板不做熱切換。",
 	"screen.dimblend_experience.tuning.band_rift_visual": "隔牆視覺效果",
 	"screen.dimblend_experience.tuning.band_rift_visual.description": "預設：開啟。僅本機生效；關閉後不再繪製列車隔牆外的遠景天幕、紅色反向薄膜與霧過渡，也不再為此傳送假景請求。物理牆與傳送門不受影響。",
 	"screen.dimblend_experience.spyglass_sources.readonly": "伺服器端設定尚未載入",
 	"screen.dimblend_experience.spyglass_sources.status.confirm_required": "請在面板中確認後整批提交",
 	"tooltip.dimblend_experience.diesel_stress_max": "最大應力量：",
+	"tooltip.dimblend_experience.pumpjack_hole.fracturing_water": "需要提供1:1消耗壓裂用水",
+	"tooltip.dimblend_experience.pumpjack_hole.water": "壓裂用水：%1$s / %2$s mB",
+	"tooltip.dimblend_experience.pumpjack_hole.water_with_credit": "壓裂用水：%1$s / %2$s mB（+%3$s mB）",
+	"tooltip.dimblend_experience.pumpjack_hole.anchored": "已錨定",
 	"tooltip.dimblend_experience.diesel_stress_actual": "實際應力量："
 }

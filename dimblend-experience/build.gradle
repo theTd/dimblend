@@ -244,6 +244,10 @@ dependencies {
                 'SereneSeasons-neoforge-1.21.1-10.1.0.3.jar',  // 需求 10：日历
                 'GlitchCore-neoforge-1.21.1-2.1.0.0.jar'       // Serene Seasons 的硬依赖
         ]
+        if (project.hasProperty('withCdg') && !project.hasProperty('withSleepRest')
+                && !project.hasProperty('withBatchCompat')) {
+            jarNames.add('YetAnotherThirst-neoforge-1.21-1.5.2.jar')
+        }
         // 与 -PwithChassis + -PchassisModsDir 同时用时，chassis 那条 fileTree 已经按
         // `GlitchCore-*.jar` 把同一支 2.1.0.0 塞进来；再按精确文件名加一次会被 FML 判成
         // 重复 modId。两个夹具都指向整合包时让给 chassis 那条（它按 glob 覆盖更宽）。
@@ -452,6 +456,11 @@ if (providers.gradleProperty('batch1204GameTestModsDir').isPresent()
         && !project.hasProperty('withChassis')) {
     neoForge.runs.gameTestServer.gameDirectory =
             layout.buildDirectory.dir('batch1204-experience-gametest-run')
+    if (project.hasProperty('withCdg') && !project.hasProperty('withSleepRest')) {
+        neoForge.runs.gameTestServer.systemProperty 'neoforge.enabledGameTestNamespaces',
+                "${project.mod_id},dimblend_sleep"
+        neoForge.runs.gameTestServer.systemProperty 'dimblend.test.batch1207', 'true'
+    }
 }
 
 if (project.hasProperty('withSupplement')) {
@@ -507,6 +516,7 @@ if (project.hasProperty('withSupplementDeath')) {
 
 tasks.named('test', Test).configure {
     useJUnitPlatform()
+    classpath += files(tasks.named('createMinecraftArtifacts').flatMap { it.resourcesArtifact })
 }
 
 // Payload round-trip tests use Minecraft codecs and Netty, which MDG only adds to main.
