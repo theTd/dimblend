@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
@@ -32,11 +33,9 @@ import net.minecraft.world.level.Level;
  * for {@link #ACTIVE_PUSH_HOLD_TICKS} ticks so a speed hovering around the floor
  * ({@code 1.99 <-> 2.01}) does not flicker the particles off and on.
  *
- * <p><b>Threading.</b> Marks are written on the server thread only. Values are plain
- * {@code long}s behind {@code volatile} so a read from another server thread (payload assembly,
- * diagnostics) can never see a torn pair, and expiry is decided by comparing against
- * {@code gameTime} rather than by removing entries — a stale entry is harmless and is pruned
- * lazily.
+ * <p>The server thread writes separate expiry ticks for the gate, chase and sparks. Physics
+ * reads the volatile deadlines against game time. Finishing a crossing or latching a chase
+ * brake lets that source expire independently of any other mechanism still claiming the car.
  *
  * <p><b>Lifecycle.</b> {@link #clear(ResourceKey)} on level unload and {@link #clearAll()} on
  * server stop: the state describes the running world's ticks, and {@code gameTime} restarts
@@ -47,8 +46,11 @@ public final class MinimumSpeedState {
     /** How many ticks an "actually pushed" mark stays valid after the last push. */
     public static final int ACTIVE_PUSH_HOLD_TICKS = 5;
 
-    /** How long a "governed" mark survives: this tick plus the next, covering tick order skew. */
+    /** Each source covers the marking tick and the following two ticks of tick-order skew. */
     private static final int GOVERNED_HOLD_TICKS = 2;
+
+    /** Floor of the existing dragon-chase consist producer (ChaseMath.SPEED_FLOOR). */
+    private static final double CHASE_CONSIST_FLOOR = 2.0;
 
     /** Above this many live entries the map is swept for expired ones (see {@link #prune}). */
     private static final int PRUNE_THRESHOLD = 256;
@@ -58,30 +60,37 @@ public final class MinimumSpeedState {
 
     /** One sub-level's deadlines; {@code >= gameTime} means "still true". */
     private static final class Entry {
-        volatile long governedUntil;
-        volatile long pushingUntil;
+        volatile long gateUntil = Long.MIN_VALUE;
+        volatile long chaseUntil = Long.MIN_VALUE;
+        volatile long pushingUntil = Long.MIN_VALUE;
     }
 
     private MinimumSpeedState() {
     }
 
     /**
-     * Declares that a minimum-speed mechanism is responsible for this sub-level this tick.
-     *
-     * <p>Callers are the mechanisms themselves, whether or not they needed to push: being inside
-     * the gate's envelope or being eligible for the chase floor already forbids the brake from
-     * pinning the train to zero.
+     * Marks the dragon chase's consist floor whether or not it needed to push. The chase also
+     * uses this API for its nest, whose higher keep-away target is applied by its own director.
      */
     public static void markGoverned(ServerLevel level, UUID subLevelId) {
         markGoverned(level.dimension(), subLevelId, level.getGameTime());
     }
 
     /**
-     * Declares that this sub-level was actually shoved along by a minimum-speed mechanism this
-     * tick. Implies {@link #markGoverned} — a mechanism that pushed is certainly responsible.
+     * Marks an actual chase impulse. This also refreshes the chase's brake floor.
      */
     public static void markActivelyPushing(ServerLevel level, UUID subLevelId) {
         markActivelyPushing(level.dimension(), subLevelId, level.getGameTime());
+    }
+
+    /** Claims the crossing chain. The pushed member is null when the gate gave no impulse. */
+    public static void markWarpGateCrossing(ServerLevel level, Stream<UUID> chain, UUID pushedMember) {
+        markWarpGateCrossing(level.dimension(), chain, level.getGameTime(), pushedMember);
+    }
+
+    /** Strongest live +X brake floor in m/s, or zero when normal braking applies. */
+    public static double brakeFloor(ServerLevel level, UUID subLevelId) {
+        return brakeFloor(level.dimension(), subLevelId, level.getGameTime());
     }
 
     /** True while a minimum-speed mechanism claims this sub-level, so the brake must not hold it at 0. */
@@ -123,7 +132,7 @@ public final class MinimumSpeedState {
             return;
         }
         Entry entry = entry(dimension, subLevelId);
-        entry.governedUntil = Math.max(entry.governedUntil, gameTime + GOVERNED_HOLD_TICKS);
+        entry.chaseUntil = Math.max(entry.chaseUntil, gameTime + GOVERNED_HOLD_TICKS);
         prune(dimension, gameTime);
     }
 
@@ -132,14 +141,35 @@ public final class MinimumSpeedState {
             return;
         }
         Entry entry = entry(dimension, subLevelId);
-        entry.governedUntil = Math.max(entry.governedUntil, gameTime + GOVERNED_HOLD_TICKS);
+        entry.chaseUntil = Math.max(entry.chaseUntil, gameTime + GOVERNED_HOLD_TICKS);
         entry.pushingUntil = Math.max(entry.pushingUntil, gameTime + ACTIVE_PUSH_HOLD_TICKS);
         prune(dimension, gameTime);
     }
 
     static boolean isExemptFromBrakeHold(ResourceKey<Level> dimension, UUID subLevelId, long gameTime) {
+        return brakeFloor(dimension, subLevelId, gameTime) > 0.0;
+    }
+
+    static void markWarpGateCrossing(ResourceKey<Level> dimension, Stream<UUID> chain, long gameTime, UUID pushedMember) {
+        chain.forEach(id -> {
+            Entry entry = entry(dimension, id);
+            entry.gateUntil = Math.max(entry.gateUntil, gameTime + GOVERNED_HOLD_TICKS);
+            if (id.equals(pushedMember)) {
+                entry.pushingUntil = Math.max(entry.pushingUntil, gameTime + ACTIVE_PUSH_HOLD_TICKS);
+            }
+        });
+        prune(dimension, gameTime);
+    }
+
+    static double brakeFloor(ResourceKey<Level> dimension, UUID subLevelId, long gameTime) {
         Entry entry = lookup(dimension, subLevelId);
-        return entry != null && entry.governedUntil >= gameTime;
+        if (entry == null) {
+            return 0.0;
+        }
+        if (entry.chaseUntil >= gameTime) {
+            return CHASE_CONSIST_FLOOR;
+        }
+        return entry.gateUntil >= gameTime ? WarpGateMotion.MIN_PLUS_X_SPEED : 0.0;
     }
 
     static boolean isActivelyPushing(ResourceKey<Level> dimension, UUID subLevelId, long gameTime) {
@@ -186,7 +216,7 @@ public final class MinimumSpeedState {
         if (entries == null || entries.size() < PRUNE_THRESHOLD) {
             return;
         }
-        entries.values().removeIf(entry -> entry.governedUntil < gameTime
+        entries.values().removeIf(entry -> entry.gateUntil < gameTime && entry.chaseUntil < gameTime
                 && entry.pushingUntil < gameTime);
     }
 }

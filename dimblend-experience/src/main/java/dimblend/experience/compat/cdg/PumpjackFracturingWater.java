@@ -11,13 +11,12 @@ import net.neoforged.neoforge.fluids.capability.templates.FluidTank;
 
 public final class PumpjackFracturingWater {
     public static final int TANK_CAPACITY = 1000;
-    public static final int MAX_CREDIT = 8000;
+    public static final int MAX_OIL_PER_STROKE = 1000;
     private static final String TANK_KEY = "DimBlendFracturingWater";
-    private static final String CREDIT_KEY = "DimBlendFracturingWaterCredit";
+    private static final String LEGACY_CREDIT_KEY = "DimBlendFracturingWaterCredit";
 
     private final FluidTank fracturingWaterTank = new FluidTank(TANK_CAPACITY);
     private final Runnable onChange;
-    private int fracturingWaterCredit;
 
     public PumpjackFracturingWater(Runnable onChange) {
         this.onChange = onChange;
@@ -27,31 +26,15 @@ public final class PumpjackFracturingWater {
         return fracturingWaterTank.getFluidAmount();
     }
 
-    public int credit() {
-        return fracturingWaterCredit;
-    }
-
-    public void sip() {
-        int moved = Math.min(amount(), MAX_CREDIT - fracturingWaterCredit);
-        if (moved > 0) {
-            fracturingWaterTank.drain(moved, IFluidHandler.FluidAction.EXECUTE);
-            fracturingWaterCredit += moved;
-            onChange.run();
-        }
-    }
-
-    public int extract(FluidStack requestedOil, ToIntFunction<FluidStack> insertOil) {
-        int allowed = Math.min(requestedOil.getAmount(), credit() + amount());
+    /** The stroke stack already reflects the fixed stroke size and remaining deposit. */
+    public int extract(FluidStack strokeOil, ToIntFunction<FluidStack> insertOil) {
+        int allowed = Math.min(strokeOil.getAmount(), amount());
         if (allowed <= 0) {
             return 0;
         }
-        int produced = insertOil.applyAsInt(requestedOil.copyWithAmount(allowed));
+        int produced = Math.clamp(insertOil.applyAsInt(strokeOil.copyWithAmount(allowed)), 0, allowed);
         if (produced > 0) {
-            int fromCredit = Math.min(produced, credit());
-            fracturingWaterCredit -= fromCredit;
-            if (produced > fromCredit) {
-                fracturingWaterTank.drain(produced - fromCredit, IFluidHandler.FluidAction.EXECUTE);
-            }
+            fracturingWaterTank.drain(produced, IFluidHandler.FluidAction.EXECUTE);
             onChange.run();
         }
         return produced;
@@ -63,7 +46,6 @@ public final class PumpjackFracturingWater {
 
     public void write(CompoundTag tag, HolderLookup.Provider registries) {
         tag.put(TANK_KEY, fracturingWaterTank.writeToNBT(registries, new CompoundTag()));
-        tag.putInt(CREDIT_KEY, credit());
     }
 
     public void read(CompoundTag tag, HolderLookup.Provider registries) {
@@ -71,7 +53,7 @@ public final class PumpjackFracturingWater {
         FluidStack saved = fracturingWaterTank.getFluid();
         fracturingWaterTank.setFluid(isWater(saved)
                 ? new FluidStack(Fluids.WATER, Math.min(saved.getAmount(), TANK_CAPACITY)) : FluidStack.EMPTY);
-        fracturingWaterCredit = Math.clamp(tag.getInt(CREDIT_KEY), 0, MAX_CREDIT);
+        tag.remove(LEGACY_CREDIT_KEY);
     }
 
     private static boolean isWater(FluidStack stack) {

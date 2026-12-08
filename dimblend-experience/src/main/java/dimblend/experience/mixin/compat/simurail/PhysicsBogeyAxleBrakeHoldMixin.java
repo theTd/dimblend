@@ -1,5 +1,6 @@
 package dimblend.experience.mixin.compat.simurail;
 
+import com.crystaelix.simurail.api.math.Frame3d;
 import com.crystaelix.simurail.content.bogey.PhysicsBogeyAxle;
 import com.crystaelix.simurail.content.bogey.PhysicsBogeyBlockEntity;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -9,9 +10,13 @@ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dimblend.experience.compat.simurail.MinimumSpeedBridge;
 import dimblend.experience.compat.simurail.PhysicsBogeyBrakeHoldRules;
 import net.minecraft.server.level.ServerLevel;
+import org.joml.Vector3d;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 
 /**
  * 制动保持的<b>车轴力层</b>：施闸且未豁免时，全速域切断驱动力的来源项（批次 1205 · 条目 15）。
@@ -25,7 +30,8 @@ import org.spongepowered.asm.mixin.injection.At;
  * <p>只改<b>施力调用点的实参</b>，不动 {@code calculateStressApplied()} 本体：Create 的
  * {@code KineticNetwork#add} 会把该返回值缓存进 {@code members}，只有 split/merge 才重算；
  * 全局改返回值不会即时生效，还会污染探头/护目镜读数。把这次的 {@code stress} 实参置 0
- * 让 {@code driveMag = 0}，网络应力需求、牵引状态、制动力、车轮视觉与轨道反冲链全部保留。</p>
+ * 让 {@code driveMag = 0}。过门/龙追期间另在两条施力路径限制 {@code brakeForce}，
+ * 使每根轴最多消耗车体高于保底速度的 +X 动量，轨道反冲仍使用同一份冲量。</p>
  *
  * <p>实现选点（运行 jar {@code simurail-1.21.1-0.0.0-a+ecd2dd3.jar} 的 {@code javap -p -c} 核实）：
  * 两条施力路径 {@code updateTrackForces}/{@code updateWorldForces} 里各只有<b>一处</b>
@@ -48,6 +54,38 @@ public abstract class PhysicsBogeyAxleBrakeHoldMixin {
     @Unique
     private static final String STRESS_CALL =
             "Lcom/crystaelix/simurail/content/bogey/PhysicsBogeyBlockEntity;calculateStressApplied()F";
+
+    @Shadow(remap = false) @Final private Frame3d globalTrackFrame;
+    @Shadow(remap = false) @Final private Frame3d globalAxleFrame;
+
+    // ecd2dd3 loads the completed brakeForce once, immediately before driveForce - brakeForce.
+    // These slots include the native brake signal, config factor, contact mass and friction.
+    @ModifyVariable(method = TRACK_FORCES, at = @At("LOAD"), index = 15, remap = false, require = 1, allow = 1)
+    private double dimblend$limitTrackBrake(double brakeForce, ServerSubLevel subLevel,
+                                            RigidBodyHandle handle, double timeStep) {
+        return dimblend$limitBrake(brakeForce, globalTrackFrame.direction.x, subLevel, handle, timeStep);
+    }
+
+    @ModifyVariable(method = WORLD_FORCES, at = @At("LOAD"), index = 28, remap = false, require = 1, allow = 1)
+    private double dimblend$limitWorldBrake(double brakeForce, ServerSubLevel subLevel,
+                                            RigidBodyHandle handle, double timeStep) {
+        return dimblend$limitBrake(brakeForce, globalAxleFrame.direction.x, subLevel, handle, timeStep);
+    }
+
+    @Unique
+    private double dimblend$limitBrake(double force, double directionX, ServerSubLevel subLevel,
+                                       RigidBodyHandle handle, double timeStep) {
+        if (force * directionX <= 0.0) {
+            return force;
+        }
+        double floor = MinimumSpeedBridge.brakeFloor(subLevel.getLevel(), subLevel.getUniqueId());
+        if (floor == 0.0) {
+            return force;
+        }
+        double vx = handle.getLinearVelocity(new Vector3d()).x;
+        return PhysicsBogeyBrakeHoldRules.limitBrakeForce(force, directionX,
+                subLevel.getMassTracker().getInverseMass(), timeStep, vx, floor);
+    }
 
     /**
      * MixinExtras 的形参顺序是「被包裹调用的目标形参 → {@code Operation} → 捕获的外层方法形参」，

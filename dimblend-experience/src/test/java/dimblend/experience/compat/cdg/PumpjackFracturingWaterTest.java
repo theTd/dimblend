@@ -67,55 +67,72 @@ class PumpjackFracturingWaterTest {
     }
 
     @Test
-    void strokeConsumesCreditFirstAndOnlyPaysForOilActuallyAccepted() {
-        ports.fill(waterWithPurity(0, 200), FluidAction.EXECUTE);
-        water.sip();
+    void strokeOnlyPaysForOilActuallyAccepted() {
         ports.fill(waterWithPurity(2, 1000), FluidAction.EXECUTE);
-        oil.fill(oil(7750), FluidAction.EXECUTE);
+        oil.fill(oil(7800), FluidAction.EXECUTE);
 
-        assertEquals(250, extract(8000));
-        assertEquals(0, water.credit());
-        assertEquals(950, water.amount());
-        assertEquals(0, extract(8000));
-        assertEquals(950, water.amount());
+        assertEquals(200, extract(1000));
+        assertEquals(800, water.amount());
+        assertEquals(0, extract(1000));
+        assertEquals(800, water.amount());
         assertEquals(8000, ports.drain(8000, FluidAction.EXECUTE).getAmount());
-        assertEquals(950, extract(1000));
+        assertEquals(800, extract(1000));
         assertEquals(0, water.amount());
     }
 
     @Test
-    void continuouslySippedWaterPreservesTheFullStrokeAndCapsCredit() {
-        for (int i = 0; i < 9; i++) {
-            assertEquals(1000, ports.fill(waterWithPurity(i % 4, 1000), FluidAction.EXECUTE));
-            water.sip();
-        }
-        assertEquals(8000, water.credit());
-        assertEquals(1000, water.amount());
-        assertEquals(8000, extract(9000));
-        assertEquals(0, water.credit());
-        assertEquals(1000, water.amount());
+    void partialTankProducesAndConsumesExactlyItsCurrentVolume() {
+        ports.fill(waterWithPurity(1, 300), FluidAction.EXECUTE);
+        assertEquals(300, extract(1000));
+        assertEquals(300, oil.getFluidAmount());
+        assertEquals(0, water.amount());
     }
 
     @Test
-    void restoresTankAndCreditAndLoadsLegacyNbtEmpty() {
+    void shortDepositLimitsStrokeAndEmptyDepositNeverReachesOilTank() {
+        ports.fill(waterWithPurity(1, 1000), FluidAction.EXECUTE);
+        assertEquals(0, water.extract(FluidStack.EMPTY, stack -> fail("An empty deposit attempted to insert oil")));
+        assertEquals(1000, water.amount());
+        assertEquals(250, extract(250));
+        assertEquals(750, water.amount());
+    }
+
+    @Test
+    void boundsReportedOilInsertionToTheOfferedAmount() {
+        ports.fill(waterWithPurity(1, 1000), FluidAction.EXECUTE);
+        assertEquals(0, water.extract(oil(250), stack -> -1));
+        assertEquals(1000, water.amount());
+        assertEquals(250, water.extract(oil(250), stack -> 1000));
+        assertEquals(750, water.amount());
+    }
+
+    @Test
+    void restoresWaterTankAndDiscardsLegacyCredit() {
+        String creditKey = "DimBlendFracturingWaterCredit";
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
-        ports.fill(waterWithPurity(0, 825), FluidAction.EXECUTE);
-        water.sip();
         ports.fill(waterWithPurity(3, 175), FluidAction.EXECUTE);
         CompoundTag saved = new CompoundTag();
         water.write(saved, registries);
+        saved.putInt(creditKey, 825);
 
         PumpjackFracturingWater loaded = new PumpjackFracturingWater(() -> fail("Loading should not mark dirty"));
         loaded.read(saved, registries);
-        assertEquals(825, loaded.credit());
+        assertFalse(saved.contains(creditKey));
         assertEquals(175, loaded.amount());
-        loaded.read(new CompoundTag(), registries);
-        assertEquals(0, loaded.credit());
+
+        CompoundTag resaved = new CompoundTag();
+        loaded.write(resaved, registries);
+        assertFalse(resaved.contains(creditKey));
+
+        CompoundTag creditOnly = new CompoundTag();
+        creditOnly.putInt(creditKey, 1000);
+        loaded.read(creditOnly, registries);
         assertEquals(0, loaded.amount());
+        assertEquals(0, loaded.extract(oil(1000), stack -> fail("Legacy credit attempted to insert oil")));
     }
 
-    private int extract(int requestedOil) {
-        return water.extract(oil(requestedOil), stack -> oil.fill(stack, FluidAction.EXECUTE));
+    private int extract(int strokeOil) {
+        return water.extract(oil(strokeOil), stack -> oil.fill(stack, FluidAction.EXECUTE));
     }
 
     private static FluidStack oil(int amount) {

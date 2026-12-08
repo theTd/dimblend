@@ -1,7 +1,6 @@
 package dimblend.experience.loot;
 
 import java.lang.reflect.Field;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -46,8 +45,8 @@ import org.joml.Vector3f;
  * <p>扫描只读<b>已加载</b>区块：{@code ServerChunkCache#getChunkNow}，绝不
  * {@code getChunk(x,z,FULL,false)}（后者会同步加载区块、在 tick 里卡服）。
  * 每 5 tick 一次；每个容器 20 tick 冷却；单次扫描封顶 64 个容器、每玩家 8 个，
- * 密集宝库不会粒子风暴。粒子只发给 24 格内的玩家（{@code sendParticles(player,...)}），
- * 偏移在半径 1.5 的球内均匀分布。</p>
+ * 即每玩家至多 8 个包、80 颗粒子。24 格内的玩家每个容器收到一个以容器为中心的包，
+ * 客户端在各轴按高斯分布生成 10 颗粒子，单轴 3σ 距离为 1.25 格。</p>
  */
 public final class UnvisitedLootParticles {
 
@@ -105,7 +104,7 @@ public final class UnvisitedLootParticles {
                     LAST_EMIT.getOrDefault(entry.getKey(), UnvisitedLootParticleRules.NEVER))) {
                 continue;
             }
-            if (emit(level, players, entry.getValue(), perPlayerCount, now)) {
+            if (emit(level, players, entry.getValue(), perPlayerCount)) {
                 LAST_EMIT.put(entry.getKey(), now);
                 emitted++;
             }
@@ -119,7 +118,7 @@ public final class UnvisitedLootParticles {
                     LAST_ENTITY_EMIT.getOrDefault(entry.getKey(), UnvisitedLootParticleRules.NEVER))) {
                 continue;
             }
-            if (emit(level, players, entry.getValue(), perPlayerCount, now)) {
+            if (emit(level, players, entry.getValue(), perPlayerCount)) {
                 LAST_ENTITY_EMIT.put(entry.getKey(), now);
                 emitted++;
             }
@@ -192,8 +191,9 @@ public final class UnvisitedLootParticles {
     }
 
     private static boolean emit(ServerLevel level, List<ServerPlayer> players, Vec3 center,
-            Map<UUID, Integer> perPlayerCount, long now) {
-        List<ServerPlayer> recipients = new ArrayList<>();
+            Map<UUID, Integer> perPlayerCount) {
+        boolean emitted = false;
+        double spread = UnvisitedLootParticleRules.GAUSSIAN_SPREAD;
         for (ServerPlayer player : players) {
             if (!UnvisitedLootParticleRules.isWithin(player.position(), center,
                     UnvisitedLootParticleRules.VIEW_RADIUS)) {
@@ -203,21 +203,13 @@ public final class UnvisitedLootParticles {
             if (count >= UnvisitedLootParticleRules.MAX_PARTICLES_PER_PLAYER_PER_SCAN) {
                 continue;
             }
-            recipients.add(player);
+            if (level.sendParticles(player, DUST, false, center.x, center.y, center.z,
+                    UnvisitedLootParticleRules.PARTICLES_PER_PULSE, spread, spread, spread, 0.0D)) {
+                perPlayerCount.put(player.getUUID(), count + 1);
+                emitted = true;
+            }
         }
-        if (recipients.isEmpty()) {
-            return false;
-        }
-
-        Vec3 offset = UnvisitedLootParticleRules.randomOffset(
-                level.random.nextDouble(), level.random.nextDouble(), level.random.nextDouble());
-        Vec3 pos = center.add(offset);
-        for (ServerPlayer player : recipients) {
-            level.sendParticles(player, DUST, false,
-                    pos.x, pos.y, pos.z, 1, 0.0, 0.0, 0.0, 0.0);
-            perPlayerCount.merge(player.getUUID(), 1, Integer::sum);
-        }
-        return true;
+        return emitted;
     }
 
     /**

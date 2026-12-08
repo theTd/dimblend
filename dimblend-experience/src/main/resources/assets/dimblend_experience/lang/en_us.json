@@ -419,7 +419,7 @@
   "tooltip.dimblend_experience.diesel_stress_max": "Max Stress Capacity:",
   "tooltip.dimblend_experience.pumpjack_hole.fracturing_water": "Requires 1:1 fracturing water",
   "tooltip.dimblend_experience.pumpjack_hole.water": "Fracturing water: %1$s / %2$s mB",
-  "tooltip.dimblend_experience.pumpjack_hole.water_with_credit": "Fracturing water: %1$s / %2$s mB (+%3$s mB)",
+  "tooltip.dimblend_experience.pumpjack.speed_too_low": "Speed too low: requires >= 32 RPM",
   "tooltip.dimblend_experience.pumpjack_hole.anchored": "Anchored",
   "tooltip.dimblend_experience.diesel_stress_actual": "Actual Stress Capacity:"
 }

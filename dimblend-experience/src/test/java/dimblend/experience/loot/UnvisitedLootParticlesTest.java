@@ -4,29 +4,24 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.Random;
-
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 class UnvisitedLootParticlesTest {
 
     @Test
-    void spreadIsUniformInsideTheOnePointFiveBlockSphere() {
-        Vec3 center = new Vec3(10.0, 64.0, -3.0);
-        Random random = new Random(1207L);
-        for (int i = 0; i < 2000; i++) {
-            Vec3 offset = UnvisitedLootParticleRules.randomOffset(
-                    random.nextDouble(), random.nextDouble(), random.nextDouble());
-            assertTrue(offset.length() <= UnvisitedLootParticleRules.SPREAD_RADIUS + 1.0e-9,
-                    "offset escaped the sphere: " + offset);
-        }
-        Vec3 centerOfSphere = UnvisitedLootParticleRules.randomOffset(0.0, 0.0, 0.0);
-        assertTrue(centerOfSphere.lengthSqr() < 1.0e-12, "u1=0 must collapse to the container center");
-        Vec3 down = UnvisitedLootParticleRules.randomOffset(1.0, 0.0, 0.0);
-        assertEquals(-UnvisitedLootParticleRules.SPREAD_RADIUS, down.y, 1.0e-9);
-        assertTrue(center.distanceToSqr(center.add(down)) <= UnvisitedLootParticleRules.SPREAD_RADIUS
-                * UnvisitedLootParticleRules.SPREAD_RADIUS + 1.0e-9);
+    void pulseHasTenParticlesWithAnAxisSpreadOfOnePointTwoFiveAtThreeSigma() {
+        assertEquals(1.25, UnvisitedLootParticleRules.SPREAD_RADIUS);
+        assertEquals(10, UnvisitedLootParticleRules.PARTICLES_PER_PULSE);
+        assertEquals(1.25 / 3.0, UnvisitedLootParticleRules.GAUSSIAN_SPREAD);
+    }
+
+    @Test
+    void scanLimitsCountContainersAndPackets() {
+        assertEquals(64, UnvisitedLootParticleRules.MAX_PARTICLES_PER_SCAN);
+        assertEquals(8, UnvisitedLootParticleRules.MAX_PARTICLES_PER_PLAYER_PER_SCAN);
+        assertEquals(80, UnvisitedLootParticleRules.MAX_PARTICLES_PER_PLAYER_PER_SCAN
+                * UnvisitedLootParticleRules.PARTICLES_PER_PULSE);
     }
 
     @Test

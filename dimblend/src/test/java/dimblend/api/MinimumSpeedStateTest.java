@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -53,6 +54,32 @@ class MinimumSpeedStateTest {
         MinimumSpeedState.markGoverned(OVERWORLD, car, 100L);
         assertFalse(MinimumSpeedState.isActivelyPushing(OVERWORLD, car, 100L));
         assertEquals(Set.of(), MinimumSpeedState.activePushingSubLevels(OVERWORLD, 100L));
+    }
+
+    @Test
+    void gateCruiseRefreshesBothCarsWithoutLightingTheTrailerOrExtendingTheLeadSpark() {
+        for (long tick = 0; tick <= 12; tick++) {
+            MinimumSpeedState.markWarpGateCrossing(ROTATING, Stream.of(car, other), tick, tick == 0 ? car : null);
+            assertEquals(1.0, MinimumSpeedState.brakeFloor(ROTATING, car, tick));
+            assertEquals(1.0, MinimumSpeedState.brakeFloor(ROTATING, other, tick));
+            assertEquals(tick <= MinimumSpeedState.ACTIVE_PUSH_HOLD_TICKS ? Set.of(car) : Set.of(),
+                    MinimumSpeedState.activePushingSubLevels(ROTATING, tick));
+        }
+        assertTrue(MinimumSpeedState.isExemptFromBrakeHold(ROTATING, other, 14L));
+        assertEquals(0.0, MinimumSpeedState.brakeFloor(ROTATING, other, 15L));
+        assertFalse(MinimumSpeedState.isExemptFromBrakeHold(ROTATING, car, 15L));
+    }
+
+    @Test
+    void latchedChaseCanExpireWhileTheGateContinuesToClaimTheSameCar() {
+        MinimumSpeedState.markGoverned(ROTATING, car, 100L);
+        MinimumSpeedState.markWarpGateCrossing(ROTATING, Stream.of(car), 100L, car);
+        assertEquals(2.0, MinimumSpeedState.brakeFloor(ROTATING, car, 100L));
+        MinimumSpeedState.markWarpGateCrossing(ROTATING, Stream.of(car), 101L, null);
+        assertEquals(2.0, MinimumSpeedState.brakeFloor(ROTATING, car, 102L));
+        assertEquals(1.0, MinimumSpeedState.brakeFloor(ROTATING, car, 103L));
+        assertEquals(0.0, MinimumSpeedState.brakeFloor(ROTATING, car, 104L));
+        assertTrue(MinimumSpeedState.isActivelyPushing(ROTATING, car, 104L));
     }
 
     @Test

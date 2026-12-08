@@ -157,20 +157,16 @@ public final class Batch1207LootAndIceGameTests {
             long now = level.getGameTime();
             UnvisitedLootParticles.scanLevel(level, now);
             helper.assertTrue(particles.size() == 1,
-                    "an unvisited chest must emit one dust particle, got " + particles.size());
-            var packet = particles.getFirst();
-            helper.assertTrue(new Vec3(packet.getX(), packet.getY(), packet.getZ()).distanceToSqr(chestCenter)
-                            <= UnvisitedLootParticleRules.SPREAD_RADIUS * UnvisitedLootParticleRules.SPREAD_RADIUS
-                                    + 1.0e-6,
-                    "particle must stay within the 1.5-block sphere around the container");
-            helper.assertTrue(packet.getCount() == 1, "one particle per container per pulse");
+                    "an unvisited chest must emit one dust packet, got " + particles.size());
+            assertGaussianPulse(helper, particles.getFirst(), chestCenter);
             helper.assertTrue(chest.getLootTable() != null,
                     "scanning must never unpack the loot table (getLootTable must stay non-null)");
 
-            UnvisitedLootParticles.scanLevel(level, now + 1);
+            UnvisitedLootParticles.scanLevel(level, now + UnvisitedLootParticleRules.CONTAINER_COOLDOWN_TICKS - 1);
             helper.assertTrue(particles.size() == 1, "per-container cooldown must suppress the next scan");
             UnvisitedLootParticles.scanLevel(level, now + UnvisitedLootParticleRules.CONTAINER_COOLDOWN_TICKS);
             helper.assertTrue(particles.size() == 2, "the container must sparkle again after its cooldown");
+            assertGaussianPulse(helper, particles.getLast(), chestCenter);
             helper.succeed();
         } finally {
             level.players().remove(player);
@@ -202,7 +198,8 @@ public final class Batch1207LootAndIceGameTests {
         try {
             UnvisitedLootParticles.scanLevel(level, level.getGameTime());
             helper.assertTrue(particles.size() == 1,
-                    "an unvisited chest minecart must emit one dust particle, got " + particles.size());
+                    "an unvisited chest minecart must emit one dust packet, got " + particles.size());
+            assertGaussianPulse(helper, particles.getFirst(), minecart.getBoundingBox().getCenter());
             helper.assertTrue(minecart.getLootTable() != null,
                     "scanning a chest minecart must not unpack it");
             helper.succeed();
@@ -210,6 +207,16 @@ public final class Batch1207LootAndIceGameTests {
             level.players().remove(player);
             minecart.discard();
         }
+    }
+
+    private static void assertGaussianPulse(GameTestHelper helper, ClientboundLevelParticlesPacket packet, Vec3 center) {
+        helper.assertTrue(packet.getCount() == 10, "one packet must spawn ten particles");
+        helper.assertTrue(packet.getX() == center.x && packet.getY() == center.y && packet.getZ() == center.z,
+                "packet position must be the container center");
+        float spread = (float) UnvisitedLootParticleRules.GAUSSIAN_SPREAD;
+        helper.assertTrue(packet.getXDist() == spread && packet.getYDist() == spread && packet.getZDist() == spread,
+                "the Gaussian spread must match on all axes");
+        helper.assertTrue(packet.getMaxSpeed() == 0.0F, "the pulse must have no velocity jitter");
     }
 
     private static BlockPos placeIce(GameTestHelper helper, Block block) {

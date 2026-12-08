@@ -22,9 +22,14 @@ public final class MinimumSpeedBridge {
         return AVAILABLE;
     }
 
-    /** 该载具是否被玩家主动豁免"低于最低速刹车保持"（例如车站调度/停放）。 */
+    /** 过门或龙追正在维持该车的最低速度时，驻车保持释放。 */
     public static boolean isExemptFromBrakeHold(ServerLevel level, UUID subLevelId) {
-        return AVAILABLE && subLevelId != null && Holder.isExempt(level, subLevelId);
+        return brakeFloor(level, subLevelId) > 0.0;
+    }
+
+    /** 世界 +X 制动速度下限（m/s），普通制动返回 0。 */
+    public static double brakeFloor(ServerLevel level, UUID subLevelId) {
+        return AVAILABLE && subLevelId != null ? Holder.brakeFloor(level, subLevelId) : 0.0;
     }
 
     /** 当前正在牵引、但速度低于最低速阈值的载具集合（服务端权威）。 */
@@ -33,8 +38,8 @@ public final class MinimumSpeedBridge {
     }
 
     private static final class Holder {
-        private static boolean isExempt(ServerLevel level, UUID subLevelId) {
-            return dimblend.api.MinimumSpeedState.isExemptFromBrakeHold(level, subLevelId);
+        private static double brakeFloor(ServerLevel level, UUID subLevelId) {
+            return dimblend.api.MinimumSpeedState.brakeFloor(level, subLevelId);
         }
 
         private static Set<UUID> activePushing(ServerLevel level) {
