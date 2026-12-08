@@ -37,6 +37,16 @@ class WarpGateMotionTest {
     }
 
     @Test
+    void brakeGovernanceFollowsCrossingEligibilityEvenWhenTheGateAddsNoSpeed() {
+        assertTrue(WarpGateMotion.governsBrakes(WarpGateMotion.decide(1.0, Side.WEST, true), true));
+        assertTrue(WarpGateMotion.governsBrakes(WarpGateMotion.decide(15.0, Side.WEST, true), true));
+        assertTrue(WarpGateMotion.governsBrakes(WarpGateMotion.decide(0.5, Side.WEST, true), true));
+        assertTrue(WarpGateMotion.governsBrakes(WarpGateMotion.decide(-1.0, Side.EAST, false), false));
+        assertFalse(WarpGateMotion.governsBrakes(WarpGateMotion.decide(-1.0, Side.WEST, false), false));
+        assertFalse(WarpGateMotion.governsBrakes(WarpGateMotion.decide(1.0, Side.EAST, false), false));
+    }
+
+    @Test
     void sidewaysDriftDoesNotCountAsSpeedTowardsPlusX() {
         assertEquals(Action.PUSH_PLUS_X, WarpGateMotion.decide(0.4, Side.WEST, ANY_PLAYER_ON_ANY_SABLE));
         assertEquals(0.6, WarpGateMotion.deltaX(Action.PUSH_PLUS_X, 0.4), 1.0E-9);

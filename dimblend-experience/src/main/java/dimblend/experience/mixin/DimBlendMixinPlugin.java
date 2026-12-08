@@ -31,10 +31,20 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             return isLoaded("createdieselgenerators") && isLoaded("create")
                     && classPresent("com.jesz.createdieselgenerators.content.pumpjack.PumpjackHoleBlockEntity");
         }
-        if (mixinClassName.endsWith(".compat.cdg.PumpjackHeadMovementMixin")) {
+        if (mixinClassName.endsWith(".compat.cdg.PumpjackCrankBlockEntityMixin")) {
             return isLoaded("createdieselgenerators") && isLoaded("create")
-                    && classPresent("com.jesz.createdieselgenerators.contraption.PumpjackHeadMovementBehaviour")
-                    && classPresent("com.jesz.createdieselgenerators.content.pumpjack.PumpjackHoleBlockEntity");
+                    && classPresent("com.jesz.createdieselgenerators.content.pumpjack.PumpjackCrankBlockEntity");
+        }
+        if (mixinClassName.endsWith(".compat.cdg.PumpjackBearingBMovementMixin")) {
+            return isLoaded("createdieselgenerators") && isLoaded("create")
+                    && classPresent("com.jesz.createdieselgenerators.contraption.PumpjackBearingBMovementBehaviour")
+                    && classPresent("com.jesz.createdieselgenerators.content.pumpjack.PumpjackBearingBlockEntity")
+                    && classPresent("com.jesz.createdieselgenerators.content.pumpjack.PumpjackCrankBlockEntity");
+        }
+        if (mixinClassName.endsWith(".compat.cdg.PumpjackBearingBlockEntityMixin")) {
+            return isLoaded("createdieselgenerators") && isLoaded("create")
+                    && classPresent("com.jesz.createdieselgenerators.content.pumpjack.PumpjackBearingBlockEntity")
+                    && classPresent("com.jesz.createdieselgenerators.content.pumpjack.PumpjackCrankBlockEntity");
         }
         if (mixinClassName.endsWith(".compat.cdg.PumpjackHoleWrenchMixin")) {
             return isLoaded("createdieselgenerators") && isLoaded("create")

@@ -57,7 +57,6 @@ public abstract class PumpjackHoleBlockEntityMixin extends SmartBlockEntity impl
     @Unique private PumpjackFracturingWater dimblend$water;
     @Unique private IFluidHandler dimblend$ports;
     @Unique private boolean dimblend$needsWaterSync;
-    @Unique private long dimblend$lastSipTick = Long.MIN_VALUE;
 
     private PumpjackHoleBlockEntityMixin(BlockEntityType<?> type, BlockPos pos, BlockState state) {
         super(type, pos, state);
@@ -82,14 +81,6 @@ public abstract class PumpjackHoleBlockEntityMixin extends SmartBlockEntity impl
         return dimblend$sweep.isAnchored();
     }
 
-    @Override
-    public void dimblend$sipFracturingWater() {
-        if (valid && level instanceof ServerLevel server && dimblend$lastSipTick != server.getGameTime()) {
-            dimblend$lastSipTick = server.getGameTime();
-            dimblend$water().sip();
-        }
-    }
-
     @Inject(method = "lambda$registerCapabilities$3", at = @At("RETURN"), cancellable = true,
             require = 2, allow = 2)
     private static void dimblend$exposeWaterPort(PumpjackHoleBlockEntity hole, Direction side,
@@ -102,6 +93,15 @@ public abstract class PumpjackHoleBlockEntityMixin extends SmartBlockEntity impl
             }
             cir.setReturnValue(self.dimblend$ports);
         }
+    }
+
+    @WrapOperation(method = "pumpjackRotation(Z)V", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/util/Mth;clamp(III)I"), require = 1, allow = 1)
+    private int dimblend$fixedStrokeAmount(int geometryAmount, int lowerBound, int chunkOilAmount,
+            Operation<Integer> original) {
+        // Fix the amount before CDG constructs the oil stack, including when the geometry gives zero.
+        return original.call(PumpjackFracturingWater.MAX_OIL_PER_STROKE, lowerBound,
+                Math.max(lowerBound, chunkOilAmount));
     }
 
     @WrapOperation(method = "pumpjackRotation(Z)V", at = @At(value = "INVOKE", target =
@@ -156,7 +156,7 @@ public abstract class PumpjackHoleBlockEntityMixin extends SmartBlockEntity impl
                 setChanged();
             }
         }
-        // Coalesce repeated fills and sips. Extraction sends the new anchor and water state immediately.
+        // Coalesce repeated fills. Extraction sends the new anchor and water state immediately.
         if (dimblend$needsWaterSync && server.getGameTime() % 4 == 0) {
             dimblend$needsWaterSync = false;
             notifyUpdate();
@@ -256,11 +256,8 @@ public abstract class PumpjackHoleBlockEntityMixin extends SmartBlockEntity impl
     private boolean dimblend$appendGoggleStatus(List<Component> tooltip, boolean indent) {
         if (valid) {
             PumpjackFracturingWater water = dimblend$water();
-            MutableComponent line = water.credit() > 0
-                    ? Component.translatable(DIMBLEND_TOOLTIP + "water_with_credit", water.amount(),
-                            PumpjackFracturingWater.TANK_CAPACITY, water.credit())
-                    : Component.translatable(DIMBLEND_TOOLTIP + "water", water.amount(),
-                            PumpjackFracturingWater.TANK_CAPACITY);
+            MutableComponent line = Component.translatable(DIMBLEND_TOOLTIP + "water", water.amount(),
+                    PumpjackFracturingWater.TANK_CAPACITY);
             dimblend$addGoggleLine(tooltip, line.withStyle(ChatFormatting.GRAY), indent);
         }
         if (dimblend$isAnchored()) {

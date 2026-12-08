@@ -1,14 +1,22 @@
 package dimblend.experience.gametest;
 
 import com.jesz.createdieselgenerators.CDGBlocks;
+import com.jesz.createdieselgenerators.content.pumpjack.PumpjackBearingBlockEntity;
+import com.jesz.createdieselgenerators.content.pumpjack.PumpjackCrankBlockEntity;
 import com.jesz.createdieselgenerators.content.pumpjack.PumpjackHoleBlockEntity;
+import com.jesz.createdieselgenerators.contraption.PumpjackBearingBMovementBehaviour;
 import com.jesz.createdieselgenerators.world.OilChunksSavedData;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.AllItems;
 import com.simibubi.create.api.contraption.BlockMovementChecks;
+import com.simibubi.create.api.equipment.goggles.IHaveHoveringInformation;
+import com.simibubi.create.content.contraptions.ControlledContraptionEntity;
+import com.simibubi.create.content.contraptions.bearing.BearingContraption;
+import com.simibubi.create.content.contraptions.behaviour.MovementContext;
 import dimblend.experience.compat.cdg.PumpjackAnchorEvents;
 import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
@@ -17,6 +25,7 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.TextColor;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -37,6 +46,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.piston.PistonBaseBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureBlockInfo;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -52,6 +62,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 public final class Batch1207PumpjackGameTests {
     private static final BlockPos HOLE = new BlockPos(2, 5, 2);
     private static final String TOOLTIP_PREFIX = "tooltip.dimblend_experience.pumpjack_hole.";
+    private static final String LOW_SPEED_TOOLTIP = "tooltip.dimblend_experience.pumpjack.speed_too_low";
 
     @GameTest(template = "train_conduit", templateNamespace = "dimblend_experience", timeoutTicks = 50)
     public static void wetStrokeAnchorsAndSweepsPumpjack(GameTestHelper helper) {
@@ -106,19 +117,31 @@ public final class Batch1207PumpjackGameTests {
                     "neither drain overload may return the input water");
         });
         helper.runAtTickTime(25, () -> {
-            helper.assertTrue(port.getFluidInTank(1).getAmount() == 1000 && !hasGoggleLine(hole, "water_with_credit"),
+            helper.assertTrue(port.getFluidInTank(1).getAmount() == 1000 && hasGoggleLine(hole, "water"),
                     "idle pumpjack must retain the water in its visible tank");
             hole.pumpjackRotation(false);
-            helper.assertTrue(port.getFluidInTank(0).getAmount() == 500 && port.getFluidInTank(1).getAmount() == 500,
-                    "a 500 mB CDG stroke must spend exactly 500 mB of water");
-            helper.assertTrue(port.drain(500, FluidAction.EXECUTE).getAmount() == 500
-                    && port.drain(500, FluidAction.EXECUTE).isEmpty() && port.getFluidInTank(1).getAmount() == 500,
-                    "the port must drain oil while leaving the input water intact");
-            helper.assertTrue(OilChunksSavedData.getChunkOilAmount(level, oilChunk) == 19_500,
-                    "the deposit must lose the amount actually inserted");
+            assertStrokeAmounts(helper, port, oilChunk, 1000, 0, 19_000, "short arm");
             helper.assertTrue(PumpjackAnchorEvents.isAnchored(hole) && hasGoggleLine(hole, "anchored"),
                     "first production must anchor the pumpjack and update its goggles");
             helper.assertBlockPresent(nativePipe, HOLE.below());
+
+            hole.headPos = 2;
+            hole.bearingPos = 1;
+            port.fill(water(0, 1000), FluidAction.EXECUTE);
+            hole.pumpjackRotation(true);
+            assertStrokeAmounts(helper, port, oilChunk, 1000, 0, 18_000, "large crank");
+
+            hole.headPos = 0;
+            port.fill(water(0, 300), FluidAction.EXECUTE);
+            hole.pumpjackRotation(false);
+            assertStrokeAmounts(helper, port, oilChunk, 300, 0, 17_700, "zero geometry with partial water");
+
+            OilChunksSavedData.setChunkOilAmount(level, oilChunk, 250);
+            port.fill(water(0, 1000), FluidAction.EXECUTE);
+            hole.pumpjackRotation(false);
+            assertStrokeAmounts(helper, port, oilChunk, 250, 750, 0, "short deposit");
+            hole.pumpjackRotation(false);
+            assertStrokeAmounts(helper, port, oilChunk, 0, 750, 0, "empty deposit");
         });
         helper.runAtTickTime(26, () -> {
             helper.assertBlockPresent(oilPipe, HOLE.below());
@@ -150,6 +173,100 @@ public final class Batch1207PumpjackGameTests {
         });
     }
 
+    @GameTest(template = "train_conduit", templateNamespace = "dimblend_experience")
+    public static void pumpjackRemapsSpeedAndShowsLowRpmWarning(GameTestHelper helper) {
+        BlockPos bearingPos = new BlockPos(1, 5, 2);
+        BlockPos actorPos = new BlockPos(0, 0, 1);
+        BlockPos crankPos = bearingPos.east().offset(actorPos).below(3);
+        helper.setBlock(bearingPos, CDGBlocks.PUMPJACK_BEARING.getDefaultState()
+                .setValue(BlockStateProperties.FACING, Direction.EAST));
+        helper.setBlock(crankPos, CDGBlocks.PUMPJACK_CRANK.getDefaultState()
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.NORTH));
+        PumpjackBearingBlockEntity bearing = (PumpjackBearingBlockEntity) helper.getBlockEntity(bearingPos);
+        PumpjackCrankBlockEntity crank = (PumpjackCrankBlockEntity) helper.getBlockEntity(crankPos);
+
+        helper.runAtTickTime(2, () -> {
+            helper.assertTrue(crank.calculateStressApplied() == 4.0F, "pumpjack crank must apply 4 SU per RPM");
+            assertCrankAdvance(helper, crank, 32.0F, 0.8F);
+            assertCrankAdvance(helper, crank, 64.0F, 1.6F);
+            assertCrankAdvance(helper, crank, 256.0F, 6.4F);
+
+            ServerLevel level = helper.getLevel();
+            BearingContraption contraption = new BearingContraption(false, Direction.EAST);
+            contraption.anchor = bearing.getBlockPos().east();
+            contraption.bounds = new AABB(BlockPos.ZERO).minmax(new AABB(actorPos));
+            var connectingRod = new StructureBlockInfo(actorPos, CDGBlocks.PUMPJACK_BEARING_B.getDefaultState(), null);
+            var context = new MovementContext(level, connectingRod, contraption);
+            var behaviour = new PumpjackBearingBMovementBehaviour();
+
+            crank.setSpeed(16.0F);
+            behaviour.tick(context);
+            helper.assertTrue(bearing.crankPos.equals(crank.getBlockPos()) && bearing.crankSpeed == 4.0F,
+                    "rod tick must resolve the world crank position and publish scaled speed");
+            assertLowSpeedTooltip(helper, crank, true);
+            assertLowSpeedTooltip(helper, bearing, false);
+            bearing.attach(ControlledContraptionEntity.create(level, bearing, contraption));
+            assertLowSpeedTooltip(helper, bearing, true);
+
+            crank.setSpeed(32.0F);
+            assertLowSpeedTooltip(helper, crank, false);
+            assertLowSpeedTooltip(helper, bearing, false);
+            behaviour.tick(context);
+            helper.assertTrue(bearing.crankSpeed == 8.0F, "32 RPM must reach the head's 8 RPM tick threshold");
+
+            crank.setSpeed(-16.0F);
+            assertLowSpeedTooltip(helper, crank, true);
+            assertLowSpeedTooltip(helper, bearing, true);
+            behaviour.tick(context);
+            helper.assertTrue(bearing.crankSpeed == 4.0F, "dropping below 32 RPM must clear the extraction threshold");
+            bearing.crankPos = BlockPos.ZERO;
+            assertLowSpeedTooltip(helper, bearing, true);
+
+            crank.setSpeed(0.0F);
+            behaviour.tick(context);
+            helper.assertTrue(bearing.crankSpeed == 0.0F, "stopped crank must report zero RPM on the next rod tick");
+            assertLowSpeedTooltip(helper, crank, false);
+            assertLowSpeedTooltip(helper, bearing, false);
+            helper.succeed();
+        });
+    }
+
+    private static void assertStrokeAmounts(GameTestHelper helper, IFluidHandler port, ChunkPos chunk,
+            int oil, int water, int remainingDeposit, String stroke) {
+        helper.assertTrue(port.getFluidInTank(0).getAmount() == oil, stroke + " must produce " + oil + " mB");
+        helper.assertTrue(port.getFluidInTank(1).getAmount() == water, stroke + " must leave " + water + " mB water");
+        helper.assertTrue(OilChunksSavedData.getChunkOilAmount(helper.getLevel(), chunk) == remainingDeposit,
+                stroke + " must leave " + remainingDeposit + " mB in the deposit");
+        if (oil > 0) {
+            helper.assertTrue(port.drain(oil, FluidAction.EXECUTE).getAmount() == oil
+                    && port.drain(oil, FluidAction.EXECUTE).isEmpty()
+                    && port.getFluidInTank(1).getAmount() == water,
+                    "the port must drain oil while leaving the input water intact");
+        }
+    }
+
+    private static void assertCrankAdvance(GameTestHelper helper, PumpjackCrankBlockEntity crank,
+            float rawRpm, float expectedDelta) {
+        crank.setSpeed(rawRpm);
+        float before = crank.angle;
+        crank.tick();
+        helper.assertTrue(Math.abs(crank.angle - before - expectedDelta) < 0.0001F,
+                "crank must advance " + expectedDelta + " degrees per tick at " + rawRpm + " RPM");
+    }
+
+    private static void assertLowSpeedTooltip(GameTestHelper helper, IHaveHoveringInformation block, boolean expected) {
+        List<Component> tooltip = new ArrayList<>();
+        boolean added = block.addToTooltip(tooltip, false);
+        helper.assertTrue(added == expected, "unexpected tooltip result for " + block.getClass().getSimpleName());
+        helper.assertTrue(tooltip.stream().filter(line -> containsTranslation(line, LOW_SPEED_TOOLTIP)).count()
+                == (expected ? 1 : 0), "unexpected low-speed warning count");
+        if (expected) {
+            helper.assertTrue(tooltip.size() == 1 && TextColor.fromLegacyFormat(ChatFormatting.RED)
+                    .equals(tooltip.getFirst().getStyle().getColor()),
+                    "low-speed warning must be red");
+        }
+    }
+
     private static void assertAnchorProtectionAndSalvage(GameTestHelper helper, PumpjackHoleBlockEntity hole,
             BlockPos pos) {
         ServerLevel level = helper.getLevel();
@@ -164,6 +281,8 @@ public final class Batch1207PumpjackGameTests {
                 "pistons must reject the anchored pumpjack");
 
         CompoundTag saved = hole.saveWithoutMetadata(level.registryAccess());
+        String legacyCreditKey = "DimBlendFracturingWaterCredit";
+        saved.putInt(legacyCreditKey, 8000);
         helper.assertTrue(level.destroyBlock(pos, true), "anchored pumpjack must still be breakable");
         List<ItemStack> drops = level.getEntitiesOfClass(ItemEntity.class, new AABB(pos).inflate(1),
                 ItemEntity::isAlive).stream().map(ItemEntity::getItem).toList();
@@ -173,6 +292,8 @@ public final class Batch1207PumpjackGameTests {
         PumpjackHoleBlockEntity reloaded = (PumpjackHoleBlockEntity) helper.getBlockEntity(HOLE);
         reloaded.loadWithComponents(saved, level.registryAccess());
         helper.assertTrue(PumpjackAnchorEvents.isAnchored(reloaded), "saved anchor must survive a reload");
+        helper.assertFalse(reloaded.saveWithoutMetadata(level.registryAccess()).contains(legacyCreditKey),
+                "resaved pumpjack must discard legacy fracturing water credit");
         Vec3 center = Vec3.atCenterOf(pos);
         Explosion explosion = new Explosion(level, null, center.x, center.y, center.z,
                 4.0F, false, Explosion.BlockInteraction.DESTROY_WITH_DECAY);

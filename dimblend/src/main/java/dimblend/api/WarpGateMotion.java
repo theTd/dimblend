@@ -102,6 +102,15 @@ public final class WarpGateMotion {
         return velocityX >= MIN_PLUS_X_SPEED ? Action.NONE : Action.PUSH_PLUS_X;
     }
 
+    /** A crewed crossing keeps its floor even at cruising speed. An empty return gets its turn impulse. */
+    public static boolean governsBrakes(Action action, boolean crewAboard) {
+        return switch (action) {
+            case PUSH_PLUS_X, TURN_PLUS_X -> true;
+            case NONE -> crewAboard;
+            case HOLD_STILL -> false;
+        };
+    }
+
     /**
      * The X velocity delta one action asks for, in m/s.
      *

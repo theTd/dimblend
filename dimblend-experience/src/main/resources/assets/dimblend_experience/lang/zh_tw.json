@@ -121,7 +121,7 @@
 	"tooltip.dimblend_experience.diesel_stress_max": "最大應力量：",
 	"tooltip.dimblend_experience.pumpjack_hole.fracturing_water": "需要提供1:1消耗壓裂用水",
 	"tooltip.dimblend_experience.pumpjack_hole.water": "壓裂用水：%1$s / %2$s mB",
-	"tooltip.dimblend_experience.pumpjack_hole.water_with_credit": "壓裂用水：%1$s / %2$s mB（+%3$s mB）",
+	"tooltip.dimblend_experience.pumpjack.speed_too_low": "轉速不足：需 ≥32 RPM",
 	"tooltip.dimblend_experience.pumpjack_hole.anchored": "已錨定",
 	"tooltip.dimblend_experience.diesel_stress_actual": "實際應力量："
 }

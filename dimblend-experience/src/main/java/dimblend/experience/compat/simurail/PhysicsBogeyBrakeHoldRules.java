@@ -63,6 +63,21 @@ public final class PhysicsBogeyBrakeHoldRules {
         return brakeStrength > 0.0D && !exempt;
     }
 
+    /**
+     * SimuRail subtracts the signed axle brake force along the contact direction. Limit its
+     * world-X impulse to the momentum above the floor. Read vx anew for each axle: the preceding
+     * axle may already have spent some or all of that momentum in the same physics substep.
+     */
+    public static double limitBrakeForce(double force, double directionX, double inverseMass,
+                                         double timeStep, double vx, double floor) {
+        double speedLoss = force * directionX * timeStep * inverseMass;
+        double available = Math.max(0.0, vx - floor);
+        if (floor > 0.0 && speedLoss > available) {
+            return force * (available / speedLoss);
+        }
+        return force;
+    }
+
     /** 该转向架这一步是否应当把载具钉住（低速窗 + 用户口径的轨道范围）。 */
     public static boolean shouldHold(double brakeStrength, boolean exempt, double speed) {
         return brakeStrength > 0.0D && !exempt

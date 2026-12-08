@@ -3,7 +3,7 @@ package dimblend.experience.loot;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * 未访问战利品容器提示的纯规则：扫描节奏、距离、粒子球内均匀分布、节流。
+ * 未访问战利品容器提示的纯规则：扫描节奏、距离、粒子高斯分布、节流。
  * 与 {@link UnvisitedLootParticles} 拆开，便于无服务端/无注册表单测。
  */
 public final class UnvisitedLootParticleRules {
@@ -14,11 +14,14 @@ public final class UnvisitedLootParticleRules {
     public static final int CONTAINER_COOLDOWN_TICKS = 20;
     /** 玩家与容器的可见半径（格）。 */
     public static final double VIEW_RADIUS = 24.0;
-    /** 粒子相对容器中心的随机偏移半径（格）。 */
-    public static final double SPREAD_RADIUS = 1.5;
+    /** 粒子相对容器中心的单轴 3σ 距离（格）。 */
+    public static final double SPREAD_RADIUS = 1.25;
+    public static final double GAUSSIAN_SPREAD = SPREAD_RADIUS / 3.0;
+    /** 每个容器在单个包内发送的粒子数。 */
+    public static final int PARTICLES_PER_PULSE = 10;
     /** 单次扫描最多发出的容器数（全局上限）。 */
     public static final int MAX_PARTICLES_PER_SCAN = 64;
-    /** 单个玩家单次扫描最多收到的粒子数。 */
+    /** 每玩家每次扫描的容器／包上限：8 个包，每包 10 颗粒子。 */
     public static final int MAX_PARTICLES_PER_PLAYER_PER_SCAN = 8;
 
     /** 从未发过（冷却表的哨兵值）。 */
@@ -40,27 +43,6 @@ public final class UnvisitedLootParticleRules {
             return true;
         }
         return now - lastEmit >= CONTAINER_COOLDOWN_TICKS;
-    }
-
-    /**
-     * 球内均匀分布：{@code u1/u2/u3 ∈ [0,1)} 分别映射半径立方根、方位角、极角余弦，
-     * 结果长度必 ≤ {@link #SPREAD_RADIUS}。
-     */
-    public static Vec3 randomOffset(double u1, double u2, double u3) {
-        double radius = SPREAD_RADIUS * Math.cbrt(clamp01(u1));
-        double theta = 2.0 * Math.PI * clamp01(u2);
-        double z = 2.0 * clamp01(u3) - 1.0;
-        double horizontal = Math.sqrt(Math.max(0.0, 1.0 - z * z));
-        return new Vec3(radius * horizontal * Math.cos(theta),
-                radius * z,
-                radius * horizontal * Math.sin(theta));
-    }
-
-    private static double clamp01(double value) {
-        if (value < 0.0) {
-            return 0.0;
-        }
-        return Math.min(value, 1.0 - 1.0e-12);
     }
 
     private UnvisitedLootParticleRules() {
