@@ -22,6 +22,11 @@ import org.spongepowered.asm.mixin.injection.At;
 @Mixin(targets = "com.sshakusora.kaleidoscope_contraption.content.behaviour.interaction.FoodBiteBlockMovingInteraction",
         remap = false)
 abstract class MovingFoodBowlMixin {
+    private static final String STRUCTURE_INFO_CONSTRUCTOR =
+            "(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;"
+                    + "Lnet/minecraft/nbt/CompoundTag;)"
+                    + "Lnet/minecraft/world/level/levelgen/structure/templatesystem/StructureTemplate$StructureBlockInfo;";
+
     @WrapOperation(method = {"dropLootItems", "dropDefaultLootItems"}, at = @At(value = "INVOKE",
             target = "Lnet/minecraft/world/level/Level;addFreshEntity(Lnet/minecraft/world/entity/Entity;)Z"),
             require = 2, allow = 2)
@@ -40,14 +45,18 @@ abstract class MovingFoodBowlMixin {
         return original.call(level, entity);
     }
 
-    @WrapOperation(method = {"handleReplacement", "replaceWithOneByTwoBlock", "replaceWithThreeByThreeBlock",
-            "placeSingleBlock"}, at = @At(value = "NEW",
-            target = "(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;"
-                    + "Lnet/minecraft/nbt/CompoundTag;)"
-                    + "Lnet/minecraft/world/level/levelgen/structure/templatesystem/StructureTemplate$StructureBlockInfo;"),
-            require = 5, allow = 5)
+    @WrapOperation(method = "handleReplacement", at = @At(value = "NEW", target = STRUCTURE_INFO_CONSTRUCTOR),
+            require = 1, allow = 1)
     private StructureBlockInfo dimblend$replaceDish(BlockPos pos, BlockState state, CompoundTag tag,
                                                     Operation<StructureBlockInfo> original, @Local ItemStack held) {
+        return MovingBowlData.withBowl(original.call(pos, state, tag), CeramicBowls.isMarked(held));
+    }
+
+    @WrapOperation(method = {"replaceWithOneByTwoBlock", "replaceWithThreeByThreeBlock", "placeSingleBlock"},
+            at = @At(value = "NEW", target = STRUCTURE_INFO_CONSTRUCTOR), require = 4, allow = 4)
+    private StructureBlockInfo dimblend$replaceDishFromArgument(BlockPos pos, BlockState state, CompoundTag tag,
+                                                                Operation<StructureBlockInfo> original,
+                                                                @Local(argsOnly = true) ItemStack held) {
         return MovingBowlData.withBowl(original.call(pos, state, tag), CeramicBowls.isMarked(held));
     }
 }

@@ -84,7 +84,7 @@ public abstract class PipeBehaviourWaterMixin implements PipeWaterStatus {
         return dimblend$sourcePurity;
     }
 
-    @Inject(method = "tick", at = @At("RETURN"), require = 1)
+    @Inject(method = "tick", at = @At("RETURN"), require = 5, allow = 5)
     private void dimblend$syncStatus(CallbackInfo ci) {
         FluidTransportBehaviour pipe = (FluidTransportBehaviour) (Object) this;
         SmartBlockEntity owner = pipe.blockEntity;

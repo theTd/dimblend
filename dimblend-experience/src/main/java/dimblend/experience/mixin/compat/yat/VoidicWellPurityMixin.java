@@ -47,7 +47,7 @@ public abstract class VoidicWellPurityMixin {
     }
 
     @Inject(method = "tick(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/block/entity/BlockEntity;)V",
-            at = @At("RETURN"), remap = false)
+            at = @At("RETURN"), remap = false, require = 2, allow = 2)
     private static void dimblend$applyDirtyWater(Level level, BlockPos pos, BlockState state,
             BlockEntity be, CallbackInfo ci) {
         VoidicWellPurityRules.finishPostTick(level, pos);

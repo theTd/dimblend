@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.injection.At;
 
 @Mixin(LevelChunk.class)
 abstract class PlacedBowlRemovalMixin {
-    @ModifyReturnValue(method = "setBlockState", at = @At("RETURN"), require = 1)
+    @ModifyReturnValue(method = "setBlockState", at = @At("RETURN"), require = 4, allow = 4)
     private BlockState dimblend$forgetRemovedBowl(BlockState previous, BlockPos pos, BlockState updated,
                                                   boolean moving) {
         if (previous != null && previous.getBlock() != updated.getBlock()) {

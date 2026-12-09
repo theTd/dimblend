@@ -598,11 +598,11 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             return applyBowlMixin(targetClassName);
         }
         if (mixinClassName.endsWith(".compat.cdg.CdgBurnerNoRedstoneSuperheatMixin")) {
-            return isLoaded("createdieselgenerators");
+            return isLoaded("createdieselgenerators") && classPresent(targetClassName);
         }
         if (mixinClassName.endsWith(".compat.creatorsword.SturdyDisenchantingMixin")
                 || mixinClassName.endsWith(".compat.creatorsword.SturdyManualDisenchantingMixin")) {
-            return isLoaded("disenchanting_table");
+            return isLoaded("disenchanting_table") && classPresent(targetClassName);
         }
         return true;
     }
