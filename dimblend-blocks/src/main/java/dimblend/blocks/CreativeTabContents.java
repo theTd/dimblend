@@ -32,6 +32,8 @@ public final class CreativeTabContents {
         // 脆冰与抽油管道：无外部依赖，常驻登记
         event.accept(dimblend.blocks.fragile.FragileIces.FRAGILE_ICE_ITEM);
         event.accept(dimblend.blocks.oil.OilPipes.OIL_PIPE_ITEM);
+        // 沥青地板：无外部依赖，常驻登记
+        event.accept(dimblend.blocks.asphalt.AsphaltFloors.ASPHALT_FLOOR_ITEM);
         if (ModList.get().isLoaded("copycats")) {
             event.accept(CreativeCopycats.CREATIVE_COPYCAT_SLAB_ITEM);
             event.accept(CreativeCopycats.CREATIVE_COPYCAT_BEAM_ITEM);

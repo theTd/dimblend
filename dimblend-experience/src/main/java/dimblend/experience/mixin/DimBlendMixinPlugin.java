@@ -15,6 +15,31 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (mixinClassName.startsWith("dimblend.experience.mixin.ignition.")) {
+            String name = mixinClassName.substring(mixinClassName.lastIndexOf('.') + 1);
+            if (name.equals("MaidGrillLighterMixin")) {
+                return isLoaded("kaleidoscope_grilling") && isLoaded("touhou_little_maid")
+                        && classPresent(targetClassName);
+            }
+            String optionalMod = switch (name) {
+                    case "WetlandBrazierLighterMixin" -> "wetland_whimsy";
+                    case "CreteorLighterMixin" -> "eternal_starlight";
+                    case "TwilightBrazierLighterMixin" -> "twilightforest";
+                    case "FestiveFirecrackerLighterMixin", "KongmingLanternLighterMixin" -> "kaleidoscope_chinesefood";
+                    case "DeepslateStoveLighterMixin" -> "kaleidoscope_sculk";
+                    case "CandleGateauLighterMixin" -> "atmospheric";
+                    case "GrillBlockLighterMixin", "GrillAutomationLighterMixin" -> "kaleidoscope_grilling";
+                    case "BlazeBurnerLighterMixin", "DeployerLighterMixin" -> "create";
+                    case "BeautifyCandelabraLighterMixin" -> "beautify";
+                    case "MoonlightLightableLighterMixin" -> "moonlight";
+                    case "CookeryStoveLighterMixin" -> "kaleidoscope_cookery";
+                    case "LowHeatedBurnerLighterMixin" -> "createlowheated";
+                    case "SprayIgnitionMixin" -> "createfirefightingadd";
+                    case "LighterItemParityMixin", "CreeperLighterMixin", "CanisterBlockIgnitionMixin", "CanisterTntRendererMixin" -> "createdieselgenerators";
+                    default -> null;
+            };
+            return optionalMod == null || isLoaded(optionalMod) && classPresent(targetClassName);
+        }
         if (mixinClassName.endsWith(".compat.coldsweat.ColdSweatIceDropsMixin")) {
             return isLoaded("cold_sweat")
                     && classPresent("com.momosoftworks.coldsweat.common.event.IceBreakingEvents");

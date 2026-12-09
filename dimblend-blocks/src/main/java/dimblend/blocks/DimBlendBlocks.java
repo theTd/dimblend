@@ -12,6 +12,7 @@ import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 import net.neoforged.neoforge.registries.DeferredRegister;
+import dimblend.blocks.asphalt.AsphaltFloors;
 import dimblend.blocks.compat.copycats.CreativeCopycats;
 import dimblend.blocks.compat.create.CreativeKinetics;
 import dimblend.blocks.compat.create.pullswitch.PullRingSwitches;
@@ -20,6 +21,7 @@ import dimblend.blocks.compat.enderstorage.client.TrainEnderChestClient;
 import dimblend.blocks.fragile.FragileIces;
 import dimblend.blocks.fragile.FragileStones;
 import dimblend.blocks.oil.OilPipes;
+import dimblend.blocks.gametest.AsphaltFloorGameTest;
 import dimblend.blocks.gametest.CableBracketGameTest;
 import dimblend.blocks.gametest.CreativeCopycatHidingGameTest;
 import dimblend.blocks.gametest.PullRingSwitchGameTest;
@@ -59,6 +61,9 @@ public class DimBlendBlocks {
 
         // 抽油管道：无外部依赖，常驻注册（连接判定只认 id/tag，Create 类引用只出现在守卫之后）
         OilPipes.init();
+
+        // 沥青地板：无外部依赖，常驻注册（只是贴图借用 CDG 命名空间，类上不引用 CDG 类型）
+        AsphaltFloors.init();
 
         // 贝壳标记：无外部依赖，常驻注册（藏宝箱 X 标记由 dimblend-experience 摆）
         ShellMarker.init();
@@ -138,6 +143,8 @@ public class DimBlendBlocks {
     private static void onRegisterGameTests(RegisterGameTestsEvent event) {
         // 水桶浇岩浆：只依赖原版与自有方块，常驻注册
         event.register(WaterBucketLavaQuenchGameTest.class);
+        // 沥青地板：只依赖原版与自有方块，常驻注册
+        event.register(AsphaltFloorGameTest.class);
         if (ModList.get().isLoaded("create")) {
             event.register(PullRingSwitchGameTest.class);
         }

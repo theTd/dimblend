@@ -432,5 +432,7 @@
   "dimblend_experience.jei.cdg_burner_heat.smouldering": "Smouldering",
   "dimblend_experience.jei.cdg_burner_heat.fading": "Fading",
   "dimblend_experience.jei.cdg_burner_heat.kindled": "Kindled",
-  "dimblend_experience.jei.cdg_burner_heat.seething": "Superheated"
+  "dimblend_experience.jei.cdg_burner_heat.seething": "Superheated",
+  "tooltip.dimblend_experience.canister_ignition": "Explodes when ignited; power scales with fuel volume and combustion tier",
+  "tooltip.dimblend_experience.canister_mining": "A surprisingly effective way to blast-mine"
 }

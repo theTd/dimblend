@@ -15,6 +15,7 @@
 	"block.dimblend_blocks.fragile_stone": "易碎石頭",
 	"block.dimblend_blocks.fragile_ice": "脆冰",
 	"block.dimblend_blocks.oil_pipe": "抽油管道",
+	"block.dimblend_blocks.asphalt_floor": "瀝青地板",
 	"block.dimblend_blocks.shell_marker": "貝殼標記",
 	"block.dimblend_blocks.train_ender_chest": "列車終界物流箱",
 	"block.dimblend_blocks.train_ender_chest.tooltip": "僅可在列車上使用",

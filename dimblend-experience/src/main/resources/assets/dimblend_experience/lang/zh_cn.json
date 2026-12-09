@@ -432,5 +432,7 @@
 	"dimblend_experience.jei.cdg_burner_heat.smouldering": "闷烧",
 	"dimblend_experience.jei.cdg_burner_heat.fading": "微弱加热",
 	"dimblend_experience.jei.cdg_burner_heat.kindled": "加热",
-	"dimblend_experience.jei.cdg_burner_heat.seething": "超级加热"
+	"dimblend_experience.jei.cdg_burner_heat.seething": "超级加热",
+  "tooltip.dimblend_experience.canister_ignition": "点燃后会爆炸 威力取决于油量和燃烧等级",
+  "tooltip.dimblend_experience.canister_mining": "不失为新颖的暴力采矿法"
 }

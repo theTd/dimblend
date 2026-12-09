@@ -1,0 +1,21 @@
+{
+	"type": "minecraft:block",
+	"pools": [
+		{
+			"bonus_rolls": 0.0,
+			"conditions": [
+				{
+					"condition": "minecraft:survives_explosion"
+				}
+			],
+			"entries": [
+				{
+					"type": "minecraft:item",
+					"name": "dimblend_blocks:asphalt_floor"
+				}
+			],
+			"rolls": 1.0
+		}
+	],
+	"random_sequence": "dimblend_blocks:blocks/asphalt_floor"
+}
