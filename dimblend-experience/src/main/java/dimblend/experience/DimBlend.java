@@ -124,13 +124,6 @@ public class DimBlend {
                     dimblend.experience.compat.camerapture.CameraDurability::onStackedOnOther);
         }
 
-        // 森罗厨房米饭：双参 BowlFoodOnlyItem 只加了 craft remainder，吃的时候碗被一起吃掉。
-        // LOWEST 让别的模组先改 FOOD，这里只补缺的 usingConvertsTo；物品 id 只在模组在场时解析。
-        if (ModList.get().isLoaded("kaleidoscope_cookery")) {
-            modEventBus.addListener(net.neoforged.bus.api.EventPriority.LOWEST,
-                    dimblend.experience.compat.kaleidoscope.CookedRiceBowlReturn::modifyDefaultComponents);
-        }
-
         // F18 森罗酒类四次耐久：MAX_STACK_SIZE=1 / MAX_DAMAGE=4 / DAMAGE=0 三件套必须在
         // ModifyDefaultComponentsEvent 一次写完（MOD bus、物品定型期，之后再改原型会抛
         // IllegalStateException）。id 清单作为资源随包发布——数据包标签要到 TagsUpdatedEvent
@@ -202,10 +195,18 @@ public class DimBlend {
             }
         }
 
+        // Batch 1210 ceramic bowls
+        dimblend.experience.compat.bowls.CeramicBowls.register(modEventBus);
+        dimblend.experience.compat.bowls.PlacedBowlSync.register(modEventBus);
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
+                dimblend.experience.compat.bowls.BowlTooltips::onItemTooltip);
+
         // 探索规则都在服务端执行，走 SERVER 配置
         modContainer.registerConfig(ModConfig.Type.SERVER, Config.SPEC);
         modContainer.registerConfig(ModConfig.Type.CLIENT,
                 dimblend.experience.compat.connected.LinkedTransmitterDebugSettings.SPEC);
+        dimblend.experience.compat.creatorsword.SturdyEnchantmentClamp.register(
+                net.neoforged.neoforge.common.NeoForge.EVENT_BUS);
     }
 
     private void commonSetup(FMLCommonSetupEvent event) {
@@ -265,6 +266,16 @@ public class DimBlend {
             event.register(dimblend.experience.gametest.Batch1203CompatibilityGameTests.CookedRice.class);
         }
         // G3 有限水与冰放置测试只用原版类型，无条件注册
+        if (ModList.get().isLoaded("yet_another_thirst")) {
+            event.register(dimblend.experience.gametest.BowlGameTests.class);
+            if (ModList.get().isLoaded("kaleidoscope_cookery")) {
+                event.register(dimblend.experience.gametest.BowlGameTests.Cookery.class);
+            }
+            if (ModList.get().isLoaded("kaleidoscope_chinesefood")) {
+                event.register(dimblend.experience.gametest.BowlGameTests.Rack.class);
+            }
+        }
+
         event.register(LimitedWaterGameTests.class);
         if (ModList.get().isLoaded("dimblend_blocks")) {
             event.register(dimblend.experience.gametest.Batch1207LootAndIceGameTests.class);

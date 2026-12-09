@@ -33,7 +33,7 @@ public final class WaterSourcePurityRules {
     /**
      * 水流体栈没有 {@code Purity} 组件时的有效纯度：按 0（脏水）计
      * （与 YAT {@code FluidPurityHelper.hasPurity} 判据、本仓库
-     * {@code DirtyWaterPurity.isDirtyWaterFluid} 同口径）。
+     * {@code dimblend.experience.compat.water.WaterFluids.dirty} 同口径）。
      */
     public static int effectivePurity(boolean hasPurity, int purity) {
         return hasPurity ? clampPurity(purity) : INFINITE_SOURCE_PURITY;

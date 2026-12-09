@@ -18,9 +18,6 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
  * periodically so late-tracking players get the beams too.
  */
 public record CrystalBeams(int dragonId, int[] crystalIds) implements CustomPacketPayload {
-    /** Server-side bound: a crystal car carries at most four, several cars plus slack. */
-    public static final int MAX_CRYSTALS = 64;
-
     public static final CustomPacketPayload.Type<CrystalBeams> TYPE =
             new CustomPacketPayload.Type<>(DimBlendDragonChase.id("crystal_beams"));
 
@@ -30,7 +27,9 @@ public record CrystalBeams(int dragonId, int[] crystalIds) implements CustomPack
                 public CrystalBeams decode(RegistryFriendlyByteBuf buffer) {
                     int dragonId = buffer.readVarInt();
                     int count = buffer.readVarInt();
-                    if (count < 0 || count > MAX_CRYSTALS) {
+                    // Every VarInt uses at least one byte. Use the packet length as the bound,
+                    // since world crystals can take a long chase over the former 64-beam limit.
+                    if (count < 0 || count > buffer.readableBytes()) {
                         throw new DecoderException("CrystalBeams count out of range: " + count);
                     }
                     int[] ids = new int[count];

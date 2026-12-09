@@ -1,5 +1,6 @@
 package dimblend.experience.gametest;
 
+import dimblend.experience.compat.water.WaterFluids;
 import java.lang.reflect.Method;
 
 import net.minecraft.core.BlockPos;
@@ -24,8 +25,12 @@ import net.minecraft.world.level.block.LayeredCauldronBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.fluids.FluidStack;
+import net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -54,6 +59,7 @@ public final class CopperTapGameTests {
     private static final ResourceLocation COPPER_TAP_ID = ResourceLocation.parse("fluid:copper_tap");
     private static final ResourceLocation WRENCH_ID = ResourceLocation.parse("create:wrench");
     private static final ResourceLocation DEPOT_ID = ResourceLocation.parse("create:depot");
+    private static final ResourceLocation TANK_ID = ResourceLocation.parse("create:fluid_tank");
 
     /**
      * 龙头本体。模板 {@code train_conduit} 是 7×7×7 的空体积（palette 只有 air、blocks 为空，
@@ -103,6 +109,17 @@ public final class CopperTapGameTests {
     /** 含水铜格栅：{@code hasFluidCapability} 认铜格栅，{@code tryTransferFluid} 对它合成无限水源。 */
     private static BlockState sourceGrate() {
         return Blocks.COPPER_GRATE.defaultBlockState().setValue(BlockStateProperties.WATERLOGGED, true);
+    }
+
+    private static void placeFilteredWaterSource(GameTestHelper helper) {
+        // The grate provides raw water. Use filtered water to exercise the tap's downstream behavior.
+        helper.setBlock(SOURCE, BuiltInRegistries.BLOCK.get(TANK_ID).defaultBlockState());
+        var tank = helper.getLevel().getCapability(Capabilities.FluidHandler.BLOCK,
+                helper.absolutePos(SOURCE), Direction.SOUTH);
+        FluidStack water = new FluidStack(Fluids.WATER, 1000);
+        WaterFluids.stamp(water, 2);
+        helper.assertTrue(tank != null && tank.fill(water, FluidAction.EXECUTE) == water.getAmount(),
+                "fixture: the tank must supply filtered water to the tap");
     }
 
     private static BlockState tapState(Direction outlet, boolean powered, boolean open) {
@@ -515,7 +532,7 @@ public final class CopperTapGameTests {
         if (skipWithoutTap(helper)) {
             return;
         }
-        helper.setBlock(SOURCE, sourceGrate());
+        placeFilteredWaterSource(helper);
         helper.setBlock(TAP, tapState(false, true));
         helper.setBlock(BELOW, Blocks.CAULDRON.defaultBlockState());
 
@@ -539,7 +556,7 @@ public final class CopperTapGameTests {
         if (skipWithoutTap(helper)) {
             return;
         }
-        helper.setBlock(SOURCE, sourceGrate());
+        placeFilteredWaterSource(helper);
         helper.setBlock(TAP, tapState(false, false));
         helper.setBlock(BELOW, Blocks.CAULDRON.defaultBlockState());
 
@@ -566,7 +583,7 @@ public final class CopperTapGameTests {
         if (skipWithoutTap(helper)) {
             return;
         }
-        helper.setBlock(SOURCE, sourceGrate());
+        placeFilteredWaterSource(helper);
         helper.setBlock(TAP, tapState(false, true));
 
         helper.runAfterDelay(4, () -> {

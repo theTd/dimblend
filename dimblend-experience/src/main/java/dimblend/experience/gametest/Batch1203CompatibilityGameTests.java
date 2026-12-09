@@ -3,6 +3,7 @@ package dimblend.experience.gametest;
 import java.util.ArrayList;
 import java.util.List;
 
+import dimblend.experience.compat.bowls.CeramicBowls;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -135,24 +136,21 @@ public final class Batch1203CompatibilityGameTests {
         }
     }
 
-    /** 森罗厨房米饭：吃完还一只碗（需要 kaleidoscope_cookery 在场）。 */
+    /** 森罗厨房米饭按碗型返还容器。 */
     @PrefixGameTestTemplate(false)
     public static final class CookedRice {
 
         private static final ResourceLocation COOKED_RICE =
                 ResourceLocation.parse("kaleidoscope_cookery:cooked_rice");
 
-        /** 默认 FOOD 组件必须补上"变成一只碗"，营养/饱和度仍是原值（6 / 12.0）。 */
+        /** 默认米饭沿用原有营养值。 */
         @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
-        public static void cookedRiceConvertsToBowl(GameTestHelper helper) {
+        public static void cookedRiceDefaultFood(GameTestHelper helper) {
             Item rice = BuiltInRegistries.ITEM.get(COOKED_RICE);
             helper.assertTrue(rice != Items.AIR, "kaleidoscope_cookery:cooked_rice 必须存在");
             FoodProperties food = rice.getDefaultInstance().get(DataComponents.FOOD);
             helper.assertTrue(food != null, "米饭必须还带 FOOD 组件");
-            helper.assertTrue(food.usingConvertsTo().isPresent(), "米饭必须补上 usingConvertsTo");
-            ItemStack converted = food.usingConvertsTo().orElseThrow();
-            helper.assertTrue(converted.is(Items.BOWL) && converted.getCount() == 1,
-                    "转换物必须正好是一只碗，实际 " + converted);
+            helper.assertTrue(food.usingConvertsTo().isEmpty(), "默认米饭不返木碗");
             helper.assertTrue(food.nutrition() == 6, "营养值必须保持 6，实际 " + food.nutrition());
             helper.assertTrue(Math.abs(food.saturation() - 12.0F) < 1.0E-4F,
                     "饱和度必须保持 12.0，实际 " + food.saturation());
@@ -171,13 +169,21 @@ public final class Batch1203CompatibilityGameTests {
             players.add(player);
             try {
                 player.getInventory().clearContent();
-                ItemStack single = new ItemStack(rice, 1);
+                ItemStack unmarked = new ItemStack(rice);
+                helper.assertTrue(unmarked.finishUsingItem(helper.getLevel(), player).isEmpty(),
+                        "未标记米饭吃完后手中不留碗");
+                helper.assertTrue(bowlCount(player) == 0, "未标记米饭不返碗");
+                if (CeramicBowls.emptyBowl(1).isEmpty()) {
+                    helper.succeed();
+                    return;
+                }
+                ItemStack single = CeramicBowls.mark(new ItemStack(rice));
                 ItemStack afterSingle = single.finishUsingItem(helper.getLevel(), player);
-                helper.assertTrue(afterSingle.is(Items.BOWL) && afterSingle.getCount() == 1,
-                        "最后一碗米饭吃完必须变成一只碗，实际 " + afterSingle);
+                helper.assertTrue(CeramicBowls.isEmptyCeramic(afterSingle) && afterSingle.getCount() == 1,
+                        "最后一份陶碗米饭吃完后返回一只陶碗，实际 " + afterSingle);
                 helper.assertTrue(bowlCount(player) == 0, "不该额外塞一只碗进背包");
 
-                ItemStack three = new ItemStack(rice, 3);
+                ItemStack three = CeramicBowls.mark(new ItemStack(rice, 3));
                 ItemStack afterThree = three.finishUsingItem(helper.getLevel(), player);
                 helper.assertTrue(afterThree.is(rice) && afterThree.getCount() == 2,
                         "余栈必须只剩 2 个米饭，实际 " + afterThree);
@@ -192,7 +198,7 @@ public final class Batch1203CompatibilityGameTests {
             int total = 0;
             for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) {
                 ItemStack stack = player.getInventory().getItem(slot);
-                if (stack.is(Items.BOWL)) {
+                if (stack.is(Items.BOWL) || CeramicBowls.isEmptyCeramic(stack)) {
                     total += stack.getCount();
                 }
             }

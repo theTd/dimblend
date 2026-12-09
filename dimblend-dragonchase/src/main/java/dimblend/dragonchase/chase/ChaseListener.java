@@ -41,16 +41,15 @@ final class ChaseListener implements ChaseDragonListener {
         data.fireballAccumulator = ChaseMath.accumulateDamage(data.fireballAccumulator, appliedDamage, now,
                 data.fireballCooldownUntil);
 
+        // Start the introduction before dispatching actions triggered by this same hit.
+        ChaseDirector.maybeTriggerPhaseB(level, data, dragon);
+
         // §3.4: fireball and health-threshold breath share one dispatcher. A dragon that is busy
         // right now keeps its accumulator and its unfired thresholds; the director retries on every
         // tick, so nothing is swallowed.
         if (data.nestId != null && data.unattendedSince == Long.MIN_VALUE) {
             ChaseDirector.tryDispatchDragonActions(data, dragon, data.nestCenterX, now);
         }
-        // I27: Phase B starts at the first drop below 50% HP. The callback fires before
-        // startDying(), so the persisted latch plus its health>0 guard keeps a killing blow from
-        // starting Phase B. The director repeats this check every tick as a safety net.
-        ChaseDirector.maybeTriggerPhaseB(level, data, dragon);
         data.setDirty();
     }
 
@@ -92,6 +91,17 @@ final class ChaseListener implements ChaseDragonListener {
             return;
         }
         ChaseBreathZones.place(data, trackFrom.x, trackTo.x);
+    }
+
+    @Override
+    public void onShowcaseFinished(ChaseDragonHandle dragon) {
+        ServerLevel level = ChaseDirector.rotatingLevel();
+        if (level != null) {
+            DragonChaseSavedData data = DragonChaseSavedData.get(level);
+            if (dragon.uuid().equals(data.dragonId)) {
+                data.finishPhaseBShowcase(level.getGameTime());
+            }
+        }
     }
 
     @Override

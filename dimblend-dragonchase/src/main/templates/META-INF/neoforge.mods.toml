@@ -79,3 +79,6 @@ Removable on its own: no other DimBlend mod depends on it.
     versionRange="[0,)"
     ordering="NONE"
     side="BOTH"
+
+[[mixins]]
+config="${mod_id}.mixins.json"

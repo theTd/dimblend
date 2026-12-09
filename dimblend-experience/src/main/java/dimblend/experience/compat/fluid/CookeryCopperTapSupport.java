@@ -5,7 +5,7 @@ import java.lang.reflect.Method;
 import javax.annotation.Nullable;
 
 import dimblend.experience.compat.dirtywater.DirtyWaterCompat;
-import dimblend.experience.compat.dirtywater.DirtyWaterPurity;
+import dimblend.experience.compat.water.WaterFluids;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -58,29 +58,23 @@ public final class CookeryCopperTapSupport {
         /** 正下方不是汤锅/茶壶（或状态不允许注水）：交给原版逻辑处理。 */
         NOT_APPLICABLE,
         /** 已把 {@link #FILL_AMOUNT_MB} 水注入锅/壶。 */
-        FILLED,
-        /** 正下方是汤锅/茶壶，但源罐里是 Purity 0 的脏水：不抽源、不注水。 */
-        DIRTY_WATER
+        FILLED
     }
 
     /** {@link #tryFillBelow} 的结果：状态 + 实际抽出的流体（只有 {@code FILLED} 非空）。 */
     public record TapFill(TapFillStatus status, FluidStack fluid) {
 
         public static final TapFill NOT_APPLICABLE = new TapFill(TapFillStatus.NOT_APPLICABLE, FluidStack.EMPTY);
-        public static final TapFill DIRTY_WATER = new TapFill(TapFillStatus.DIRTY_WATER, FluidStack.EMPTY);
 
         public boolean filled() {
             return this.status == TapFillStatus.FILLED;
         }
 
-        public boolean rejectedDirtyWater() {
-            return this.status == TapFillStatus.DIRTY_WATER;
-        }
     }
 
     /**
      * 若 {@code targetPos} 为空且未盖盖子的汤锅或空水壶，且 {@code source} 可抽出 {@code 1000 mB} 原版水，
-     * 则执行抽水并写入锅/壶状态；源水是 Purity 0 时返回 {@link TapFillStatus#DIRTY_WATER} 且不动源罐。
+     * 则执行抽水并写入锅/壶状态。
      */
     public static TapFill tryFillBelow(@Nullable Level level, BlockPos targetPos, IFluidHandler source) {
         if (level == null || level.isClientSide || !level.hasChunkAt(targetPos)) {
@@ -97,9 +91,6 @@ public final class CookeryCopperTapSupport {
                 if (!shouldFillStockpot(hasLid, status)) {
                     return TapFill.NOT_APPLICABLE;
                 }
-                if (isSourceWaterDirty(source)) {
-                    return TapFill.DIRTY_WATER;
-                }
                 FluidStack drained = drainOneBucketOfWater(source);
                 if (drained.isEmpty()) {
                     return TapFill.NOT_APPLICABLE;
@@ -114,9 +105,6 @@ public final class CookeryCopperTapSupport {
                 ResourceLocation currentFluid = (ResourceLocation) teapotGetTeaFluidId.invoke(be);
                 if (!shouldFillTeapot(status, emptyTeaFluidId.equals(currentFluid))) {
                     return TapFill.NOT_APPLICABLE;
-                }
-                if (isSourceWaterDirty(source)) {
-                    return TapFill.DIRTY_WATER;
                 }
                 FluidStack drained = drainOneBucketOfWater(source);
                 if (drained.isEmpty()) {
@@ -143,17 +131,6 @@ public final class CookeryCopperTapSupport {
         return status == 0 && currentlyEmptyFluid;
     }
 
-    /** 源罐里待抽的那一桶水是否是脏水（只做 SIMULATE，不动源罐）。 */
-    private static boolean isSourceWaterDirty(IFluidHandler source) {
-        // 本类的 mixin 只按 fluid + kaleidoscope_cookery 门控；YAT 缺席时纯度链路整条不存在，
-        // 这里必须先短路，否则 DirtyWaterPurity 的方法体会去解析 absent 的 YAT 类。
-        if (!DirtyWaterCompat.purityAvailable()) {
-            return false;
-        }
-        FluidStack probe = simulateOneBucketOfWater(source);
-        return isFullWaterBucket(probe) && DirtyWaterPurity.isDirtyWaterFluid(probe);
-    }
-
     /** 只探测、不抽取：优先按量取，取不到水型的 1000 mB 再显式请求 {@code minecraft:water}。 */
     private static FluidStack simulateOneBucketOfWater(IFluidHandler source) {
         FluidStack simByAmount = source.drain(FILL_AMOUNT_MB, IFluidHandler.FluidAction.SIMULATE);
@@ -169,6 +146,9 @@ public final class CookeryCopperTapSupport {
             return FluidStack.EMPTY;
         }
         // 按探测到的 FluidStack 抽取：组件（纯度）随栈精确匹配，不会抽到别的变体。
+        if (DirtyWaterCompat.purityAvailable() && WaterFluids.dirty(simulated)) {
+            return FluidStack.EMPTY;
+        }
         FluidStack drained = source.drain(simulated.copy(), IFluidHandler.FluidAction.EXECUTE);
         return isFullWaterBucket(drained) ? drained : FluidStack.EMPTY;
     }

@@ -83,7 +83,7 @@ public final class CoopPlayerSpawning {
         return player.serverLevel().getServer().getLevel(DimBlendRegistries.ROTATING_LEVEL);
     }
 
-    static void resetMotion(ServerPlayer player) {
+    public static void resetMotion(ServerPlayer player) {
         player.setDeltaMovement(Vec3.ZERO);
         player.resetFallDistance();
         player.hurtMarked = true;

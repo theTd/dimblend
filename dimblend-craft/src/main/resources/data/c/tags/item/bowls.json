@@ -1,0 +1,4 @@
+{
+  "replace": false,
+  "values": ["minecraft:bowl", {"id": "yet_another_thirst:terracotta_bowl", "required": false}]
+}

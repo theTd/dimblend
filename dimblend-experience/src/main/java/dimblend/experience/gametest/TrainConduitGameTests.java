@@ -144,7 +144,7 @@ public final class TrainConduitGameTests {
                             ItemDrainPipeRefill.openInsertion(drain);
                             IFluidHandler handler = level.getCapability(Capabilities.FluidHandler.BLOCK, plotDrain, Direction.DOWN);
                             helper.assertTrue(handler != null, "sub-level drain must expose a fluid handler");
-                            int filled = handler.fill(new FluidStack(Fluids.WATER, WATER_MB), IFluidHandler.FluidAction.EXECUTE);
+                            int filled = handler.fill(filteredWater(WATER_MB), IFluidHandler.FluidAction.EXECUTE);
                             helper.assertTrue(filled == WATER_MB, "drain must accept " + WATER_MB + " mb, got " + filled);
 
                             // 4) 注水后跑通水费与 buff。
@@ -204,4 +204,10 @@ public final class TrainConduitGameTests {
             }
         };
     }
+    private static FluidStack filteredWater(int amount) {
+        FluidStack water = new FluidStack(Fluids.WATER, amount);
+        dimblend.experience.compat.water.WaterFluids.stamp(water, 1);
+        return water;
+    }
+
 }

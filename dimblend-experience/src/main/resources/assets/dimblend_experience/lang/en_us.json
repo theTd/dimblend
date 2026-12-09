@@ -369,7 +369,6 @@
   "tooltip.dimblend_experience.crystalborn_catalyst.mode": "Redstone signal starts normal mining; adjacent Redstone Block mines peripheral blocks matching the block below",
   "tooltip.dimblend_experience.thermolith.mode": "Right-click with Ice / Magma Block to set operating mode",
   "tooltip.dimblend_experience.thermolith.redstone_stop": "Stops working while receiving a redstone signal",
-  "message.dimblend_experience.dirty_water_rejected": "Too dirty — filter it at least once",
   "pack.dimblend_experience.thermolith_override": "DimBlend Thermolith Mode Textures",
   "dimblend_experience.bogey.survival_styles": "Survival Styles",
   "hud.dimblend_experience.item_drain.evaporating": "Evaporating (%1$s×%2$s)",
@@ -421,5 +420,17 @@
   "tooltip.dimblend_experience.pumpjack_hole.water": "Fracturing water: %1$s / %2$s mB",
   "tooltip.dimblend_experience.pumpjack.speed_too_low": "Speed too low: requires >= 32 RPM",
   "tooltip.dimblend_experience.pumpjack_hole.anchored": "Anchored",
-  "tooltip.dimblend_experience.diesel_stress_actual": "Actual Stress Capacity:"
+  "tooltip.dimblend_experience.diesel_stress_actual": "Actual Stress Capacity:",
+  "message.dimblend_experience.dirty_water_rejected": "Too dirty. Filter it first.",
+  "tooltip.dimblend_experience.dirty_water_clogged": "Clogged by dirty water",
+  "tooltip.dimblend_experience.filter_saturated": "Saturated",
+  "tooltip.dimblend_experience.bowls.ceramic_food": "Ceramic Bowl",
+  "tooltip.dimblend_experience.bowls.durable": "Sturdy and durable",
+  "tooltip.dimblend_experience.bowls.disposable": "Disposable",
+  "dimblend_experience.jei.cdg_burner_heat": "Controllable Burner at Full Valve",
+  "dimblend_experience.jei.cdg_burner_heat.none": "No heat",
+  "dimblend_experience.jei.cdg_burner_heat.smouldering": "Smouldering",
+  "dimblend_experience.jei.cdg_burner_heat.fading": "Fading",
+  "dimblend_experience.jei.cdg_burner_heat.kindled": "Kindled",
+  "dimblend_experience.jei.cdg_burner_heat.seething": "Superheated"
 }

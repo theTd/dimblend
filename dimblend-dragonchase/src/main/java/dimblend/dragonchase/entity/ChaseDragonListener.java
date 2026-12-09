@@ -19,6 +19,10 @@ public interface ChaseDragonListener {
     /** The breath animation finished; the director now lays the lingering breath zone on the track. */
     void onBreathFinished(ChaseDragonHandle dragon, Vec3 trackFrom, Vec3 trackTo);
 
+    /** The Phase B introduction has finished and flight has returned to the interrupted mode. */
+    default void onShowcaseFinished(ChaseDragonHandle dragon) {
+    }
+
     /** Health reached zero; the death animation is starting (§3.6). */
     void onKilled(ChaseDragonHandle dragon);
 

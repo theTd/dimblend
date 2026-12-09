@@ -16,8 +16,8 @@ import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import net.neoforged.neoforge.fluids.capability.templates.FluidTank;
 
 /**
- * Voidscape's Voidic Well pumps pure water. Yet Another Thirst must see it as dirty
- * ({@code Purity: 0}), including water stored in the well's tank, pushed into pipes/tanks,
+ * Voidscape's Voidic Well pumps pure water. Yet Another Thirst must see it as filtered
+ * ({@code Purity: 1}), including water stored in the well's tank, pushed into pipes/tanks,
  * or poured into adjacent cauldrons.
  *
  * <p>Cauldron block-state purity is stored as {@code BLOCK_PURITY = purity + 1} (0 means
@@ -27,15 +27,15 @@ import net.neoforged.neoforge.fluids.capability.templates.FluidTank;
  */
 public final class VoidicWellPurityRules {
 
-    public static final int DIRTY_PURITY = WaterPurity.MIN_PURITY;
-    public static final int DIRTY_CAULDRON_BLOCK_PURITY = WaterPurity.MIN_PURITY + 1;
+    public static final int FILTERED_PURITY = 1;
+    public static final int FILTERED_CAULDRON_BLOCK_PURITY = FILTERED_PURITY + 1;
     public static final int FULL_CAULDRON_LEVEL = 3;
 
     private static final ThreadLocal<Integer> PRE_TICK_CAULDRON_MASK = new ThreadLocal<>();
 
-    public static FluidStack markDirtyWater(FluidStack stack) {
+    public static FluidStack markFilteredWater(FluidStack stack) {
         if (!stack.isEmpty() && stack.is(Fluids.WATER)) {
-            FluidPurityHelper.addPurity(stack, WaterPurity.MIN_PURITY);
+            FluidPurityHelper.addPurity(stack, FILTERED_PURITY);
         }
         return stack;
     }
@@ -66,7 +66,7 @@ public final class VoidicWellPurityRules {
         }
         IFluidHandler handler = serverLevel.getCapability(Capabilities.FluidHandler.BLOCK, wellPos, null);
         if (handler instanceof FluidTank tank && !tank.getFluid().isEmpty()) {
-            markDirtyWater(tank.getFluid());
+            markFilteredWater(tank.getFluid());
         }
         if (mask != null && mask != 0) {
             markFilledCauldrons(serverLevel, wellPos, mask);
@@ -94,7 +94,7 @@ public final class VoidicWellPurityRules {
                 continue;
             }
             serverLevel.setBlockAndUpdate(cauldronPos, cauldronState.setValue(
-                    WaterPurity.BLOCK_PURITY, DIRTY_CAULDRON_BLOCK_PURITY));
+                    WaterPurity.BLOCK_PURITY, FILTERED_CAULDRON_BLOCK_PURITY));
         }
     }
 

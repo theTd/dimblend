@@ -29,6 +29,8 @@ public interface ChaseDragonHandle {
         CHASE_FIREBALL,
         /** §3.4: no turn-around; retreat at low altitude to 50% of the nest-train gap and spray breath onto the track, then CHASE_CATCH_UP. */
         CHASE_BREATH,
+        /** Phase B introduction; the current attack is suspended until it finishes. */
+        CHASE_SHOWCASE,
         /** §3.4: after a fireball or breath, gradually close back up on the nest, then CHASE_FOLLOW. */
         CHASE_CATCH_UP,
         /** §3.6: vanilla death animation and sound only, at the kill position; no drops, no XP. */
@@ -86,6 +88,9 @@ public interface ChaseDragonHandle {
      * @return false when the dragon is busy (dying, already retreating/shooting/breathing, or prologue) and did not start
      */
     boolean breatheOnto(Vec3 trackFrom, Vec3 trackTo);
+
+    /** Immediately suspend any unfinished attack and start the Phase B introduction. */
+    boolean startPhaseBShowcase();
 
     /** Boss bar title; {@code null} hides the bar (prologue). */
     void setBossBarName(Component name);

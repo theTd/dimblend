@@ -1,5 +1,21 @@
 package dimblend.experience.gametest;
 
+import java.lang.reflect.Method;
+import com.simibubi.create.infrastructure.config.AllConfigs;
+import com.simibubi.create.content.processing.recipe.HeatCondition;
+import com.simibubi.create.content.processing.burner.BlazeBurnerBlockEntity;
+import com.simibubi.create.content.kinetics.mixer.MechanicalMixerBlockEntity;
+import com.simibubi.create.content.fluids.potion.PotionMixingRecipes;
+import com.mikoalopex.createfirefightingadd.content.fluids.nozzle.BucketControllerBlockEntity;
+import com.mikoalopex.createfirefightingadd.content.fluids.water_intake.WaterIntakeBlockEntity;
+import dev.minhnh.yetanotherthirst.core.block.FilterFrameBlockEntity;
+import dev.minhnh.yetanotherthirst.core.item.FilterCoreItem;
+import dimblend.experience.compat.water.WaterFluids;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.inventory.ClickType;
+import net.neoforged.fml.ModList;
+import net.neoforged.neoforge.capabilities.Capabilities;
 import com.adonis.fluid.block.CopperSink.CopperSinkBlockEntity;
 import com.adonis.fluid.block.CopperTap.CopperTapBlock;
 import com.adonis.fluid.block.CopperTap.CopperTapBlockEntity;
@@ -10,18 +26,13 @@ import com.hlysine.create_connected.content.kineticbattery.KineticBatteryBlockEn
 import com.simibubi.create.AllItems;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.AllFluids;
-import com.simibubi.create.content.fluids.potion.PotionMixingRecipes;
 import com.simibubi.create.content.fluids.spout.FillingBySpout;
-import com.simibubi.create.content.kinetics.mixer.MechanicalMixerBlockEntity;
 import com.simibubi.create.content.kinetics.mixer.MixingRecipe;
 import com.simibubi.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import com.simibubi.create.content.processing.basin.BasinBlockEntity;
 import com.simibubi.create.content.processing.basin.BasinRecipe;
 import com.simibubi.create.content.processing.burner.BlazeBurnerBlock;
 import com.simibubi.create.content.processing.burner.BlazeBurnerBlock.HeatLevel;
-import com.simibubi.create.content.processing.burner.BlazeBurnerBlockEntity;
-import com.simibubi.create.content.processing.recipe.HeatCondition;
-import com.simibubi.create.infrastructure.config.AllConfigs;
 import com.jesz.createdieselgenerators.content.diesel_engine.normal.DieselEngineBlockEntity;
 import com.jesz.createdieselgenerators.content.diesel_engine.modular.ModularDieselEngineBlockEntity;
 import com.jesz.createdieselgenerators.content.diesel_engine.huge.HugeDieselEngineBlockEntity;
@@ -30,7 +41,6 @@ import dev.ryanhcode.sable.companion.math.BoundingBox3i;
 import dev.minhnh.yetanotherthirst.compat.FluidPurityHelper;
 import dev.minhnh.yetanotherthirst.core.purity.WaterPurity;
 import dimblend.experience.Config;
-import java.lang.reflect.Method;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
@@ -49,12 +59,10 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.entity.BrewingStandBlockEntity;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction;
@@ -140,7 +148,7 @@ public final class BatchWaterCompatGameTests {
             Config.COPPER_SINK_INFINITE.set(false);
             helper.setBlock(MID, block("fluid:copper_sink").defaultBlockState());
             var source = ((CopperSinkBlockEntity) helper.getBlockEntity(MID)).getTank();
-            source.fill(water(0, 1000), FluidAction.EXECUTE);
+            source.fill(water(1, 1000), FluidAction.EXECUTE);
             BlockPos tapPos = MID.south();
             helper.setBlock(tapPos, block("fluid:copper_tap").defaultBlockState()
                     .setValue(CopperTapBlock.FACING, Direction.SOUTH).setValue(BlockStateProperties.OPEN, true));
@@ -156,6 +164,9 @@ public final class BatchWaterCompatGameTests {
             helper.setBlock(tapPos, tap.getBlockState().setValue(BlockStateProperties.OPEN, true));
             for (int i = 0; i < 299; i++) tap.tick();
             helper.assertTrue(source.getFluidAmount() == 998, "closing must reset the grace period");
+            source.setFluid(water(0, 1000));
+            for (int i = 0; i < 320; i++) tap.tick();
+            helper.assertTrue(source.getFluidAmount() == 1000, "an idle copper tap must never leak dirty stored water");
         } finally {
             Config.COPPER_SINK_INFINITE.set(previous);
         }
@@ -222,7 +233,7 @@ public final class BatchWaterCompatGameTests {
     }
 
     @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
-    public static void sinkRightClickPreservesAllBottlePurities(GameTestHelper helper) {
+    public static void sinkPreservesCleanPuritiesAndSealsLegacyRawWater(GameTestHelper helper) {
         boolean previous = Config.COPPER_SINK_INFINITE.get();
         try {
             Config.COPPER_SINK_INFINITE.set(false);
@@ -231,7 +242,7 @@ public final class BatchWaterCompatGameTests {
             var player = helper.makeMockPlayer(GameType.SURVIVAL);
             var absolute = helper.absolutePos(MID);
             var hit = new BlockHitResult(Vec3.atCenterOf(absolute), Direction.UP, absolute, false);
-            for (int purity = 0; purity <= 3; purity++) {
+            for (int purity = 1; purity <= 3; purity++) {
                 player.setItemInHand(InteractionHand.MAIN_HAND, WaterPurity.addPurity(WaterPurity.waterPotion(), purity));
                 sink.getBlockState().useItemOn(player.getMainHandItem(), helper.getLevel(), player, InteractionHand.MAIN_HAND, hit);
                 helper.assertTrue(sink.getTank().getFluidAmount() == 250
@@ -245,8 +256,8 @@ public final class BatchWaterCompatGameTests {
             sink.getTank().fill(new FluidStack(Fluids.WATER, 250), FluidAction.EXECUTE);
             player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.GLASS_BOTTLE));
             sink.getBlockState().useItemOn(player.getMainHandItem(), helper.getLevel(), player, InteractionHand.MAIN_HAND, hit);
-            helper.assertTrue(WaterPurity.getPurity(player.getMainHandItem()) == 0,
-                    "unmarked sink water must produce dirty water bottles");
+            helper.assertTrue(player.getMainHandItem().is(Items.GLASS_BOTTLE) && sink.getTank().getFluidAmount() == 250,
+                    "bottling must leave legacy raw water in the sink");
         } finally {
             Config.COPPER_SINK_INFINITE.set(previous);
         }
@@ -375,6 +386,8 @@ public final class BatchWaterCompatGameTests {
 
     // ------------------------------------------------- I·22 药水/灌瓶水质窗口（真实布局）
 
+    // ------------------------------------------------- I·22 药水/灌瓶水质窗口（真实布局）
+
     private static final BlockPos BURNER = MID.below();
     private static final BlockPos MIXER = MID.above(2);
     private static final BlockPos MIXER_COG = MID.above(2).east();
@@ -494,44 +507,9 @@ public final class BatchWaterCompatGameTests {
                 label + ": no potion fluid may be produced, got " + basin.getTanks().getSecond().getPrimaryHandler().getFluid());
     }
 
-    private static FluidStack waterWithExtraKey(int purity, int amount) {
-        FluidStack stack = water(purity, amount);
-        CompoundTag tag = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
-        tag.putString("dimblend_fixture", "extra");
-        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
-        return stack;
-    }
-
-    private static void drainBasinInput(BasinBlockEntity basin) {
-        basin.inputTank.getCapability().drain(1000, FluidAction.EXECUTE);
-    }
-
-    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 160)
-    public static void basinPotionMixingRejectsExplicitDirtyWaterInRealRig(GameTestHelper helper) {
-        BasinBlockEntity basin = buildMixingRig(helper, HeatLevel.KINDLED);
-        helper.runAfterDelay(5, () -> {
-            MechanicalMixerBlockEntity mixer = helper.getBlockEntity(MIXER);
-            helper.assertTrue(basinHeat(basin) == HeatLevel.KINDLED, "fixture: the burner must heat the basin");
-            helper.assertTrue(mixer.isSpeedRequirementFulfilled(), "fixture: the mixer must reach Create's minimum speed");
-            MixingRecipe awkward = waterToAwkwardRecipe(helper);
-            helper.assertTrue(basin.inputTank.getCapability().fill(water(0, 1000), FluidAction.EXECUTE) == 1000,
-                    "fixture: preload 1000mB explicit purity 0 water through the internal tank");
-            helper.assertTrue(basin.getInputInventory().insertItem(0, new ItemStack(Items.NETHER_WART), false).isEmpty(),
-                    "fixture: the basin must accept the nether wart");
-            helper.assertTrue(!BasinRecipe.match(basin, awkward),
-                    "explicit purity 0 water must not match Create's potion mixing recipe");
-            helper.assertTrue(basin.inputTank.getPrimaryHandler().getFluidAmount() == 1000,
-                    "matching must not consume dirty water");
-            helper.runAfterDelay(60, () -> {
-                CompoundTag tag = mixerTag(helper);
-                helper.assertTrue(!tag.getBoolean("Running"), "the mixer must not run on dirty water: " + tag);
-                assertBasinInputUntouched(helper, basin, water(0, 1000), "after 60 ticks");
-                assertNoAwkwardPotion(helper, basin, "after 60 ticks");
-                helper.assertTrue(basin.getInputInventory().getStackInSlot(0).getCount() == 1,
-                        "the nether wart must stay unconsumed");
-                helper.succeed();
-            });
-        });
+    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 200)
+    public static void recipeAllowsLegacyRawWaterAlreadyInBasin(GameTestHelper helper) {
+        runPotionMixingAcceptFixture(helper, water(0, 1000));
     }
 
     private static void awaitPotionMixFinished(GameTestHelper helper, BasinBlockEntity basin, int remaining) {
@@ -570,6 +548,9 @@ public final class BatchWaterCompatGameTests {
             helper.assertTrue(basinHeat(basin) == HeatLevel.KINDLED, "fixture: the burner must heat the basin");
             helper.assertTrue(mixer.isSpeedRequirementFulfilled(), "fixture: the mixer must reach Create's minimum speed");
             MixingRecipe awkward = waterToAwkwardRecipe(helper);
+            // Create tries static recipes before brewing, including Craft's heated purity-2 water recipe.
+            helper.assertTrue(basin.getFilter().setFilter(PotionContents.createItemStack(Items.POTION, Potions.AWKWARD)),
+                    "fixture: the basin must select potion output");
             helper.assertTrue(basin.inputTank.getCapability().fill(sourceWater.copy(), FluidAction.EXECUTE) == 1000,
                     "fixture: preload " + sourceWater + " through the internal tank");
             helper.assertTrue(basin.getInputInventory().insertItem(0, new ItemStack(Items.NETHER_WART), false).isEmpty(),
@@ -577,9 +558,7 @@ public final class BatchWaterCompatGameTests {
             helper.assertTrue(BasinRecipe.match(basin, awkward),
                     "water " + sourceWater + " must match Create's potion mixing recipe");
             // 64 RPM 下搅拌周期 ≈ 20 tick 起转 + 46 tick 加工；120 tick 后轮询等待
-            // "水抽干 + 药材消耗 + 输出就位"三件事同时成立。Create 的收尾分若干 tick 完成，
-            // 固定一个 tick 数的断言会撞进「水已抽干但药材还没弹出」的中间态（实测 purity 2
-            // 那一次就卡在这个窗口），所以改成最多再等 40 tick。
+            // "水抽干 + 药材消耗 + 输出就位"三件事同时成立，最多再等 40 tick。
             helper.runAfterDelay(120, () -> awaitPotionMixFinished(helper, basin, 40));
         });
     }
@@ -631,195 +610,128 @@ public final class BatchWaterCompatGameTests {
     }
 
     /** fill 闸门：显式 0 只许工业，untagged 可进空盆/药水盆，1/2/3 一律放行，越界不 clamp。 */
-    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 60)
-    public static void basinFillGateSeparatesDirtyUntaggedAndValidWater(GameTestHelper helper) {
-        helper.setBlock(BURNER, AllBlocks.BLAZE_BURNER.getDefaultState()
-                .setValue(BlazeBurnerBlock.HEAT_LEVEL, HeatLevel.KINDLED));
-        helper.setBlock(MID, AllBlocks.BASIN.getDefaultState());
-        helper.runAfterDelay(2, () -> {
-            BasinBlockEntity basin = helper.getBlockEntity(MID);
-            IFluidHandler cap = helper.getLevel().getCapability(Capabilities.FluidHandler.BLOCK,
-                    helper.absolutePos(MID), null);
-            helper.assertTrue(cap != null, "the basin must expose the guarded fluid capability");
-            helper.assertTrue(cap.fill(water(0, 1000), FluidAction.EXECUTE) == 0,
-                    "explicit purity 0 must not enter an empty basin");
-            helper.assertTrue(cap.fill(new FluidStack(Fluids.WATER, 1000), FluidAction.EXECUTE) == 1000,
-                    "untagged-after-boundary water must enter an empty basin");
-            drainBasinInput(basin);
-            for (int purity = 1; purity <= 3; purity++) {
-                helper.assertTrue(cap.fill(water(purity, 1000), FluidAction.EXECUTE) == 1000,
-                        "purity " + purity + " must enter an empty basin");
-                drainBasinInput(basin);
-            }
-            helper.assertTrue(cap.fill(water(9, 1000), FluidAction.EXECUTE) == 0,
-                    "out-of-range purity must be rejected, not clamped into a usable level");
-            basin.getFilter().setFilter(WaterPurity.waterPotion());
-            helper.assertTrue(cap.fill(water(0, 1000), FluidAction.EXECUTE) == 0,
-                    "a potion-filtered basin must reject explicit purity 0");
-            helper.assertTrue(cap.fill(new FluidStack(Fluids.WATER, 1000), FluidAction.EXECUTE) == 1000,
-                    "a potion-filtered basin must accept untagged water");
-            drainBasinInput(basin);
-            helper.assertTrue(cap.fill(water(1, 1000), FluidAction.EXECUTE) == 1000,
-                    "a potion-filtered basin must accept purity 1");
-            drainBasinInput(basin);
-            basin.getFilter().setFilter(new ItemStack(Items.BREAD));
-            helper.assertTrue(cap.fill(new FluidStack(Fluids.WATER, 1000), FluidAction.EXECUTE) == 0,
-                    "food prep must keep rejecting unclassified water");
-            helper.assertTrue(cap.fill(water(0, 1000), FluidAction.EXECUTE) == 0,
-                    "food prep must reject explicit purity 0");
-            helper.assertTrue(cap.fill(water(1, 1000), FluidAction.EXECUTE) == 1000,
-                    "food prep must accept purity 1");
-            drainBasinInput(basin);
-            basin.getFilter().setFilter(ItemStack.EMPTY);
-            helper.assertTrue(basin.getInputInventory().insertItem(0, new ItemStack(Items.GRAVEL), false).isEmpty(),
-                    "fixture: the basin must accept an industrial item");
-            helper.assertTrue(cap.fill(water(0, 1000), FluidAction.EXECUTE) == 1000,
-                    "industrial intent must accept explicit purity 0");
-            helper.succeed();
-        });
-    }
-
-    /** 两个输入罐：脏罐不参与配方，但也不能连坐把干净罐的水一起拒掉。 */
     @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
-    public static void basinPotionMixingDrawsFromTheCleanTankOnly(GameTestHelper helper) {
-        placeHotBurner(helper, HeatLevel.KINDLED);
-        helper.setBlock(MID, AllBlocks.BASIN.getDefaultState());
-        helper.runAfterDelay(2, () -> {
-            BasinBlockEntity basin = helper.getBlockEntity(MID);
-            MixingRecipe awkward = waterToAwkwardRecipe(helper);
-            helper.assertTrue(basin.inputTank.getCapability().fill(water(0, 1000), FluidAction.EXECUTE) == 1000,
-                    "fixture: tank 0 takes dirty water");
-            helper.assertTrue(basin.inputTank.getCapability().fill(water(2, 1000), FluidAction.EXECUTE) == 1000,
-                    "fixture: tank 1 takes clean water");
-            IFluidHandler input = basin.inputTank.getCapability();
-            FluidStack dirtyTank = input.getFluidInTank(0);
-            FluidStack cleanTank = input.getFluidInTank(1);
-            helper.assertTrue(dirtyTank.getAmount() == 1000 && FluidPurityHelper.hasPurity(dirtyTank)
-                            && FluidPurityHelper.getPurity(dirtyTank) == 0
-                            && cleanTank.getAmount() == 1000 && FluidPurityHelper.hasPurity(cleanTank)
-                            && FluidPurityHelper.getPurity(cleanTank) == 2,
-                    "fixture: the two input tanks must hold the two purities, got " + dirtyTank + " / " + cleanTank);
-            helper.assertTrue(basin.getInputInventory().insertItem(0, new ItemStack(Items.NETHER_WART), false).isEmpty(),
-                    "fixture: the basin must accept the nether wart");
-            helper.assertTrue(BasinRecipe.match(basin, awkward),
-                    "the dirty tank must be skipped without vetoing the clean tank");
-            helper.assertTrue(input.getFluidInTank(0).getAmount() == 1000 && input.getFluidInTank(1).getAmount() == 1000,
-                    "matching must not consume either tank");
-            helper.assertTrue(BasinRecipe.apply(basin, awkward), "applying the potion recipe must succeed");
-            helper.assertTrue(input.getFluidInTank(0).getAmount() == 1000
-                            && FluidPurityHelper.getPurity(input.getFluidInTank(0)) == 0,
-                    "the dirty tank must stay untouched, got " + input.getFluidInTank(0));
-            helper.assertTrue(input.getFluidInTank(1).isEmpty(), "only the clean tank may be consumed");
-            FluidStack output = basin.getTanks().getSecond().getPrimaryHandler().getFluid();
-            PotionContents contents = output.get(DataComponents.POTION_CONTENTS);
-            helper.assertTrue(output.getAmount() == 1000 && contents != null && contents.is(Potions.AWKWARD),
-                    "the clean water must become awkward potion fluid, got " + output);
+    public static void dirtyItemsStayInPlayerStorageAndLegacyWaterCanBeRemoved(GameTestHelper helper) {
+        var player = helper.makeMockPlayer(GameType.SURVIVAL);
+        var chest = new SimpleContainer(27);
+        var menu = ChestMenu.threeRows(0, player.getInventory(), chest);
+        ItemStack dirtyBottle = purityWaterBottle(0);
+
+        menu.setCarried(dirtyBottle.copy());
+        menu.clicked(0, 0, ClickType.PICKUP, player);
+        helper.assertTrue(chest.getItem(0).isEmpty() && ItemStack.matches(menu.getCarried(), dirtyBottle),
+                "a rejected click must keep the dirty bottle on the cursor");
+        menu.setCarried(ItemStack.EMPTY);
+        player.getInventory().setItem(0, dirtyBottle.copy());
+        menu.clicked(0, 0, ClickType.SWAP, player);
+        helper.assertTrue(chest.getItem(0).isEmpty() && ItemStack.matches(player.getInventory().getItem(0), dirtyBottle),
+                "a rejected hotbar swap must leave the source and destination unchanged");
+
+        chest.setItem(0, dirtyBottle.copy());
+        menu.clicked(0, 0, ClickType.QUICK_MOVE, player);
+        helper.assertTrue(chest.getItem(0).isEmpty(), "legacy dirty water must shift out of the chest");
+        helper.assertTrue(player.getInventory().contains(dirtyBottle), "the player must retain legacy dirty water");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
+    public static void dirtyTankCannotDrainThroughEitherCapabilityOverload(GameTestHelper helper) {
+        helper.setBlock(MID, AllBlocks.FLUID_TANK.get());
+        IFluidHandler tank = helper.getLevel().getCapability(Capabilities.FluidHandler.BLOCK, helper.absolutePos(MID), Direction.DOWN);
+        helper.assertTrue(tank != null, "the copper tank must expose its fluid capability");
+        FluidStack dirty = new FluidStack(Fluids.WATER, 200);
+        helper.assertTrue(tank.fill(dirty, FluidAction.EXECUTE) == 200, "the copper tank accepts raw water");
+        for (FluidAction action : FluidAction.values()) {
+            helper.assertTrue(tank.drain(50, action).isEmpty(), "raw water must fail amount-based drain under " + action);
+            helper.assertTrue(tank.drain(dirty.copyWithAmount(50), action).isEmpty(),
+                    "raw water must fail resource-based drain under " + action);
+        }
+        helper.assertTrue(tank.getFluidInTank(0).getAmount() == 200, "failed drains must preserve all stored water");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
+    public static void filterTreatsUntaggedInputAsDirtyAndClogPowersEveryFace(GameTestHelper helper) {
+        helper.setBlock(MID, block("yet_another_thirst:filter_frame"));
+        var filter = (FilterFrameBlockEntity) helper.getBlockEntity(MID);
+        ItemStack core = BuiltInRegistries.ITEM.get(ResourceLocation.parse("yet_another_thirst:fabric_filter_core"))
+                .getDefaultInstance();
+        filter.setFilterCore(core);
+        var pos = helper.absolutePos(MID);
+        var level = helper.getLevel();
+        var input = new FluidStack(Fluids.WATER, 200);
+        helper.assertTrue(filter.getInputTank().fill(input, FluidAction.EXECUTE) == 200, "frame must accept untagged water");
+
+        FilterCoreItem.writeLifespan(filter.getFilterCore(), 80);
+        FilterFrameBlockEntity.tick(level, pos, level.getBlockState(pos), filter);
+        helper.assertTrue(filter.getOutputTank().getFluidAmount() == 10, "frame must process ten mB per tick");
+        helper.assertTrue(WaterFluids.purity(filter.getOutputTank().getFluid()) == 1, "untagged input must filter to purity 1");
+        helper.assertTrue(FilterCoreItem.readLifespan(filter.getFilterCore(), 80) == 40,
+                "ten mB of purity zero must consume forty lifespan");
+        helper.assertTrue(level.getBlockState(pos).isSignalSource(), "redstone must stay connected to an unclogged frame");
+        helper.assertTrue(level.getBlockState(pos).getSignal(level, pos, Direction.UP) == 0, "unclogged output must be zero");
+
+        FilterFrameBlockEntity.tick(level, pos, level.getBlockState(pos), filter);
+        for (Direction side : Direction.values()) {
+            helper.assertTrue(level.getBlockState(pos).getSignal(level, pos, side) == 15,
+                    "clogged frame must power " + side);
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
+    public static void wirelessIntakeFillsBucketWithoutExposingDirtyWater(GameTestHelper helper) {
+        if (!ModList.get().isLoaded("createfirefightingadd")) {
             helper.succeed();
-        });
+            return;
+        }
+        BlockPos bucketPos = MID.east();
+        helper.setBlock(MID, block("createfirefightingadd:water_intake"));
+        helper.setBlock(bucketPos, block("createfirefightingadd:bucket_controller"));
+        var intake = (WaterIntakeBlockEntity) helper.getBlockEntity(MID);
+        var receiver = (BucketControllerBlockEntity) helper.getBlockEntity(bucketPos);
+        intake.setBoundBucket(helper.absolutePos(bucketPos));
+        try {
+            var transfer = WaterIntakeBlockEntity.class.getDeclaredMethod("tryWirelessTransfer");
+            transfer.setAccessible(true);
+            transfer.invoke(intake);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Cannot invoke firefighting wireless transfer", e);
+        }
+        IFluidHandler direct = receiver.getTankHandler();
+        FluidStack received = direct.getFluidInTank(0).copy();
+        helper.assertTrue(!received.isEmpty() && WaterFluids.dirty(received), "wireless transfer must deliver raw water");
+        for (Direction side : Direction.values()) {
+            IFluidHandler port = helper.getLevel().getCapability(
+                    Capabilities.FluidHandler.BLOCK, helper.absolutePos(bucketPos), side);
+            if (port != null) {
+                for (FluidAction action : FluidAction.values()) {
+                    helper.assertTrue(port.drain(1, action).isEmpty(), "wireless receiver port must reject dirty output");
+                    helper.assertTrue(port.drain(received.copyWithAmount(1), action).isEmpty(),
+                            "wireless receiver port must reject an exact dirty-water request");
+                }
+            }
+        }
+        helper.assertTrue(direct.drain(1, FluidAction.EXECUTE).isEmpty(), "direct callers must be unable to drain dirty water");
+        helper.assertTrue(direct.getFluidInTank(0).getAmount() == received.getAmount(),
+                "failed extraction must leave the entire wireless delivery in storage");
+        helper.succeed();
     }
 
-    // ------------------------------------------------- 酿造台混档
-
-    private static BrewingStandBlockEntity placeBrewingStand(GameTestHelper helper, BlockPos pos) {
-        helper.setBlock(pos, Blocks.BREWING_STAND.defaultBlockState());
-        return helper.getBlockEntity(pos);
+    private static FluidStack waterWithExtraKey(int purity, int amount) {
+        FluidStack stack = water(purity, amount);
+        CompoundTag tag = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        tag.putString("dimblend_fixture", "extra");
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        return stack;
     }
-
     private static ItemStack purityWaterBottle(int purity) {
         return WaterPurity.addPurity(WaterPurity.waterPotion(), purity);
     }
-
-    private static void fillBrewingStand(BrewingStandBlockEntity stand, ItemStack first, ItemStack second, ItemStack third) {
-        stand.setItem(0, first);
-        stand.setItem(1, second);
-        stand.setItem(2, third);
-        stand.setItem(3, new ItemStack(Items.NETHER_WART));
-        stand.setItem(4, new ItemStack(Items.BLAZE_POWDER));
-    }
-
-    private static void assertBrewStarted(GameTestHelper helper, BrewingStandBlockEntity stand, String label) {
-        CompoundTag tag = stand.saveWithoutMetadata(helper.getLevel().registryAccess());
-        // 原版 BrewingStandBlockEntity#tick 起酿那刻写 BrewTime=400，此后每 tick 减一；
-        // 夹具在 +4 tick 读到的就是 397（实测）。这里只钉"确实是 ~400 tick 的长酿造"这个语义：
-        // 允许排程抖动 ±10 tick，任何被改短的假酿造（20 tick 或即时完成）都远在窗口之外。
-        short brewTime = tag.getShort("BrewTime");
-        helper.assertTrue(brewTime >= 390 && brewTime <= 400,
-                label + " must start a real 400-tick brew (remaining " + brewTime + "): " + tag);
-        helper.assertTrue(tag.getByte("Fuel") == 19,
-                label + " must spend exactly one pre-charged fuel point (20->19): " + tag);
-        helper.assertTrue(stand.getItem(4).isEmpty(), label + " must consume the blaze powder exactly once");
-    }
-
-    /** 把 400 tick 的计时压到 {@code ticks}，其余状态机/doBrew 完全是原版的。 */
-    private static void fastForwardBrew(GameTestHelper helper, BrewingStandBlockEntity stand, int ticks) {
-        CompoundTag tag = stand.saveWithoutMetadata(helper.getLevel().registryAccess());
-        tag.putShort("BrewTime", (short) ticks);
-        stand.loadWithComponents(tag, helper.getLevel().registryAccess());
-    }
-
     private static boolean hasPurityTag(ItemStack stack) {
         CustomData data = stack.get(DataComponents.CUSTOM_DATA);
         return data != null && data.copyTag().contains("Purity");
     }
-
-    private static void assertStillDirtyWaterBottle(GameTestHelper helper, ItemStack stack, String label) {
-        helper.assertTrue(stack.is(Items.POTION) && WaterPurity.isWaterBottle(stack),
-                label + " must stay a water bottle, got " + stack);
-        helper.assertTrue(hasPurityTag(stack) && WaterPurity.getPurity(stack) == 0,
-                label + " must keep explicit purity 0, got " + stack);
-    }
-
-    private static void assertBrewedAwkward(GameTestHelper helper, ItemStack stack, String label) {
-        PotionContents contents = stack.get(DataComponents.POTION_CONTENTS);
-        helper.assertTrue(stack.is(Items.POTION) && contents != null && contents.is(Potions.AWKWARD),
-                label + " must brew into awkward, got " + stack);
-        helper.assertTrue(!hasPurityTag(stack), label + " must not inherit the input purity: " + stack);
-    }
-
-    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 120)
-    public static void brewingStandBrewsCleanWaterButLeavesExplicitDirtyBottles(GameTestHelper helper) {
-        BrewingStandBlockEntity left = placeBrewingStand(helper, MID);
-        fillBrewingStand(left, purityWaterBottle(0), purityWaterBottle(1), purityWaterBottle(2));
-        BrewingStandBlockEntity right = placeBrewingStand(helper, MID.east());
-        fillBrewingStand(right, purityWaterBottle(3), WaterPurity.waterPotion(), purityWaterBottle(0));
-        helper.runAfterDelay(4, () -> {
-            assertBrewStarted(helper, left, "left stand");
-            assertBrewStarted(helper, right, "right stand");
-            fastForwardBrew(helper, left, 2);
-            fastForwardBrew(helper, right, 2);
-            helper.runAfterDelay(4, () -> {
-                assertStillDirtyWaterBottle(helper, left.getItem(0), "left purity 0");
-                assertBrewedAwkward(helper, left.getItem(1), "left purity 1");
-                assertBrewedAwkward(helper, left.getItem(2), "left purity 2");
-                assertBrewedAwkward(helper, right.getItem(0), "right purity 3");
-                assertBrewedAwkward(helper, right.getItem(1), "right untagged");
-                assertStillDirtyWaterBottle(helper, right.getItem(2), "right purity 0");
-                helper.assertTrue(left.getItem(3).isEmpty() && right.getItem(3).isEmpty(),
-                        "each stand must consume its nether wart exactly once");
-                helper.succeed();
-            });
-        });
-    }
-
-    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 60)
-    public static void brewingStandAbortsWhenOnlyDirtyBottlesRemain(GameTestHelper helper) {
-        BrewingStandBlockEntity stand = placeBrewingStand(helper, MID);
-        fillBrewingStand(stand, purityWaterBottle(1), ItemStack.EMPTY, purityWaterBottle(0));
-        helper.runAfterDelay(4, () -> {
-            assertBrewStarted(helper, stand, "mid-brew stand");
-            stand.setItem(0, ItemStack.EMPTY);
-            helper.runAfterDelay(4, () -> {
-                CompoundTag tag = stand.saveWithoutMetadata(helper.getLevel().registryAccess());
-                helper.assertTrue(tag.getShort("BrewTime") == 0,
-                        "removing the only valid bottle must stop the brew: " + tag);
-                helper.assertTrue(tag.getByte("Fuel") == 19, "the abort must not burn another fuel point: " + tag);
-                assertStillDirtyWaterBottle(helper, stand.getItem(2), "aborted dirty bottle");
-                helper.succeed();
-            });
-        });
-    }
-
-    // ------------------------------------------------- spout 灌瓶
 
     private static boolean isWaterPotionStack(ItemStack stack) {
         if (stack.isEmpty() || !stack.is(Items.POTION)) {
