@@ -1,0 +1,114 @@
+[
+  {
+    "code": "BENIGN_OPTIONAL_MIXIN_WARN",
+    "priority": 0,
+    "pattern": "\\[[^\\]]+/WARN\\]\\s+\\[mixin/\\]:\\s+Error loading class:.*\\(java\\.lang\\.ClassNotFoundException:",
+    "title_zh": "可选 Mixin 未找到客户端类",
+    "action_zh": "可忽略这条已知可选组件警告。"
+  },
+  {
+    "code": "JAVA21_REQUIRED",
+    "priority": 10,
+    "pattern": "(?i)UnsupportedClassVersionError|JAVA21_REQUIRED",
+    "title_zh": "需要 64 位 Java 21",
+    "action_zh": "重新探测 Java，或在向导中安装便携 Java 21。"
+  },
+  {
+    "code": "DISK_FULL",
+    "priority": 20,
+    "pattern": "(?i)No space left on device|There is not enough space on the disk|ENOSPC|DISK_FULL",
+    "title_zh": "磁盘空间不足",
+    "action_zh": "检查数据目录所在磁盘的可用空间，腾出空间后重试。"
+  },
+  {
+    "code": "PORT_IN_USE",
+    "priority": 30,
+    "pattern": "(?i)FAILED TO BIND TO PORT|BindException: Address already in use|PORT_IN_USE",
+    "title_zh": "端口已占用",
+    "action_zh": "检查面板或游戏端口，关闭占用程序或更换端口。"
+  },
+  {
+    "code": "OUT_OF_MEMORY",
+    "priority": 40,
+    "pattern": "(?i)OutOfMemoryError|Could not reserve enough space|There is insufficient memory for the Java Runtime Environment|OUT_OF_MEMORY",
+    "title_zh": "内存不足",
+    "action_zh": "检查主机剩余内存和分配给服务器的内存。"
+  },
+  {
+    "code": "EULA_REQUIRED",
+    "priority": 50,
+    "pattern": "(?i)agree to the EULA|EULA_REQUIRED",
+    "title_zh": "尚未同意 EULA",
+    "action_zh": "返回首启向导并阅读、确认 Minecraft EULA。"
+  },
+  {
+    "code": "DUPLICATE_MOD_ID",
+    "priority": 60,
+    "pattern": "(?i)DuplicateModsFound|Mod .+ is present in multiple files|duplicate.*(?:\\bmod[ _-]?(?:ids?|files?|s)\\b)|(?:\\bmod[ _-]?ids?)\\b.*\\bduplicate\\b|DUPLICATE_MOD_ID",
+    "title_zh": "存在重复模组",
+    "action_zh": "查看导入差异并为重复的模组 ID 选择一份文件。"
+  },
+  {
+    "code": "CLIENT_ONLY_MOD",
+    "priority": 70,
+    "pattern": "(?i)InvalidDist|Attempted to load class net[./]minecraft[./]client|CLIENT_ONLY_MOD",
+    "title_zh": "检测到客户端模组",
+    "action_zh": "重新检查导入差异，移除纯客户端模组。"
+  },
+  {
+    "code": "DEPENDENCY_MISSING",
+    "priority": 80,
+    "pattern": "(?i)Missing or unsupported mandatory dependenc|DEPENDENCY_MISSING",
+    "title_zh": "模组前置缺失或版本不符",
+    "action_zh": "查看实际提供者及要求的版本范围，补齐后重新导入。"
+  },
+  {
+    "code": "MOD_LOAD_FAILED",
+    "priority": 90,
+    "pattern": "(?i)NoClassDefFoundError|ClassNotFoundException|VerifyError|LinkageError|NoSuch(?:Method|Field)Error|AbstractMethodError|IncompatibleClassChangeError|ExceptionInInitializerError|UnsatisfiedLinkError|BootstrapMethodError|ClassCircularityError|ClassFormatError|MixinApplyError|InvalidMixinException|InvalidInjectionException|InjectionError|IllegalClassLoadError|MixinTransformerError|ModLoadingException|(?:Failed to|Cannot) register payload|duplicate.*payload|payload.*\\bduplicate\\b|MOD_LOAD_FAILED",
+    "title_zh": "模组加载失败",
+    "action_zh": "定位控制台中的第一条异常及相关模组 JAR。"
+  },
+  {
+    "code": "RELOAD_FAILED",
+    "priority": 100,
+    "pattern": "(?i)Failed to execute reload|Reload failed; keeping old data|RELOAD_FAILED",
+    "title_zh": "数据包重载失败",
+    "action_zh": "在控制台定位重载错误，检查配置和数据包。"
+  },
+  {
+    "code": "SAVE_FAILED",
+    "priority": 110,
+    "pattern": "(?i)Unable to save the game|SAVE_FAILED",
+    "title_zh": "世界保存失败",
+    "action_zh": "查看落盘错误及磁盘状态，再确认世界保存结果。"
+  },
+  {
+    "code": "ROTATING_DIMENSION",
+    "priority": 120,
+    "pattern": "(?i)Unknown dimension ['\"]?dimblend:rotating|ROTATING_DIMENSION",
+    "title_zh": "主维度异常",
+    "action_zh": "查看控制台对应日志，检查 DimBlend 和锁定的世界类型。"
+  },
+  {
+    "code": "CRASH_LOOP",
+    "priority": 130,
+    "pattern": "(?i)CRASH_LOOP",
+    "title_zh": "自动重启已暂停",
+    "action_zh": "打开诊断包查看反复退出的原因，修复后手动启动。"
+  },
+  {
+    "code": "STOP_STALLED",
+    "priority": 140,
+    "pattern": "(?i)STOP_STALLED",
+    "title_zh": "停服超时",
+    "action_zh": "检查控制台中的刷盘进度，可继续等待或在确认后强制结束。"
+  },
+  {
+    "code": "SERVER_FAILED",
+    "priority": 150,
+    "pattern": "(?i)Failed to start the minecraft server|Encountered an unexpected exception|Minecraft has crashed!|SERVER_FAILED|duplicate.*mod[ _-]?(?:id|file|s)|(?:mod[ _-]?ids?|payload).*\\bduplicate\\b",
+    "title_zh": "服务器运行失败",
+    "action_zh": "导出诊断包并定位首次异常。"
+  }
+]

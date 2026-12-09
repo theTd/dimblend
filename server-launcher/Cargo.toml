@@ -1,0 +1,78 @@
+[package]
+name = "traintripworld-server-launcher"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99.1"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+tokio = { version = "=1.53.3", features = ["rt-multi-thread", "macros", "net", "process", "io-util", "fs", "sync", "time", "signal"] }
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "ws", "tokio", "query"] }
+axum-server = { version = "=0.8.0", features = ["tls-rustls-no-provider"] }
+futures-util = "=0.3.34"
+rust-embed = { version = "=8.9.0", features = ["debug-embed"] }
+reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls-webpki-roots-no-provider", "json", "stream"] }
+rustls = { version = "=0.23.40", default-features = false, features = ["std", "ring", "tls12"] }
+rcgen = { version = "=0.14.7", default-features = false, features = ["ring", "pem"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+toml = "=0.9.8"
+sha2 = "=0.10.9"
+sha1 = "=0.10.7"
+zip = { version = "=6.0.0", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "=1.1.10", default-features = false, features = ["rust_backend"] }
+tar = "=0.4.44"
+unicode-normalization = "=0.1.26"
+unicode-casefold = "=0.2.0"
+tempfile = "=3.27.0"
+directories = "=6.0.0"
+sysinfo = { version = "=0.37.2", default-features = false, features = ["system", "disk"] }
+clap = { version = "=4.5.51", features = ["derive"] }
+thiserror = "=2.0.21"
+regex = "=1.13.1"
+argon2 = "=0.5.3"
+rand = "=0.9.5"
+base64 = "=0.22.1"
+subtle = "=2.6.1"
+uuid = { version = "=1.28.0", features = ["v4", "serde"] }
+tracing = "=0.1.44"
+tracing-subscriber = "=0.3.22"
+
+[target.'cfg(windows)'.dependencies]
+tray-icon = { version = "=0.25.1", default-features = false }
+tao = { version = "=0.37.2", default-features = false }
+rfd = { version = "=0.17.2", default-features = false }
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_JobObjects",
+    "Win32_System_Pipes", "Win32_System_Threading", "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.190"
+
+[dev-dependencies]
+tower = { version = "=0.5.3", features = ["util"] }
+http-body-util = "=0.1.5"
+tokio = { version = "=1.53.3", features = ["test-util"] }
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.sha1]
+opt-level = 3
+
+[profile.dev.package.zip]
+opt-level = 3
+
+[profile.dev.package.flate2]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+codegen-units = 1
