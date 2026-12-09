@@ -1,22 +1,29 @@
 package dimblend.worldgen;
 
+import dev.ryanhcode.sable.companion.SableCompanion;
 import dimblend.DimBlendRegistries;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.Registries;
+import net.minecraft.core.SectionPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.neoforged.neoforge.event.level.ChunkEvent;
 
 /**
  * Region partition wall + warp gate at band boundaries.
  *
  * <p><b>D1 status: new chunks carry the wall again.</b> With
  * {@link BandSeam#isFramelessSeam()} false (the default), every different-lane boundary column
- * gets a full-height wall of Biomes O' Plenty's null block, with warp-gate blocks replacing the
+ * gets a full-height seam wall, with warp-gate blocks replacing the
  * carved vault, the track and the roadbed. {@link OakTrackCorridor} skips its boundary-column
  * carving while the wall is on, so the column the wall writes is the column the corridor leaves
  * alone. The gate is a wall for unauthorized entities
@@ -38,12 +45,11 @@ import net.minecraft.world.level.chunk.ChunkGenerator;
  * corridors and skip {@link RegionBoundaryNoStructureZone}. Walled boundaries get that zone
  * on both sides so structures cannot grow into the wall.</p>
  *
- * <p>The wall cube itself is BOP null_block (normal hardness, piston-normal). Survival
- * mining / explosions / vanilla pistons of <em>residual</em> wall cells from old saves are
- * still blocked by {@link RegionBoundaryWallProtector}; warp-gate cells already use
- * {@code strength(-1, 3600000)} and {@code PushReaction.BLOCK}. BOP End Corruption also
- * places this block as tree trunks in End bands — protection is column-scoped so those
- * trunks stay mineable.</p>
+ * <p>The wall cube has the full-cube properties of the legacy BoP null block. Old wall cells
+ * are converted as their chunks load. Both states are protected by
+ * {@link RegionBoundaryWallProtector}; warp-gate cells have their own protection.
+ * BoP End Corruption uses the legacy block for tree trunks, so conversion and server-side
+ * protection are scoped to different-lane boundary columns.</p>
  */
 public final class RegionBoundaryWall {
     public static final ResourceLocation WALL_ID =
@@ -53,7 +59,8 @@ public final class RegionBoundaryWall {
     }
 
     public static void place(WorldGenLevel level, ChunkAccess chunk) {
-        if (BandSeam.isFramelessSeam()) {
+        if (BandSeam.isFramelessSeam()
+                || !DimBlendRegistries.ROTATING_LEVEL.equals(level.getLevel().dimension())) {
             // W2 switch (off by default): no wall, no warp gate. Old saves keep their residual
             // blocks; nothing new is written, and OakTrackCorridor carves the corridor straight
             // through the seam.
@@ -63,11 +70,7 @@ public final class RegionBoundaryWall {
         if (!(generator instanceof RotatingChunkGenerator rotating)) {
             return;
         }
-        Block wallBlock = level.registryAccess().registryOrThrow(Registries.BLOCK).get(WALL_ID);
-        if (wallBlock == null) {
-            throw new IllegalStateException("missing required block " + WALL_ID);
-        }
-        BlockState wall = wallBlock.defaultBlockState();
+        BlockState wall = DimBlendRegistries.SEAM_WALL.get().defaultBlockState();
         // Feature overhang (leaves, snow, fluids, trees) spills from any neighbor into a
         // boundary column after this chunk already wrote it. Mirror
         // OakTrackCorridor.placeLoadedVaultNeighbors: rewrite every loaded 3x3 chunk whose
@@ -88,6 +91,48 @@ public final class RegionBoundaryWall {
                 int wallX = target.getPos().getMinBlockX();
                 if (ownsBoundaryColumn(rotating, wallX)) {
                     writeColumn(target, rotating, wallX, wall);
+                }
+            }
+        }
+    }
+
+    /** The server's FULL step posts this event before the chunk is available for sending. */
+    public static void onChunkLoad(ChunkEvent.Load event) {
+        if (!(event.getLevel() instanceof ServerLevel level)
+                || !(event.getChunk() instanceof LevelChunk chunk)
+                || !DimBlendRegistries.ROTATING_LEVEL.equals(level.dimension())
+                || !(level.getChunkSource().getGenerator() instanceof RotatingChunkGenerator rotating)) {
+            return;
+        }
+        ChunkPos pos = chunk.getPos();
+        if (pos.getMinBlockX() % rotating.bandSize() != 0
+                || SableCompanion.INSTANCE.isInPlotGrid(level, pos.x, pos.z)) {
+            return;
+        }
+        BuiltInRegistries.BLOCK.getOptional(WALL_ID).ifPresent(legacyWall ->
+                migrateLegacyColumn(level.dimension(), rotating.layout(), rotating.bandSize(), chunk,
+                        legacyWall, DimBlendRegistries.SEAM_WALL.get().defaultBlockState()));
+    }
+
+    static void migrateLegacyColumn(ResourceKey<Level> dimension, BandLayout layout, int bandSize,
+            ChunkAccess chunk, Block legacyWall, BlockState wall) {
+        ChunkPos pos = chunk.getPos();
+        int x = pos.getMinBlockX();
+        if (!DimBlendRegistries.ROTATING_LEVEL.equals(dimension) || !ownsBoundaryColumn(layout, bandSize, x)) {
+            return;
+        }
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        for (int index = 0; index < chunk.getSectionsCount(); index++) {
+            var section = chunk.getSection(index);
+            if (!section.maybeHas(state -> state.is(legacyWall))) {
+                continue;
+            }
+            int minY = SectionPos.sectionToBlockCoord(chunk.getSectionYFromSectionIndex(index));
+            for (int y = 0; y < SectionPos.SECTION_SIZE; y++) {
+                for (int z = 0; z < SectionPos.SECTION_SIZE; z++) {
+                    if (section.getBlockState(0, y, z).is(legacyWall)) {
+                        chunk.setBlockState(cursor.set(x, minY + y, pos.getMinBlockZ() + z), wall, false);
+                    }
                 }
             }
         }

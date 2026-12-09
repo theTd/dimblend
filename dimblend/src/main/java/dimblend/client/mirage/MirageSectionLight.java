@@ -40,10 +40,22 @@ public final class MirageSectionLight {
 
     /** Packs one section. {@code originY} is the section's lowest block Y. */
     public static byte[] compute(int originX, int originY, int originZ, Sampler sampler) {
-        int[] sky = new int[SECTION_BLOCKS];
-        int[] block = new int[SECTION_BLOCKS];
-        byte[] cost = new byte[SECTION_BLOCKS];
+        return new Scratch().compute(originX, originY, originZ, sampler);
+    }
 
+    /** Reused by one bake workspace. Each returned packed array belongs to that bake. */
+    static final class Scratch {
+        private final int[] sky = new int[SECTION_BLOCKS];
+        private final int[] block = new int[SECTION_BLOCKS];
+        private final byte[] cost = new byte[SECTION_BLOCKS];
+
+        byte[] compute(int originX, int originY, int originZ, Sampler sampler) {
+            return computeLight(originX, originY, originZ, sampler, this.sky, this.block, this.cost);
+        }
+    }
+
+    private static byte[] computeLight(int originX, int originY, int originZ, Sampler sampler,
+                                       int[] sky, int[] block, byte[] cost) {
         for (int y = 0; y < 16; y++) {
             int worldY = originY + y;
             for (int z = 0; z < 16; z++) {
@@ -56,10 +68,7 @@ public final class MirageSectionLight {
                     // Block light is seeded even inside an opaque emitter (glowstone, lava): the
                     // flood refuses to enter solids but must start from them.
                     block[index] = clamp(sampler.emission(worldX, worldY, worldZ));
-                    if (opaque >= 15) {
-                        continue;
-                    }
-                    sky[index] = clamp(sampler.skySeed(worldX, worldY, worldZ));
+                    sky[index] = opaque >= 15 ? 0 : clamp(sampler.skySeed(worldX, worldY, worldZ));
                 }
             }
         }

@@ -45,7 +45,7 @@ public final class ForceLoadedSableSync {
     private static boolean warnedUnregistered;
     private static long lastSendTick = ForceLoadSyncPlan.NEVER;
     private static List<UUID> lastSent = List.of();
-    private static long lastTick = Long.MIN_VALUE;
+    private static final CollectionCadence cadence = new CollectionCadence();
     private static boolean baselineDiffers;
 
     private ForceLoadedSableSync() {
@@ -62,7 +62,7 @@ public final class ForceLoadedSableSync {
         baselineDiffers = false;
         lastSendTick = ForceLoadSyncPlan.NEVER;
         lastSent = List.of();
-        lastTick = Long.MIN_VALUE;
+        cadence.reset();
     }
 
     /** Sends the destination's current set immediately without changing the broadcast cadence. */
@@ -105,10 +105,9 @@ public final class ForceLoadedSableSync {
             return;
         }
         long now = level.getGameTime();
-        if (now == lastTick) {
+        if (!cadence.tryCollect(now)) {
             return;
         }
-        lastTick = now;
         List<UUID> current = SableSource.forceLoaded(level);
         if (!ForceLoadSyncPlan.shouldSend(now, lastSendTick, current, lastSent,
                 ForceLoadSyncPlan.INTERVAL_TICKS, baselineDiffers)) {
@@ -118,6 +117,24 @@ public final class ForceLoadedSableSync {
         lastSendTick = now;
         lastSent = current;
         PacketDistributor.sendToPlayersInDimension(level, new ForceLoadedSablePayload(current));
+    }
+
+    /** Rate-limits graph walks even when the last sample did not cause a broadcast. */
+    static final class CollectionCadence {
+        private long lastCollection = ForceLoadSyncPlan.NEVER;
+
+        boolean tryCollect(long now) {
+            if (lastCollection != ForceLoadSyncPlan.NEVER && now >= lastCollection
+                    && now - lastCollection < ForceLoadSyncPlan.INTERVAL_TICKS) {
+                return false;
+            }
+            lastCollection = now;
+            return true;
+        }
+
+        void reset() {
+            lastCollection = ForceLoadSyncPlan.NEVER;
+        }
     }
 
     /** Collects the ids; the only place this class names Sable types. */

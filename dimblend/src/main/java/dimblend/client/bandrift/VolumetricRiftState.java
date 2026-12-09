@@ -30,7 +30,7 @@ import java.util.Locale;
  * {@code radii.yz * u_RiftRadii.x}.</p>
  *
  * <p>Arrays are exposed read-only for the uniform writers; nothing outside this class mutates
- * them, and no accessor allocates (uniform upload is per region, per pass).</p>
+ * them, and no accessor allocates (Sodium uploads uniforms once per pass).</p>
  */
 public final class VolumetricRiftState {
     /** Layer indices match {@code DefaultTerrainRenderPasses.ALL}: SOLID, CUTOUT, TRANSLUCENT. */
@@ -154,6 +154,10 @@ public final class VolumetricRiftState {
      */
     public static boolean hasShell() {
         return params != null;
+    }
+
+    static VolumetricRiftMath.Params shell() {
+        return params;
     }
 
     public static int mode() {

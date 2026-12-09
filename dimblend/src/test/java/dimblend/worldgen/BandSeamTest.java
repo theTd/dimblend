@@ -2,9 +2,13 @@ package dimblend.worldgen;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.mojang.serialization.Lifecycle;
 import com.mojang.serialization.MapCodec;
+import dimblend.DimBlendRegistries;
+import dimblend.block.WarpGateBlock;
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
@@ -12,20 +16,35 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.MappedRegistry;
+import net.minecraft.core.RegistrationInfo;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.level.WorldGenRegion;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.NoiseColumn;
 import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.WorldGenLevel;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeGenerationSettings;
 import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.biome.BiomeSpecialEffects;
+import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.world.level.biome.MobSpawnSettings;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
+import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.chunk.UpgradeData;
 import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.RandomState;
@@ -106,6 +125,51 @@ class BandSeamTest {
         assertTrue(same != Integer.MIN_VALUE, "test layout has no same-lane boundary");
         assertTrue(BandSeam.ownsSeamColumn(layout, BAND, owned));
         assertFalse(BandSeam.ownsSeamColumn(layout, BAND, same));
+    }
+
+    @Test
+    void migratesOnlyLegacyWallBlocksInOwnedRotatingColumns() {
+        BandLayout layout = layout();
+        int seamX = differentLaneSeam(layout);
+        int sameLaneX = sameLaneSeam(layout);
+        var biomes = new MappedRegistry<Biome>(Registries.BIOME, Lifecycle.stable());
+        biomes.register(Biomes.PLAINS, new Biome.BiomeBuilder()
+                .temperature(0.5F).downfall(0.5F)
+                .specialEffects(new BiomeSpecialEffects.Builder().fogColor(0).waterColor(0)
+                        .waterFogColor(0).skyColor(0).build())
+                .mobSpawnSettings(MobSpawnSettings.EMPTY).generationSettings(BiomeGenerationSettings.EMPTY)
+                .build(), RegistrationInfo.BUILT_IN);
+        biomes.freeze();
+        // BoP is not loaded in plain JUnit. Its null_block uses the same default properties.
+        Block legacyWall = new Block(BlockBehaviour.Properties.of());
+        var oldWall = legacyWall.defaultBlockState();
+        var newWall = Blocks.BLACK_CONCRETE.defaultBlockState();
+        var gate = new WarpGateBlock(WarpGateBlock.createProperties()).defaultBlockState();
+        var seam = new ProtoChunk(new ChunkPos(seamX >> 4, 0), UpgradeData.EMPTY,
+                LevelHeightAccessor.create(-16, 32), biomes, null);
+        var open = new ProtoChunk(new ChunkPos(sameLaneX >> 4, 0), UpgradeData.EMPTY,
+                LevelHeightAccessor.create(-16, 32), biomes, null);
+        var wallCell = new BlockPos(seamX, -16, 15);
+        var gateCell = new BlockPos(seamX, -15, 15);
+        var terrain = wallCell.north();
+        var trunk = new BlockPos(seamX + 1, -16, 15);
+        var openCell = new BlockPos(sameLaneX, -16, 15);
+        seam.setBlockState(wallCell, oldWall, false);
+        seam.setBlockState(gateCell, gate, false);
+        seam.setBlockState(terrain, Blocks.STONE.defaultBlockState(), false);
+        seam.setBlockState(trunk, oldWall, false);
+        open.setBlockState(openCell, oldWall, false);
+
+        RegionBoundaryWall.migrateLegacyColumn(Level.OVERWORLD, layout, BAND, seam, legacyWall, newWall);
+        assertSame(oldWall, seam.getBlockState(wallCell));
+        RegionBoundaryWall.migrateLegacyColumn(DimBlendRegistries.ROTATING_LEVEL, layout, BAND, open, legacyWall, newWall);
+        assertSame(oldWall, open.getBlockState(openCell));
+        RegionBoundaryWall.migrateLegacyColumn(DimBlendRegistries.ROTATING_LEVEL, layout, BAND, seam, legacyWall, newWall);
+        assertSame(newWall, seam.getBlockState(wallCell));
+        assertSame(oldWall, seam.getBlockState(trunk));
+        assertSame(gate, seam.getBlockState(gateCell));
+        assertTrue(Block.shouldRenderFace(newWall, seam, wallCell, Direction.UP, gateCell));
+        assertFalse(Block.shouldRenderFace(newWall, seam, wallCell, Direction.NORTH, terrain));
     }
 
     @Test

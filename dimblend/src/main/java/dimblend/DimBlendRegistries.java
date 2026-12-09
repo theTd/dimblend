@@ -2,6 +2,7 @@ package dimblend;
 
 import dimblend.block.WarpGateBlock;
 import dimblend.block.WarpGateBlockEntity;
+import dimblend.worldgen.RegionBoundaryWall;
 import dimblend.worldgen.RotatingBiomeSource;
 import dimblend.worldgen.RotatingChunkGenerator;
 import dimblend.worldgen.SlicedOverworldBiomeSource;
@@ -12,12 +13,15 @@ import dimblend.worldgen.YShiftedDensity;
 import dimblend.worldgen.YShiftedNoiseChunkGenerator;
 
 import com.mojang.serialization.MapCodec;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.BiomeSource;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.DensityFunction;
 import net.neoforged.bus.api.IEventBus;
@@ -40,6 +44,11 @@ public final class DimBlendRegistries {
     /** No BlockItem: players must never obtain the gate (worldgen-only block). */
     public static final DeferredBlock<WarpGateBlock> WARP_GATE =
             BLOCKS.register("warp_gate", () -> new WarpGateBlock(WarpGateBlock.createProperties()));
+
+    /** Same full-cube properties as the legacy BoP wall, with a dedicated terrain model. */
+    public static final DeferredBlock<Block> SEAM_WALL =
+            BLOCKS.register("seam_wall", () -> new Block(BlockBehaviour.Properties.of()
+                    .lootFrom(() -> BuiltInRegistries.BLOCK.get(RegionBoundaryWall.WALL_ID))));
 
     /**
      * Own type (vanilla END_GATEWAY only accepts Blocks.END_GATEWAY for ticking) so the

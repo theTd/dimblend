@@ -42,7 +42,6 @@ import net.neoforged.neoforge.event.level.LevelEvent;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
-import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
 import org.slf4j.Logger;
 
@@ -192,7 +191,6 @@ public final class BandRiftRenderer {
     private static double manualPulse;
     private static double lastBurst;
     private static double lastFlash;
-    private static double lastIntensity;
     private static int lastStageNanos;
     private static int frameCursor;
     private static boolean sableRiding;
@@ -222,6 +220,7 @@ public final class BandRiftRenderer {
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
         RenderLevelStageEvent.Stage stage = event.getStage();
         if (stage == RenderLevelStageEvent.Stage.AFTER_SKY) {
+            ClientMirageManager.setFrameFrustum(event.getFrustum());
             VolumetricRiftState.beginFarFrame();
             updateFrameDelta();
             prepareFrame(event);
@@ -345,9 +344,9 @@ public final class BandRiftRenderer {
             clearSeam();
             return;
         }
-        ClientMirageManager.tickBakeStep();
         Vec3 cameraPos = event.getCamera().getPosition();
         double cameraX = cameraPos.x;
+        ClientMirageManager.tickBakeStep(cameraX);
         double previousCameraX = frameCameraX;
         frameCameraX = cameraX;
         double velocity = measureVelocity(cameraX, frameDt);
@@ -406,10 +405,8 @@ public final class BandRiftRenderer {
         fade = BandRiftSpring.carriageFade(seamDistance, overlaps, subLevelDistance);
         membraneChunkReady = realChunksReady(level, nearest.slabX(), cameraX);
 
-        double maxBurst = Math.max(manualPulse, SPRING.burstIntensity());
-        lastBurst = maxBurst;
+        lastBurst = Math.max(manualPulse, SPRING.burstIntensity());
         lastFlash = Math.max(manualPulse, SPRING.flashIntensity());
-        lastIntensity = Math.max(maxBurst, SPRING.burstIntensity());
 
         String nearLane = nearest.nearLane(cameraX);
         String farLane = nearest.farLane(cameraX);
@@ -542,7 +539,7 @@ public final class BandRiftRenderer {
     private static boolean sodiumShadersInjected() {
         // Before the first Sodium program is compiled nothing is known; keep the membrane as the
         // fallback until both stages report success. A tick later the flag flips and S2 takes over.
-        return SodiumRiftBridge.vertexInjected && SodiumRiftBridge.fragmentInjected;
+        return SodiumRiftBridge.shadersInjected();
     }
 
     /**
@@ -578,7 +575,7 @@ public final class BandRiftRenderer {
         Matrix4f modelView = event.getModelViewMatrix();
         Matrix4f projection = event.getProjectionMatrix();
         byte primary = primarySide(frameCameraX);
-        try (BandRiftRenderState guard = new BandRiftRenderState()) {
+        try (BandRiftRenderState guard = new BandRiftRenderState(BandRiftRenderState.Pass.MIRAGE)) {
             applyMirageState(false);
             VolumetricRiftState.setMode(VolumetricRiftMath.MODE_NEAR_MIRAGE);
             int nearLight = nearLightmap();
@@ -609,7 +606,7 @@ public final class BandRiftRenderer {
         Matrix4f modelView = event.getModelViewMatrix();
         Matrix4f projection = event.getProjectionMatrix();
         byte primary = primarySide(frameCameraX);
-        try (BandRiftRenderState guard = new BandRiftRenderState()) {
+        try (BandRiftRenderState guard = new BandRiftRenderState(BandRiftRenderState.Pass.MIRAGE)) {
             applyMirageState(true);
             VolumetricRiftState.setMode(VolumetricRiftMath.MODE_NEAR_MIRAGE);
             int nearLight = nearLightmap();
@@ -670,7 +667,7 @@ public final class BandRiftRenderer {
         updateTint();
         Vec3 camera = event.getCamera().getPosition();
         long frameStart = System.nanoTime();
-        try (BandRiftRenderState guard = new BandRiftRenderState()) {
+        try (BandRiftRenderState guard = new BandRiftRenderState(BandRiftRenderState.Pass.MEMBRANE)) {
             guard.applyMembrane();
             try {
                 GATE_MATRIX.set(event.getModelViewMatrix()).translate(
@@ -728,7 +725,7 @@ public final class BandRiftRenderer {
         }
         bindRiftUniforms(shader);
         updateTint();
-        try (BandRiftRenderState guard = new BandRiftRenderState()) {
+        try (BandRiftRenderState guard = new BandRiftRenderState(BandRiftRenderState.Pass.MEMBRANE)) {
             guard.applyMembrane();
             boolean applied = false;
             try {
@@ -849,12 +846,7 @@ public final class BandRiftRenderer {
                 s2Active);
         switch (path) {
             case S2_APERTURE -> {
-                boolean rendered;
-                try (BandRiftRenderState guard = new BandRiftRenderState()) {
-                    guard.applyMembrane();
-                    rendered = BandFarSkyRenderer.render(event);
-                }
-                if (!rendered) {
+                if (!BandFarSkyRenderer.render(event)) {
                     renderDoorwayMask(event, true);
                 }
             }
@@ -938,13 +930,12 @@ public final class BandRiftRenderer {
             // these; this is the belt-and-braces gate for paths that never reach it.
             lastBurst = 0.0;
             lastFlash = 0.0;
-            lastIntensity = 0.0;
             manualPulse = 0.0;
             return;
         }
-        double intensity = lastIntensity;
+        boolean copyScene = BandRiftSpring.needsGlitchBlit(lastBurst);
         double flash = lastFlash;
-        if (intensity <= 0.001 && flash <= 0.001) {
+        if (!copyScene && flash <= BandRiftSpring.FLASH_DRAW_CUTOFF) {
             return;
         }
         ShaderInstance shader = BandRiftShaders.glitch();
@@ -953,47 +944,52 @@ public final class BandRiftRenderer {
         }
         int width = minecraft.getMainRenderTarget().width;
         int height = minecraft.getMainRenderTarget().height;
-        VertexBuffer quad = glitchQuad();
-        if (width <= 0 || height <= 0 || quad == null || !ensureScreenTarget(width, height)) {
+        if (width <= 0 || height <= 0) {
             return;
         }
         bindGlitchUniforms(shader);
-        int levelFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        int previousRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        int previousDraw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        try (BandRiftRenderState guard = new BandRiftRenderState()) {
+        BandRiftRenderState.Pass pass = copyScene ? BandRiftRenderState.Pass.GLITCH : BandRiftRenderState.Pass.FLASH;
+        try (BandRiftRenderState guard = new BandRiftRenderState(pass)) {
+            VertexBuffer quad = glitchQuad();
+            if (quad == null) {
+                return;
+            }
             guard.applyGlitch();
-            try {
+            if (copyScene) {
+                if (!ensureScreenTarget(width, height, guard)) {
+                    return;
+                }
+                int levelFramebuffer = guard.drawFramebuffer();
                 GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, levelFramebuffer);
                 GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, screenFramebuffer);
                 GlStateManager._glBlitFrameBuffer(0, 0, width, height, 0, 0, width, height,
                         GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
                 GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, levelFramebuffer);
-                RenderSystem.viewport(0, 0, width, height);
-                set1(glitchIntensity, (float) intensity);
-                set1(glitchFlash, (float) flash);
-                shader.setDefaultUniforms(VertexFormat.Mode.QUADS, IDENTITY, IDENTITY, minecraft.getWindow());
-                if (shader.COLOR_MODULATOR != null) {
-                    shader.COLOR_MODULATOR.set(1.0F, 1.0F, 1.0F, 1.0F);
+            }
+            RenderSystem.viewport(0, 0, width, height);
+            set1(glitchIntensity, copyScene ? (float) lastBurst : 0.0F);
+            set1(glitchFlash, (float) flash);
+            shader.setDefaultUniforms(VertexFormat.Mode.QUADS, IDENTITY, IDENTITY, minecraft.getWindow());
+            if (shader.COLOR_MODULATOR != null) {
+                shader.COLOR_MODULATOR.set(1.0F, 1.0F, 1.0F, 1.0F);
+            }
+            if (shader.SCREEN_SIZE != null) {
+                shader.SCREEN_SIZE.set((float) width, (float) height);
+            }
+            shader.setSampler("Sampler0", copyScene ? screenTexture : null);
+            shader.apply();
+            try {
+                if (!copyScene) {
+                    guard.applyAlphaBlend();
                 }
-                if (shader.SCREEN_SIZE != null) {
-                    shader.SCREEN_SIZE.set((float) width, (float) height);
-                }
-                shader.setSampler("Sampler0", screenTexture);
-                shader.apply();
+                quad.bind();
                 try {
-                    quad.bind();
-                    try {
-                        quad.draw();
-                    } finally {
-                        VertexBuffer.unbind();
-                    }
+                    quad.draw();
                 } finally {
-                    shader.clear();
+                    VertexBuffer.unbind();
                 }
             } finally {
-                GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousRead);
-                GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDraw);
+                shader.clear();
             }
         }
     }
@@ -1011,14 +1007,12 @@ public final class BandRiftRenderer {
         }
     }
 
-    private static boolean ensureScreenTarget(int width, int height) {
+    private static boolean ensureScreenTarget(int width, int height, BandRiftRenderState guard) {
         if (screenTexture != -1 && screenWidth == width && screenHeight == height) {
             return true;
         }
         releaseScreenTarget();
-        int previousActive = GlStateManager._getActiveTexture();
-        GlStateManager._activeTexture(GL13.GL_TEXTURE0);
-        int previousTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        guard.selectBlockTexture();
         screenTexture = GlStateManager._genTexture();
         GlStateManager._bindTexture(screenTexture);
         GlStateManager._texImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, width, height, 0,
@@ -1027,16 +1021,13 @@ public final class BandRiftRenderer {
         GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
         GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
         GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
-        GlStateManager._bindTexture(previousTexture);
-        GlStateManager._activeTexture(previousActive);
 
         screenFramebuffer = GlStateManager.glGenFramebuffers();
-        int previousDraw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, screenFramebuffer);
         GlStateManager._glFramebufferTexture2D(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
                 GL11.GL_TEXTURE_2D, screenTexture, 0);
         int status = GlStateManager.glCheckFramebufferStatus(GL30.GL_DRAW_FRAMEBUFFER);
-        GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDraw);
+        GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, guard.drawFramebuffer());
         if (status != GL30.GL_FRAMEBUFFER_COMPLETE) {
             LOGGER.warn("[bandrift] colour copy target incomplete (status 0x{}), crossing effect disabled",
                     Integer.toHexString(status));
@@ -1175,7 +1166,6 @@ public final class BandRiftRenderer {
         // keeps painting the last frame until logout.
         lastBurst = 0.0;
         lastFlash = 0.0;
-        lastIntensity = 0.0;
         manualPulse = 0.0;
         SPRING.resetOpening();
         SABLE_SPRING.resetOpening();
@@ -1228,6 +1218,7 @@ public final class BandRiftRenderer {
     }
 
     private static void reset() {
+        ClientMirageManager.setFrameFrustum(null);
         resetTransient();
         // Both events that reach this run on the client thread, i.e. the render thread: GL
         // deletes are safe here and cannot leak until the next level loads.
@@ -1240,7 +1231,6 @@ public final class BandRiftRenderer {
         manualPulse = 0.0;
         lastBurst = 0.0;
         lastFlash = 0.0;
-        lastIntensity = 0.0;
         lastStageNanos = 0;
         sableRiding = false;
         sableBoxMinX = 0.0F;

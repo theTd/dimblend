@@ -15,6 +15,30 @@ import org.junit.jupiter.api.Test;
  * camera, and a wall in front of the seam must never be classified as the other universe.</p>
  */
 class VolumetricRiftMathTest {
+
+    @Test
+    void radialEarlyOutPreservesThePreviousHitsAndRimWeights() {
+        var primary = earlyOutFixture(1.0, 0.0);
+        var secondary = earlyOutFixture(0.0, 1.0);
+        var both = earlyOutFixture(1.0, 1.0);
+        var closed = earlyOutFixture(0.0, 0.0);
+        // Exact output from the original evaluator, including two distinct rims and their union.
+        assertEquals(new VolumetricRiftMath.Rim(true, 0.0F), VolumetricRiftMath.eval(primary, 20, 0, 0));
+        assertEquals(new VolumetricRiftMath.Rim(true, 0x1.c93e5p-1F), VolumetricRiftMath.eval(primary, 20, 20, 0));
+        assertEquals(new VolumetricRiftMath.Rim(true, 0x1.0c2c8p-1F), VolumetricRiftMath.eval(secondary, 20, 8, 12));
+        assertEquals(new VolumetricRiftMath.Rim(true, 0.0F), VolumetricRiftMath.eval(both, 20, 8, 12));
+        assertEquals(new VolumetricRiftMath.Rim(true, 0.0F), VolumetricRiftMath.eval(both, 20, 8, 24));
+        assertEquals(VolumetricRiftMath.Rim.MISS, VolumetricRiftMath.eval(both, 20, 23, 0));
+        assertEquals(VolumetricRiftMath.Rim.MISS, VolumetricRiftMath.eval(both, 20, Math.nextUp(23.0F), 0));
+        assertEquals(VolumetricRiftMath.Rim.MISS, VolumetricRiftMath.eval(closed, 20, 0, 0));
+    }
+
+    private static VolumetricRiftMath.Params earlyOutFixture(double open, double secOpen) {
+        return VolumetricRiftMath.volume(10, 10, 0, 0, 0,
+                new VolumetricRiftMath.Aperture(0, 0, open, 1),
+                new VolumetricRiftMath.Aperture(4, 12, secOpen, 0.75),
+                10, 8, 0.25, 2.75, 0.45);
+    }
     private static final int SEAM = 4096;
     private static final double CAMERA_Y = 64.0;
     private static final double CAMERA_Z = 0.0;

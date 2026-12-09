@@ -22,9 +22,21 @@ float hash21(vec2 p) {
     return fract((p3.x + p3.y) * p3.z);
 }
 
+float flashAlpha(vec2 uv, float flash) {
+    vec2 centered = uv - 0.5;
+    float falloff = 1.0 - smoothstep(0.15, 0.72, length(centered * vec2(1.0, 0.9)));
+    return clamp(flash * (0.42 + 0.30 * falloff), 0.0, 0.70);
+}
+
 void main() {
     float intensity = clamp(Intensity, 0.0, 1.0);
     float flash = clamp(Flash, 0.0, 1.0);
+    vec3 cold = vec3(0.78, 0.92, 1.0);
+    if (intensity == 0.0) {
+        fragColor = vec4(cold, flashAlpha(texCoord0, flash)) * ColorModulator;
+        return;
+    }
+
     // RenderSystem.setShaderGameTime normalises (ticks % 24000) / 24000 (1.0 = 1200 s).
     float seconds = GameTime * 1200.0;
     vec2 uv = texCoord0;
@@ -48,10 +60,7 @@ void main() {
     color.b = texture(Sampler0, clamp(uv - vec2(split, 0.0), 0.0, 1.0)).b;
 
     // Soft cold-white / pale-cyan crossing flash, brightest in the middle of the view.
-    vec2 centered = uv - 0.5;
-    float falloff = 1.0 - smoothstep(0.15, 0.72, length(centered * vec2(1.0, 0.9)));
-    vec3 cold = vec3(0.78, 0.92, 1.0);
-    color = mix(color, cold, clamp(flash * (0.42 + 0.30 * falloff), 0.0, 0.70));
+    color = mix(color, cold, flashAlpha(uv, flash));
     color = mix(color, vec3(0.86, 0.96, 1.0), flicker * 0.35 * intensity);
 
     // Faint scanline darkening so the burst still reads on a bright sky.

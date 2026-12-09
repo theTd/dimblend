@@ -30,6 +30,20 @@ class MirageServerStreamingTest {
     private static final int HALF_WIDTH = 10;
 
     @Test
+    void prefetchUsesOnlyTheTwoCertifiedRowsOfTheFullCap() {
+        for (byte side : new byte[] {WEST, MirageChunkKey.EAST_BAND_INTO_WEST}) {
+            int centerZ = -5;
+            List<MirageChunkKey> targets = MirageServerManager.prefetchTargets(SLAB, side, centerZ, 16);
+            assertEquals(50, targets.size());
+            assertEquals(25L, targets.stream().filter(key -> key.row() == 0).count());
+            assertEquals(25L, targets.stream().filter(key -> key.row() == 1).count());
+            var shape = MirageCapGeometry.capShape(0, 16);
+            assertTrue(targets.stream().allMatch(key -> MirageCapGeometry.inCap(SLAB, side, centerZ,
+                    shape.depthX(), shape.halfWidthZ(), key.chunkX(), key.chunkZ())));
+        }
+    }
+
+    @Test
     void theCapOfTheLiveCaptureHas218Chunks() {
         assertEquals(218, cap().size(), "precondition: 12 x 10 elliptical cap");
         assertEquals(12, MirageServerManager.MINI_BATCH_SIZE);

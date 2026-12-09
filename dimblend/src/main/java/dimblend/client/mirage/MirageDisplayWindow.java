@@ -24,8 +24,8 @@ public record MirageDisplayWindow(int minZ, int maxZ) {
         return (float) (16.0 * (maxZ + 1.0) - cameraZ);
     }
 
-    /** Chunks only gain meshes during a side's lifetime. Eviction releases this certificate
-     * together with those meshes. Camera coordinates can advance between two request ticks. */
+    /** A certified strip keeps its meshes across Z eviction and asynchronous replacements.
+     * Camera coordinates can advance between two request ticks. */
     @Nullable
     static MirageDisplayWindow select(@Nullable MirageDisplayWindow previous, int slabX, byte side,
             int requestedZ, int depth, int width, int cameraZ, boolean passageOpen, boolean handoff,

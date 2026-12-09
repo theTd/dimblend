@@ -4,8 +4,13 @@ import com.mojang.logging.LogUtils;
 import dimblend.worldgen.BandLayout;
 import dimblend.worldgen.OakTrackCorridor;
 import dimblend.worldgen.RotatingChunkGenerator;
+import io.netty.buffer.Unpooled;
+import it.unimi.dsi.fastutil.shorts.ShortArrayList;
+import it.unimi.dsi.fastutil.shorts.ShortList;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -13,13 +18,16 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.UpgradeData;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
@@ -60,6 +68,9 @@ public final class MirageChunkGenerator {
     /** 1 (target ring for decoration) + 1 (biome ring for noise). */
     private static final int BIOME_HALO = 2;
     private static final int NOISE_HALO = 1;
+    private static final EnumSet<Heightmap.Types> FEATURES_HEIGHTMAPS = EnumSet.of(
+            Heightmap.Types.MOTION_BLOCKING, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+            Heightmap.Types.OCEAN_FLOOR, Heightmap.Types.WORLD_SURFACE);
 
     private MirageChunkGenerator() {
     }
@@ -74,7 +85,14 @@ public final class MirageChunkGenerator {
      */
     public static List<MirageChunkPayload> generate(
             ServerLevel level, RotatingChunkGenerator rotating, Collection<MirageChunkKey> targets) {
-        if (targets.isEmpty()) {
+        return generate(level, rotating, targets, new HaloCache(), 0, () -> false,
+                new MirageSectionCodec.EncodeScratch());
+    }
+
+    static List<MirageChunkPayload> generate(
+            ServerLevel level, RotatingChunkGenerator rotating, Collection<MirageChunkKey> targets,
+            HaloCache halo, long epoch, BooleanSupplier cancelled, MirageSectionCodec.EncodeScratch scratch) {
+        if (targets.isEmpty() || stopped(cancelled)) {
             return List.of();
         }
         int slabX = -1;
@@ -85,7 +103,7 @@ public final class MirageChunkGenerator {
         int maxChunkZ = Integer.MIN_VALUE;
         Map<Long, MirageChunkKey> targetByKey = new LinkedHashMap<>();
         for (MirageChunkKey key : targets) {
-            if (slabX == -1) {
+            if (targetByKey.isEmpty()) {
                 slabX = key.slabX();
                 side = key.side();
             } else if (slabX != key.slabX() || side != key.side()) {
@@ -114,10 +132,12 @@ public final class MirageChunkGenerator {
         String otherLaneName = BandLayout.laneName(rotating.delegates().get(otherIndex));
         int maxDy = OakTrackCorridor.vaultMaxDy(delegate);
         RandomState randomState = rotating.delegateRandom(delegateIndex);
+        halo.scope(epoch, level, slabX, side, randomState);
         LevelHeightAccessor height = heightAccessor(level, delegate);
         Registry<Biome> biomes = level.registryAccess().registryOrThrow(Registries.BIOME);
 
         Map<Long, ProtoChunk> chunks = new HashMap<>();
+        Map<Long, ChunkSnapshot> terrainHits = new HashMap<>();
         try {
             // Sparse halo: only chunks within Chebyshev 2 of a target get a ProtoChunk (biome
             // sharing), only chunks within Chebyshev 1 get noise/surface (neighbour reads). An
@@ -131,36 +151,44 @@ public final class MirageChunkGenerator {
             }
             for (int chunkX = minChunkX - BIOME_HALO; chunkX <= maxChunkX + BIOME_HALO; chunkX++) {
                 for (int chunkZ = minChunkZ - BIOME_HALO; chunkZ <= maxChunkZ + BIOME_HALO; chunkZ++) {
-                    if (Thread.currentThread().isInterrupted()) {
+                    if (stopped(cancelled)) {
                         return List.of();
                     }
                     if (!nearTarget(isTarget, spanX, spanZ, minChunkX, maxChunkX, minChunkZ, maxChunkZ,
                             chunkX, chunkZ, BIOME_HALO)) {
                         continue;
                     }
-                    ProtoChunk chunk = new ProtoChunk(
-                            new ChunkPos(chunkX, chunkZ),
-                            UpgradeData.EMPTY,
-                            height,
-                            biomes,
-                            null);
-                    chunks.put(ChunkPos.asLong(chunkX, chunkZ), chunk);
+                    long packed = ChunkPos.asLong(chunkX, chunkZ);
+                    ProtoChunk chunk = new ProtoChunk(new ChunkPos(chunkX, chunkZ),
+                            UpgradeData.EMPTY, height, biomes, null);
+                    ChunkSnapshot biomeHit = halo.biomes.get(packed);
+                    if (biomeHit != null) {
+                        biomeHit.restore(chunk, ChunkStatus.BIOMES);
+                    }
+                    if (nearTarget(isTarget, spanX, spanZ, minChunkX, maxChunkX, minChunkZ, maxChunkZ,
+                            chunkX, chunkZ, NOISE_HALO)) {
+                        ChunkSnapshot terrainHit = halo.terrain.get(packed);
+                        if (terrainHit != null) {
+                            terrainHits.put(packed, terrainHit);
+                        }
+                    }
+                    chunks.put(packed, chunk);
                 }
             }
             Set<Long> failedBiomes = new HashSet<>();
             Set<Long> failedTerrain = new HashSet<>();
-            if (!fillBiomes(level, delegate, randomState, chunks, failedBiomes)) {
+            if (!fillBiomes(level, delegate, randomState, chunks, halo.biomes, failedBiomes, cancelled)) {
                 return List.of();
             }
-            if (!shapeTerrain(level, delegate, randomState, chunks, isTarget, spanX, spanZ,
-                    minChunkX, maxChunkX, minChunkZ, maxChunkZ, NOISE_HALO, failedBiomes, failedTerrain)) {
+            if (!shapeTerrain(level, delegate, randomState, chunks, terrainHits, halo.terrain, isTarget, spanX, spanZ,
+                    minChunkX, maxChunkX, minChunkZ, maxChunkZ, failedBiomes, failedTerrain, cancelled)) {
                 return List.of();
             }
             // Decoration reads a 3x3 terrain neighbourhood. Never decorate or encode a target
             // whose required halo contains provisional air from a failed core generation step.
             targetByKey.values().removeIf(key -> touchesFailure(key.chunkX(), key.chunkZ(), failedTerrain));
             for (MirageChunkKey key : targetByKey.values()) {
-                if (Thread.currentThread().isInterrupted()) {
+                if (stopped(cancelled)) {
                     return List.of();
                 }
                 ProtoChunk chunk = chunks.get(ChunkPos.asLong(key.chunkX(), key.chunkZ()));
@@ -191,7 +219,10 @@ public final class MirageChunkGenerator {
                 if (chunk == null) {
                     continue;
                 }
-                MirageSectionCodec.Encoded encoded = MirageSectionCodec.encodeChunk(chunk, biomes);
+                if (stopped(cancelled)) {
+                    return List.of();
+                }
+                MirageSectionCodec.Encoded encoded = MirageSectionCodec.encodeChunk(chunk, biomes, scratch);
                 out.add(new MirageChunkPayload(
                         key,
                         delegateIndex,
@@ -238,15 +269,22 @@ public final class MirageChunkGenerator {
     /** {@code createBiomes} for the whole halo; {@code false} when the thread was interrupted. */
     private static boolean fillBiomes(
             ServerLevel level, ChunkGenerator delegate, RandomState randomState,
-            Map<Long, ProtoChunk> chunks, Set<Long> failedBiomes) {
+            Map<Long, ProtoChunk> chunks, SnapshotCache cache, Set<Long> failedBiomes,
+            BooleanSupplier cancelled) {
         for (ProtoChunk chunk : chunks.values()) {
-            if (Thread.currentThread().isInterrupted()) {
+            if (stopped(cancelled)) {
                 return false;
             }
-            runCoreStep("biomes", chunk.getPos(), failedBiomes, () -> {
-                delegate.createBiomes(randomState, Blender.empty(), level.structureManager(), chunk).join();
-                chunk.setPersistedStatus(ChunkStatus.BIOMES);
-            });
+            if (chunk.getPersistedStatus() != ChunkStatus.BIOMES) {
+                runCoreStep("biomes", chunk.getPos(), failedBiomes, () -> {
+                    delegate.createBiomes(randomState, Blender.empty(), level.structureManager(), chunk).join();
+                    if (stopped(cancelled)) {
+                        return;
+                    }
+                    chunk.setPersistedStatus(ChunkStatus.BIOMES);
+                    cache.put(chunk.getPos().toLong(), ChunkSnapshot.capture(chunk));
+                });
+            }
         }
         return true;
     }
@@ -254,25 +292,25 @@ public final class MirageChunkGenerator {
     /** NOISE → SURFACE → CARVERS for the noise ring; {@code false} when interrupted. */
     private static boolean shapeTerrain(
             ServerLevel level, ChunkGenerator delegate, RandomState randomState,
-            Map<Long, ProtoChunk> chunks, boolean[] isTarget, int spanX, int spanZ,
-            int minChunkX, int maxChunkX, int minChunkZ, int maxChunkZ, int radius,
-            Set<Long> failedBiomes, Set<Long> failedTerrain) {
-        EnumSet<Heightmap.Types> featuresHeightmaps = EnumSet.of(
-                Heightmap.Types.MOTION_BLOCKING,
-                Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
-                Heightmap.Types.OCEAN_FLOOR,
-                Heightmap.Types.WORLD_SURFACE);
+            Map<Long, ProtoChunk> chunks, Map<Long, ChunkSnapshot> terrainHits, SnapshotCache cache,
+            boolean[] isTarget, int spanX, int spanZ, int minChunkX, int maxChunkX, int minChunkZ, int maxChunkZ,
+            Set<Long> failedBiomes, Set<Long> failedTerrain, BooleanSupplier cancelled) {
         for (ProtoChunk chunk : chunks.values()) {
-            if (Thread.currentThread().isInterrupted()) {
+            if (stopped(cancelled)) {
                 return false;
             }
             ChunkPos pos = chunk.getPos();
             if (!nearTarget(isTarget, spanX, spanZ, minChunkX, maxChunkX, minChunkZ, maxChunkZ,
-                    pos.x, pos.z, radius)) {
+                    pos.x, pos.z, NOISE_HALO)) {
                 continue;
             }
             if (touchesFailure(pos.x, pos.z, failedBiomes)) {
                 failedTerrain.add(pos.toLong());
+                continue;
+            }
+            ChunkSnapshot snapshot = terrainHits.get(pos.toLong());
+            if (snapshot != null) {
+                snapshot.restore(chunk, ChunkStatus.CARVERS);
                 continue;
             }
             MirageWorldGenRegion region = new MirageWorldGenRegion(level, pos, chunks);
@@ -280,6 +318,9 @@ public final class MirageChunkGenerator {
                 delegate.fillFromNoise(Blender.empty(), randomState,
                                 level.structureManager().forWorldGenRegion(region), chunk)
                         .join();
+                if (stopped(cancelled)) {
+                    return;
+                }
                 chunk.setPersistedStatus(ChunkStatus.NOISE);
                 delegate.buildSurface(region,
                         level.structureManager().forWorldGenRegion(region), randomState, chunk);
@@ -288,10 +329,130 @@ public final class MirageChunkGenerator {
                 // chunk halo via getChunk(x, z) and NPE on chunkaccess.carverBiome outside our
                 // 3x3 mirage region. Mirage chunks only need noise + surface + decoration.
                 chunk.setPersistedStatus(ChunkStatus.CARVERS);
-                Heightmap.primeHeightmaps(chunk, featuresHeightmaps);
+                Heightmap.primeHeightmaps(chunk, FEATURES_HEIGHTMAPS);
+                cache.put(pos.toLong(), ChunkSnapshot.capture(chunk));
             });
         }
         return true;
+    }
+
+    private static boolean stopped(BooleanSupplier cancelled) {
+        return Thread.currentThread().isInterrupted() || cancelled.getAsBoolean();
+    }
+
+    /** Worker-owned and scoped to consecutive batches of one side in one world epoch. */
+    static final class HaloCache {
+        // The biome-only ring covers more of the cap and contains no generated block volumes.
+        final SnapshotCache biomes = new SnapshotCache(192);
+        final SnapshotCache terrain = new SnapshotCache(96);
+        private long epoch;
+        private WeakReference<ServerLevel> level = new WeakReference<>(null);
+        private int slabX;
+        private byte side;
+        private RandomState randomState;
+
+        void scope(long epoch, ServerLevel level, int slabX, byte side, RandomState randomState) {
+            if (this.epoch != epoch || !this.level.refersTo(level) || this.slabX != slabX
+                    || this.side != side || this.randomState != randomState) {
+                clear();
+                this.epoch = epoch;
+                this.level = new WeakReference<>(level);
+                this.slabX = slabX;
+                this.side = side;
+                this.randomState = randomState;
+            }
+        }
+
+        void clear() {
+            biomes.clear();
+            terrain.clear();
+            level.clear();
+            randomState = null;
+        }
+    }
+
+    static final class SnapshotCache {
+        private final int maxEntries;
+        private final LinkedHashMap<Long, ChunkSnapshot> entries;
+
+        SnapshotCache(int maxEntries) {
+            this.maxEntries = maxEntries;
+            this.entries = new LinkedHashMap<>(maxEntries, 0.75f, true);
+        }
+
+        ChunkSnapshot get(long packed) {
+            return entries.get(packed);
+        }
+
+        void put(long packed, ChunkSnapshot snapshot) {
+            entries.put(packed, snapshot);
+            if (entries.size() > maxEntries) {
+                entries.pollFirstEntry();
+            }
+        }
+
+        void clear() {
+            entries.clear();
+        }
+    }
+
+    /**
+     * Internal pre-decoration snapshot. Round-tripping section containers gives the new chunk
+     * its own palette resize callbacks as well as its own bit storage. Vanilla copy() retains the
+     * original resize callback, which would let decoration mutate the source on palette growth.
+     */
+    static final class ChunkSnapshot {
+        private final byte[] sections;
+        private final Map<Heightmap.Types, long[]> heightmaps;
+        private final short[][] postProcessing;
+
+        private ChunkSnapshot(byte[] sections, Map<Heightmap.Types, long[]> heightmaps, short[][] postProcessing) {
+            this.sections = sections;
+            this.heightmaps = heightmaps;
+            this.postProcessing = postProcessing;
+        }
+
+        static ChunkSnapshot capture(ProtoChunk chunk) {
+            FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+            try {
+                for (LevelChunkSection section : chunk.getSections()) {
+                    section.write(buffer);
+                }
+                byte[] sections = new byte[buffer.readableBytes()];
+                buffer.readBytes(sections);
+                Map<Heightmap.Types, long[]> heightmaps = new EnumMap<>(Heightmap.Types.class);
+                chunk.getHeightmaps().forEach(entry ->
+                        heightmaps.put(entry.getKey(), entry.getValue().getRawData().clone()));
+                ShortList[] offsets = chunk.getPostProcessing();
+                short[][] postProcessing = new short[offsets.length][];
+                for (int i = 0; i < offsets.length; i++) {
+                    if (offsets[i] != null) {
+                        postProcessing[i] = offsets[i].toShortArray();
+                    }
+                }
+                return new ChunkSnapshot(sections, heightmaps, postProcessing);
+            } finally {
+                buffer.release();
+            }
+        }
+
+        void restore(ProtoChunk chunk, ChunkStatus status) {
+            FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.wrappedBuffer(sections));
+            try {
+                for (LevelChunkSection section : chunk.getSections()) {
+                    section.read(buffer);
+                }
+                heightmaps.forEach(chunk::setHeightmap);
+                ShortList[] offsets = chunk.getPostProcessing();
+                for (int i = 0; i < offsets.length; i++) {
+                    short[] stored = postProcessing[i];
+                    offsets[i] = stored == null ? null : ShortArrayList.wrap(stored.clone());
+                }
+                chunk.setPersistedStatus(status);
+            } finally {
+                buffer.release();
+            }
+        }
     }
 
     static void runCoreStep(String stage, ChunkPos pos, Set<Long> failed, Runnable generate) {
@@ -314,9 +475,7 @@ public final class MirageChunkGenerator {
     }
 
     /**
-     * Chunk height accessor: the level's own unless a delegate claims a taller/shorter range
-     * (real chunks are always built against the level accessor; this only guards a future
-     * delegate that exceeds it).
+     * Match the level's height, extending it if a delegate needs a wider generation range.
      */
     private static LevelHeightAccessor heightAccessor(ServerLevel level, ChunkGenerator delegate) {
         int minY = Math.min(level.getMinBuildHeight(), delegate.getMinY());

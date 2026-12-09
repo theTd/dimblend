@@ -1,6 +1,7 @@
 package dimblend.mixin.sodium;
 
 import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.blaze3d.systems.RenderSystem;
 import dimblend.client.bandrift.SodiumRiftBridge;
 import dimblend.client.bandrift.VolumetricRiftState;
 import net.caffeinemc.mods.sodium.client.gl.shader.uniform.GlUniformFloat4v;
@@ -15,22 +16,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Feeds the six rift uniforms into Sodium's chunk shader and swaps the lightmap during the far
- * pass.
- *
- * <p>Sodium's {@code ChunkShaderInterface} has no third-party uniform slots, so the program is
- * extended the same way Veil extends it: bind the (optional) uniforms once at construction and
- * write them at {@code setRegionOffset}, which Sodium already calls once per region per pass.
- * Values come from {@link VolumetricRiftState}, the same holder the mirage and far-sky shaders
- * read, so all three passes agree on the shell.</p>
- *
- * <p><b>Lightmap.</b> The far band must not be lit by the near band's lightmap. Writing
- * {@code RenderSystem.setShaderTexture(2, ...)} before the pass does not survive Sodium: every
- * pass begins with {@code RenderType.setupRenderState()}, whose LIGHTMAP shard rebinds the main
- * lightmap. The only point after that rebind is {@code setupState} TAIL, where we rebind unit 1
- * (Sodium's LIGHT slot) to the band lightmap for the duration of the far pass.</p>
- */
+/** Uploads rift uniforms once per bound Sodium pass and tracks the main lightmap. */
 @Mixin(value = DefaultShaderInterface.class, remap = false)
 public abstract class DefaultShaderInterfaceRiftUniformsMixin {
     @Unique
@@ -46,10 +32,18 @@ public abstract class DefaultShaderInterfaceRiftUniformsMixin {
     @Unique
     private GlUniformFloat4v dimblend$uRiftCam;
 
-    @Inject(method = "<init>", at = @At("TAIL"))
+    @Unique
+    private int dimblend$lastRiftMode;
+
+    @Inject(method = "<init>(Lnet/caffeinemc/mods/sodium/client/render/chunk/shader/ShaderBindingContext;"
+            + "Lnet/caffeinemc/mods/sodium/client/render/chunk/shader/ChunkShaderOptions;)V",
+            at = @At("TAIL"), require = 1, allow = 1)
     private void dimblend$bindRiftUniforms(
             ShaderBindingContext context, ChunkShaderOptions options, CallbackInfo ci) {
         this.dimblend$uRiftMode = context.bindUniformOptional("u_RiftMode", GlUniformInt::new);
+        if (this.dimblend$uRiftMode == null) {
+            return; // stock program: the remaining five locations are absent too
+        }
         this.dimblend$uRiftPlane = context.bindUniformOptional("u_RiftPlane", GlUniformFloat4v::new);
         this.dimblend$uRiftCenter = context.bindUniformOptional("u_RiftCenter", GlUniformFloat4v::new);
         this.dimblend$uRiftRadii = context.bindUniformOptional("u_RiftRadii", GlUniformFloat4v::new);
@@ -57,12 +51,21 @@ public abstract class DefaultShaderInterfaceRiftUniformsMixin {
         this.dimblend$uRiftCam = context.bindUniformOptional("u_RiftCam", GlUniformFloat4v::new);
     }
 
-    @Inject(method = "setRegionOffset", at = @At("TAIL"))
-    private void dimblend$writeRiftUniforms(float x, float y, float z, CallbackInfo ci) {
+    @Unique
+    private void dimblend$writeRiftUniforms() {
         if (this.dimblend$uRiftMode == null) {
-            return; // injection missed: the mask uniforms do not exist in this program
+            return;
         }
-        this.dimblend$uRiftMode.setInt(VolumetricRiftState.mode());
+        int mode = VolumetricRiftState.mode();
+        if (mode == 0) {
+            if (this.dimblend$lastRiftMode != 0) {
+                this.dimblend$uRiftMode.setInt(0);
+                this.dimblend$lastRiftMode = 0;
+            }
+            return;
+        }
+        this.dimblend$uRiftMode.setInt(mode);
+        this.dimblend$lastRiftMode = mode;
         if (this.dimblend$uRiftPlane != null) {
             this.dimblend$uRiftPlane.set(VolumetricRiftState.plane());
         }
@@ -80,8 +83,10 @@ public abstract class DefaultShaderInterfaceRiftUniformsMixin {
         }
     }
 
-    @Inject(method = "setupState", at = @At("TAIL"))
-    private void dimblend$bandLightmap(CallbackInfo ci) {
+    @Inject(method = "setupState()V", at = @At("TAIL"), require = 1, allow = 1)
+    private void dimblend$setupRiftState(CallbackInfo ci) {
+        // begin() binds the program first. Upload the current context on each active pass.
+        this.dimblend$writeRiftUniforms();
         int textureId = VolumetricRiftState.lightTextureOverride();
         if (textureId > 0) {
             // Sodium's LIGHT slot is GL texture unit 1 (BLOCK is 0). setupState already bound the
@@ -93,7 +98,6 @@ public abstract class DefaultShaderInterfaceRiftUniformsMixin {
         // No override: this is a normal pass, so the texture Sodium just bound into the LIGHT slot
         // is the main lightmap. Remember its id once — the mirage pass needs it after the terrain
         // render type has already cleared the shader texture slot back to 0.
-        SodiumRiftBridge.noteMainLightmap(
-                com.mojang.blaze3d.systems.RenderSystem.getShaderTexture(2));
+        SodiumRiftBridge.noteMainLightmap(RenderSystem.getShaderTexture(2));
     }
 }
