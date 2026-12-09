@@ -123,5 +123,7 @@
 	"tooltip.dimblend_experience.pumpjack_hole.water": "壓裂用水：%1$s / %2$s mB",
 	"tooltip.dimblend_experience.pumpjack.speed_too_low": "轉速不足：需 ≥32 RPM",
 	"tooltip.dimblend_experience.pumpjack_hole.anchored": "已錨定",
-	"tooltip.dimblend_experience.diesel_stress_actual": "實際應力量："
+	"tooltip.dimblend_experience.diesel_stress_actual": "實際應力量：",
+  "tooltip.dimblend_experience.canister_ignition": "點燃後會爆炸 威力取決於油量和燃燒等級",
+  "tooltip.dimblend_experience.canister_mining": "不失為新穎的暴力採礦法"
 }

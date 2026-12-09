@@ -15,6 +15,7 @@
   "block.dimblend_blocks.fragile_stone": "Fragile Stone",
   "block.dimblend_blocks.fragile_ice": "Fragile Ice",
   "block.dimblend_blocks.oil_pipe": "Oil Pipe",
+  "block.dimblend_blocks.asphalt_floor": "Asphalt Floor",
   "block.dimblend_blocks.shell_marker": "Shell Marker",
   "block.dimblend_blocks.train_ender_chest": "Train Ender Logistics Chest",
   "block.dimblend_blocks.train_ender_chest.tooltip": "Can only be used on trains",

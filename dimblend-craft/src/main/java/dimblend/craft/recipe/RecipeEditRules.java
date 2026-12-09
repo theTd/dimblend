@@ -182,6 +182,27 @@ import com.google.gson.JsonPrimitive;
  *       </ul>
  *       冰升级三条删除规则（3.23.1）保持不变；脆冰替换只改引用了 {@code minecraft:ice}
  *       的位置，{@code packed_ice} / {@code blue_ice} / 标签与流体 ID 一律不碰。</li>
+ *   <li>2026-12-10 批次（打火石 / 沥青块 / 沥青地板）：
+ *       <ul>
+ *         <li>打火石 {@code minecraft:flint_and_steel}（原版 1.21.1 的
+ *             {@code minecraft:crafting_shapeless}，材料 {@code minecraft:iron_ingot} +
+ *             {@code minecraft:flint}，产物 1 个）的材料铁锭改铁粒：只按该配方 ID 整段重写
+ *             {@code ingredients}，产物字段一个不动。<b>禁止</b>全局材料替换 ——
+ *             铁锭是全包最常用的材料之一；</li>
+ *         <li>沥青块工作台配方 {@code createdieselgenerators:crafting/asphalt_block}
+ *             （{@code crafting_shaped}，3 沙 + 3 砾 + 1 原油桶 =&gt; 8 块）按配方 ID 删除。
+ *             同产物的 {@code create:mixing} 搅拌配方是另一台机器，按配方 ID 隔离、不受影响；</li>
+ *         <li>沥青块搅拌配方 {@code createdieselgenerators:mixing/asphalt_block} 追加木屑
+ *             {@code createdieselgenerators:wood_chip} x1：原 2 砾 + 2 沙 + 100mB
+ *             {@code c:crude_oil} 流体条目原样保留、{@code heatRequirement: "heated"} 与
+ *             4 块产物不动，材料表整段重写（字段编辑没有「数组尾部追加」语义）；</li>
+ *         <li>沥青地板两条随包配方资源
+ *             {@code data/dimblend_craft/recipe/asphalt_floor_from_asphalt_block_stonecutting.json}
+ *             （石切机）与 {@code ..._cutting.json}（{@code create:cutting} 动力切割）：
+ *             输入 {@code createdieselgenerators:asphalt_block}、产物
+ *             {@code dimblend_blocks:asphalt_floor} x4，各带 {@code neoforge:mod_loaded}
+ *             条件，不在本规则表里（与 {@code filter_frame_from_spout} 同属静态配方）。</li>
+ *       </ul></li>
  * </ul>
  */
 public final class RecipeEditRules {
@@ -825,6 +846,62 @@ public final class RecipeEditRules {
                 .setJson("loops", "5")
                 .requireItems("creatorsword:incomplete_sturdy_book")
                 .build());
+
+        // —— 2026-12-10 批次：打火石 / 沥青块工作台配方 / 沥青块搅拌 / 沥青地板 ——
+        // 4.1 打火石（minecraft:flint_and_steel，需求「合成配方中 铁锭改为铁粒 产物1份」）：
+        // 原版 1.21.1（versions/1.21.1/1.21.1.jar，data/minecraft/recipe/flint_and_steel.json
+        // 逐字核实）是 crafting_shapeless，category=equipment，
+        // ingredients = [minecraft:iron_ingot, minecraft:flint]，result count = 1。
+        // 无序合成没有槽位概念，只能整段重写材料表：铁锭 -> 铁粒，燧石原样，产物字段不动
+        //（count 本来就是 1，「产物 1 份」无需改写）。全整合包枚举没有第二条配方产出
+        // flint_and_steel（产物侧只剩这条原版配方），改这一条即覆盖全部合成途径。
+        //
+        // 禁止全局 ReplaceIngredient：铁锭是全包最常用的材料之一，全局替换会改写上千条
+        // 无关配方（与 3.17 末影珍珠 / 3.20 烈焰棒同一纪律）。
+        edits.add(modifyFields("打火石铁锭改铁粒", "minecraft:flint_and_steel")
+                .setJson("ingredients", "["
+                        + "{\"item\": \"minecraft:iron_nugget\"},"
+                        + "{\"item\": \"minecraft:flint\"}"
+                        + "]")
+                .build());
+
+        // 4.2 取消沥青块的工作台配方（需求「取消沥青块的工作台配方」）：
+        // CDG 1.21.1-1.3.15 的 data/createdieselgenerators/recipe/crafting/asphalt_block.json
+        // 是 crafting_shaped，图案 SSS/SCG/GGG（3 沙 + 3 砾 + 1 原油桶 => 8 沥青块），按配方 ID 删除。
+        // 只能按配方 ID：同产物还有一条 create:mixing 搅拌配方（4.3 要改写它），
+        // 按产物删除会把搅拌路径一起杀掉，沥青块就彻底不可获得。
+        edits.add(new RecipeEdit.DeleteByRecipeId("沥青块工作台配方",
+                Set.of(ResourceLocation.parse("createdieselgenerators:crafting/asphalt_block"))));
+
+        // 4.3 沥青块混合搅拌加木屑（需求「为 沥青块 混合搅拌配方添加原料 木屑x1」）：
+        // 上游 data/createdieselgenerators/recipe/mixing/asphalt_block.json（CDG 1.3.15 逐字核实）：
+        // ingredients = 2 砾 + 2 沙 + 100mB 原油流体标签 c:crude_oil，
+        // heatRequirement = heated，results = 4 块沥青块。全部原样保留，材料表末尾追加
+        // 1 个 createdieselgenerators:wood_chip（CDG 本体物品，assets 模型与 lang 键均已核实）。
+        //
+        // 材料表整段重写：字段编辑没有「数组尾部追加」语义（RecipeJsonEditor 的下标写入要求
+        // 下标已存在），与 3.23.2 幽匿酒桶加啤酒花同理。流体条目沿用上游写法
+        //（type=fluid_tag / fluid_tag=c:crude_oil / amount=100）—— 该写法在本包实机加载时
+        // 没有任何解析错误（2026-12-09 客户端日志无 createdieselgenerators 配方解析错误），
+        // 解码器认这一种写法；热档与产物字段一律不碰。
+        edits.add(modifyFields("沥青块混合搅拌加木屑", "createdieselgenerators:mixing/asphalt_block")
+                .setJson("ingredients", "["
+                        + "{\"item\": \"minecraft:gravel\"},"
+                        + "{\"item\": \"minecraft:gravel\"},"
+                        + "{\"item\": \"minecraft:sand\"},"
+                        + "{\"item\": \"minecraft:sand\"},"
+                        + "{\"type\": \"fluid_tag\", \"fluid_tag\": \"c:crude_oil\", \"amount\": 100},"
+                        + "{\"item\": \"createdieselgenerators:wood_chip\"}"
+                        + "]")
+                .build());
+
+        // 4.4 沥青地板（需求「配方 沥青块=>切石机/动力切割=>沥青地板x4」）是两条随包配方资源，
+        // 不是规则行：规则只能改/删上游配方，无法凭空新增配方（与 3.x 的随包配方同理）：
+        //   data/dimblend_craft/recipe/asphalt_floor_from_asphalt_block_stonecutting.json
+        //   data/dimblend_craft/recipe/asphalt_floor_from_asphalt_block_cutting.json
+        // 两者输入都是 createdieselgenerators:asphalt_block、产物都是
+        // dimblend_blocks:asphalt_floor x4，并各自带 neoforge:mod_loaded 条件
+        //（缺任一来源 mod 时整条不加载，不留下引用不存在物品的死配方）。
 
         return edits.build();
     }

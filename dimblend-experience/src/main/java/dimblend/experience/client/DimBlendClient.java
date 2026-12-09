@@ -135,6 +135,11 @@ public final class DimBlendClient {
     @SubscribeEvent
     public static void onRegisterDollRenderers(
             net.neoforged.neoforge.client.event.EntityRenderersEvent.RegisterRenderers event) {
+        if (net.neoforged.fml.ModList.get().isLoaded("createdieselgenerators")) {
+            event.registerEntityRenderer(
+                    dimblend.experience.compat.cdg.ExplosiveCanisters.PRIMED_CANISTER.get(),
+                    net.minecraft.client.renderer.entity.TntRenderer::new);
+        }
         if (net.neoforged.fml.ModList.get().isLoaded("create")) {
             event.registerBlockEntityRenderer(
                     dimblend.experience.compat.dolls.DollKeeperSeats.BLOCK_ENTITY.get(),

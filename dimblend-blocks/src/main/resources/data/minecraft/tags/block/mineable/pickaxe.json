@@ -28,6 +28,10 @@
     {
       "id": "dimblend_blocks:oil_pipe",
       "required": false
+    },
+    {
+      "id": "dimblend_blocks:asphalt_floor",
+      "required": false
     }
   ]
 }

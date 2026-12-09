@@ -87,6 +87,7 @@ public class DimBlend {
         // 写入 ModifyDefaultComponentsEvent（IModBusEvent → MOD bus）；Curios charm 槽的
         // 叠加上限随物品上限一起变成 16。
         modEventBus.addListener(TotemStackDefaults::onModifyDefaultComponents);
+        modEventBus.addListener(dimblend.experience.ignition.FlintAndSteelRules::modifyDefaults);
 
         // 自研空中二段跳（脚底 cloud 粒子 + 服务端/客户端同步重置摔落高度）
         dimblend.experience.jump.MidAirJumpNetwork.register(modEventBus);
@@ -94,6 +95,7 @@ public class DimBlend {
         // B 板块：CDG 发动机运行态附件与新生成区块油田折算记录，仅 CDG 在场时注册
         if (ModList.get().isLoaded("createdieselgenerators")) {
             CdgAttachments.ATTACHMENTS.register(modEventBus);
+            dimblend.experience.compat.cdg.ExplosiveCanisters.ENTITIES.register(modEventBus);
             dimblend.experience.compat.cdg.CdgNewOilChunksSavedData.register();
             dimblend.experience.compat.cdg.CdgEngineDamageEvents.register();
             if (ModList.get().isLoaded("create")) {
@@ -277,6 +279,7 @@ public class DimBlend {
         }
 
         event.register(LimitedWaterGameTests.class);
+        event.register(dimblend.experience.gametest.FlintIgnitionGameTests.class);
         if (ModList.get().isLoaded("dimblend_blocks")) {
             event.register(dimblend.experience.gametest.Batch1207LootAndIceGameTests.class);
         }
@@ -325,6 +328,7 @@ public class DimBlend {
         if (ModList.get().isLoaded("createdieselgenerators")) {
             event.register(CdgPlacementGuardGameTests.class);
             event.register(CdgTankCapacityGameTests.class);
+            event.register(dimblend.experience.gametest.CdgIgnitionGameTests.class);
             event.register(TrainHornCdgGameTests.class);
             if (ModList.get().isLoaded("create") && ModList.get().isLoaded("dimblend_blocks")) {
                 event.register(dimblend.experience.gametest.Batch1207PumpjackGameTests.class);
