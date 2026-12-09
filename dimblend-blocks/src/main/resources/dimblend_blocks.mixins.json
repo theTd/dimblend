@@ -10,12 +10,14 @@
 		"compat.copycats.CopycatsObsidianHardnessMixin",
 		"compat.create.CreateCopycatObsidianHardnessMixin",
 		"compat.create.DumpPanelConfigurationMixin",
+		"compat.create.LinkHandlerPullRingSwitchMixin",
 		"compat.createpropulsion.FeCableBlockEntityMixin",
 		"compat.createpropulsion.FeCableWrenchMixin",
 		"compat.createpropulsion.CableBlockOnRemoveMixin"
 	],
 	"client": [
 		"compat.create.CreateCopycatLoadRenderMixin",
+		"client.GameRendererPullRingSwitchMixin",
 		"compat.copycats.CopycatsLoadRenderMixin"
 	],
 	"injectors": {

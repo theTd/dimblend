@@ -18,6 +18,10 @@
       "required": false
     },
     {
+      "id": "dimblend_blocks:pull_ring_switch",
+      "required": false
+    },
+    {
       "id": "dimblend_blocks:fragile_ice",
       "required": false
     },

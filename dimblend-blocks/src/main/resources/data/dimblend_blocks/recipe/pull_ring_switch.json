@@ -1,0 +1,14 @@
+{
+  "neoforge:conditions": [
+    { "type": "neoforge:mod_loaded", "modid": "create" }
+  ],
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": ["L", "C", "A"],
+  "key": {
+    "L": { "item": "create:redstone_link" },
+    "C": { "item": "minecraft:chain" },
+    "A": { "item": "create:andesite_alloy" }
+  },
+  "result": { "id": "dimblend_blocks:pull_ring_switch", "count": 1 }
+}

@@ -29,6 +29,15 @@ import net.neoforged.neoforge.common.NeoForge;
 @EventBusSubscriber(modid = DimBlend.MODID, value = Dist.CLIENT, bus = EventBusSubscriber.Bus.MOD)
 public final class DimBlendClient {
 
+    // B&W 18 个排障器（*_pilot）视觉放大 125%：烘焙完成时按 blockstate key 换模型，物品图标不动。
+    // 必须挂在本类这个 mod 总线 @EventBusSubscriber 上（mod 加载期就注册），不能等 onClientSetup：
+    // ModelManager#reload 的第一次烘焙可能早于 FMLClientSetupEvent，那时再挂就漏掉首轮。
+    @SubscribeEvent
+    public static void onModifyBakingResult(net.neoforged.neoforge.client.event.ModelEvent.ModifyBakingResult event) {
+        dimblend.experience.client.compat.bellsandwhistles.BellsAndWhistlesPilotModelInstaller
+                .onModifyBakingResult(event);
+    }
+
     @SubscribeEvent
     public static void onClientSetup(FMLClientSetupEvent event) {
         ChassisNetwork.SCREEN_RECEIVER.install(ChassisScreen::apply);

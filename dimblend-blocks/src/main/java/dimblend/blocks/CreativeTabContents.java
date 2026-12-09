@@ -2,6 +2,7 @@ package dimblend.blocks;
 
 import dimblend.blocks.compat.copycats.CreativeCopycats;
 import dimblend.blocks.compat.create.CreativeKinetics;
+import dimblend.blocks.compat.create.pullswitch.PullRingSwitches;
 import dimblend.blocks.compat.enderstorage.TrainEnderChests;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -43,6 +44,7 @@ public final class CreativeTabContents {
             event.accept(CreativeKinetics.CREATIVE_COGWHEEL_ITEM);
             // 卸料漏斗：Create 漏斗的卸料变体（双形态共用一个物品）
             event.accept(dimblend.blocks.compat.create.funnel.DumpFunnels.DUMP_FUNNEL_ITEM);
+            event.accept(PullRingSwitches.ITEM);
         }
         if (ModList.get().isLoaded("create") && ModList.get().isLoaded("deployer")) {
             // 卸料仪表：面板物品，走 Deployer 的自定义 PanelType
