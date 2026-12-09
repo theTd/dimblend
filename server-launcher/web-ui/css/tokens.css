@@ -1,0 +1,129 @@
+:root {
+  /* ── 纸面与表面（L0 → L3） ───────────────────────── */
+  --paper:            #F4F1EA;  /* 页面底色：暖象牙 */
+  --paper-sunken:     #ECE7DC;  /* 凹槽：进度条轨道、输入框禁用、表头 */
+  --surface:          #FBF9F4;  /* 卡片 L1 */
+  --surface-raised:   #FFFFFF;  /* 浮层 L2：下拉、Toast、弹窗主体 */
+  --surface-hover:    #F1ECE1;  /* 列表行/幽灵按钮悬停 */
+  --scrim:            rgba(20, 27, 33, 0.45); /* 弹窗遮罩 */
+
+  /* ── 边框 ───────────────────────────────────────── */
+  --border:           #DCD5C7;  /* 默认 1px 边框、分隔线 */
+  --border-strong:    #C4BBA9;  /* 输入框边框、拖放区虚线 */
+  --border-subtle:    #E8E2D6;  /* 卡片内部分隔 */
+
+  /* ── 墨色文字（在 --paper 上均 ≥ 4.5:1） ─────────── */
+  --ink-1:            #1E2830;  /* 主文字、标题 */
+  --ink-2:            #45515C;  /* 次要文字、表单标签 */
+  --ink-3:            #646D75;  /* 辅助说明、时间戳、占位提示 */
+  --ink-disabled:     #A39D92;  /* 禁用文字（不承载信息） */
+  --ink-on-dark:      #FBF9F4;  /* 深色/彩色按钮上的文字 */
+
+  /* ── 黄铜强调（可操作 / 当前） ───────────────────── */
+  --brass-50:         #FAF3E6;  /* 当前导航项底、拖放区悬停底 */
+  --brass-100:        #F3E6CF;  /* 选中态浅底 */
+  --brass-300:        #D9B57A;  /* 装饰细线 */
+  --brass-500:        #A8742A;  /* 顶部铜线、拖放区激活边框、焦点环 */
+  --brass-600:        #8A5A1C;  /* 主按钮底色（白字 5.9:1） */
+  --brass-700:        #74491A;  /* 主按钮悬停 */
+  --brass-800:        #5E3B15;  /* 主按钮按下 */
+
+  /* ── 信号灯：状态色（实色 / 文字色 / 浅底） ───────── */
+  --signal-green:      #2FA36B;  /* 灯点 */
+  --signal-green-ink:  #1F7A4D;  /* 文字/按钮底（白字 5.3:1） */
+  --signal-green-ink-hover: #18653F;
+  --signal-green-tint: #E3F1E8;
+
+  --signal-amber:      #E39B1B;
+  --signal-amber-ink:  #8A5200;
+  --signal-amber-tint: #FBEFD5;
+
+  --signal-red:        #D6402F;
+  --signal-red-ink:    #B3261E;  /* 危险按钮底（白字 6.5:1） */
+  --signal-red-ink-hover: #951F18;
+  --signal-red-tint:   #F8E1DE;
+
+  --signal-blue:       #3B82C4;
+  --signal-blue-ink:   #2B5F8A;
+  --signal-blue-tint:  #E1ECF5;
+
+  --signal-gray:       #8D949A;
+  --signal-gray-ink:   #4A5661;
+  --signal-gray-tint:  #E7E4DC;
+
+  /* ── 控制台（深墨调度屏） ───────────────────────── */
+  --console-bg:        #141B21;
+  --console-bar:       #1B242B;  /* 控制台工具栏、指令栏底 */
+  --console-border:    #26323B;
+  --console-fg:        #D8DEE3;  /* 普通日志 */
+  --console-dim:       #8A96A0;  /* 时间戳、线程名 */
+  --console-info:      #8FBCE6;  /* 启动里程碑命中行 */
+  --console-ok:        #6FD39C;  /* "Done (xx s)!" 等成功行 */
+  --console-warn:      #F2B54A;
+  --console-err:       #FF7A6B;
+  --console-cmd:       #E8C27A;  /* 用户自己输入的指令回显 */
+  --console-select:    #2C3A45;
+  --console-hit-bg:    #6B4E16;  /* 搜索命中底 */
+  --console-hit-fg:    #FFE7B0;
+  --console-focus:     #F2B54A;  /* 深色区域内的焦点环 */
+
+  /* ── 字体 ───────────────────────────────────────── */
+  --font-sans: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC",
+               "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC",
+               "Source Han Sans SC", "WenQuanYi Micro Hei",
+               system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Cascadia Mono", "Cascadia Code", Consolas, "JetBrains Mono",
+               "DejaVu Sans Mono", "Liberation Mono", Menlo,
+               "Sarasa Mono SC", "Noto Sans Mono CJK SC",
+               "Microsoft YaHei UI", monospace;
+
+  /* ── 字号 / 行高（size / line-height） ──────────── */
+  --text-xs:   12px;  --lh-xs:   18px;   /* 徽标、角标、图表刻度 */
+  --text-sm:   13px;  --lh-sm:   20px;   /* 辅助说明、表格次要列、控制台 */
+  --text-md:   14px;  --lh-md:   22px;   /* 按钮、表单标签、表格正文 */
+  --text-base: 15px;  --lh-base: 24px;   /* 正文默认 */
+  --text-lg:   17px;  --lh-lg:   26px;   /* 卡片标题、报错卡标题 */
+  --text-xl:   20px;  --lh-xl:   28px;   /* 页面内分区标题 */
+  --text-2xl:  24px;  --lh-2xl:  32px;   /* 页面标题 */
+  --text-3xl:  30px;  --lh-3xl:  38px;   /* 总览大状态字、向导大标题 */
+  --text-num:  36px;  --lh-num:  40px;   /* 仪表盘大数字、内存滑块读数 */
+  --weight-regular: 400;
+  --weight-medium:  500;
+  --weight-semibold: 600;   /* 标题一律 600，不用 700 */
+
+  /* ── 间距（4px 基准） ───────────────────────────── */
+  --space-0: 0;    --space-1: 4px;  --space-2: 8px;  --space-3: 12px;
+  --space-4: 16px; --space-5: 20px; --space-6: 24px; --space-8: 32px;
+  --space-10: 40px; --space-12: 48px; --space-16: 64px;
+
+  /* ── 圆角 ───────────────────────────────────────── */
+  --radius-xs:   4px;   /* 徽标、代码块、复选框 */
+  --radius-sm:   6px;   /* 按钮、输入框、分段控件 */
+  --radius-md:   10px;  /* 卡片、拖放区、控制台 */
+  --radius-lg:   14px;  /* 弹窗、底部抽屉 */
+  --radius-pill: 999px; /* 状态胶囊、筛选芯片、开关 */
+
+  /* ── 阴影（暖墨色基，极浅） ─────────────────────── */
+  --shadow-1: 0 1px 0 rgba(31, 42, 51, 0.04), 0 1px 2px rgba(31, 42, 51, 0.06);
+  --shadow-2: 0 2px 4px rgba(31, 42, 51, 0.06), 0 8px 20px rgba(31, 42, 51, 0.10);
+  --shadow-3: 0 12px 40px rgba(20, 27, 33, 0.22), 0 2px 6px rgba(20, 27, 33, 0.10);
+  --shadow-inset: inset 0 1px 2px rgba(31, 42, 51, 0.08);
+  --ring-focus: 0 0 0 2px var(--paper), 0 0 0 4px var(--brass-500);
+
+  /* ── 动效 ───────────────────────────────────────── */
+  --dur-fast: 120ms;  /* 悬停、按下 */
+  --dur-base: 200ms;  /* 展开、Toast 进出 */
+  --dur-slow: 320ms;  /* 弹窗、抽屉 */
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --pulse-period: 1.6s; /* 过渡态信号灯呼吸 */
+
+  /* ── 布局 ───────────────────────────────────────── */
+  --sidebar-w: 232px;
+  --rail-w: 72px;          /* 平板图标栏 */
+  --statusbar-h: 56px;     /* 桌面/平板 */
+  --statusbar-h-mobile: 52px;
+  --tabbar-h: 60px;        /* 手机底部标签栏（不含安全区） */
+  --content-max: 1120px;
+  --z-statusbar: 20; --z-banner: 25; --z-tabbar: 30;
+  --z-toast: 60; --z-modal: 50; --z-tooltip: 70;
+}
