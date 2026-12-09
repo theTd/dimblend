@@ -1,6 +1,6 @@
 // 更新与排障（UI_SPEC §6.5）：离线拖放更新、预览、执行轨道、诊断包、版本、FAQ
 import { el, icon, mount, fmtBytes, shortSha } from './ui-kit.js';
-import { api, putPlanFile, waitOperation, sleep, unwrapOperationError, operationApiError } from './api-client.js';
+import { api, downloadUrl, putPlanFile, waitOperation, sleep, unwrapOperationError, operationApiError } from './api-client.js';
 import { createStepper } from './ui-stepper.js';
 import { createDropzone } from './ui-dropzone.js';
 import { buildHints, collectEntry, collectFiles } from './import-preflight.js';
@@ -46,13 +46,16 @@ export function mountUpdate(container, ctx) {
     const dropzone = createDropzone({
       kind: 'update',
       local: ctx.mode === 'local',
+      desktop: ctx.desktop,
       method: 'client',
-      onPickFolder: () => pickNative('folder'),
-      onPickZip: () => pickNative('zip'),
+      onPickFolder: ctx.desktop ? () => pickNative('folder') : null,
+      onPickZip: ctx.desktop ? () => pickNative('zip') : null,
       onEntry: async (entry) => {
         const files = [];
-        await collectEntry(entry, '', files);
-        await startTree(files);
+        try {
+          await collectEntry(entry, '', files);
+          await startTree(files);
+        } catch (err) { toast(err.message || '无法读取这个文件夹', { tone: 'red' }); }
       },
       onTreeFiles: (files) => startTree(collectFiles(files)),
       onZip: (file) => uploadZip(file),
@@ -70,7 +73,9 @@ export function mountUpdate(container, ctx) {
       dropzone.node,
       area,
     ]);
-    if (plan) renderPlan(area, dropzone);
+    if (busy) {
+      dropzone.setBusy({ ...busy, onCancel: abort ? () => abort.abort() : null });
+    } else if (plan) renderPlan(area, dropzone);
   }
 
   function pickNative(kind) {
@@ -154,7 +159,6 @@ export function mountUpdate(container, ctx) {
       }
       plan = p;
       clearBusy();
-      renderUpdate();
     } catch (err) { clearBusy(); toast(err.message || '读取更新计划失败', { tone: 'red' }); }
   }
 
@@ -185,7 +189,7 @@ export function mountUpdate(container, ctx) {
     busy = { stage, indeterminate, detail };
     renderUpdate();
   }
-  function clearBusy() { busy = null; }
+  function clearBusy() { busy = null; abort = null; if (!disposed) renderUpdate(); }
 
   function renderPlan(area, dropzone) {
     if (!plan) return;
@@ -409,10 +413,8 @@ export function mountUpdate(container, ctx) {
       const op = await api.post('/diagnostics', {});
       const done = await waitOperation(op.id);
       if (done.status === 'succeeded' && done.result && done.result.download_id) {
-        const a = document.createElement('a');
-        a.href = `/api/diagnostics/${encodeURIComponent(done.result.download_id)}/file`;
-        a.download = `TrainTripWorld-诊断包-${stamp()}.zip`;
-        document.body.appendChild(a); a.click(); a.remove();
+        const saved = await downloadUrl(`/diagnostics/${encodeURIComponent(done.result.download_id)}/file`, `TrainTripWorld-诊断包-${stamp()}.zip`);
+        if (!saved) return;
         if (onDone) onDone();
         toast('诊断包已导出', { tone: 'green' });
       } else {

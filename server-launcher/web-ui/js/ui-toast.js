@@ -16,7 +16,6 @@ export function toast(message, opts) {
   const o = opts || {};
   const tone = o.tone || 'green';
   const id = ++seq;
-  const dismiss = () => remove(node);
   const actions = [];
   if (o.action && o.action.label) {
     actions.push(el('button', {
@@ -39,6 +38,7 @@ export function toast(message, opts) {
       on: { click: dismiss },
     }, icon('x', 'i-sm')),
   ]);
+  function dismiss() { remove(node); }
 
   root.appendChild(node);
   while (root.children.length > MAX) remove(root.firstChild);

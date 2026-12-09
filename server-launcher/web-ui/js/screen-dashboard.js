@@ -1,6 +1,6 @@
 // 总览与控制台（UI_SPEC §6.2）：状态卡、连接卡、报错卡区、仪表占位、控制台
 import { el, icon, clear, mount, fmtMib } from './ui-kit.js';
-import { api, waitOperation } from './api-client.js';
+import { api, downloadUrl, waitOperation } from './api-client.js';
 import { createStepper } from './ui-stepper.js';
 import { createConsoleView } from './console-view.js';
 import { renderErrorCard } from './error-cards.js';
@@ -404,19 +404,14 @@ export function mountDashboard(container, ctx) {
       const op = await api.post('/diagnostics', {});
       const done = op.id ? await waitOperation(op.id) : op;
       if (done.status === 'succeeded' && done.result && done.result.download_id) {
-        diagnosticsDownload(done.result.download_id);
-        toast('诊断包已导出', { tone: 'green' });
+        const path = `/diagnostics/${encodeURIComponent(done.result.download_id)}/file`;
+        if (await downloadUrl(path, `TrainTripWorld-诊断包-${stamp()}.zip`)) {
+          toast('诊断包已导出', { tone: 'green' });
+        }
       } else {
         toast('诊断包没有生成', { tone: 'red' });
       }
     } catch (err) { toast(err.message || '导出失败', { tone: 'red' }); }
-  }
-
-  function diagnosticsDownload(id) {
-    const a = document.createElement('a');
-    a.href = `/api/diagnostics/${encodeURIComponent(id)}/file`;
-    a.download = `TrainTripWorld-诊断包-${stamp()}.zip`;
-    document.body.appendChild(a); a.click(); a.remove();
   }
 
   function stamp() {

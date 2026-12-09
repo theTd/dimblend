@@ -1,5 +1,6 @@
 // REST 客户端：会话、CSRF、错误模型与上传（DESIGN §6 / §7 请求屏障）
 const PREFIX = '/api';
+export const desktop = Boolean(window.__TAURI_INTERNALS__);
 let csrfToken = null;
 let unauthorizedHandler = null;
 
@@ -19,6 +20,14 @@ export class ApiError extends Error {
 export function setCsrf(token) { csrfToken = token || null; }
 export function onUnauthorized(fn) { unauthorizedHandler = fn; }
 
+export async function invokeDesktop(command, args) {
+  try {
+    return await window.__TAURI__.core.invoke(command, args);
+  } catch (error) {
+    throw new ApiError(0, { error: typeof error === 'string' ? { message_zh: error } : error });
+  }
+}
+
 function headersFor(method, body, extra) {
   const h = Object.assign({ Accept: 'application/json' }, extra || {});
   if (body !== undefined) h['Content-Type'] = 'application/json';
@@ -29,24 +38,35 @@ function headersFor(method, body, extra) {
 
 async function request(method, path, body, options) {
   const opts = options || {};
-  const res = await fetch(PREFIX + path, {
-    method,
-    headers: headersFor(method, body, opts.headers),
-    body: body === undefined ? undefined : JSON.stringify(body),
-    credentials: 'same-origin',
-    cache: 'no-store',
-    signal: opts.signal,
-  });
-  const text = await res.text();
+  const headers = headersFor(method, body, opts.headers);
+  const encoded = body === undefined ? undefined : JSON.stringify(body);
+  let status, responseHeaders, text;
+  if (desktop) {
+    opts.signal?.throwIfAborted();
+    const res = await invokeDesktop('ttw_socket_request', {
+      request: { method, path: PREFIX + path, headers: Object.entries(headers) }, body: encoded,
+    });
+    opts.signal?.throwIfAborted();
+    ({ status, body: text } = res);
+    responseHeaders = new Headers(res.headers.filter(([name, value]) =>
+      name.length > 0 && !/[^!#$%&'*+\-.^_`|~0-9A-Za-z]/.test(name) && !/[^\t\x20-\x7e]/.test(value),
+    ));
+  } else {
+    const res = await fetch(PREFIX + path, {
+      method, headers, body: encoded, credentials: 'same-origin', cache: 'no-store', signal: opts.signal,
+    });
+    ({ status, headers: responseHeaders } = res);
+    text = await res.text();
+  }
   let data = null;
   if (text) {
     try { data = JSON.parse(text); } catch { data = null; }
   }
-  if (!res.ok) {
-    const err = new ApiError(res.status, data);
-    const retry = res.headers.get('Retry-After');
+  if (status < 200 || status >= 300) {
+    const err = new ApiError(status, data);
+    const retry = responseHeaders.get('Retry-After');
     if (retry) err.retryAfter = parseInt(retry, 10) || 0;
-    if (res.status === 401 && unauthorizedHandler) unauthorizedHandler(err);
+    if (status === 401 && unauthorizedHandler) unauthorizedHandler(err);
     throw err;
   }
   return data;
@@ -62,6 +82,7 @@ export const api = {
 
 // 单文件上传：PUT + 上传进度（XMLHttpRequest 才有 upload.progress）
 export function putPlanFile(planId, fileId, file, onProgress, signal) {
+  if (desktop) return Promise.reject(new Error('请用本机文件选择窗口或拖放导入。'));
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', `${PREFIX}/import/plans/${planId}/files/${encodeURIComponent(fileId)}`);
@@ -85,14 +106,20 @@ export function putPlanFile(planId, fileId, file, onProgress, signal) {
   });
 }
 
-export function downloadUrl(path) {
+export async function downloadUrl(path, filename) {
+  if (desktop) {
+    const match = /^\/diagnostics\/([^/]+)\/file$/.exec(path);
+    if (!match) throw new Error('诊断包地址无效');
+    return invokeDesktop('ttw_save_diagnostic', { id: decodeURIComponent(match[1]) });
+  }
   const a = document.createElement('a');
   a.href = PREFIX + path;
   a.rel = 'noopener';
-  a.download = '';
+  a.download = filename || '';
   document.body.appendChild(a);
   a.click();
   a.remove();
+  return true;
 }
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

@@ -69,13 +69,13 @@ export function mountAuth(container, ctx, kind, extra) {
 }
 
 function mountLocal(container, ctx, extra) {
-  const note = extra && extra.failed ? '这个一次性链接已经用过了或过期了，请从托盘重新打开面板。' : '';
+  const note = extra && extra.failed ? '这个一次性链接已经用过了或过期了，请从开服器获取新链接。' : '';
   const view = shell([
-    el('div', { class: 'auth-title', text: '请从开服器的托盘打开管理页' }),
+    el('div', { class: 'auth-title', text: '请从开服器进入管理页' }),
     el('div', { class: 'auth-desc', text: '为了安全，这个管理页只能从服务器那台电脑上打开，而且要用开服器生成的一次性链接。' }),
     el('div', { class: 'sunken stack' }, [
-      el('div', { class: 'row' }, [icon('info', 'i'), el('span', { text: 'Windows：右键右下角托盘里的开服器图标，点「打开面板」。' })]),
-      el('div', { class: 'row' }, [icon('terminal', 'i'), el('span', { text: 'Linux 无界面：在终端里找到开服器打印的网址，用浏览器打开。' })]),
+      el('div', { class: 'row' }, [icon('info', 'i'), el('span', { text: 'Windows 桌面模式：右键托盘里的开服器图标，点「打开主窗口」。' })]),
+      el('div', { class: 'row' }, [icon('terminal', 'i'), el('span', { text: '命令行模式：在终端里找到开服器打印的一次性链接，用浏览器打开。' })]),
     ]),
     note ? el('div', { class: 'field-error' }, [icon('alert-triangle', 'i-sm'), el('span', { text: note })]) : null,
     el('button', { class: 'btn btn-primary btn-lg btn-block', type: 'button', on: { click: () => location.reload() } }, '重新检测'),

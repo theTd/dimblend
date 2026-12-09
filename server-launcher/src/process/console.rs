@@ -34,6 +34,8 @@ struct History {
     lines: Ring<Arc<WsEvent>>,
     frames: Ring<Arc<WsEvent>>,
     state: Option<ServerState>,
+    #[cfg(windows)]
+    recent_error: Option<ErrorCard>,
     operations: HashMap<Uuid, (Operation, Option<Instant>)>,
 }
 
@@ -124,6 +126,19 @@ impl EventHub {
         self.inner.lock().unwrap().state.clone()
     }
 
+    #[cfg(windows)]
+    pub fn tray_status(&self) -> (crate::core::ServerPhase, Option<ErrorCard>) {
+        let history = self.inner.lock().unwrap();
+        let state = history
+            .state
+            .as_ref()
+            .expect("supervisor publishes initial state");
+        (
+            state.phase,
+            history.recent_error.clone().or_else(|| state.error.clone()),
+        )
+    }
+
     pub fn operation(&self, id: Uuid) -> Option<Operation> {
         let mut history = self.inner.lock().unwrap();
         history.prune_operations();
@@ -201,6 +216,15 @@ impl EventHub {
         match event.as_ref() {
             WsEvent::State { data, .. } => history.state = Some(data.clone()),
             WsEvent::Operation { data, .. } => {
+                #[cfg(windows)]
+                if let Some(failure) = &data.error {
+                    let error = &failure.error;
+                    history.recent_error = Some(super::errors::structured_card(&AppError {
+                        code: error.code.clone(),
+                        message_zh: error.message_zh.clone(),
+                        details: Box::new(error.details.clone()),
+                    }));
+                }
                 history.prune_operations();
                 let expires = (!matches!(
                     data.status,
@@ -216,6 +240,8 @@ impl EventHub {
                     .lines
                     .push(event.clone(), bytes, MAX_CONSOLE_LINES, MAX_CONSOLE_BYTES);
             }
+            #[cfg(windows)]
+            WsEvent::ErrorCard { data, .. } => history.recent_error = Some(data.clone()),
             _ => {}
         }
         let bytes = serde_json::to_vec(event.as_ref())
