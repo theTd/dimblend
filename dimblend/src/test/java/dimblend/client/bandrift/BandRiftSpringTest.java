@@ -323,6 +323,21 @@ class BandRiftSpringTest {
     }
 
     @Test
+    void glitchBlitStopsAtThreePercentWhileTheFlashContinues() {
+        assertTrue(BandRiftSpring.needsGlitchBlit(Math.nextUp(0.03)));
+        assertFalse(BandRiftSpring.needsGlitchBlit(0.03));
+        assertFalse(BandRiftSpring.needsGlitchBlit(Math.nextDown(0.03)));
+
+        BandRiftSpring spring = new BandRiftSpring();
+        spring.triggerBurst();
+        for (int frame = 0; frame < 19; frame++) {
+            spring.updateBurst(0.0, 0.0, 1.0 / 60.0);
+        }
+        assertFalse(BandRiftSpring.needsGlitchBlit(spring.burstIntensity()));
+        assertTrue(spring.flashIntensity() > BandRiftSpring.FLASH_DRAW_CUTOFF);
+    }
+
+    @Test
     void fogBlendConvergesOnTheTargetAndIgnoresBrokenTimeSteps() {
         double value = 0.0;
         for (int i = 0; i < 80; i++) {

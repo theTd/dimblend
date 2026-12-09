@@ -55,6 +55,9 @@ public final class RegionBoundaryWallProtector {
     }
 
     public static boolean isWallBlock(BlockState state) {
+        if (state.is(DimBlendRegistries.SEAM_WALL.getKey())) {
+            return true;
+        }
         Block block = state.getBlock();
         Block cached = cachedWall;
         if (cached != null) {

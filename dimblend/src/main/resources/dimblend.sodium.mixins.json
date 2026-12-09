@@ -6,8 +6,8 @@
   "minVersion": "0.8",
   "priority": 1500,
   "client": [
-    "ShaderLoaderProbeMixin",
-    "ShaderParserInjectionMixin",
+    "GlShaderRiftSourceMixin",
+    "ShaderChunkRendererRiftProgramsMixin",
     "DefaultShaderInterfaceRiftUniformsMixin",
     "SodiumWorldRendererAccessor"
   ],

@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Predicate;
 import javax.annotation.Nullable;
@@ -46,7 +47,7 @@ import org.slf4j.Logger;
  * generates {@value #MINI_BATCH_SIZE} chunks at a time ({@code MirageChunkGenerator.generate} costs
  * ~0.25-0.4 s for that many, against 20-30 s for a whole 218-chunk cap) and hands each finished
  * batch to the per-player send queue immediately, while the server thread sends at most
- * {@value #MAX_SENDS_PER_TICK} payloads per tick — an entire mini-batch per tick. The player's
+ * {@value #MAX_SENDS_PER_TICK} payloads per tick subject to an outbound byte budget. The player's
  * view fills in from the seam outward instead of popping in after the last chunk of a giant
  * batch.</p>
  *
@@ -66,8 +67,12 @@ public final class MirageServerManager {
 
     /** Chunks per generation pass: small enough to land in the queue within a fifth of a second. */
     static final int MINI_BATCH_SIZE = 12;
-    /** A whole mini-batch leaves in one tick (50 ms) once it is generated. */
+    /** Bounds ready entries examined per tick, including stale deliveries. */
     static final int MAX_SENDS_PER_TICK = 12;
+    static final long MAX_SEND_BYTES_PER_TICK = 96L * 1024L;
+    static final long MAX_CACHE_BYTES = 48L * 1024L * 1024L;
+    private static final int PREFETCH_ROWS = 2;
+    private static final long PREFETCH_PAUSE_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
     static final int MULTIPLAYER_SEND_CAP = MAX_SENDS_PER_TICK / 2;
     static final int REQUEST_BURST = 16;
     private static final int REQUEST_REFILL_TICKS = 2;
@@ -98,9 +103,8 @@ public final class MirageServerManager {
             new MirageSchedulerQueue<>(MINI_BATCH_SIZE);
     private final Map<PlayerSideKey, PendingJob> pendingJobs = new HashMap<>();
     /**
-     * Item 9(b): independent cache-only order for the <em>next</em> seam, keyed by
-     * {@code (epoch, slabX, side)}. {@link #schedule} always drains first, so a real request can
-     * never wait behind a warm-up; this queue only runs when no player order can make progress.
+     * Independent cache-only order for the next seam, keyed by {@code (epoch, slabX, side)}.
+     * Player generation and ready deliveries take precedence over launching another warm-up.
      */
     private final MirageSchedulerQueue<SeamSideKey> prefetchSchedule =
             new MirageSchedulerQueue<>(MINI_BATCH_SIZE);
@@ -112,11 +116,11 @@ public final class MirageServerManager {
 
     /** Server-thread state. */
     private final Map<UUID, RequestBudget> requestBudgets = new HashMap<>();
-    private final LinkedHashSet<UUID> sendOrder = new LinkedHashSet<>();
 
-    /** Access-ordered LRU within a world session. */
-    private final LinkedHashMap<CacheKey, LinkedHashMap<MirageChunkKey, MirageChunkPayload>> cache =
-            new LinkedHashMap<>(8, 0.75f, true);
+    /** The worker publishes here; the server removes or rotates players under schedulerLock. */
+    private final LinkedHashSet<UUID> sendOrder = new LinkedHashSet<>();
+    private final EncodedCache cache = new EncodedCache(MAX_CACHE_BYTES);
+    private long lastPrefetchFinished = System.nanoTime() - PREFETCH_PAUSE_NANOS;
 
     MirageServerManager() {
     }
@@ -193,102 +197,84 @@ public final class MirageServerManager {
                 ? player.getZ() : request.centerChunkZ() * 16.0 + 8.0;
         boolean primary = (eyeX < slabX && request.side() == MirageChunkKey.WEST_BAND_INTO_EAST)
                 || (eyeX >= slabX && request.side() == MirageChunkKey.EAST_BAND_INTO_WEST);
+        targets.removeIf(key -> received.get(MirageGapRequestPayload.bitIndex(
+                key.row(), key.chunkZ() - request.centerChunkZ())));
+        List<MirageChunkKey> ordered = orderKeysForStreaming(targets, slabX, request.side(), eyeX, eyeZ);
+        List<MirageChunkKey> prefetch = primary
+                ? nextPrefetchTargets(player, level, layout, bandSize, request) : List.of();
         synchronized (this.schedulerLock) {
-            targets.removeIf(key -> received.get(MirageGapRequestPayload.bitIndex(
-                    key.row(), key.chunkZ() - request.centerChunkZ())));
-            var ordered = orderKeysForStreaming(targets, slabX, request.side(), eyeX, eyeZ);
-            Map<MirageChunkKey, MirageChunkPayload> hits = this.cached(new CacheKey(stamp.epoch(), seamId), ordered);
-            List<MirageChunkKey> missing = ordered.stream().filter(key -> !hits.containsKey(key)).toList();
+            List<MirageChunkPayload> hits = new ArrayList<>();
+            Set<MirageChunkKey> missing = new LinkedHashSet<>();
+            collectCacheHits(ordered, hits, missing);
             PlayerQueue queue = this.queues.computeIfAbsent(channel,
                     ignored -> new PlayerStream(stamp, new PlayerQueue())).queue();
             queue.retarget(seamId, ordered);
-            queue.enqueueBatch(seamId, hits.values());
-            this.sendOrder.add(playerId);
-            // Before the cache-hit early return: a fully cached current seam is exactly when the
-            // worker is free, and a seam that is already ready must still warm the next one.
-            if (primary) {
-                this.prefetchNext(player, level, rotating, layout, bandSize, stamp, request);
-            }
+            queue.enqueueBatch(seamId, hits);
+            this.refreshSendOrder(playerId);
             if (missing.isEmpty()) {
                 this.schedule.remove(channel);
                 this.pendingJobs.remove(channel);
-                return;
+            } else {
+                this.pendingJobs.put(channel, new PendingJob(stamp, seamId, level, rotating, Set.copyOf(missing)));
+                this.schedule.submit(channel, seamId, primary, missing);
             }
-            this.pendingJobs.put(channel, new PendingJob(stamp, seamId, level, rotating, Set.copyOf(missing)));
-            this.schedule.submit(channel, seamId, primary, missing);
-            this.ensureWorkerStarted();
-            this.schedulerLock.notifyAll();
+            if (!prefetch.isEmpty()) {
+                this.submitPrefetch(level, rotating, stamp, prefetch);
+            }
+            if (!this.schedule.isEmpty() || !this.prefetchSchedule.isEmpty()) {
+                this.ensureWorkerStarted();
+                this.schedulerLock.notifyAll();
+            }
         }
     }
 
-    /**
-     * Item 9(b): warms the <em>next</em> seam's near-wall cap into the same per-seam cache, so a
-     * train crossing region after region finds the next tableau mostly generated already.
-     *
-     * <p>One region ahead, in the direction of travel (the same side as the request):
-     * {@code slabX ± bandSize}, with a {@code long} overflow guard and the same
-     * {@code BandSeam.ownsSeamColumn} the real path uses. An open boundary whose two lanes are the
-     * same name is skipped — there is no tableau to draw there. The footprint is the full cap
-     * {@code capShape(0, rd)} at this player's effective render distance (the same clamp the
-     * ChunkMap applies), keeping the request's centre Z and the depth/chord clamps.</p>
-     *
-     * <p>The order is an independent {@code SeamSideKey} queue at prefetch priority and is
-     * cache-only: nothing is sent, no ticket is created, no chunk is loaded, the protocol is
-     * unchanged. A cache hit in this method returns through the original send path on the next
-     * real request.</p>
-     */
-    private void prefetchNext(ServerPlayer player, ServerLevel level, RotatingChunkGenerator rotating,
-                              BandLayout layout, int bandSize, DeliveryStamp stamp,
-                              MirageRequestPayload request) {
-        // The current seam's own work is already scheduled by the caller; this only warms the one
-        // beyond it. Both directions are warmed as the client requests its near side.
+    private void collectCacheHits(List<MirageChunkKey> ordered, List<MirageChunkPayload> hits,
+            Set<MirageChunkKey> missing) {
+        for (MirageChunkKey key : ordered) {
+            MirageChunkPayload payload = this.cache.get(key);
+            if (payload == null) {
+                missing.add(key);
+            } else {
+                hits.add(payload);
+            }
+        }
+    }
+
+    private static List<MirageChunkKey> nextPrefetchTargets(ServerPlayer player, ServerLevel level,
+            BandLayout layout, int bandSize, MirageRequestPayload request) {
         OptionalInt next = nextPrefetchSlab(request.slabX(), request.side(), bandSize);
-        if (next.isEmpty()) {
-            return;
+        if (next.isEmpty() || !BandSeam.ownsSeamColumn(layout, bandSize, next.getAsInt())) {
+            return List.of();
         }
-        int nextSlabX = next.getAsInt();
-        if (!BandSeam.ownsSeamColumn(layout, bandSize, nextSlabX)) {
-            return;
-        }
-        int nextRegion = Math.floorDiv(nextSlabX, bandSize);
-        String nextWestLane = BandLayout.laneName(layout.delegate(nextRegion - 1));
-        String nextEastLane = BandLayout.laneName(layout.delegate(nextRegion));
-        if (nextWestLane.equals(nextEastLane)) {
-            return; // open boundary: the next seam has no far band to paint
-        }
-        int rd = Math.max(2, Math.min(player.requestedViewDistance(),
-                level.getServer().getPlayerList().getViewDistance()));
+        int rd = Math.min(player.requestedViewDistance(), level.getServer().getPlayerList().getViewDistance());
+        return prefetchTargets(next.getAsInt(), request.side(), request.centerChunkZ(), Math.max(2, rd));
+    }
+
+    /** Warm only the two certification rows of the full cap, preserving its width at each row. */
+    static List<MirageChunkKey> prefetchTargets(int slabX, byte side, int centerChunkZ, int rd) {
         MirageCapGeometry.CapShape shape = MirageCapGeometry.capShape(0.0, rd);
-        int nextDepthX = Math.min(shape.depthX(), MAX_DEPTH_X);
-        int nextHalfWidthZ = Math.min(shape.halfWidthZ(), MAX_HALF_WIDTH_Z);
-        List<MirageChunkKey> targets = targetKeys(nextSlabX, request.side(),
-                request.centerChunkZ(), nextDepthX, nextHalfWidthZ);
-        if (targets.isEmpty()) {
-            return;
-        }
-        long nextSeamId = seamId(nextSlabX, request.side());
-        SeamSideKey channel = new SeamSideKey(stamp.epoch(), nextSlabX, request.side());
-        Map<MirageChunkKey, MirageChunkPayload> hits =
-                this.cached(new CacheKey(stamp.epoch(), nextSeamId), targets);
-        List<MirageChunkKey> missing = targets.stream().filter(key -> !hits.containsKey(key)).toList();
-        PrefetchJob job = this.prefetchJobs.get(channel);
-        if (job == null) {
-            job = new PrefetchJob(stamp.epoch(), nextSeamId, level, rotating);
-            this.prefetchJobs.put(channel, job);
-        }
-        job.owners().add(stamp.playerId());
-        this.prefetchDemand.put(channel, level.getServer().getTickCount());
+        List<MirageChunkKey> targets = targetKeys(slabX, side, centerChunkZ,
+                shape.depthX(), shape.halfWidthZ(), PREFETCH_ROWS);
+        return orderKeysForStreaming(targets, slabX, side, slabX + 0.5, centerChunkZ * 16.0 + 8.0);
+    }
+
+    private void submitPrefetch(ServerLevel level, RotatingChunkGenerator rotating, DeliveryStamp stamp,
+            List<MirageChunkKey> ordered) {
+        MirageChunkKey first = ordered.getFirst();
+        long nextSeamId = seamId(first.slabX(), first.side());
+        SeamSideKey channel = new SeamSideKey(stamp.epoch(), first.slabX(), first.side());
+        List<MirageChunkKey> missing = ordered.stream().filter(key -> this.cache.get(key) == null).toList();
         if (missing.isEmpty()) {
             this.prefetchSchedule.remove(channel);
             this.prefetchJobs.remove(channel);
             this.prefetchDemand.remove(channel);
             return;
         }
-        this.prefetchSchedule.submit(channel, nextSeamId, false,
-                orderKeysForStreaming(missing, nextSlabX, request.side(),
-                        nextSlabX + 0.5, (request.centerChunkZ() << 4) + 8.0));
-        this.ensureWorkerStarted();
-        this.schedulerLock.notifyAll();
+        PrefetchJob job = this.prefetchJobs.computeIfAbsent(channel,
+                ignored -> new PrefetchJob(stamp.epoch(), nextSeamId, level, rotating));
+        job.owners().add(stamp.playerId());
+        this.prefetchDemand.put(channel, level.getServer().getTickCount());
+        this.prefetchSchedule.submit(channel, nextSeamId, false, missing);
     }
 
     /**
@@ -317,22 +303,14 @@ public final class MirageServerManager {
 
     /** Worker thread: takes one mini-batch at a time until it has nothing left to generate. */
     private void workerLoop() {
+        var halo = new MirageChunkGenerator.HaloCache();
+        var scratch = new MirageSectionCodec.EncodeScratch();
         try {
-            while (true) {
-                Work work = this.nextWork();
-                if (work == null) {
-                    return; // interrupted: the server is going away
-                }
-                List<MirageChunkPayload> generated;
-                try {
-                    generated = MirageChunkGenerator.generate(work.level(), work.rotating(), work.keys());
-                } catch (RuntimeException failure) {
-                    LOGGER.warn("mirage generation failed for seam {}: {}", work.seamId(), failure.toString());
-                    generated = List.of();
-                }
-                this.publishBatch(work, generated);
+            while (this.runNextBatch(halo, scratch)) {
+                // The batch frame releases its live ServerLevel before the next wait.
             }
         } finally {
+            halo.clear();
             // Let a later request start a fresh thread instead of parking on a dead one.
             synchronized (this.schedulerLock) {
                 if (this.worker == Thread.currentThread()) {
@@ -342,6 +320,26 @@ public final class MirageServerManager {
         }
     }
 
+    private boolean runNextBatch(MirageChunkGenerator.HaloCache halo, MirageSectionCodec.EncodeScratch scratch) {
+        Work work = this.nextWork(halo);
+        if (work == null) {
+            return false;
+        }
+        List<MirageChunkPayload> generated;
+        try {
+            generated = MirageChunkGenerator.generate(work.level(), work.rotating(), work.keys(),
+                    halo, work.epoch(), () -> work.epoch() != this.epoch.get(), scratch);
+        } catch (RuntimeException failure) {
+            LOGGER.warn("mirage generation failed for seam {}: {}", work.seamId(), failure.toString());
+            generated = List.of();
+        }
+        this.publishBatch(work, generated);
+        if (work.epoch() != this.epoch.get()) {
+            halo.clear();
+        }
+        return true;
+    }
+
     private void publishBatch(Work work, List<MirageChunkPayload> generated) {
         synchronized (this.schedulerLock) {
             if (work.epoch() != this.epoch.get()) {
@@ -349,7 +347,10 @@ public final class MirageServerManager {
             }
             Set<MirageChunkKey> failed = new HashSet<>(work.keys());
             for (MirageChunkPayload payload : generated) failed.remove(payload.key());
-            if (!generated.isEmpty()) this.store(new CacheKey(work.epoch(), work.seamId()), generated);
+            generated.forEach(this.cache::put);
+            if (work.stamp() == null) {
+                this.lastPrefetchFinished = System.nanoTime();
+            }
             // Other players may have requested the same keys while this mini-batch was running.
             // Each recipient uses its own stamp. A reconnect must issue a fresh cache lookup.
             // A prefetch batch (stamp == null) may feed every live stream of the same seam: it is
@@ -365,6 +366,7 @@ public final class MirageServerManager {
                         stream.queue().skipFailed(failed);
                         stream.queue().enqueueBatch(job.seamId(),
                                 generated.stream().filter(payload -> job.requested().contains(payload.key())).toList());
+                        this.refreshSendOrder(job.stamp().playerId());
                     }
                 }
             }
@@ -372,7 +374,7 @@ public final class MirageServerManager {
     }
 
     /** Pops the next mini-batch, parking on {@link #schedulerLock} while there is none. */
-    private Work nextWork() {
+    private Work nextWork(MirageChunkGenerator.HaloCache halo) {
         synchronized (this.schedulerLock) {
             while (true) {
                 if (Thread.currentThread().isInterrupted()) {
@@ -391,10 +393,13 @@ public final class MirageServerManager {
                     return new Work(job.stamp(), job.stamp().epoch(), batch.seamId(), job.level(),
                             job.rotating(), batch.keys());
                 }
-                // Only when no player order can make progress may the next-seam warm-up run, so a
-                // real request always beats a prefetch within one mini-batch.
-                MirageSchedulerQueue.Batch<SeamSideKey> prefetch =
-                        this.prefetchSchedule.takeNext(this::alreadyDoneLocked);
+                this.pendingJobs.keySet().removeIf(channel -> !this.schedule.contains(channel));
+                // Prefer demand and ready deliveries, and leave time between prefetch batches
+                // for live-world tasks using the same background executor.
+                long pauseLeft = PREFETCH_PAUSE_NANOS - (System.nanoTime() - this.lastPrefetchFinished);
+                boolean prefetchAllowed = this.sendOrder.isEmpty() && pauseLeft <= 0;
+                MirageSchedulerQueue.Batch<SeamSideKey> prefetch = prefetchAllowed
+                        ? this.prefetchSchedule.takeNext(this::alreadyDoneLocked) : null;
                 if (prefetch != null) {
                     PrefetchJob job = this.prefetchJobs.get(prefetch.channel());
                     if (job == null || job.seamId() != prefetch.seamId() || job.epoch() != this.epoch.get()) {
@@ -408,11 +413,15 @@ public final class MirageServerManager {
                 }
                 // Orders without any remaining key were dropped by the scheduler; prune their
                 // metadata so a later request starts from a clean slate.
-                this.pendingJobs.keySet().removeIf(channel -> !this.schedule.contains(channel));
                 this.prefetchJobs.keySet().removeIf(channel -> !this.prefetchSchedule.contains(channel));
                 this.prefetchDemand.keySet().removeIf(channel -> !this.prefetchJobs.containsKey(channel));
                 try {
-                    this.schedulerLock.wait();
+                    if (this.sendOrder.isEmpty() && !this.prefetchSchedule.isEmpty() && pauseLeft > 0) {
+                        TimeUnit.NANOSECONDS.timedWait(this.schedulerLock, pauseLeft);
+                    } else {
+                        halo.clear();
+                        this.schedulerLock.wait();
+                    }
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     return null;
@@ -424,67 +433,55 @@ public final class MirageServerManager {
 
     /** Only one worker selects batches, so its previous batch is already published here. */
     private boolean alreadyDoneLocked(MirageChunkKey key) {
-        Map<MirageChunkKey, MirageChunkPayload> group =
-                this.cache.get(new CacheKey(this.epoch.get(), seamId(key.slabX(), key.side())));
-        return group != null && group.containsKey(key);
+        return this.cache.get(key) != null;
     }
 
     /** Up to {@value #MAX_SENDS_PER_TICK} payloads per tick, round-robin over players. */
     @SubscribeEvent
     public void onServerTick(ServerTickEvent.Post event) {
         int now = event.getServer().getTickCount();
+        List<UUID> active;
         synchronized (this.schedulerLock) {
-            // Item 9(b): a warm-up whose demand stopped (player turned away, stopped or never
-            // reached the seam) must not keep the worker busy for a whole region.
-            List<SeamSideKey> stale = null;
-            for (Map.Entry<SeamSideKey, Integer> entry : this.prefetchDemand.entrySet()) {
+            var demand = this.prefetchDemand.entrySet().iterator();
+            while (demand.hasNext()) {
+                var entry = demand.next();
                 if (now - entry.getValue() > PREFETCH_TTL_TICKS) {
-                    if (stale == null) {
-                        stale = new ArrayList<>();
-                    }
-                    stale.add(entry.getKey());
+                    this.prefetchSchedule.remove(entry.getKey());
+                    this.prefetchJobs.remove(entry.getKey());
+                    demand.remove();
                 }
             }
-            if (stale != null) {
-                for (SeamSideKey channel : stale) {
-                    this.prefetchSchedule.remove(channel);
-                    this.prefetchJobs.remove(channel);
-                    this.prefetchDemand.remove(channel);
-                }
+            if (this.sendOrder.isEmpty()) {
+                return;
             }
-        }
-        if (this.sendOrder.isEmpty()) {
-            return;
+            active = List.copyOf(this.sendOrder);
         }
         MinecraftServer server = event.getServer();
-        List<UUID> active = new ArrayList<>();
-        synchronized (this.schedulerLock) {
-            for (UUID playerId : this.sendOrder) {
-                if (hasQueued(playerId, MirageChunkKey.WEST_BAND_INTO_EAST)
-                        || hasQueued(playerId, MirageChunkKey.EAST_BAND_INTO_WEST)) {
-                    active.add(playerId);
-                }
-            }
-        }
+        SendBudget budget = new SendBudget();
         Map<UUID, Boolean> westFirst = new HashMap<>();
-        dispatchRoundRobin(this.sendOrder, active, playerId -> {
+        dispatchRoundRobin(active, playerId -> {
             ServerPlayer player = server.getPlayerList().getPlayer(playerId);
             if (player == null) {
                 invalidatePlayer(playerId);
-                return false;
+                return true; // count stale players against the drain limit
             }
-            boolean west = westFirst.getOrDefault(playerId, (server.getTickCount() & 1) == 0);
+            boolean west = westFirst.getOrDefault(playerId, (now & 1) == 0);
             byte first = west ? MirageChunkKey.WEST_BAND_INTO_EAST : MirageChunkKey.EAST_BAND_INTO_WEST;
             byte second = west ? MirageChunkKey.EAST_BAND_INTO_WEST : MirageChunkKey.WEST_BAND_INTO_EAST;
-            if (!sendNext(player, first) && !sendNext(player, second)) {
+            QueuedSend send = this.takeSend(playerId, first, second, budget);
+            if (send == null) {
                 return false;
             }
+            MirageChunkKey key = send.payload().key();
+            if (this.sendIfCurrent(player, send.stamp(), key.slabX(), key.chunkZ(), send.payload())) {
+                budget.sent(send.bytes());
+            }
             westFirst.put(playerId, !west);
-            return true;
+            return true; // stale ready entries consume a slot too
         });
     }
 
-    static void dispatchRoundRobin(LinkedHashSet<UUID> order, List<UUID> active, Predicate<UUID> sendOne) {
+    static void dispatchRoundRobin(List<UUID> active, Predicate<UUID> drainOne) {
         int cap = active.size() == 1 ? MAX_SENDS_PER_TICK : MULTIPLAYER_SEND_CAP;
         int remaining = MAX_SENDS_PER_TICK;
         ArrayDeque<UUID> round = new ArrayDeque<>(active);
@@ -492,35 +489,67 @@ public final class MirageServerManager {
             int size = round.size();
             for (int j = 0; j < size && remaining > 0; j++) {
                 UUID playerId = round.removeFirst();
-                if (sendOne.test(playerId)) {
+                if (drainOne.test(playerId)) {
                     remaining--;
                     round.addLast(playerId);
-                    order.remove(playerId);
-                    order.add(playerId);
                 }
             }
         }
     }
 
-    private boolean hasQueued(UUID playerId, byte side) {
+    private PlayerStream readyStream(UUID playerId, byte side) {
         PlayerStream stream = this.queues.get(new PlayerSideKey(playerId, side));
-        return stream != null && stream.queue().queuedCount() > 0;
+        return stream != null && stream.queue().peek() != null ? stream : null;
     }
 
-    private boolean sendNext(ServerPlayer player, byte side) {
+    private void refreshSendOrder(UUID playerId) {
+        if (this.readyStream(playerId, MirageChunkKey.WEST_BAND_INTO_EAST) != null
+                || this.readyStream(playerId, MirageChunkKey.EAST_BAND_INTO_WEST) != null) {
+            this.sendOrder.add(playerId);
+        } else if (this.sendOrder.remove(playerId) && this.sendOrder.isEmpty()) {
+            this.schedulerLock.notifyAll();
+        }
+    }
+
+    QueuedSend takeSend(UUID playerId, byte first, byte second, SendBudget budget) {
         synchronized (this.schedulerLock) {
-            PlayerStream stream = this.queues.get(new PlayerSideKey(player.getUUID(), side));
+            PlayerStream stream = this.readyStream(playerId, first);
             if (stream == null) {
-                return false;
+                stream = this.readyStream(playerId, second);
             }
-            MirageChunkPayload payload;
-            while ((payload = stream.queue().poll()) != null) {
-                MirageChunkKey key = payload.key();
-                if (this.sendIfCurrent(player, stream.stamp(), key.slabX(), key.chunkZ(), payload)) {
-                    return true;
-                }
+            if (stream == null) {
+                return null;
             }
-            return false;
+            MirageChunkPayload payload = stream.queue().peek();
+            long bytes = payloadBytes(payload);
+            if (!budget.canSend(bytes)) {
+                return null;
+            }
+            stream.queue().poll();
+            this.refreshSendOrder(playerId);
+            if (this.sendOrder.contains(playerId)) {
+                this.sendOrder.addLast(playerId);
+            }
+            return new QueuedSend(stream.stamp(), payload, bytes);
+        }
+    }
+
+    /** Conservative payload body size, including VarInt and UTF-8 upper bounds. */
+    private static long payloadBytes(MirageChunkPayload payload) {
+        return 56L + payload.sections().length + 2L * payload.heightmap().length
+                + 5L * payload.emissive().length
+                + 3L * (payload.laneName().length() + payload.otherLaneName().length());
+    }
+
+    static final class SendBudget {
+        private long bytes;
+
+        boolean canSend(long payloadBytes) {
+            return this.bytes == 0 || this.bytes + payloadBytes <= MAX_SEND_BYTES_PER_TICK;
+        }
+
+        void sent(long payloadBytes) {
+            this.bytes += payloadBytes;
         }
     }
 
@@ -559,8 +588,8 @@ public final class MirageServerManager {
                     prefetch.remove();
                 }
             }
+            this.refreshSendOrder(playerId);
         }
-        this.sendOrder.remove(playerId);
         this.requestBudgets.remove(playerId);
     }
 
@@ -589,9 +618,10 @@ public final class MirageServerManager {
             this.prefetchDemand.clear();
             this.queues.clear();
             this.cache.clear();
+            this.sendOrder.clear();
+            this.schedulerLock.notifyAll();
         }
         this.requestBudgets.clear();
-        this.sendOrder.clear();
     }
 
     DeliveryStamp stamp(UUID playerId, ResourceKey<Level> levelKey) {
@@ -632,40 +662,16 @@ public final class MirageServerManager {
         return true;
     }
 
-    private Map<MirageChunkKey, MirageChunkPayload> cached(
-            CacheKey cacheKey, List<MirageChunkKey> targets) {
-        Map<MirageChunkKey, MirageChunkPayload> out = new LinkedHashMap<>();
-        Map<MirageChunkKey, MirageChunkPayload> group = this.cache.get(cacheKey);
-        if (group != null) {
-            for (MirageChunkKey key : targets) {
-                MirageChunkPayload payload = group.get(key);
-                if (payload != null) {
-                    out.put(key, payload);
-                }
-            }
-        }
-        return out;
-    }
-
-    private void store(CacheKey cacheKey, List<MirageChunkPayload> payloads) {
-        LinkedHashMap<MirageChunkKey, MirageChunkPayload> group =
-                this.cache.computeIfAbsent(cacheKey, ignored -> new LinkedHashMap<>());
-        for (MirageChunkPayload payload : payloads) {
-            group.put(payload.key(), payload);
-        }
-        while (group.size() > MAX_CHUNKS_PER_SEAM) {
-            group.pollFirstEntry();
-        }
-        while (this.cache.size() > MAX_CACHED_SEAMS) {
-            this.cache.pollFirstEntry();
-        }
+    private static List<MirageChunkKey> targetKeys(
+            int slabX, byte side, int centerChunkZ, int depthX, int halfWidthZ) {
+        return targetKeys(slabX, side, centerChunkZ, depthX, halfWidthZ, depthX);
     }
 
     private static List<MirageChunkKey> targetKeys(
-            int slabX, byte side, int centerChunkZ, int depthX, int halfWidthZ) {
-        int fromX = MirageCapGeometry.firstChunkX(slabX, side, depthX);
-        int toX = MirageCapGeometry.lastChunkX(slabX, side, depthX);
-        List<MirageChunkKey> keys = new ArrayList<>(depthX * (2 * halfWidthZ + 1));
+            int slabX, byte side, int centerChunkZ, int depthX, int halfWidthZ, int rows) {
+        int fromX = MirageCapGeometry.firstChunkX(slabX, side, rows);
+        int toX = MirageCapGeometry.lastChunkX(slabX, side, rows);
+        List<MirageChunkKey> keys = new ArrayList<>(rows * (2 * halfWidthZ + 1));
         for (int chunkX = fromX; chunkX <= toX; chunkX++) {
             for (int chunkZ = centerChunkZ - halfWidthZ; chunkZ <= centerChunkZ + halfWidthZ; chunkZ++) {
                 // Only the elliptical cap: the truncated corners are invisible at every angle, and
@@ -779,10 +785,15 @@ public final class MirageServerManager {
             }
         }
 
+        MirageChunkPayload peek() {
+            return remaining.isEmpty() ? null : ready.get(remaining.getFirst());
+        }
+
         MirageChunkPayload poll() {
-            if (remaining.isEmpty()) return null;
-            MirageChunkPayload payload = ready.remove(remaining.getFirst());
-            if (payload != null) remaining.removeFirst();
+            MirageChunkPayload payload = peek();
+            if (payload != null) {
+                ready.remove(remaining.removeFirst());
+            }
             return payload;
         }
 
@@ -797,10 +808,83 @@ public final class MirageServerManager {
     record DeliveryStamp(UUID playerId, long generation, ResourceKey<Level> levelKey, long epoch) {
     }
 
-    private record PlayerStream(DeliveryStamp stamp, PlayerQueue queue) {
+    record PlayerStream(DeliveryStamp stamp, PlayerQueue queue) {
     }
 
-    private record CacheKey(long epoch, long seamId) {
+    record QueuedSend(DeliveryStamp stamp, MirageChunkPayload payload, long bytes) {
+    }
+
+    /** Counts owned payload arrays across all seams. Callers hold schedulerLock. */
+    static final class EncodedCache {
+        private final long maxBytes;
+        private final LinkedHashMap<MirageChunkKey, MirageChunkPayload> payloads = new LinkedHashMap<>();
+        private final LinkedHashMap<Long, LinkedHashSet<MirageChunkKey>> seams =
+                new LinkedHashMap<>(MAX_CACHED_SEAMS, 0.75f, true);
+        private long bytes;
+
+        EncodedCache(long maxBytes) {
+            this.maxBytes = maxBytes;
+        }
+
+        MirageChunkPayload get(MirageChunkKey key) {
+            MirageChunkPayload payload = this.payloads.get(key);
+            if (payload != null) {
+                this.seams.get(seamId(key.slabX(), key.side())); // refresh seam LRU
+            }
+            return payload;
+        }
+
+        void put(MirageChunkPayload payload) {
+            MirageChunkKey key = payload.key();
+            long weight = weight(payload);
+            if (weight > this.maxBytes) {
+                return;
+            }
+            LinkedHashSet<MirageChunkKey> group = this.seams.computeIfAbsent(
+                    seamId(key.slabX(), key.side()), ignored -> new LinkedHashSet<>());
+            if (group.remove(key)) {
+                this.removePayload(key);
+            }
+            group.add(key);
+            this.payloads.put(key, payload);
+            this.bytes += weight;
+            if (group.size() > MAX_CHUNKS_PER_SEAM) {
+                this.removePayload(group.removeFirst());
+            }
+            if (this.seams.size() > MAX_CACHED_SEAMS) {
+                this.seams.pollFirstEntry().getValue().forEach(this::removePayload);
+            }
+            while (this.bytes > this.maxBytes) {
+                MirageChunkKey oldest = this.payloads.firstEntry().getKey();
+                long oldestSeam = seamId(oldest.slabX(), oldest.side());
+                // computeIfPresent would touch the access order. Get this group via its entry.
+                for (var iterator = this.seams.entrySet().iterator(); iterator.hasNext();) {
+                    var entry = iterator.next();
+                    if (entry.getKey() == oldestSeam) {
+                        entry.getValue().remove(oldest);
+                        if (entry.getValue().isEmpty()) {
+                            iterator.remove();
+                        }
+                        break;
+                    }
+                }
+                this.removePayload(oldest);
+            }
+        }
+
+        private void removePayload(MirageChunkKey key) {
+            this.bytes -= weight(this.payloads.remove(key));
+        }
+
+        private static long weight(MirageChunkPayload payload) {
+            return payload.sections().length + 2L * payload.heightmap().length + 4L * payload.emissive().length;
+        }
+
+        void clear() {
+            this.seams.clear();
+            this.payloads.clear();
+            this.bytes = 0;
+        }
     }
 
     private static final class RequestBudget {

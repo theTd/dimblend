@@ -1,6 +1,8 @@
 package dimblend.mirage;
 
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -118,10 +120,29 @@ public final class MirageSectionCodec {
     public record Encoded(byte[] sections, short[] heightmap, int[] emissive) {
     }
 
+    /** Reused by the generation worker. Only finished arrays leave the encoder. */
+    static final class EncodeScratch {
+        private final short[] indices = new short[SECTION_BLOCKS];
+        private final IntArrayList palette = new IntArrayList();
+        private final IntArrayList emissive = new IntArrayList();
+        private final Map<BlockState, Integer> paletteIndex = new HashMap<>();
+    }
+
     /** Reads a chunk's non-air sections, quart biomes, WORLD_SURFACE heightmap and emissive list. */
     public static Encoded encodeChunk(ProtoChunk chunk, Registry<Biome> biomes) {
+        return encodeChunk(chunk, biomes, new EncodeScratch());
+    }
+
+    static Encoded encodeChunk(ProtoChunk chunk, Registry<Biome> biomes, EncodeScratch scratch) {
         int minSectionY = chunk.getMinSection();
         int sectionCount = chunk.getSectionsCount();
+        int nonAirSections = 0;
+        for (LevelChunkSection section : chunk.getSections()) {
+            if (!section.hasOnlyAir()) {
+                nonAirSections++;
+            }
+        }
+        Writer raw = beginBlob(minSectionY, sectionCount, nonAirSections);
         // Decoration rewrote the surface after the FEATURES prime; re-prime from the final
         // blocks so the client's cheap sky term matches what it renders.
         Heightmap.primeHeightmaps(chunk, java.util.EnumSet.of(Heightmap.Types.WORLD_SURFACE));
@@ -133,10 +154,8 @@ public final class MirageSectionCodec {
             }
         }
 
-        int minBuildY = minSectionY << 4;
-        List<Section> sections = new ArrayList<>();
-        List<Integer> emissive = new ArrayList<>();
-        Map<BlockState, Integer> paletteIndex = new HashMap<>();
+        scratch.emissive.clear();
+        Map<BlockState, Integer> paletteIndex = scratch.paletteIndex;
         List<Integer> biomePaletteList = new ArrayList<>();
         Map<Integer, Integer> biomeIndexById = new HashMap<>();
         short[] biomeIndices = new short[sectionCount * BIOME_CELLS_PER_SECTION];
@@ -170,8 +189,9 @@ public final class MirageSectionCodec {
                 continue;
             }
             paletteIndex.clear();
-            List<Integer> palette = new ArrayList<>();
-            short[] indices = new short[SECTION_BLOCKS];
+            IntArrayList palette = scratch.palette;
+            palette.clear();
+            short[] indices = scratch.indices;
             for (int y = 0; y < 16; y++) {
                 for (int z = 0; z < 16; z++) {
                     for (int x = 0; x < 16; x++) {
@@ -192,30 +212,22 @@ public final class MirageSectionCodec {
                         indices[(y << 8) | (z << 4) | x] = (short) index;
                         int light = state.getLightEmission();
                         if (light > 0) {
-                            int worldY = minBuildY + (sectionIndex << 4) + y;
-                            emissive.add((((worldY - minBuildY) & 0xFFFF) << 12)
+                            int relativeY = (sectionIndex << 4) + y;
+                            scratch.emissive.add(((relativeY & 0xFFFF) << 12)
                                     | ((x & 15) << 8) | ((z & 15) << 4) | (light & 15));
                         }
                     }
                 }
             }
-            int[] paletteArray = new int[palette.size()];
-            for (int i = 0; i < paletteArray.length; i++) {
-                paletteArray[i] = palette.get(i);
-            }
-            sections.add(new Section(sectionIndex, paletteArray, indices));
-        }
-        int[] emissiveArray = new int[emissive.size()];
-        for (int i = 0; i < emissiveArray.length; i++) {
-            emissiveArray[i] = emissive.get(i);
+            writeSection(raw, sectionIndex, palette.elements(), palette.size(), indices);
         }
         int[] biomePalette = new int[biomePaletteList.size()];
         for (int i = 0; i < biomePalette.length; i++) {
             biomePalette[i] = biomePaletteList.get(i);
         }
-        return new Encoded(
-                encodeRaw(minSectionY, sectionCount, sections, biomePalette, biomeIndices),
-                heightmap, emissiveArray);
+        writeBiomes(raw, biomePalette, biomeIndices);
+        int[] emissive = Arrays.copyOf(scratch.emissive.elements(), scratch.emissive.size());
+        return new Encoded(deflate(raw.toByteArray()), heightmap, emissive);
     }
 
     /** Deflated block-section blob with no quart biomes (v1 semantics, still v2 on the wire). */
@@ -243,20 +255,34 @@ public final class MirageSectionCodec {
                         + " out of range " + biomePalette.length);
             }
         }
-        Writer raw = new Writer(64 + sections.size() * 256);
+        Writer raw = beginBlob(minSectionY, sectionCount, sections.size());
+        for (Section section : sections) {
+            writeSection(raw, section.sectionIndex(), section.palette(), section.palette().length, section.indices());
+        }
+        writeBiomes(raw, biomePalette, biomeIndices);
+        return deflate(raw.toByteArray());
+    }
+
+    private static Writer beginBlob(int minSectionY, int sectionCount, int nonAirSections) {
+        Writer raw = new Writer(64 + nonAirSections * 256);
         raw.writeInt(MAGIC);
         raw.writeByte(VERSION);
         raw.writeZigZagVarInt(minSectionY);
         raw.writeVarInt(sectionCount);
-        raw.writeVarInt(sections.size());
-        for (Section section : sections) {
-            raw.writeVarInt(section.sectionIndex());
-            raw.writeVarInt(section.palette().length);
-            for (int id : section.palette()) {
-                raw.writeVarInt(id);
-            }
-            raw.writeRuns(section.indices());
+        raw.writeVarInt(nonAirSections);
+        return raw;
+    }
+
+    private static void writeSection(Writer raw, int sectionIndex, int[] palette, int size, short[] indices) {
+        raw.writeVarInt(sectionIndex);
+        raw.writeVarInt(size);
+        for (int i = 0; i < size; i++) {
+            raw.writeVarInt(palette[i]);
         }
+        raw.writeRuns(indices);
+    }
+
+    private static void writeBiomes(Writer raw, int[] biomePalette, short[] biomeIndices) {
         // An empty palette means "no biomes": nothing follows, and the client falls back to the
         // level tint (exactly what a v1 blob does).
         raw.writeVarInt(biomePalette.length);
@@ -266,7 +292,6 @@ public final class MirageSectionCodec {
             }
             raw.writeRuns(biomeIndices);
         }
-        return deflate(raw.toByteArray());
     }
 
     /** Inverse of {@link #encodeRaw(int, int, List, int[], short[])}; accepts v1 and v2 blobs. */

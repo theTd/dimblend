@@ -8,7 +8,8 @@ import java.util.function.Consumer;
  * <p>The payload class lives in common code and must load on a dedicated server; importing
  * {@code dimblend.client.*} from it would drag client-only classes into that classloader. The
  * client module therefore installs its consumer here at startup, and the server-side registration
- * path only ever touches this holder.</p>
+ * path only ever touches this holder. The client sink takes the raw payload and queues decoding
+ * after checking the current level and request range.</p>
  */
 public final class MirageClientReceiver {
     private static final Consumer<MirageChunkPayload> IGNORE = payload -> {

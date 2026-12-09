@@ -92,15 +92,8 @@ public final class SodiumRiftShaderSource {
             // One aperture against the already-resolved hit point: (x = 1 inside, y = torn-edge metric).
             // Both apertures get the same hit point, the same fracture field and the same vocabulary, so the
             // player's half-size peephole and the train's full doorway read as two holes in one tear.
-            vec2 dimblendRiftHole(vec2 hitYZ, vec3 hitW, float wobble, float open, float glitch,
-                                  vec2 centre, vec2 radii, float seconds) {
-                if (open <= 0.002) {
-                    return vec2(0.0, 1.0);
-                }
-                float radial = length((hitYZ - centre) / radii);
-                if (radial >= 1.15) {
-                    return vec2(0.0, 1.0);
-                }
+            vec2 dimblendRiftHole(float radial, vec3 hitW, float wobble, float open, float glitch,
+                                  float seconds) {
                 float solidScale = smoothstep(0.20, 0.95, open);
                 float solidEdge = solidScale * (0.74 + 0.38 * wobble);
                 if (radial < solidEdge) {
@@ -138,15 +131,24 @@ public final class SodiumRiftShaderSource {
                 }
                 vec3 hitRel = dir * tPlane;
                 vec2 radiiA = max(u_RiftRadii.yz, vec2(1e-3));
-                vec2 radiiB = radiiA * max(u_RiftRadii.x, 1e-3);
+                vec2 radiiB = max(radiiA * max(u_RiftRadii.x, 1e-3), vec2(1e-3));
+                vec2 dA = (hitRel.yz - u_RiftCenter.yz) / radiiA;
+                vec2 dB = (hitRel.yz - u_RiftPlane.yz) / radiiB;
+                float radialSqA = dot(dA, dA);
+                float radialSqB = dot(dB, dB);
+                bool inA = u_RiftCenter.w > 0.002 && radialSqA < 1.15 * 1.15;
+                bool inB = u_RiftCenter.x > 0.002 && radialSqB < 1.15 * 1.15;
+                if (!inA && !inB) {
+                    return vec2(0.0);
+                }
                 // World-locked 1/8-block voxel point right on the stationary mask plane.
                 vec3 hitW = floor((hitRel + u_RiftCam.xyz) * 8.0) * 0.125;
                 float wobble = dimblendRiftWobble(hitW, u_RiftStyle.w);
                 float glitch = clamp(u_RiftRadii.w, 0.0, 0.35);
-                vec2 primary = dimblendRiftHole(hitRel.yz, hitW, wobble, u_RiftCenter.w, glitch,
-                                                u_RiftCenter.yz, radiiA, u_RiftStyle.w);
-                vec2 secondary = dimblendRiftHole(hitRel.yz, hitW, wobble, u_RiftCenter.x, glitch,
-                                                  u_RiftPlane.yz, radiiB, u_RiftStyle.w);
+                vec2 primary = inA ? dimblendRiftHole(sqrt(radialSqA), hitW, wobble, u_RiftCenter.w, glitch,
+                                                     u_RiftStyle.w) : vec2(0.0, 1.0);
+                vec2 secondary = inB ? dimblendRiftHole(sqrt(radialSqB), hitW, wobble, u_RiftCenter.x, glitch,
+                                                       u_RiftStyle.w) : vec2(0.0, 1.0);
                 if (max(primary.x, secondary.x) < 0.5) {
                     return vec2(0.0);
                 }
@@ -178,10 +180,10 @@ public final class SodiumRiftShaderSource {
             """;
 
     private static final String FRAGMENT_MAIN_PREFIX = """
-                vec2 dimblendRift = dimblendEvalRift(v_WorldRel);
+                vec2 dimblendRift = vec2(0.0);
                 // Retain ordinary terrain, including the wall, outside the certified seam strip.
                 bool dimblendCovered = v_WorldRel.z >= u_RiftStyle.x && v_WorldRel.z < u_RiftStyle.y;
-                if (u_RiftMode != 0 && (u_RiftMode != 1 || dimblendCovered)) {
+                if (u_RiftMode >= 1 && u_RiftMode <= 4 && (u_RiftMode != 1 || dimblendCovered)) {
                     // A chunk section whose west face lies on the mask plane interpolates
                     // v_WorldRel by a few ULP either way, so that wall leaked into the wrong pass
                     // and wrote depth over the mirage and sky. The section centre is flat: read the
@@ -192,6 +194,12 @@ public final class SodiumRiftShaderSource {
                     bool dimblendNear = abs(dimblendSecDiff) >= 7.5
                             ? (dimblendSecDiff < 0.0)
                             : (v_WorldRel.x * u_RiftPlane.x < u_RiftPlane.w);
+                    // Each mode can discard the wrong side regardless of the aperture result.
+                    bool dimblendKeepNear = u_RiftMode == 1 || u_RiftMode == 4;
+                    if (dimblendNear != dimblendKeepNear) {
+                        discard;
+                    }
+                    dimblendRift = dimblendEvalRift(v_WorldRel);
                     if (!dimblendRiftKeeps(u_RiftMode, dimblendNear, dimblendRift.x > 0.5)) {
                         discard;
                     }
@@ -231,7 +239,11 @@ public final class SodiumRiftShaderSource {
 
     /** True when the vertex position anchor (or gl_Position anchor inside main) is present. */
     public static boolean hasVertexPositionAnchor(String source) {
-        return source.contains(VERTEX_POSITION_ANCHOR) || findMainAnchor(source, "gl_Position") >= 0;
+        return hasPrimaryVertexAnchor(source) || findMainAnchor(source, "gl_Position") >= 0;
+    }
+
+    static boolean hasPrimaryVertexAnchor(String source) {
+        return source.contains(VERTEX_POSITION_ANCHOR);
     }
 
     /** True when the fragment fog anchor (rim tint) is present. */

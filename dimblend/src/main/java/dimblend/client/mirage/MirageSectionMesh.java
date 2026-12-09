@@ -2,12 +2,13 @@ package dimblend.client.mirage;
 
 import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.VertexBuffer;
+import java.util.function.Consumer;
 import javax.annotation.Nullable;
+import net.minecraft.world.phys.AABB;
 
 /**
- * GPU buffers of one mirage section: up to three {@link VertexBuffer}s (solid / cutout /
- * translucent) holding {@code DefaultVertexFormat.BLOCK} geometry in section-local 0..16 space,
- * plus the section origin the shader adds through {@code u_MirageOrigin}.
+ * GPU buffers of one mirage column: up to three {@link VertexBuffer}s (solid / cutout /
+ * translucent) in column-local coordinates, plus the origin the shader adds.
  *
  * <p>Every upload follows the POC crash rule: {@code vbo.bind(); vbo.upload(mesh); unbind();}.
  * {@code upload} closes the {@link MeshData} (and therefore its {@code ByteBufferBuilder.Result}),
@@ -25,12 +26,14 @@ public final class MirageSectionMesh {
     private final int originX;
     private final int originY;
     private final int originZ;
+    private final AABB bounds;
     private final VertexBuffer[] buffers = new VertexBuffer[LAYERS];
 
-    MirageSectionMesh(int originX, int originY, int originZ) {
+    MirageSectionMesh(int originX, int originY, int originZ, @Nullable AABB bounds) {
         this.originX = originX;
         this.originY = originY;
         this.originZ = originZ;
+        this.bounds = bounds;
     }
 
     public int originX() {
@@ -51,35 +54,33 @@ public final class MirageSectionMesh {
     }
 
     public boolean hasAny() {
+        return layerCount() != 0;
+    }
+
+    int layerCount() {
+        int count = 0;
         for (VertexBuffer buffer : this.buffers) {
-            if (buffer != null) {
-                return true;
-            }
+            if (buffer != null) count++;
         }
-        return false;
+        return count;
+    }
+
+    @Nullable
+    AABB bounds() {
+        return this.bounds;
     }
 
     public boolean has(int layer) {
         return this.buffers[layer] != null;
     }
 
-    /** Uploads one rebuilt layer; a null mesh clears that layer. Render thread only. */
-    void accept(int layer, @Nullable MeshData mesh) {
-        VertexBuffer existing = this.buffers[layer];
-        if (mesh == null) {
-            if (existing != null) {
-                existing.close();
-                this.buffers[layer] = null;
-            }
-            return;
-        }
-        if (existing == null) {
-            existing = new VertexBuffer(VertexBuffer.Usage.STATIC);
-            this.buffers[layer] = existing;
-        }
-        existing.bind();
+    /** Uploads one layer into a replacement column. Render thread only. */
+    void upload(int layer, MeshData mesh) {
+        VertexBuffer buffer = new VertexBuffer(VertexBuffer.Usage.STATIC);
+        this.buffers[layer] = buffer;
+        buffer.bind();
         try {
-            existing.upload(mesh);
+            buffer.upload(mesh);
         } finally {
             VertexBuffer.unbind();
         }
@@ -102,11 +103,15 @@ public final class MirageSectionMesh {
 
     /** Releases every buffer. Render thread only; safe to call twice. */
     public void close() {
+        retire(VertexBuffer::close);
+    }
+
+    void retire(Consumer<VertexBuffer> disposal) {
         for (int i = 0; i < LAYERS; i++) {
             VertexBuffer buffer = this.buffers[i];
             if (buffer != null) {
-                buffer.close();
                 this.buffers[i] = null;
+                disposal.accept(buffer);
             }
         }
     }

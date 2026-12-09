@@ -1,5 +1,7 @@
 package dimblend.mirage;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.Map;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
@@ -10,6 +12,7 @@ import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.util.StaticCache2D;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
@@ -23,10 +26,10 @@ import net.minecraft.world.level.material.Fluids;
 /**
  * {@link WorldGenRegion} over a private 3×3 map of {@link ProtoChunk}s, for mirage generation.
  * Zero mixins: the vanilla constructor accepts any {@link StaticCache2D} of
- * {@link GenerationChunkHolder}s, and the three methods that would otherwise throw or reach the
+ * {@link GenerationChunkHolder}s, and the methods that would otherwise throw or reach the
  * real chunk cache are overridden.
  *
- * <p>Why all three overrides are mandatory (vanilla 1.21.1):</p>
+ * <p>Why the overrides are mandatory (vanilla 1.21.1):</p>
  * <ul>
  *   <li>{@link WorldGenRegion#getChunk(int, int, ChunkStatus, boolean)} throws a
  *       {@code ReportedException} for anything outside the step's dependency radius and for
@@ -43,8 +46,8 @@ import net.minecraft.world.level.material.Fluids;
  *       failing decoration, 20+ times per seam. Reading air / empty fluid instead keeps a feature
  *       that probes one chunk too far from turning into a crash report.</li>
  *   <li>{@link WorldGenRegion#getBlockEntity} reaches into chunk NBT and the level's registries
- *       ("Tried to access a block entity before it was created"); mirage chunks never render
- *       block entities, so no feature may see one.</li>
+ *       ("Tried to access a block entity before it was created"); features instead get a detached
+ *       entity scoped to this region when they configure a block they placed.</li>
  * </ul>
  *
  * <p>Only {@code FEATURES} semantics are needed: the same region shape is used for
@@ -57,6 +60,7 @@ public final class MirageWorldGenRegion extends WorldGenRegion {
 
     private final ChunkPos center;
     private final Map<Long, ProtoChunk> chunks;
+    private final Long2ObjectMap<BlockEntity> temporaryBlockEntities = new Long2ObjectOpenHashMap<>();
 
     /**
      * @param chunks every chunk of the 3×3 neighborhood around {@code center}, keyed by
@@ -94,6 +98,12 @@ public final class MirageWorldGenRegion extends WorldGenRegion {
         return this.chunks.get(ChunkPos.asLong(chunkX, chunkZ));
     }
 
+    @Nullable
+    private ProtoChunk chunkAt(BlockPos pos) {
+        return this.chunkAt(SectionPos.blockToSectionCoord(pos.getX()),
+                SectionPos.blockToSectionCoord(pos.getZ()));
+    }
+
     @Override
     @Nullable
     public ChunkAccess getChunk(int chunkX, int chunkZ, ChunkStatus status, boolean nonnull) {
@@ -116,26 +126,40 @@ public final class MirageWorldGenRegion extends WorldGenRegion {
      */
     @Override
     public BlockState getBlockState(BlockPos pos) {
-        ProtoChunk chunk = this.chunkAt(SectionPos.blockToSectionCoord(pos.getX()),
-                SectionPos.blockToSectionCoord(pos.getZ()));
+        ProtoChunk chunk = this.chunkAt(pos);
         return chunk == null ? Blocks.AIR.defaultBlockState() : chunk.getBlockState(pos);
     }
 
     @Override
     public FluidState getFluidState(BlockPos pos) {
-        ProtoChunk chunk = this.chunkAt(SectionPos.blockToSectionCoord(pos.getX()),
-                SectionPos.blockToSectionCoord(pos.getZ()));
+        ProtoChunk chunk = this.chunkAt(pos);
         return chunk == null ? Fluids.EMPTY.defaultFluidState() : chunk.getFluidState(pos);
     }
 
     /**
-     * Mirage chunks carry no live block entities and are never rendered with them, so answering
-     * {@code null} avoids vanilla's NBT reconstruction and its "Tried to access a block entity
-     * before it was created" report for spawners and chests a feature just placed.
+     * Feature configuration (e.g. dungeon spawner IDs and chest loot) needs temporary entities.
+     * Keep them detached from the level and out of the protochunks and the streaming codec.
      */
     @Override
     @Nullable
     public BlockEntity getBlockEntity(BlockPos pos) {
+        ProtoChunk chunk = this.chunkAt(pos);
+        if (chunk == null || chunk.isOutsideBuildHeight(pos)) {
+            return null;
+        }
+        long key = pos.asLong();
+        BlockEntity cached = this.temporaryBlockEntities.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        BlockState state = chunk.getBlockState(pos);
+        if (state.hasBlockEntity() && state.getBlock() instanceof EntityBlock entityBlock) {
+            BlockEntity entity = entityBlock.newBlockEntity(pos.immutable(), state);
+            if (entity != null) {
+                this.temporaryBlockEntities.put(key, entity);
+            }
+            return entity;
+        }
         return null;
     }
 
@@ -153,15 +177,15 @@ public final class MirageWorldGenRegion extends WorldGenRegion {
 
     @Override
     public boolean setBlock(BlockPos pos, BlockState state, int flags, int recursionLeft) {
-        if (!this.ensureCanWrite(pos)) {
+        ProtoChunk chunk = this.chunkAt(pos);
+        if (chunk == null || chunk.isOutsideBuildHeight(pos)) {
             return false;
         }
-        ProtoChunk chunk = this.chunkAt(SectionPos.blockToSectionCoord(pos.getX()),
-                SectionPos.blockToSectionCoord(pos.getZ()));
-        if (chunk == null) {
-            return false;
+        BlockState previous = chunk.setBlockState(pos, state, false);
+        this.temporaryBlockEntities.remove(pos.asLong());
+        if (previous != null && previous.hasBlockEntity()) {
+            chunk.removeBlockEntity(pos);
         }
-        chunk.setBlockState(pos, state, false);
         return true;
     }
 

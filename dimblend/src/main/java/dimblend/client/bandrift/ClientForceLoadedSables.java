@@ -2,12 +2,12 @@ package dimblend.client.bandrift;
 
 import dev.ryanhcode.sable.api.sublevel.ClientSubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.companion.math.BoundingBox3dc;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import java.util.List;
 import java.util.UUID;
 import javax.annotation.Nullable;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.world.phys.AABB;
 import net.neoforged.fml.ModList;
 
 /**
@@ -66,16 +66,19 @@ public final class ClientForceLoadedSables {
 
         /** Empty space between this box and the restored wall column {@code [slabX, slabX+1]}. */
         public double gapToWall(int slabX) {
-            double wallMin = slabX;
-            double wallMax = slabX + 1.0;
-            if (this.maxX < wallMin) {
-                return wallMin - this.maxX;
-            }
-            if (this.minX > wallMax) {
-                return this.minX - wallMax;
-            }
-            return 0.0;
+            return ClientForceLoadedSables.gapToWall(this.minX, this.maxX, slabX);
         }
+    }
+
+    private static double gapToWall(double minX, double maxX, int slabX) {
+        double wallMax = slabX + 1.0;
+        if (maxX < slabX) {
+            return slabX - maxX;
+        }
+        if (minX > wallMax) {
+            return minX - wallMax;
+        }
+        return 0.0;
     }
 
     private static volatile List<UUID> ids = List.of();
@@ -126,7 +129,8 @@ public final class ClientForceLoadedSables {
             if (container == null) {
                 return null;
             }
-            Box best = null;
+            BoundingBox3dc best = null;
+            long bestId = 0L;
             double bestGap = maxDistance;
             for (UUID uuid : forceLoaded) {
                 // SubLevelContainer#getSubLevel(UUID) returns SubLevel, not ClientSubLevel; the swept
@@ -135,19 +139,21 @@ public final class ClientForceLoadedSables {
                 if (subLevel == null || subLevel.isRemoved()) {
                     continue;
                 }
-                AABB bounds = subLevel.boundingBox().toMojang();
-                Box candidate = new Box(
-                        uuid.getMostSignificantBits() ^ uuid.getLeastSignificantBits(),
-                        bounds.minX, bounds.maxX,
-                        (bounds.minY + bounds.maxY) * 0.5,
-                        (bounds.minZ + bounds.maxZ) * 0.5);
-                double gap = candidate.gapToWall(slabX);
+                BoundingBox3dc bounds = subLevel.boundingBox();
+                double minX = Math.min(bounds.minX(), bounds.maxX());
+                double maxX = Math.max(bounds.minX(), bounds.maxX());
+                double gap = gapToWall(minX, maxX, slabX);
                 if (gap <= bestGap) {
                     bestGap = gap;
-                    best = candidate;
+                    best = bounds;
+                    bestId = uuid.getMostSignificantBits() ^ uuid.getLeastSignificantBits();
                 }
             }
-            return best;
+            if (best == null) {
+                return null;
+            }
+            return new Box(bestId, Math.min(best.minX(), best.maxX()), Math.max(best.minX(), best.maxX()),
+                    (best.minY() + best.maxY()) * 0.5, (best.minZ() + best.maxZ()) * 0.5);
         }
     }
 }

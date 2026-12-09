@@ -3,6 +3,9 @@ package dimblend.mirage;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 import dimblend.worldgen.RotatingChunkGenerator;
 import java.lang.reflect.Field;
@@ -67,19 +70,19 @@ class MirageMultiplayerTest {
         var publish = MirageServerManager.class.getDeclaredMethod("publishBatch", workType, List.class);
         work.setAccessible(true);
         publish.setAccessible(true);
-        Map<?, ?> cache = state(manager, "cache");
+        MirageServerManager.EncodedCache cache = state(manager, "cache");
 
         var stamp = manager.stamp(player, ROTATING);
         var old = work.newInstance(stamp, stamp.epoch(), 4097L, null, null, List.of(key));
         publish.invoke(manager, old, List.of(payload));
-        assertEquals(1, cache.size());
+        assertSame(payload, cache.get(key));
         manager.clearAll();
         publish.invoke(manager, old, List.of(payload));
-        assertTrue(cache.isEmpty());
+        assertNull(cache.get(key));
         var fresh = manager.stamp(player, ROTATING);
         var current = work.newInstance(fresh, fresh.epoch(), 4097L, null, null, List.of(key));
         publish.invoke(manager, current, List.of(payload));
-        assertEquals(1, cache.size());
+        assertSame(payload, cache.get(key));
     }
 
     @Test
@@ -161,7 +164,7 @@ class MirageMultiplayerTest {
         UUID b = UUID.randomUUID();
         var order = new LinkedHashSet<>(List.of(a, b));
         List<UUID> sent = new ArrayList<>();
-        MirageServerManager.dispatchRoundRobin(order, List.copyOf(order), sent::add);
+        dispatch(order, sent);
         assertEquals(MirageServerManager.MAX_SENDS_PER_TICK, sent.size());
         assertEquals(MirageServerManager.MULTIPLAYER_SEND_CAP, Collections.frequency(sent, a));
         assertEquals(MirageServerManager.MULTIPLAYER_SEND_CAP, Collections.frequency(sent, b));
@@ -170,12 +173,116 @@ class MirageMultiplayerTest {
         List<UUID> crowded = IntStream.range(0, 15).mapToObj(i -> new UUID(1, i)).toList();
         order = new LinkedHashSet<>(crowded);
         sent.clear();
-        MirageServerManager.dispatchRoundRobin(order, List.copyOf(order), sent::add);
+        dispatch(order, sent);
         assertEquals(crowded.subList(0, MirageServerManager.MAX_SENDS_PER_TICK), sent);
         sent.clear();
-        MirageServerManager.dispatchRoundRobin(order, List.copyOf(order), sent::add);
+        dispatch(order, sent);
         assertEquals(crowded.subList(MirageServerManager.MAX_SENDS_PER_TICK, crowded.size()),
                 sent.subList(0, 3));
+    }
+
+    private static void dispatch(LinkedHashSet<UUID> order, List<UUID> sent) {
+        MirageServerManager.dispatchRoundRobin(List.copyOf(order), playerId -> {
+            order.addLast(playerId);
+            return sent.add(playerId);
+        });
+    }
+
+    @Test
+    void staleEntriesConsumeTheSameDrainSlotsAsSentEntries() {
+        UUID player = UUID.randomUUID();
+        var stale = new ArrayList<UUID>();
+        MirageServerManager.dispatchRoundRobin(List.of(player), stale::add);
+        assertEquals(MirageServerManager.MAX_SENDS_PER_TICK, stale.size());
+    }
+
+    @Test
+    void drainingTheLastReadyEntryRemovesThePlayerUntilTheWorkerPublishesAgain()
+            throws ReflectiveOperationException {
+        var manager = new MirageServerManager();
+        UUID player = UUID.randomUUID();
+        byte west = MirageChunkKey.WEST_BAND_INTO_EAST;
+        byte east = MirageChunkKey.EAST_BAND_INTO_WEST;
+        var first = new MirageChunkKey(2048, west, 128, 0);
+        var second = new MirageChunkKey(2048, west, 128, 1);
+        var channel = new MirageServerManager.PlayerSideKey(player, west);
+        var stamp = manager.stamp(player, ROTATING);
+        var queue = new MirageServerManager.PlayerQueue();
+        long seamId = 4097L;
+        queue.retarget(seamId, List.of(first, second));
+        Map<MirageServerManager.PlayerSideKey, MirageServerManager.PlayerStream> streams = state(manager, "queues");
+        streams.put(channel, new MirageServerManager.PlayerStream(stamp, queue));
+        Map<MirageServerManager.PlayerSideKey, Object> pending = state(manager, "pendingJobs");
+        Class<?> jobType = Class.forName(MirageServerManager.class.getName() + "$PendingJob");
+        var job = jobType.getDeclaredConstructor(MirageServerManager.DeliveryStamp.class, long.class,
+                ServerLevel.class, RotatingChunkGenerator.class, Set.class);
+        job.setAccessible(true);
+        pending.put(channel, job.newInstance(stamp, seamId, null, null, Set.of(first, second)));
+        Class<?> workType = Class.forName(MirageServerManager.class.getName() + "$Work");
+        var work = workType.getDeclaredConstructor(MirageServerManager.DeliveryStamp.class,
+                long.class, long.class, ServerLevel.class, RotatingChunkGenerator.class, List.class);
+        work.setAccessible(true);
+        var publish = MirageServerManager.class.getDeclaredMethod("publishBatch", workType, List.class);
+        publish.setAccessible(true);
+        Set<UUID> sendOrder = state(manager, "sendOrder");
+
+        for (var key : List.of(first, second)) {
+            assertTrue(sendOrder.isEmpty());
+            var payload = payload(key, 20);
+            publish.invoke(manager, work.newInstance(stamp, stamp.epoch(), seamId, null, null, List.of(key)),
+                    List.of(payload));
+            assertEquals(Set.of(player), sendOrder);
+            var budget = new MirageServerManager.SendBudget();
+            budget.sent(MirageServerManager.MAX_SEND_BYTES_PER_TICK);
+            assertNull(manager.takeSend(player, west, east, budget));
+            assertEquals(Set.of(player), sendOrder, "byte deferral keeps the entry queued");
+            var send = manager.takeSend(player, west, east, new MirageServerManager.SendBudget());
+            assertNotNull(send);
+            assertSame(payload, send.payload());
+            assertTrue(sendOrder.isEmpty());
+        }
+    }
+
+    @Test
+    void byteBudgetAllowsOneOversizedPayloadAndDefersTheRest() {
+        long limit = MirageServerManager.MAX_SEND_BYTES_PER_TICK;
+        var budget = new MirageServerManager.SendBudget();
+        assertTrue(budget.canSend(limit + 1));
+        budget.sent(limit + 1);
+        assertFalse(budget.canSend(1));
+
+        budget = new MirageServerManager.SendBudget();
+        budget.sent(limit - 100);
+        assertTrue(budget.canSend(100));
+        assertFalse(budget.canSend(101));
+    }
+
+    @Test
+    void cacheEvictsOldestPayloadByArrayWeightAcrossSeams() {
+        var cache = new MirageServerManager.EncodedCache(100);
+        byte side = MirageChunkKey.WEST_BAND_INTO_EAST;
+        var oldest = payload(new MirageChunkKey(2048, side, 128, 0), 25);
+        var newest = payload(new MirageChunkKey(4096, side, 256, 0), 63);
+        cache.put(oldest);
+        cache.put(newest);
+        assertSame(oldest, cache.get(oldest.key())); // each payload also owns 6 lookup bytes
+        var extra = payload(new MirageChunkKey(6144, side, 384, 0), 10);
+        cache.put(extra);
+        assertNull(cache.get(oldest.key()));
+        assertSame(newest, cache.get(newest.key()));
+        assertSame(extra, cache.get(extra.key()));
+
+        cache.put(payload(newest.key(), 90));
+        assertNull(cache.get(extra.key()), "replacing an entry refreshes its age and adjusts its weight");
+        assertNull(cache.get(oldest.key()));
+        var oversize = payload(oldest.key(), 100);
+        cache.put(oversize);
+        assertNull(cache.get(oversize.key()));
+    }
+
+    private static MirageChunkPayload payload(MirageChunkKey key, int sectionBytes) {
+        return new MirageChunkPayload(key, 0, "west", "east", 0, 1,
+                new byte[sectionBytes], new short[1], new int[1]);
     }
 
     @Test

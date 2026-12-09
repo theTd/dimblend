@@ -32,8 +32,7 @@ public final class SodiumRiftBridge {
     private static final String PROBE_CLASS = "net.caffeinemc.mods.sodium.client.render.SodiumWorldRenderer";
     private static final String VEIL_PERSPECTIVE = "foundry.veil.api.client.render.VeilLevelPerspectiveRenderer";
 
-    /** Root Sodium shader currently being parsed, set by {@code ShaderLoaderProbeMixin}. */
-    private static final ThreadLocal<ResourceLocation> CURRENT_SHADER = new ThreadLocal<>();
+    private static final ThreadLocal<ShaderSources> CHUNK_SHADER_SOURCES = new ThreadLocal<>();
 
     public static volatile boolean vertexInjected;
     public static volatile boolean fragmentInjected;
@@ -72,58 +71,93 @@ public final class SodiumRiftBridge {
 
     // ---- shader injection plumbing (mixins) ---------------------------------------------------
 
-    public static void beginShader(ResourceLocation name) {
-        CURRENT_SHADER.set(name);
-    }
+    /**
+     * Captures the final stock sources from GlShader, including Veil's already-parsed reloads.
+     * A second call through Sodium's linker consumes both rewritten stages only after both anchors
+     * have been found. The originals always go to Sodium's own program cache.
+     */
+    public static final class ShaderSources implements AutoCloseable {
+        private final ShaderSources previous = CHUNK_SHADER_SOURCES.get();
+        private String vertex;
+        private String fragment;
+        private String riftVertex;
+        private String riftFragment;
+        private boolean useRift;
 
-    public static void endShader() {
-        CURRENT_SHADER.remove();
-    }
+        public ShaderSources() {
+            CHUNK_SHADER_SOURCES.set(this);
+        }
 
-    @Nullable
-    public static ResourceLocation currentShader() {
-        return CURRENT_SHADER.get();
-    }
+        public boolean prepareRift() {
+            riftVertex = rewrite(true, vertex);
+            riftFragment = rewrite(false, fragment);
+            useRift = riftVertex != null && riftFragment != null;
+            if (!useRift) {
+                noteFailure("rift needs both Sodium chunk shader stages and their mask anchors");
+            }
+            return useRift;
+        }
 
-    /** Records a successful injection: which stage, and a stable hash of the rewritten source. */
-    public static void noteInjection(boolean vertex, String source) {
-        String hash = hash(source);
-        if (vertex) {
+        public void noteLinked() {
             if (!vertexInjected) {
-                vertexHash = hash;
+                vertexHash = hash(riftVertex);
+                vertexAnchor = SodiumRiftShaderSource.hasPrimaryVertexAnchor(vertex) ? "position" : "main-fallback";
             }
-            vertexInjected = true;
-        } else {
             if (!fragmentInjected) {
-                fragmentHash = hash;
+                fragmentHash = hash(riftFragment);
+                fragmentAnchor = SodiumRiftShaderSource.hasFragmentFogAnchor(fragment) ? "fog" : "mask-only";
             }
-            fragmentInjected = true;
-        }
-        programsInjected++;
-    }
-
-    /** Records an already-injected source seen again (Sodium compiles one program per pass). */
-    public static void notePresent(boolean vertex) {
-        if (vertex) {
             vertexInjected = true;
-        } else {
             fragmentInjected = true;
+            programsInjected++;
+        }
+
+        private static String rewrite(boolean vertex, @Nullable String source) {
+            if (source == null || SodiumRiftShaderSource.injected(source)) {
+                return null;
+            }
+            return SodiumRiftShaderSource.inject(vertex, source);
+        }
+
+        @Override
+        public void close() {
+            if (previous == null) {
+                CHUNK_SHADER_SOURCES.remove();
+            } else {
+                CHUNK_SHADER_SOURCES.set(previous);
+            }
         }
     }
 
-    /** Records which anchor variant the injection used, for {@code /dimblendrift diag}. */
-    public static void noteAnchor(boolean vertex, boolean primary) {
-        if (vertex) {
-            vertexAnchor = primary ? "position" : "main-fallback";
-        } else {
-            fragmentAnchor = primary ? "fog" : "mask-only";
+    /** Leaves every source untouched outside a scoped terrain-program compilation. */
+    public static String chunkShaderSource(ResourceLocation name, String source) {
+        ShaderSources sources = CHUNK_SHADER_SOURCES.get();
+        if (sources == null || !"sodium".equals(name.getNamespace())) {
+            return source;
         }
+        return switch (name.getPath()) {
+            case "blocks/block_layer_opaque.vsh" -> {
+                if (sources.useRift) yield sources.riftVertex;
+                sources.vertex = source;
+                yield source;
+            }
+            case "blocks/block_layer_opaque.fsh" -> {
+                if (sources.useRift) yield sources.riftFragment;
+                sources.fragment = source;
+                yield source;
+            }
+            default -> source;
+        };
+    }
+
+    public static boolean shadersInjected() {
+        return vertexInjected && fragmentInjected && failure.isEmpty();
     }
 
     public static void noteFailure(String message) {
         if (failure.isEmpty()) {
             failure = message;
-            LOGGER.warn("[bandrift] {}", message);
+            LOGGER.warn("[bandrift] {}. S2 stays off; using membrane fallback.", message);
         }
     }
 
@@ -207,7 +241,7 @@ public final class SodiumRiftBridge {
         return String.format(Locale.ROOT,
                 "sodium=present shaderInjected=%s vshAnchor=%s fshAnchor=%s vshHash=%s fshHash=%s "
                         + "programs=%d failure=%s",
-                vertexInjected && fragmentInjected, vertexAnchor, fragmentAnchor,
+                shadersInjected(), vertexAnchor, fragmentAnchor,
                 vertexHash, fragmentHash, programsInjected,
                 failure.isEmpty() ? "-" : failure);
     }

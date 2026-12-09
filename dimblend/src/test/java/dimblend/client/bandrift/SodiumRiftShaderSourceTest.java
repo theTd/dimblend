@@ -11,8 +11,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
@@ -52,7 +52,6 @@ class SodiumRiftShaderSourceTest {
     private static final String FRAGMENT = """
             #version 330 core
             #import <sodium:blocks/base.fsh>
-            in vec3 v_WorldRel;
             out vec4 fragColor;
             void main() {
                 vec4 color = _vert_color;
@@ -163,7 +162,7 @@ class SodiumRiftShaderSourceTest {
         // Every copy must carry the tightened crack fringe, now inside the shared hole function.
         assertTrue(expectedHole.contains("float fringe = min(1.0, solidEdge + 0.14 * max(solidScale, 0.25));"),
                 "every copy must carry the tightened crack fringe");
-        assertTrue(expectedHole.contains("vec2 dimblendRiftHole(vec2 hitYZ, vec3 hitW, float wobble,"),
+        assertTrue(expectedHole.contains("vec2 dimblendRiftHole(float radial, vec3 hitW, float wobble,"),
                 "the hole is one function reused by both apertures");
 
         // The 07 fix: the aperture is resolved on the stationary mask plane, never on a 3D
@@ -179,8 +178,12 @@ class SodiumRiftShaderSourceTest {
         assertTrue(expectedEval.contains(
                         "if (u_RiftCenter.w <= 0.002 && u_RiftCenter.x <= 0.002) {"),
                 "the early-out must clear both holes, not just the primary one");
-        assertTrue(expectedEval.contains("vec2 primary = dimblendRiftHole("));
-        assertTrue(expectedEval.contains("vec2 secondary = dimblendRiftHole("));
+        assertTrue(expectedEval.contains("bool inA = u_RiftCenter.w > 0.002 && radialSqA < 1.15 * 1.15;"));
+        assertTrue(expectedEval.contains("bool inB = u_RiftCenter.x > 0.002 && radialSqB < 1.15 * 1.15;"));
+        assertTrue(expectedEval.contains("if (!inA && !inB) {\nreturn vec2(0.0);"));
+        assertTrue(expectedEval.indexOf("if (!inA && !inB)") < expectedEval.indexOf("dimblendRiftWobble("));
+        assertTrue(expectedEval.contains("inA ? dimblendRiftHole(sqrt(radialSqA),"));
+        assertTrue(expectedEval.contains("inB ? dimblendRiftHole(sqrt(radialSqB),"));
         assertTrue(expectedEval.contains("if (max(primary.x, secondary.x) < 0.5) {"));
         // D1: silhouette only. A "just behind the plane" surface term tinted the whole wall.
         assertFalse(expectedEval.contains("surfRim"), "the red-wash surface term must stay deleted");
@@ -220,55 +223,45 @@ class SodiumRiftShaderSourceTest {
                 "the reverse film must resolve to 0.60 alpha after the opaque base assignment");
     }
 
-    /**
-     * P0 regression: a {@code @Inject(at = RETURN, cancellable = true)} + {@code setReturnValue}
-     * pair on Sodium's {@code parseShader} does not just replace the value — Sponge Mixin treats
-     * the cancellation as the end of the method, so every {@code RETURN} handler of lower priority
-     * (e.g. {@code dimblend_antimoire}'s, or any other mod wrapping the parsed shader) is skipped.
-     * The hook must therefore stay a MixinExtras {@code @ModifyReturnValue} that hands the original
-     * value straight back whenever it has nothing to rewrite.
-     */
     @Test
-    void parserHookWrapsTheReturnValueInsteadOfCancellingIt() throws IOException {
-        Path mixin = TestSourceTree.mainFile(
-                "java/dimblend/mixin/sodium/ShaderParserInjectionMixin.java");
-        Assumptions.assumeTrue(Files.isRegularFile(mixin), "source tree not available: " + mixin);
-        String code = stripComments(Files.readString(mixin));
-
-        assertTrue(code.contains("import com.llamalad7.mixinextras.injector.ModifyReturnValue;"),
-                "the hook must be a MixinExtras @ModifyReturnValue");
-        assertTrue(code.contains("@ModifyReturnValue("), "the injection annotation itself is required");
-        // The descriptor is written as two concatenated literals in the source, so pin both halves.
-        assertTrue(code.contains(
-                        "parseShader(Ljava/lang/String;Lnet/caffeinemc/mods/sodium/client/gl/shader/ShaderConstants;)"),
-                "the hook must target parseShader(String, ShaderConstants)");
-        assertTrue(code.contains("Lnet/caffeinemc/mods/sodium/client/gl/shader/ShaderParser$ParsedShader;"),
-                "the descriptor must resolve to the ParsedShader return type, not the void overload");
-        assertTrue(code.contains("private static ShaderParser.ParsedShader dimblend$injectRiftMask("),
-                "the handler must return the parsed shader directly");
-
-        assertFalse(code.contains("cancellable"),
-                "cancellable RETURN injections short-circuit every lower-priority RETURN handler");
-        assertFalse(code.contains("setReturnValue"),
-                "setReturnValue is the short-circuiting write; the handler must return the value");
-        assertFalse(code.contains("CallbackInfoReturnable"),
-                "the @Inject callback API must not come back to this hook");
-        assertFalse(code.contains("@Inject"),
-                "@Inject at RETURN is exactly the short-circuit this regression pins");
-
-        // Semantics that must survive the rewrite: the bridge still hears about every outcome and
-        // the rewritten shader keeps Sodium's include ids.
-        for (String call : List.of("notePresent(", "noteAnchor(", "noteFailure(", "noteInjection(")) {
-            assertTrue(code.contains("SodiumRiftBridge." + call), "bridge must still report " + call);
+    void onlyTheRiftCompileRewritesTheFinalSodiumSources() {
+        ResourceLocation vertex = ResourceLocation.fromNamespaceAndPath("sodium", "blocks/block_layer_opaque.vsh");
+        ResourceLocation fragment = ResourceLocation.fromNamespaceAndPath("sodium", "blocks/block_layer_opaque.fsh");
+        ResourceLocation other = ResourceLocation.fromNamespaceAndPath("other", "blocks/block_layer_opaque.fsh");
+        assertEquals(FRAGMENT, SodiumRiftBridge.chunkShaderSource(fragment, FRAGMENT));
+        try (var sources = new SodiumRiftBridge.ShaderSources()) {
+            assertEquals(VERTEX_PRIMARY, SodiumRiftBridge.chunkShaderSource(vertex, VERTEX_PRIMARY));
+            assertEquals(FRAGMENT, SodiumRiftBridge.chunkShaderSource(fragment, FRAGMENT));
+            assertTrue(sources.prepareRift());
+            assertEquals(SodiumRiftShaderSource.inject(true, VERTEX_PRIMARY),
+                    SodiumRiftBridge.chunkShaderSource(vertex, VERTEX_PRIMARY));
+            assertEquals(SodiumRiftShaderSource.inject(false, FRAGMENT),
+                    SodiumRiftBridge.chunkShaderSource(fragment, FRAGMENT));
+            assertEquals(FRAGMENT, SodiumRiftBridge.chunkShaderSource(other, FRAGMENT));
         }
-        assertTrue(code.contains("new ShaderParser.ParsedShader(injected, original.includeIds())"),
-                "the rewritten shader must retain the original include ids");
+        assertEquals(FRAGMENT, SodiumRiftBridge.chunkShaderSource(fragment, FRAGMENT));
     }
 
-    /** Drops block and line comments so a doc mention of a banned API cannot fake a pass. */
-    private static String stripComments(String text) {
-        return Pattern.compile("/\\*.*?\\*/", Pattern.DOTALL).matcher(text).replaceAll("")
-                .replaceAll("(?m)//.*$", "");
+    @Test
+    void fragmentRejectsModeStripAndWrongSideBeforeApertureEvaluation() throws IOException {
+        String injected = SodiumRiftShaderSource.inject(false, FRAGMENT);
+        assertNotNull(injected);
+        String main = injected.substring(injected.indexOf("void main()"));
+        int eval = main.indexOf("dimblendEvalRift(v_WorldRel)");
+        assertTrue(eval > 0);
+        assertTrue(main.substring(0, eval).contains(
+                "if (u_RiftMode >= 1 && u_RiftMode <= 4 && (u_RiftMode != 1 || dimblendCovered))"));
+        assertTrue(main.substring(0, eval).contains(
+                "bool dimblendKeepNear = u_RiftMode == 1 || u_RiftMode == 4;"));
+        assertTrue(main.substring(0, eval).contains("if (dimblendNear != dimblendKeepNear)"));
+
+        String mirage = Files.readString(TestSourceTree.mainFile("resources/assets/dimblend/shaders/core/mirage_terrain.fsh"));
+        int discard = mirage.indexOf("discard", mirage.indexOf("void main()"));
+        int mask = mirage.indexOf("if (!dimblendRiftKeeps", discard);
+        int atlas = mirage.indexOf("textureGrad(Sampler0", mask);
+        assertTrue(discard > mirage.indexOf("dFdx(v_TexCoord)"));
+        assertTrue(mask > discard && atlas > mask);
+        assertTrue(mirage.indexOf("textureGrad(Sampler2") > atlas);
     }
 
     private static List<Path> riftCopies() {

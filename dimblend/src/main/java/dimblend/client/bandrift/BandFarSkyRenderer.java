@@ -1,6 +1,5 @@
 package dimblend.client.bandrift;
 
-import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.shaders.Uniform;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
@@ -13,9 +12,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL14;
-import org.lwjgl.opengl.GL20;
+import org.joml.Matrix4fc;
+import org.joml.Vector4f;
 
 /**
  * Draws the reverse-side warning film over the aperture, using the same world-space ray test as the
@@ -36,6 +34,7 @@ public final class BandFarSkyRenderer {
     private static ShaderInstance cached;
     private static Uniform invViewProj;
     private static Uniform viewProj;
+    private static Uniform ndcBounds;
     private static Uniform riftMode;
     private static Uniform riftPlane;
     private static Uniform riftCenter;
@@ -48,46 +47,120 @@ public final class BandFarSkyRenderer {
 
     public static boolean render(RenderLevelStageEvent event) {
         ShaderInstance shader = BandRiftShaders.farSky();
-        VertexBuffer buffer = quad();
-        if (shader == null || buffer == null) {
+        VolumetricRiftMath.Params shell = VolumetricRiftState.shell();
+        if (shader == null || shell == null) {
             return false;
         }
-        Minecraft minecraft = Minecraft.getInstance();
         bindUniforms(shader);
-        VIEW_PROJ.set(event.getProjectionMatrix()).mul(event.getModelViewMatrix());
-        VIEW_PROJ.invert(INVERSE);
-        shader.setDefaultUniforms(VertexFormat.Mode.QUADS, event.getModelViewMatrix(), event.getProjectionMatrix(), minecraft.getWindow());
-        if (viewProj == null || invViewProj == null) {
+        if (viewProj == null || invViewProj == null || ndcBounds == null) {
             return false;
         }
+        VIEW_PROJ.set(event.getProjectionMatrix()).mul(event.getModelViewMatrix());
+        NdcBounds bounds = projectBounds(VIEW_PROJ, shell);
+        if (bounds.empty()) {
+            return true;
+        }
+        VIEW_PROJ.invert(INVERSE);
+        shader.setDefaultUniforms(VertexFormat.Mode.QUADS, event.getModelViewMatrix(),
+                event.getProjectionMatrix(), Minecraft.getInstance().getWindow());
         invViewProj.set(INVERSE);
         viewProj.set(VIEW_PROJ);
+        ndcBounds.set(bounds.minX(), bounds.minY(), bounds.maxX(), bounds.maxY());
         writeRiftUniforms();
 
-        RenderSystem.enableDepthTest();
-        RenderSystem.depthFunc(GL11.GL_LEQUAL);
-        // Translucent film: blend against the starfield already in the colour buffer and never
-        // write depth (the shader still writes gl_FragDepth, so the depth test sees the doorway).
-        RenderSystem.depthMask(false);
-        RenderSystem.enableBlend();
-        RenderSystem.blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA,
-                GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
-        RenderSystem.blendEquation(GL14.GL_FUNC_ADD);
-        GL20.glBlendEquationSeparate(GL14.GL_FUNC_ADD, GL14.GL_FUNC_ADD);
-        RenderSystem.disableCull();
-        try {
+        try (var guard = new BandRiftRenderState(BandRiftRenderState.Pass.MEMBRANE)) {
+            guard.applyMembrane();
+            VertexBuffer buffer = quad();
+            if (buffer == null) {
+                return false;
+            }
             shader.apply();
-            buffer.bind();
             try {
-                buffer.draw();
+                buffer.bind();
+                try {
+                    buffer.draw();
+                } finally {
+                    VertexBuffer.unbind();
+                }
             } finally {
-                VertexBuffer.unbind();
+                shader.clear();
             }
             VolumetricRiftState.noteFarDraw();
-        } finally {
-            shader.clear();
         }
         return true;
+    }
+
+    record NdcBounds(float minX, float minY, float maxX, float maxY) {
+        static final NdcBounds FULL = new NdcBounds(-1.0F, -1.0F, 1.0F, 1.0F);
+        static final NdcBounds EMPTY = new NdcBounds(0.0F, 0.0F, 0.0F, 0.0F);
+
+        boolean empty() {
+            return minX >= maxX || minY >= maxY;
+        }
+    }
+
+    static NdcBounds projectBounds(Matrix4fc viewProj, VolumetricRiftMath.Params shell) {
+        if (shell.closed()) {
+            return NdcBounds.EMPTY;
+        }
+        if (shell.planeW() <= 0.05F) {
+            return NdcBounds.FULL;
+        }
+        float x = shell.normalX() * shell.planeW();
+        float ry = Math.max(shell.radiusY(), 1.0E-3F);
+        float rz = Math.max(shell.radiusZ(), 1.0E-3F);
+        float scale = Math.max(shell.secScale(), 1.0E-3F);
+        var bounds = new Vector4f(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY,
+                Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY);
+        var clip = new Vector4f();
+        if (shell.open() > VolumetricRiftMath.CLOSED_OPEN
+                && !includeAperture(viewProj, bounds, clip, x, shell.centerY(), shell.centerZ(), ry, rz)) {
+            return NdcBounds.FULL;
+        }
+        if (shell.secOpen() > VolumetricRiftMath.CLOSED_OPEN
+                && !includeAperture(viewProj, bounds, clip, x, shell.secCenterY(), shell.secCenterZ(),
+                        Math.max(ry * scale, 1.0E-3F), Math.max(rz * scale, 1.0E-3F))) {
+            return NdcBounds.FULL;
+        }
+        // Allow for rounding in the inverse projection and NDC interpolation.
+        float pad = 1.0E-4F;
+        return new NdcBounds(clampNdc(bounds.x - pad), clampNdc(bounds.y - pad),
+                clampNdc(bounds.z + pad), clampNdc(bounds.w + pad));
+    }
+
+    private static boolean includeAperture(Matrix4fc viewProj, Vector4f bounds, Vector4f clip,
+                                           float x, float y, float z, float ry, float rz) {
+        float halfY = ry * VolumetricRiftMath.APERTURE_LIMIT;
+        float halfZ = rz * VolumetricRiftMath.APERTURE_LIMIT;
+        double originW = viewProj.m33();
+        double farPlaneOffset = originW - viewProj.m32();
+        for (int sideY = -1; sideY <= 1; sideY += 2) {
+            for (int sideZ = -1; sideZ <= 1; sideZ += 2) {
+                viewProj.transform(x, y + sideY * halfY, z + sideZ * halfZ, 0.0F, clip);
+                double pointW = clip.w + originW;
+                // The fragment shader unprojects the far plane, then traces from (0,0,0).
+                // Extend this ray to clip Z=W before projecting to preserve coverage with view bob.
+                double farPlaneSlope = (double) clip.z - clip.w;
+                double rayW = farPlaneOffset * clip.w + farPlaneSlope * originW;
+                if (!(pointW > 1.0E-4 && farPlaneOffset > 1.0E-6 && rayW > 0.0)) {
+                    return false;
+                }
+                float ndcX = (float) ((farPlaneOffset * clip.x + farPlaneSlope * viewProj.m30()) / rayW);
+                float ndcY = (float) ((farPlaneOffset * clip.y + farPlaneSlope * viewProj.m31()) / rayW);
+                if (!Float.isFinite(ndcX) || !Float.isFinite(ndcY)) {
+                    return false;
+                }
+                bounds.x = Math.min(bounds.x, ndcX);
+                bounds.y = Math.min(bounds.y, ndcY);
+                bounds.z = Math.max(bounds.z, ndcX);
+                bounds.w = Math.max(bounds.w, ndcY);
+            }
+        }
+        return true;
+    }
+
+    private static float clampNdc(float value) {
+        return Math.max(-1.0F, Math.min(1.0F, value));
     }
 
     private static void writeRiftUniforms() {
@@ -123,6 +196,7 @@ public final class BandFarSkyRenderer {
         cached = shader;
         invViewProj = shader.getUniform("u_InvViewProj");
         viewProj = shader.getUniform("u_ViewProj");
+        ndcBounds = shader.getUniform("u_NdcBounds");
         riftMode = shader.getUniform("u_RiftMode");
         riftPlane = shader.getUniform("u_RiftPlane");
         riftCenter = shader.getUniform("u_RiftCenter");
@@ -165,6 +239,7 @@ public final class BandFarSkyRenderer {
         cached = null;
         invViewProj = null;
         viewProj = null;
+        ndcBounds = null;
         riftMode = null;
         riftPlane = null;
         riftCenter = null;

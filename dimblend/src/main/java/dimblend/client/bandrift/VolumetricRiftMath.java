@@ -1,9 +1,9 @@
 package dimblend.client.bandrift;
 
 /**
- * Pure-Java mirror of the volumetric rift mask, shared by the two GLSL implementations
- * ({@code sodium:blocks/block_layer_opaque} after our injection, and
- * {@code dimblend:mirage_terrain}) and by the unit tests.
+ * Pure-Java mirror of the volumetric rift mask, shared by the three GLSL implementations
+ * ({@code sodium:blocks/block_layer_opaque} after our injection,
+ * {@code dimblend:mirage_terrain}, and {@code dimblend:band_far_sky}) and by the unit tests.
  *
  * <p><b>What it decides.</b> The seam at {@code slabX = k * bandSize} carries a one-block wall
  * (the {@code warp_gate} column: {@code biomesoplenty:null_block} with gateway cells for the vault
@@ -89,6 +89,7 @@ public final class VolumetricRiftMath {
     public static final float SOLID_EDGE_HIGH = 0.95F;
     /** Aperture cutoff in normalised {@code (Y,Z)} units: past this the fragment is near-universe. */
     public static final float APERTURE_LIMIT = 1.15F;
+    private static final float APERTURE_LIMIT_SQUARED = APERTURE_LIMIT * APERTURE_LIMIT;
     /**
      * Distance a chunk section's {@code flat} centre must sit from the seam plane before the
      * section rule is trusted over the per-fragment one. Half a section: every 16-aligned seam
@@ -302,18 +303,8 @@ public final class VolumetricRiftMath {
      * <p>{@code edgeMetric} is 1.0 for a miss so that {@code min()} over both apertures picks the
      * hitting one, while overlapping hits use the deeper interior to suppress the inner outline.</p>
      */
-    public static float[] holeFor(float hitY, float hitZ, float hitWx, float hitWy, float hitWz,
-                                  float wobble, float open, float glitch, float seconds,
-                                  float centerY, float centerZ, float radiusY, float radiusZ) {
-        if (open <= CLOSED_OPEN) {
-            return MISS_EDGE;
-        }
-        float deltaY = (hitY - centerY) / radiusY;
-        float deltaZ = (hitZ - centerZ) / radiusZ;
-        float radial = (float) Math.sqrt(deltaY * deltaY + deltaZ * deltaZ);
-        if (radial >= APERTURE_LIMIT) {
-            return MISS_EDGE;
-        }
+    private static float[] holeFor(float radial, float hitWx, float hitWy, float hitWz,
+                                   float wobble, float open, float glitch, float seconds) {
         float solidScale = smoothstep(SOLID_EDGE_LOW, SOLID_EDGE_HIGH, open);
         float solidEdge = solidScale * (0.74F + 0.38F * wobble);
         if (radial < solidEdge) {
@@ -338,6 +329,13 @@ public final class VolumetricRiftMath {
 
     /** {@code (hit, edgeMetric)} for a miss: edgeMetric 1.0 lets {@code min()} pick the hit. */
     private static final float[] MISS_EDGE = {0.0F, 1.0F};
+
+    private static float radialSquared(float hitY, float hitZ, float centerY, float centerZ,
+                                       float radiusY, float radiusZ) {
+        float deltaY = (hitY - centerY) / radiusY;
+        float deltaZ = (hitZ - centerZ) / radiusZ;
+        return deltaY * deltaY + deltaZ * deltaZ;
+    }
 
     /**
      * Evaluates the aperture for one camera-relative fragment position: the mirror of
@@ -370,6 +368,16 @@ public final class VolumetricRiftMath {
         float hitZ = dirZ * tPlane;
         float radiusY = Math.max(p.radiusY, 1.0E-3F);
         float radiusZ = Math.max(p.radiusZ, 1.0E-3F);
+        float secScale = Math.max(p.secScale, 1.0E-3F);
+        float secRadiusY = Math.max(1.0E-3F, radiusY * secScale);
+        float secRadiusZ = Math.max(1.0E-3F, radiusZ * secScale);
+        float radialSqA = radialSquared(hitY, hitZ, p.centerY, p.centerZ, radiusY, radiusZ);
+        float radialSqB = radialSquared(hitY, hitZ, p.secCenterY, p.secCenterZ, secRadiusY, secRadiusZ);
+        boolean inA = p.open > CLOSED_OPEN && radialSqA < APERTURE_LIMIT_SQUARED;
+        boolean inB = p.secOpen > CLOSED_OPEN && radialSqB < APERTURE_LIMIT_SQUARED;
+        if (!inA && !inB) {
+            return Rim.MISS;
+        }
         // Two-octave world-locked voxel fBM on a 1/8-block grid: the opening is a stable hole
         // punched through the world at the mask plane, so its tattered edge never swims with the
         // camera. Both apertures share the same hit point and the same noise field.
@@ -378,12 +386,10 @@ public final class VolumetricRiftMath {
         float hitVz = voxel8(hitZ + p.camZ);
         float wobble = edgeWobble(hitVx, hitVy, hitVz, p.seconds);
         float glitch = clamp(p.glitch, 0.0F, 0.35F);
-        float[] primary = holeFor(hitY, hitZ, hitVx, hitVy, hitVz, wobble, p.open, glitch, p.seconds,
-                p.centerY, p.centerZ, radiusY, radiusZ);
-        float secRadiusY = Math.max(1.0E-3F, radiusY * p.secScale);
-        float secRadiusZ = Math.max(1.0E-3F, radiusZ * p.secScale);
-        float[] secondary = holeFor(hitY, hitZ, hitVx, hitVy, hitVz, wobble, p.secOpen, glitch, p.seconds,
-                p.secCenterY, p.secCenterZ, secRadiusY, secRadiusZ);
+        float[] primary = inA ? holeFor((float) Math.sqrt(radialSqA), hitVx, hitVy, hitVz,
+                wobble, p.open, glitch, p.seconds) : MISS_EDGE;
+        float[] secondary = inB ? holeFor((float) Math.sqrt(radialSqB), hitVx, hitVy, hitVz,
+                wobble, p.secOpen, glitch, p.seconds) : MISS_EDGE;
         if (primary[0] < 0.5F && secondary[0] < 0.5F) {
             return Rim.MISS;
         }

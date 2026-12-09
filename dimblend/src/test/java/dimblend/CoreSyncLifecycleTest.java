@@ -58,11 +58,12 @@ class CoreSyncLifecycleTest {
         bandTrain.putAll(Map.of(first, BandTrainPayload.EMPTY, second, BandTrainPayload.EMPTY));
         Field lastSendTick = field(ForceLoadedSableSync.class, "lastSendTick");
         Field lastSent = field(ForceLoadedSableSync.class, "lastSent");
-        Field lastTick = field(ForceLoadedSableSync.class, "lastTick");
+        Object cadence = field(ForceLoadedSableSync.class, "cadence").get(null);
+        Field lastCollection = field(cadence.getClass(), "lastCollection");
         Field baselineDiffers = field(ForceLoadedSableSync.class, "baselineDiffers");
         lastSendTick.setLong(null, 120);
         lastSent.set(null, List.of(first));
-        lastTick.setLong(null, 121);
+        lastCollection.setLong(cadence, 121);
         baselineDiffers.setBoolean(null, true);
 
         Method forget = CorePlayerSync.class.getDeclaredMethod("forgetPlayerSync", UUID.class);
@@ -83,7 +84,7 @@ class CoreSyncLifecycleTest {
         }
         assertEquals(ForceLoadSyncPlan.NEVER, lastSendTick.getLong(null));
         assertEquals(List.of(), lastSent.get(null));
-        assertEquals(Long.MIN_VALUE, lastTick.getLong(null));
+        assertEquals(ForceLoadSyncPlan.NEVER, lastCollection.getLong(cadence));
         assertFalse(baselineDiffers.getBoolean(null));
     }
 

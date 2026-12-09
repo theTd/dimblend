@@ -32,6 +32,7 @@ import dimblend.worldgen.CorridorLavaOriginals;
 import dimblend.worldgen.OverworldBiomeSourcePairing;
 import dimblend.worldgen.PregenConfig;
 import dimblend.worldgen.PregenController;
+import dimblend.worldgen.RegionBoundaryWall;
 import dimblend.worldgen.RegionBoundaryWallProtector;
 import dimblend.worldgen.RegionOverrideStore;
 import dimblend.worldgen.RotatingChunkGenerator;
@@ -103,6 +104,7 @@ public final class DimBlend {
         NeoForge.EVENT_BUS.addListener(CreateTrackGraphCompat::onServerStopped);
         NeoForge.EVENT_BUS.addListener(CorridorTrackProtector::onBreakBlock);
         NeoForge.EVENT_BUS.addListener(CorridorTrackProtector::onExplosionDetonate);
+        NeoForge.EVENT_BUS.addListener(RegionBoundaryWall::onChunkLoad);
         NeoForge.EVENT_BUS.addListener(RegionBoundaryWallProtector::onBreakBlock);
         NeoForge.EVENT_BUS.addListener(RegionBoundaryWallProtector::onExplosionDetonate);
         NeoForge.EVENT_BUS.addListener(RegionBoundaryWallProtector::onPistonPre);

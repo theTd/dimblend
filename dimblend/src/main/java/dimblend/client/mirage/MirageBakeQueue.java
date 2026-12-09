@@ -31,21 +31,36 @@ final class MirageBakeQueue<T> {
     }
 
     T poll(Predicate<T> loaded) {
+        return poll(job -> true, loaded);
+    }
+
+    T poll(Predicate<T> ready, Predicate<T> loaded) {
         for (int i = 0; i < 3; i++) {
-            if (!tiers.get(i).isEmpty()) return tiers.get(i).removeFirst();
+            var iterator = tiers.get(i).iterator();
+            while (iterator.hasNext()) {
+                T job = iterator.next();
+                if (ready.test(job)) {
+                    iterator.remove();
+                    return job;
+                }
+            }
         }
         var rest = tiers.getLast();
-        if (rest.isEmpty()) return null;
         int checked = 0;
+        T oldest = null;
         var iterator = rest.iterator();
-        while (iterator.hasNext() && checked++ < 32) {
+        while (iterator.hasNext()) {
             T job = iterator.next();
+            if (!ready.test(job)) continue;
+            if (oldest == null) oldest = job;
             if (loaded.test(job)) {
                 iterator.remove();
                 return job;
             }
+            if (++checked == 32) break;
         }
-        return rest.removeFirst();
+        if (oldest != null) rest.remove(oldest);
+        return oldest;
     }
 
     void removeIf(Predicate<T> predicate) {
@@ -62,5 +77,45 @@ final class MirageBakeQueue<T> {
 
     boolean isEmpty() {
         return size() == 0;
+    }
+
+    /** Render-thread-only state for one column. Changes during a bake collapse into its successor. */
+    static final class Revision {
+        private static final int REBAKE_QUIET_TICKS = 2;
+        private long neighborhoodRevision = 1;
+        private long bakedRevision;
+        private long inFlight;
+        private long settleTick;
+
+        void invalidate(long tick) {
+            this.neighborhoodRevision++;
+            this.settleTick = tick + REBAKE_QUIET_TICKS;
+        }
+
+        boolean pending() {
+            return this.inFlight == 0 && this.neighborhoodRevision != this.bakedRevision;
+        }
+
+        boolean canStart(long tick) {
+            return pending() && (this.bakedRevision == 0 || tick >= this.settleTick);
+        }
+
+        long start() {
+            this.inFlight = this.neighborhoodRevision;
+            return this.inFlight;
+        }
+
+        boolean finish(long completedRevision) {
+            this.inFlight = 0;
+            return isCurrent(completedRevision);
+        }
+
+        boolean isCurrent(long revision) {
+            return revision == this.neighborhoodRevision;
+        }
+
+        void installed(long completedRevision) {
+            this.bakedRevision = completedRevision;
+        }
     }
 }

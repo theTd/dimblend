@@ -2,6 +2,7 @@ package dimblend.client.mirage;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.shaders.Uniform;
+import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.logging.LogUtils;
 import dimblend.DimBlendRegistries;
@@ -22,22 +23,31 @@ import dimblend.mirage.MirageClientReceiver;
 import dimblend.mirage.MirageGapRequestPayload;
 import dimblend.mirage.MirageRequestPayload;
 import dimblend.worldgen.OakTrackCorridor;
+import java.util.ArrayDeque;
 import java.util.BitSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.IntFunction;
 import javax.annotation.Nullable;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.ConnectionProtocol;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
@@ -72,9 +82,8 @@ import org.slf4j.Logger;
  * the cap are still missing. New columns of the same side's front rows can defer a retry up
  * to the hard deadline. The optional gap request omits columns already decoded by this client.</p>
  *
- * <p><b>Baking.</b> Payloads become {@link ClientMirageChunk}s immediately (main thread); sections
- * are baked from {@link #tickBakeStep()} under a 6 ms budget, called from the render stage, so a
- * 300-chunk cap never costs a frame spike. Everything GL happens on the render thread.</p>
+ * <p><b>Baking.</b> Workers decode and tessellate columns. The render thread owns seam state,
+ * captures bake inputs, and uploads or disposes the finished buffers.</p>
  */
 public final class ClientMirageManager {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -82,12 +91,33 @@ public final class ClientMirageManager {
     /** Opposite-side prefetch around the seam: crossing and looking back needs no bake at all. */
     private static final MirageCapGeometry.CapShape CAVITY_SHAPE = new MirageCapGeometry.CapShape(4, 5);
     private static final int LEGACY_PROBE_TICKS = 20;
-    private static final long BAKE_BUDGET_NANOS = 6_000_000L;
+    private static final int MAX_PENDING_DECODES = 768;
+    private static final int BAKE_WORKSPACES = 2;
+    private static final int MAX_DRAINS_PER_FRAME = 4;
+    private static final long DECODE_BUDGET_NANOS = 1_000_000L;
+    private static final long UPLOAD_BUDGET_NANOS = 1_500_000L;
+    private static final int VBO_CLOSES_PER_FRAME = 16;
+    private static final int[][] ORTHOGONAL = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
     private static ClientLevel cacheLevel;
 
     private static final Map<Integer, Seam> SEAMS = new LinkedHashMap<>();
     private static final Map<Long, Side> SIDES = new HashMap<>();
-    private static final MirageBakeQueue<BakeJob> BAKE = new MirageBakeQueue<>(ClientMirageManager::bakePriority);
+    private static final MirageBakeQueue<ClientMirageChunk> BAKE =
+            new MirageBakeQueue<>(ClientMirageManager::bakePriority);
+    private static final ThreadPoolExecutor DECODER = worker("decoder", MAX_PENDING_DECODES);
+    private static final ThreadPoolExecutor BAKER = worker("baker", BAKE_WORKSPACES);
+    private static final MirageResultInbox<Decoded> DECODED = new MirageResultInbox<>(result -> {});
+    private static final MirageResultInbox<Baked> BAKED = new MirageResultInbox<>(Baked::discard);
+    private static final ArrayDeque<MirageSectionBaker.Workspace> AVAILABLE_WORKSPACES = new ArrayDeque<>();
+    private static final MirageDisposalQueue<VertexBuffer> DISPOSAL = new MirageDisposalQueue<>(VertexBuffer::close);
+    private static final Map<DrawKey, List<ClientMirageChunk>> FRAME_CANDIDATES = new HashMap<>();
+    @Nullable
+    private static Frustum frameFrustum;
+    private static PendingUpload pendingUpload;
+    private static int pendingDecodes;
+    private static int leasedWorkspaces;
+    private static int lastCenterChunkZ;
+    private static double lastCameraX;
 
     private static long tick;
     private static int requestsSent;
@@ -159,12 +189,58 @@ public final class ClientMirageManager {
         }
     }
 
-    /** All mirage chunks of one (seam, side). */
+    /** All columns of one (seam, side), including tickets for accepted packets. */
     private static final class Side {
         final Map<Long, ClientMirageChunk> chunks = new HashMap<>();
+        final Map<Long, DecodeTicket> pending = new HashMap<>();
+        MirageDisplayWindow boundsWindow;
+        float windowDepth;
     }
 
-    private record BakeJob(ClientMirageChunk chunk, int sectionIndex) {
+    private static final class DecodeTicket {
+        final MirageChunkKey key;
+        volatile boolean cancelled;
+
+        DecodeTicket(MirageChunkKey key) {
+            this.key = key;
+        }
+    }
+
+    private record Decoded(DecodeTicket ticket, @Nullable ClientMirageChunk chunk) {
+    }
+
+    private record Baked(ClientMirageChunk chunk, long revision, MirageSectionBaker.Workspace workspace,
+                         @Nullable MirageSectionBaker.Geometry geometry) {
+        void discard() {
+            try {
+                if (geometry != null) geometry.close();
+            } finally {
+                workspace.close();
+            }
+        }
+    }
+
+    /** Keeps a column atomic when the frame budget expires partway through its layers. */
+    private static final class PendingUpload {
+        final Baked result;
+        MirageSectionMesh mesh;
+        int nextLayer;
+
+        PendingUpload(Baked result) {
+            this.result = result;
+        }
+    }
+
+    private record DrawKey(int slabX, byte side, int riftMode) {
+    }
+
+    private static ThreadPoolExecutor worker(String name, int capacity) {
+        return new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(capacity), task -> {
+            Thread thread = new Thread(task, "dimblend-mirage-" + name);
+            thread.setDaemon(true);
+            thread.setPriority(Thread.NORM_PRIORITY - 1);
+            return thread;
+        });
     }
 
     /** Active seam snapshot for the renderer. */
@@ -190,29 +266,42 @@ public final class ClientMirageManager {
     }
 
     private static void onChunkPayload(MirageChunkPayload payload) {
-        if (!BandRiftVisualTuning.enabled()) {
-            // Visual off: an in-flight batch may still land, but it is neither stored nor baked
-            // (item 10 keeps the client at zero mirage cost).
-            discarded++;
-            return;
-        }
-        if (!acceptLevel()) return;
+        if (!BandRiftVisualTuning.enabled() || BandRiftMode.current() != BandRiftMode.RIFT || !acceptLevel()) return;
         MirageChunkKey key = payload.key();
-        long sideKey = sideKey(key.slabX(), key.side());
-        Side side = SIDES.computeIfAbsent(sideKey, ignored -> new Side());
-        long chunkKey = ChunkPos.asLong(key.chunkX(), key.chunkZ());
-        if (side.chunks.containsKey(chunkKey)) {
-            discarded++;
-            return; // the server cache replays identical chunks; keep the built VBOs
-        }
-        ClientMirageChunk chunk = ClientMirageChunk.decode(payload);
-        if (chunk == null) {
+        Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+        if (Math.abs(key.slabX() - camera.x) > MirageCapGeometry.dropRadius(rdChunks())
+                || pendingDecodes >= MAX_PENDING_DECODES) {
             discarded++;
             return;
         }
-        side.chunks.put(chunkKey, chunk);
         Seam seam = SEAMS.computeIfAbsent(key.slabX(), Seam::new);
-        seam.noteReceived(key, tick);
+        if (!keepColumn(seam, key.side(), Mth.floor(camera.z) >> 4, key.chunkZ())) {
+            discarded++;
+            return;
+        }
+
+        Side side = SIDES.computeIfAbsent(sideKey(key.slabX(), key.side()), ignored -> new Side());
+        long chunkKey = ChunkPos.asLong(key.chunkX(), key.chunkZ());
+        if (side.chunks.containsKey(chunkKey) || side.pending.containsKey(chunkKey)) {
+            discarded++;
+            return;
+        }
+        var registry = cacheLevel.registryAccess().registryOrThrow(Registries.BIOME);
+        var ticket = new DecodeTicket(key);
+        long generation = DECODED.generation();
+        try {
+            DECODER.execute(() -> {
+                if (!DECODED.isCurrent(generation) || ticket.cancelled) return;
+                ClientMirageChunk chunk = ClientMirageChunk.decode(payload, registry);
+                if (!ticket.cancelled) DECODED.publish(generation, new Decoded(ticket, chunk));
+            });
+        } catch (RejectedExecutionException full) {
+            discarded++;
+            return;
+        }
+        side.pending.put(chunkKey, ticket);
+        pendingDecodes++;
+        // Lane metadata also bootstraps old servers which send columns before seam info.
         if (key.side() == MirageChunkKey.WEST_BAND_INTO_EAST) {
             seam.westLane = payload.laneName();
             seam.eastLane = payload.otherLaneName();
@@ -220,22 +309,49 @@ public final class ClientMirageManager {
             seam.eastLane = payload.laneName();
             seam.westLane = payload.otherLaneName();
         }
-        for (int sectionIndex : chunk.bakeOrder()) {
-            BAKE.add(new BakeJob(chunk, sectionIndex));
-        }
-        // Existing fluid corners, AO and side faces may have sampled provisional neighbours.
-        for (int dx = -1; dx <= 1; dx++) {
-            for (int dz = -1; dz <= 1; dz++) {
-                if (dx == 0 && dz == 0) continue;
-                var neighbour = side.chunks.get(ChunkPos.asLong(key.chunkX() + dx, key.chunkZ() + dz));
-                if (neighbour == null) continue;
-                for (int section : neighbour.bakeOrder()) {
-                    neighbour.invalidateLight(section);
-                    if (neighbour.mesh(section) != null) BAKE.add(new BakeJob(neighbour, section));
-                }
+    }
+
+    private static void drainDecoded() {
+        long deadline = System.nanoTime() + DECODE_BUDGET_NANOS;
+        for (int i = 0; i < MAX_DRAINS_PER_FRAME && System.nanoTime() < deadline; i++) {
+            Decoded result = DECODED.poll();
+            if (result == null) return;
+            MirageChunkKey key = result.ticket().key;
+            Side side = SIDES.get(sideKey(key.slabX(), key.side()));
+            long columnKey = ChunkPos.asLong(key.chunkX(), key.chunkZ());
+            if (side == null || !side.pending.remove(columnKey, result.ticket())) continue;
+            pendingDecodes--;
+            ClientMirageChunk column = result.chunk();
+            if (column == null) {
+                discarded++;
+                continue;
             }
+            Seam seam = SEAMS.get(key.slabX());
+            if (seam == null || !keepColumn(seam, key.side(), lastCenterChunkZ, key.chunkZ())
+                    || Math.abs(key.slabX() - lastCameraX) > MirageCapGeometry.dropRadius(rdChunks())) {
+                discarded++;
+                continue;
+            }
+            side.chunks.put(columnKey, column);
+            side.boundsWindow = null;
+            seam.noteReceived(key, tick);
+            if (!column.ready()) BAKE.add(column);
+            for (long neighborKey : orthogonalNeighbors(key.chunkX(), key.chunkZ())) {
+                ClientMirageChunk neighbor = side.chunks.get(neighborKey);
+                if (neighbor == null || neighbor.bakeOrder().length == 0) continue;
+                neighbor.revision().invalidate(tick);
+                if (neighbor.revision().pending()) BAKE.add(neighbor);
+            }
+            payloads++;
         }
-        payloads++;
+    }
+
+    static long[] orthogonalNeighbors(int chunkX, int chunkZ) {
+        long[] keys = new long[ORTHOGONAL.length];
+        for (int i = 0; i < ORTHOGONAL.length; i++) {
+            keys[i] = ChunkPos.asLong(chunkX + ORTHOGONAL[i][0], chunkZ + ORTHOGONAL[i][1]);
+        }
+        return keys;
     }
 
     // ---- tick ---------------------------------------------------------------------------------
@@ -290,6 +406,10 @@ public final class ClientMirageManager {
             }
         }
         dropFar(camera.x, MirageCapGeometry.dropRadius(rdChunks));
+        evictAlongZ(centerChunkZ);
+        DECODED.removeIf(result -> result.ticket().cancelled, result -> {});
+        BAKED.removeIf(result -> result.chunk().isReleased(), ClientMirageManager::recycle);
+        if (pendingUpload != null && pendingUpload.result.chunk().isReleased()) finishUpload(false);
     }
 
     /** Render distance in chunks, clamped to the range the cap geometry is tuned for. */
@@ -362,14 +482,8 @@ public final class ClientMirageManager {
      * Item 9(a): true when the first {@code rows} chunk rows past the seam are complete for the
      * last <em>requested</em> cap of {@code (slabX, side)}.
      *
-     * <p>"Complete" means the payload arrived <b>and</b> every section it wants to bake owns a
-     * finished mesh, or it carries no sections at all (nothing the tableau could draw there, the
-     * explicit-empty case). A dropped packet, a chunk still sitting in the bake queue and a mesh
-     * left over from another seam therefore cannot unlock the wall — which is exactly what
-     * {@code sideHasGeometry} ("one section arrived") used to do. The requested shape is the
-     * reference, not the visible one, so the rows are tested where the server was actually asked
-     * to fill them; when the cap is truncated by the depth limit or a boundary, every target that
-     * exists is tested.</p>
+     * <p>A received column is ready once its complete mesh is installed. Explicitly empty
+     * columns are ready at receipt, and a previous mesh stays ready during a rebuild.</p>
      */
     public static boolean nearRowsReady(int slabX, byte side, int rows) {
         Seam seam = SEAMS.get(slabX);
@@ -427,15 +541,8 @@ public final class ClientMirageManager {
         return true;
     }
 
-    /** Every section this chunk wants to bake has finished (zero sections = explicitly empty). */
     private static boolean fullyBaked(@Nullable ClientMirageChunk chunk) {
-        if (chunk == null || chunk.isReleased()) return false;
-        for (int sectionIndex : chunk.bakeOrder()) {
-            if (chunk.mesh(sectionIndex) == null) {
-                return false;
-            }
-        }
-        return true;
+        return chunk != null && chunk.ready();
     }
 
     /** The client tick the ready trace is keyed on. */
@@ -490,51 +597,217 @@ public final class ClientMirageManager {
     }
 
     private static void releaseSeam(int slabX) {
-        for (byte side : new byte[]{MirageChunkKey.WEST_BAND_INTO_EAST, MirageChunkKey.EAST_BAND_INTO_WEST}) {
-            Side buffer = SIDES.remove(sideKey(slabX, side));
-            if (buffer != null) {
-                for (ClientMirageChunk chunk : buffer.chunks.values()) {
-                    chunk.release();
-                }
-                buffer.chunks.clear();
-            }
+        releaseSide(SIDES.remove(sideKey(slabX, MirageChunkKey.WEST_BAND_INTO_EAST)));
+        releaseSide(SIDES.remove(sideKey(slabX, MirageChunkKey.EAST_BAND_INTO_WEST)));
+        BAKE.removeIf(chunk -> chunk.key().slabX() == slabX);
+    }
+
+    private static void releaseSide(@Nullable Side side) {
+        if (side == null) return;
+        side.chunks.values().forEach(chunk -> chunk.release(ClientMirageManager::stageDisposal));
+        side.chunks.clear();
+        side.pending.values().forEach(ClientMirageManager::cancelDecode);
+        side.pending.clear();
+    }
+
+    private static void cancelDecode(DecodeTicket ticket) {
+        ticket.cancelled = true;
+        pendingDecodes--;
+    }
+
+    private static void stageDisposal(MirageSectionMesh mesh) {
+        mesh.retire(DISPOSAL::add);
+    }
+
+    private static void evictAlongZ(int centerChunkZ) {
+        boolean evicted = false;
+        for (Seam seam : SEAMS.values()) {
+            evicted |= evictSideZ(seam, MirageChunkKey.WEST_BAND_INTO_EAST, centerChunkZ);
+            evicted |= evictSideZ(seam, MirageChunkKey.EAST_BAND_INTO_WEST, centerChunkZ);
         }
-        BAKE.removeIf(job -> job.chunk().key().slabX() == slabX);
+        if (evicted) BAKE.removeIf(ClientMirageChunk::isReleased);
+    }
+
+    private static boolean evictSideZ(Seam seam, byte side, int centerChunkZ) {
+        Side buffer = SIDES.get(sideKey(seam.slabX, side));
+        if (buffer == null) return false;
+        buffer.pending.values().removeIf(ticket -> {
+            if (keepColumn(seam, side, centerChunkZ, ticket.key.chunkZ())) return false;
+            cancelDecode(ticket);
+            return true;
+        });
+        boolean removed = buffer.chunks.values().removeIf(column -> {
+            if (keepColumn(seam, side, centerChunkZ, column.chunkZ())) return false;
+            column.release(ClientMirageManager::stageDisposal);
+            return true;
+        });
+        if (removed) buffer.boundsWindow = null;
+        return removed;
+    }
+
+    private static boolean keepColumn(Seam seam, byte side, int cameraZ, int columnZ) {
+        Request request = seam.request(side);
+        int maxKeepRadius = Math.max(CAVITY_SHAPE.halfWidthZ(), request.halfWidth) + 1;
+        return keepColumnZ(cameraZ, columnZ, maxKeepRadius, request.centerChunkZ, request.halfWidth, request.display);
+    }
+
+    static boolean keepColumnZ(int center, int z, int radius, int requestCenter, int halfWidth,
+                               @Nullable MirageDisplayWindow window) {
+        return Math.abs((long) z - center) <= radius
+                || (halfWidth >= 0 && Math.abs((long) z - requestCenter) <= halfWidth + 1)
+                || (window != null && z >= (long) window.minZ() - 1 && z <= (long) window.maxZ() + 1);
     }
 
     // ---- frame ---------------------------------------------------------------------------------
 
-    /** Drains the bake queue for at most {@link #BAKE_BUDGET_NANOS}. Render thread only. */
+    /** Starts a new candidate cache for this render frame. Pass null when culling is unavailable. */
+    public static void setFrameFrustum(@Nullable Frustum frustum) {
+        frameFrustum = frustum;
+        FRAME_CANDIDATES.clear();
+    }
+
+    /** Compatibility for callers which do not already have their frame camera position. */
     public static void tickBakeStep() {
-        if (BAKE.isEmpty() || cacheLevel != level() || !BandRiftVisualTuning.enabled()) {
-            return;
-        }
-        long deadline = System.nanoTime() + BAKE_BUDGET_NANOS;
-        while (!BAKE.isEmpty() && System.nanoTime() < deadline) {
-            BakeJob job = nextBakeJob();
-            if (job == null) {
-                return;
+        tickBakeStep(Minecraft.getInstance().gameRenderer.getMainCamera().getPosition().x);
+    }
+
+    /** Drains decoded columns and uploads within separate render-thread budgets. */
+    public static void tickBakeStep(double cameraX) {
+        DISPOSAL.drain(VBO_CLOSES_PER_FRAME);
+        if (cacheLevel == null || cacheLevel != level() || !BandRiftVisualTuning.enabled()
+                || BandRiftMode.current() != BandRiftMode.RIFT) return;
+        int range = MirageCapGeometry.dropRadius(rdChunks());
+        if (SEAMS.values().stream().noneMatch(seam -> seam.active() && Math.abs(seam.slabX - cameraX) <= range)) return;
+        lastCameraX = cameraX;
+        lastCenterChunkZ = Mth.floor(Minecraft.getInstance().gameRenderer.getMainCamera().getPosition().z) >> 4;
+        drainDecoded();
+        drainUploads(range);
+        submitBake(range);
+    }
+
+    private static void drainUploads(int range) {
+        long deadline = System.nanoTime() + UPLOAD_BUDGET_NANOS;
+        for (int i = 0; i < MAX_DRAINS_PER_FRAME && System.nanoTime() < deadline; i++) {
+            if (pendingUpload == null) {
+                Baked result = BAKED.poll();
+                if (result == null) return;
+                pendingUpload = new PendingUpload(result);
             }
-            if (job.chunk().isReleased()) {
+            Baked result = pendingUpload.result;
+            ClientMirageChunk column = result.chunk();
+            if (column.isReleased()) {
+                finishUpload(false);
                 continue;
             }
-            MirageSectionBaker.bake(job.chunk(), job.sectionIndex());
-            bakedSections++;
+            if (!column.revision().isCurrent(result.revision())
+                    || Math.abs(column.key().slabX() - lastCameraX) > range) {
+                finishUpload(false);
+                BAKE.add(column);
+                continue;
+            }
+            MirageSectionBaker.Geometry geometry = result.geometry();
+            if (geometry == null) {
+                finishUpload(false);
+                continue;
+            }
+            try {
+                if (!uploadLayers(pendingUpload, geometry, deadline)) return;
+            } catch (RuntimeException failure) {
+                LOGGER.warn("[bandrift] could not upload mirage column {}", column.key(), failure);
+                finishUpload(false);
+                continue;
+            }
+            finishUpload(true);
         }
     }
 
-    private static int bakePriority(BakeJob job) {
-        MirageChunkKey key = job.chunk().key();
-        Seam seam = SEAMS.get(key.slabX());
-        if (seam == null) return 3;
-        return seam.request(key.side()).bakePriority(key, job.chunk().mesh(job.sectionIndex()) != null);
+    private static boolean uploadLayers(PendingUpload upload, MirageSectionBaker.Geometry geometry, long deadline) {
+        if (upload.mesh == null) {
+            ClientMirageChunk column = upload.result.chunk();
+            AABB bounds = geometry.bounds();
+            if (bounds != null) bounds = bounds.move(xOffset(column.key().side()), 0.0, 0.0);
+            upload.mesh = new MirageSectionMesh(column.chunkX() << 4, column.getMinBuildHeight(),
+                    column.chunkZ() << 4, bounds);
+        }
+        while (upload.nextLayer < MirageSectionMesh.LAYERS) {
+            var data = geometry.layers()[upload.nextLayer];
+            if (data != null) {
+                // Check between driver calls. One glBufferData already in progress cannot be paused.
+                if (System.nanoTime() >= deadline) return false;
+                upload.mesh.upload(upload.nextLayer, data);
+            }
+            upload.nextLayer++;
+        }
+        return true;
     }
 
-    @Nullable
-    private static BakeJob nextBakeJob() {
-        ClientLevel level = level();
-        return BAKE.poll(job -> level != null && level.getChunkSource().hasChunk(
-                job.chunk().key().chunkX(), job.chunk().key().chunkZ()));
+    private static void finishUpload(boolean install) {
+        PendingUpload upload = pendingUpload;
+        pendingUpload = null;
+        Baked result = upload.result;
+        ClientMirageChunk column = result.chunk();
+        try {
+            column.revision().finish(result.revision());
+            if (install) {
+                column.install(upload.mesh, result.geometry().light(), ClientMirageManager::stageDisposal);
+                column.revision().installed(result.revision());
+                bakedSections += column.bakeOrder().length;
+            } else if (upload.mesh != null) {
+                stageDisposal(upload.mesh);
+            }
+        } finally {
+            recycle(result);
+        }
+    }
+
+    private static void recycle(Baked result) {
+        if (result.geometry() != null) result.geometry().close();
+        leasedWorkspaces--;
+        AVAILABLE_WORKSPACES.addLast(result.workspace());
+    }
+
+    private static void submitBake(int range) {
+        if (leasedWorkspaces >= BAKE_WORKSPACES || BAKE.isEmpty()) return;
+        ClientMirageChunk column = BAKE.poll(
+                next -> next.revision().canStart(tick) && Math.abs(next.key().slabX() - lastCameraX) <= range,
+                next -> cacheLevel.getChunkSource().hasChunk(next.chunkX(), next.chunkZ()));
+        if (column == null) return;
+        MirageChunkKey key = column.key();
+        MirageBakeView view = new MirageBakeView(column, cacheLevel,
+                Minecraft.getInstance().options.biomeBlendRadius().get(),
+                (x, z) -> find(key.side(), key.slabX(), x, z));
+        var renderer = Minecraft.getInstance().getBlockRenderer();
+        MirageSectionBaker.Workspace available = AVAILABLE_WORKSPACES.pollFirst();
+        var workspace = available != null ? available : new MirageSectionBaker.Workspace();
+        long revision = column.revision().start();
+        long generation = BAKED.generation();
+        leasedWorkspaces++;
+        try {
+            BAKER.execute(() -> {
+                MirageSectionBaker.Geometry geometry = null;
+                try {
+                    if (BAKED.isCurrent(generation) && !column.isReleased()) {
+                        geometry = workspace.bake(column, view, renderer,
+                                () -> BAKED.isCurrent(generation) && !column.isReleased());
+                    }
+                } catch (RuntimeException | LinkageError failure) {
+                    LOGGER.warn("[bandrift] could not bake mirage column {}", key, failure);
+                } finally {
+                    BAKED.publish(generation, new Baked(column, revision, workspace, geometry));
+                }
+            });
+        } catch (RejectedExecutionException busy) {
+            leasedWorkspaces--;
+            AVAILABLE_WORKSPACES.addLast(workspace);
+            column.revision().finish(revision);
+            BAKE.add(column);
+        }
+    }
+
+    private static int bakePriority(ClientMirageChunk chunk) {
+        MirageChunkKey key = chunk.key();
+        Seam seam = SEAMS.get(key.slabX());
+        return seam == null ? 3 : seam.request(key.side()).bakePriority(key, chunk.mesh() != null);
     }
 
     /** Nearest active seam for the current camera X, or null. */
@@ -585,7 +858,7 @@ public final class ClientMirageManager {
     }
 
     /**
-     * Draws one side's baked sections.
+     * Draws one side's visible column meshes.
      *
      * @return the number of vertex buffers drawn
      */
@@ -606,6 +879,10 @@ public final class ClientMirageManager {
         Seam seam = SEAMS.get(slabX);
         MirageDisplayWindow window = seam == null ? null : seam.request(side).display;
         if (riftMode == VolumetricRiftMath.MODE_NEAR_MIRAGE && window == null) return 0;
+        DrawKey drawKey = new DrawKey(slabX, side, riftMode);
+        List<ClientMirageChunk> candidates = frameFrustum == null ? drawCandidates(buffer, window, riftMode)
+                : FRAME_CANDIDATES.computeIfAbsent(drawKey, ignored -> drawCandidates(buffer, window, riftMode));
+        if (candidates.isEmpty()) return 0;
         Minecraft minecraft = Minecraft.getInstance();
         shader.setDefaultUniforms(VertexFormat.Mode.QUADS, modelView, projection, minecraft.getWindow());
         MirageUniforms.apply(shader, riftMode, layer == MirageSectionMesh.LAYER_CUTOUT ? 0.1F : 0.0F,
@@ -613,41 +890,44 @@ public final class ClientMirageManager {
         int blockAtlas = minecraft.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getId();
         shader.setSampler("Sampler0", blockAtlas);
         shader.setSampler("Sampler2", lightmapTextureId > 0 ? lightmapTextureId : RenderSystem.getShaderTexture(2));
-        // The eastern real terrain starts beyond the restored wall column. Carry the
-        // westward tableau up to the same clip plane as the camera-facing real terrain.
-        double xOffset = side == MirageChunkKey.EAST_BAND_INTO_WEST
-                ? VolumetricRiftMath.WALL_THICKNESS + VolumetricRiftMath.CLOAK_OFFSET : 0.0;
+        double xOffset = xOffset(side);
         int draws = 0;
         shader.apply();
         try {
             Uniform origin = shader.getUniform("u_MirageOrigin");
-            for (ClientMirageChunk chunk : buffer.chunks.values()) {
-                if (chunk.isReleased() || (riftMode == VolumetricRiftMath.MODE_NEAR_MIRAGE
-                        && !window.contains(chunk.chunkZ()))) {
-                    continue;
+            for (ClientMirageChunk chunk : candidates) {
+                MirageSectionMesh mesh = chunk.mesh();
+                if (mesh == null || !mesh.has(layer)) continue;
+                if (origin != null) {
+                    origin.set(
+                            (float) (mesh.originX() + xOffset - camera.x),
+                            (float) (mesh.originY() - camera.y),
+                            (float) (mesh.originZ() - camera.z));
+                    origin.upload();
                 }
-                for (int sectionIndex = 0; sectionIndex < chunk.sectionCount(); sectionIndex++) {
-                    MirageSectionMesh mesh = chunk.mesh(sectionIndex);
-                    if (mesh == null || !mesh.has(layer)) {
-                        continue;
-                    }
-                    if (origin != null) {
-                        origin.set(
-                                (float) (mesh.originX() + xOffset - camera.x),
-                                (float) (mesh.originY() - camera.y),
-                                (float) (mesh.originZ() - camera.z));
-                        origin.upload();
-                    }
-                    if (mesh.draw(layer)) {
-                        draws++;
-                        VolumetricRiftState.noteFarDraw();
-                    }
+                if (mesh.draw(layer)) {
+                    draws++;
+                    VolumetricRiftState.noteFarDraw();
                 }
             }
         } finally {
             shader.clear();
         }
         return draws;
+    }
+
+    private static List<ClientMirageChunk> drawCandidates(Side buffer, @Nullable MirageDisplayWindow window,
+                                                          int riftMode) {
+        return MirageDrawCandidates.collect(buffer.chunks.values(),
+                riftMode == VolumetricRiftMath.MODE_NEAR_MIRAGE ? window : null, ClientMirageChunk::chunkZ,
+                column -> column.mesh() == null ? null : column.mesh().bounds(),
+                frameFrustum == null ? null : frameFrustum::isVisible);
+    }
+
+    static double xOffset(byte side) {
+        // The eastern real terrain starts beyond the restored wall column.
+        return side == MirageChunkKey.EAST_BAND_INTO_WEST
+                ? VolumetricRiftMath.WALL_THICKNESS + VolumetricRiftMath.CLOAK_OFFSET : 0.0;
     }
 
     /**
@@ -665,23 +945,28 @@ public final class ClientMirageManager {
         if (riftMode != VolumetricRiftMath.MODE_NEAR_MIRAGE || buffer == null || buffer.chunks.isEmpty()) {
             return;
         }
-        int minX = Integer.MAX_VALUE;
-        int maxX = Integer.MIN_VALUE;
         MirageDisplayWindow window = SEAMS.get(slabX).request(side).display;
-        for (long key : buffer.chunks.keySet()) {
-            int chunkX = ChunkPos.getX(key);
-            int chunkZ = ChunkPos.getZ(key);
-            if (!window.contains(chunkZ)) continue;
-            minX = Math.min(minX, chunkX);
-            maxX = Math.max(maxX, chunkX);
+        if (!window.equals(buffer.boundsWindow)) {
+            buffer.windowDepth = windowDepthBlocks(slabX, side, window, buffer.chunks.keySet());
+            buffer.boundsWindow = window;
         }
-        int seamChunkX = slabX >> 4;
-        int depthChunks = side == MirageChunkKey.WEST_BAND_INTO_EAST
-                ? maxX - seamChunkX + 1 : seamChunkX - minX;
-        out[0] = MirageRequestPlanner.depthBlocks(Math.max(1, depthChunks));
+        out[0] = buffer.windowDepth;
         out[1] = (float) ((window.minZ() + (double) window.maxZ() + 1) * 8.0 - camera.z);
         out[2] = (window.maxZ() - window.minZ() + 1) * 8.0F;
         out[3] = MirageUniforms.EDGE_FEATHER;
+    }
+
+    static float windowDepthBlocks(int slabX, byte side, MirageDisplayWindow window, Iterable<Long> keys) {
+        int maxDepth = 1;
+        int seamChunkX = slabX >> 4;
+        for (long key : keys) {
+            if (!window.contains(ChunkPos.getZ(key))) continue;
+            int chunkX = ChunkPos.getX(key);
+            int depth = side == MirageChunkKey.WEST_BAND_INTO_EAST
+                    ? chunkX - seamChunkX + 1 : seamChunkX - chunkX;
+            maxDepth = Math.max(maxDepth, depth);
+        }
+        return MirageRequestPlanner.depthBlocks(maxDepth);
     }
 
     /** Lazily bound uniforms of {@code dimblend:mirage_terrain}; re-resolved on shader reload. */
@@ -774,15 +1059,23 @@ public final class ClientMirageManager {
     }
 
     private static void clearAll() {
-        for (Side side : SIDES.values()) {
-            for (ClientMirageChunk chunk : side.chunks.values()) {
-                chunk.release();
-            }
-            side.chunks.clear();
+        DECODED.reset();
+        DECODER.getQueue().clear();
+        BAKED.reset();
+        if (pendingUpload != null) {
+            if (pendingUpload.mesh != null) stageDisposal(pendingUpload.mesh);
+            pendingUpload.result.discard();
+            pendingUpload = null;
         }
+        AVAILABLE_WORKSPACES.forEach(MirageSectionBaker.Workspace::close);
+        AVAILABLE_WORKSPACES.clear();
+        leasedWorkspaces = 0;
+        SIDES.values().forEach(ClientMirageManager::releaseSide);
         SIDES.clear();
         SEAMS.clear();
         BAKE.clear();
+        DISPOSAL.drain(Integer.MAX_VALUE);
+        setFrameFrustum(null);
         cacheLevel = null;
         BandLightTexture.close();
         BandLightTexture.restore();
@@ -805,19 +1098,15 @@ public final class ClientMirageManager {
         return buffer != null && !buffer.chunks.isEmpty();
     }
 
-    /** True when at least one section of that (seam, side) already has a baked buffer. */
+    /** True when at least one column of that (seam, side) already has a baked buffer. */
     public static boolean sideHasGeometry(int slabX, byte side) {
         Side buffer = SIDES.get(sideKey(slabX, side));
         if (buffer == null) {
             return false;
         }
         for (ClientMirageChunk chunk : buffer.chunks.values()) {
-            for (int sectionIndex = 0; sectionIndex < chunk.sectionCount(); sectionIndex++) {
-                MirageSectionMesh mesh = chunk.mesh(sectionIndex);
-                if (mesh != null && mesh.hasAny()) {
-                    return true;
-                }
-            }
+            var mesh = chunk.mesh();
+            if (mesh != null && mesh.hasAny()) return true;
         }
         return false;
     }
@@ -840,24 +1129,16 @@ public final class ClientMirageManager {
         int count = 0;
         for (Side side : SIDES.values()) {
             for (ClientMirageChunk chunk : side.chunks.values()) {
-                for (int sectionIndex = 0; sectionIndex < chunk.sectionCount(); sectionIndex++) {
-                    MirageSectionMesh mesh = chunk.mesh(sectionIndex);
-                    if (mesh == null) {
-                        continue;
-                    }
-                    for (int layer = 0; layer < MirageSectionMesh.LAYERS; layer++) {
-                        if (mesh.has(layer)) {
-                            count++;
-                        }
-                    }
-                }
+                MirageSectionMesh mesh = chunk.mesh();
+                if (mesh != null) count += mesh.layerCount();
             }
         }
         return count;
     }
 
+    /** Diagnostic compatibility: the queue now counts column jobs, including in-flight uploads. */
     public static int queuedSections() {
-        return BAKE.size();
+        return BAKE.size() + leasedWorkspaces;
     }
 
     public static String describeRows(int slabX, byte side) {
@@ -884,10 +1165,8 @@ public final class ClientMirageManager {
 
     private static ColumnProgress columnProgress(@Nullable ClientMirageChunk chunk) {
         if (chunk == null || chunk.isReleased()) return ColumnProgress.MISSING;
-        for (int i : chunk.bakeOrder()) {
-            if (chunk.mesh(i) == null) return new ColumnProgress(true, (chunk.getMinBuildHeight() >> 4) + i);
-        }
-        return ColumnProgress.BAKED; // includes an explicitly empty column
+        if (chunk.ready()) return ColumnProgress.BAKED;
+        return new ColumnProgress(true, (chunk.getMinBuildHeight() >> 4) + chunk.bakeOrder()[0]);
     }
 
     static String describeRow(int slabX, byte side, int center, int depth, int width, int row,

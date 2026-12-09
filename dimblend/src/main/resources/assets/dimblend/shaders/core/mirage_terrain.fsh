@@ -2,7 +2,7 @@
 
 // Mirage terrain fragment stage: block texture * baked vertex colour (already lightmapped by the
 // baker) with linear fog, plus the same volumetric rift mask the Sodium terrain shader receives
-// through ShaderParserInjectionMixin.
+// through GlShaderRiftSourceMixin.
 //
 // The rift block below is duplicated verbatim in band_far_sky.fsh and in
 // SodiumRiftShaderSource (the Sodium chunk shader injection; 1.21.1 resolves #moj_import only
@@ -75,15 +75,8 @@ float dimblendRiftWobble(vec3 hitW, float seconds) {
 // One aperture against the already-resolved hit point: (x = 1 inside, y = torn-edge metric).
 // Both apertures get the same hit point, the same fracture field and the same vocabulary, so the
 // player's half-size peephole and the train's full doorway read as two holes in one tear.
-vec2 dimblendRiftHole(vec2 hitYZ, vec3 hitW, float wobble, float open, float glitch,
-                      vec2 centre, vec2 radii, float seconds) {
-    if (open <= 0.002) {
-        return vec2(0.0, 1.0);
-    }
-    float radial = length((hitYZ - centre) / radii);
-    if (radial >= 1.15) {
-        return vec2(0.0, 1.0);
-    }
+vec2 dimblendRiftHole(float radial, vec3 hitW, float wobble, float open, float glitch,
+                      float seconds) {
     float solidScale = smoothstep(0.20, 0.95, open);
     float solidEdge = solidScale * (0.74 + 0.38 * wobble);
     if (radial < solidEdge) {
@@ -121,15 +114,24 @@ vec2 dimblendEvalRift(vec3 p) {
     }
     vec3 hitRel = dir * tPlane;
     vec2 radiiA = max(u_RiftRadii.yz, vec2(1e-3));
-    vec2 radiiB = radiiA * max(u_RiftRadii.x, 1e-3);
+    vec2 radiiB = max(radiiA * max(u_RiftRadii.x, 1e-3), vec2(1e-3));
+    vec2 dA = (hitRel.yz - u_RiftCenter.yz) / radiiA;
+    vec2 dB = (hitRel.yz - u_RiftPlane.yz) / radiiB;
+    float radialSqA = dot(dA, dA);
+    float radialSqB = dot(dB, dB);
+    bool inA = u_RiftCenter.w > 0.002 && radialSqA < 1.15 * 1.15;
+    bool inB = u_RiftCenter.x > 0.002 && radialSqB < 1.15 * 1.15;
+    if (!inA && !inB) {
+        return vec2(0.0);
+    }
     // World-locked 1/8-block voxel point right on the stationary mask plane.
     vec3 hitW = floor((hitRel + u_RiftCam.xyz) * 8.0) * 0.125;
     float wobble = dimblendRiftWobble(hitW, u_RiftStyle.w);
     float glitch = clamp(u_RiftRadii.w, 0.0, 0.35);
-    vec2 primary = dimblendRiftHole(hitRel.yz, hitW, wobble, u_RiftCenter.w, glitch,
-                                    u_RiftCenter.yz, radiiA, u_RiftStyle.w);
-    vec2 secondary = dimblendRiftHole(hitRel.yz, hitW, wobble, u_RiftCenter.x, glitch,
-                                      u_RiftPlane.yz, radiiB, u_RiftStyle.w);
+    vec2 primary = inA ? dimblendRiftHole(sqrt(radialSqA), hitW, wobble, u_RiftCenter.w, glitch,
+                                         u_RiftStyle.w) : vec2(0.0, 1.0);
+    vec2 secondary = inB ? dimblendRiftHole(sqrt(radialSqB), hitW, wobble, u_RiftCenter.x, glitch,
+                                           u_RiftStyle.w) : vec2(0.0, 1.0);
     if (max(primary.x, secondary.x) < 0.5) {
         return vec2(0.0);
     }
@@ -161,17 +163,16 @@ bool dimblendRiftKeeps(int mode, bool nearSide, bool other) {
 // ---- end dimblend:rift-mask v2 -------------------------------------------------------------
 
 void main() {
-    vec4 color = texture(Sampler0, v_TexCoord) * v_Color * ColorModulator;
-    if (u_AlphaCutoff > 0.0 && color.a < u_AlphaCutoff) {
-        discard;
-    }
-    // The baker writes UV2, not a pre-multiplied colour: sampling the lightmap here is what makes
-    // the mirage match the near terrain's light level (and what lets the far pass swap tables).
-    color.rgb *= texture(Sampler2, v_Light).rgb;
+    // Capture derivatives while the whole quad is live so the mask cannot change atlas LOD
+    // along the strip or the torn silhouette. Rejected fragments still skip both texture reads.
+    vec2 atlasDx = dFdx(v_TexCoord);
+    vec2 atlasDy = dFdy(v_TexCoord);
+    vec2 lightDx = dFdx(v_Light);
+    vec2 lightDy = dFdy(v_Light);
 
     // Complement of the Sodium near-real pass. Both bounds are camera-relative and half-open.
     if (u_RiftMode == 3 && (v_WorldRel.z < u_RiftStyle.x || v_WorldRel.z >= u_RiftStyle.y)) discard;
-    vec2 rift = dimblendEvalRift(v_WorldRel);
+    vec2 rift = vec2(0.0);
     if (u_RiftMode != 0) {
         // Flat section centre first: the mirage is baked per 16-block section, and a section wall
         // coplanar with the mask plane must not flip side through interpolation jitter. The plane
@@ -180,10 +181,18 @@ void main() {
         bool nearSide = abs(dimblendSecDiff) >= 7.5
                 ? (dimblendSecDiff < 0.0)
                 : (v_WorldRel.x * u_RiftPlane.x < u_RiftPlane.w);
+        rift = dimblendEvalRift(v_WorldRel);
         if (!dimblendRiftKeeps(u_RiftMode, nearSide, rift.x > 0.5)) {
             discard;
         }
     }
+
+    vec4 color = textureGrad(Sampler0, v_TexCoord, atlasDx, atlasDy) * v_Color * ColorModulator;
+    if (u_AlphaCutoff > 0.0 && color.a < u_AlphaCutoff) {
+        discard;
+    }
+    // The baker writes UV2; the lightmap still supplies the world lighting.
+    color.rgb *= textureGrad(Sampler2, v_Light, lightDx, lightDy).rgb;
 
     float factor = v_FragDistance < FogEnd ? smoothstep(FogStart, FogEnd, v_FragDistance) : 1.0;
     // The tableau is an ellipse in (depth past the seam, |lateral Z|): full width right on the

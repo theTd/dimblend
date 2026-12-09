@@ -44,6 +44,17 @@ class MirageSectionLightTest {
     }
 
     @Test
+    void reusedScratchClearsOldSeedsAndKeepsPreviouslyPublishedLight() {
+        var scratch = new MirageSectionLight.Scratch();
+        byte[] open = scratch.compute(0, -64, 0, sampler((x, y, z) -> 0, (x, y, z) -> 15, (x, y, z) -> 12));
+        byte[] opaque = scratch.compute(0, -48, 0, sampler((x, y, z) -> 15, (x, y, z) -> 0, (x, y, z) -> 0));
+        assertEquals(15, sky(open, 8, 8, 8));
+        assertEquals(12, block(open, 8, 8, 8));
+        assertEquals(0, sky(opaque, 8, 8, 8));
+        assertEquals(0, block(opaque, 8, 8, 8));
+    }
+
+    @Test
     void canyonLedgeUnderAnOverhangFadesInsteadOfGoingBlack() {
         // Floor at y < 4, a 3-step overhang at y = 10 for x >= 1, open shaft at x = 0.
         Cell cost = (x, y, z) -> y < 4 || (y == 10 && x >= 1) ? 15 : 0;

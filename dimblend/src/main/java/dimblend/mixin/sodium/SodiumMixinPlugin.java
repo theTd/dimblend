@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
  * Optional gate for the S2 Sodium mixins, same pattern as {@code SableMixinPlugin}.
  *
  * <p>{@code required:false} in {@code dimblend.sodium.mixins.json} plus this plugin means a pack
- * without Sodium still boots: no mixin is applied, {@code ShaderParserInjectionMixin} never runs,
+ * without Sodium still boots: no mixin is applied, {@code GlShaderRiftSourceMixin} never runs,
  * and {@code SodiumRiftBridge.available()} reports {@code false} so RIFT mode degrades to the
  * Phase-1 membrane. Detection uses {@link ClassLoader#getResource} instead of
  * {@code Class.forName} so no Sodium class is defined during mixin discovery.</p>

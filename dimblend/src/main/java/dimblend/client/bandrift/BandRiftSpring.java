@@ -119,6 +119,14 @@ public final class BandRiftSpring {
     public static final double BURST_TAU = 0.085;
     /** Crossing flash time constant (~0.36 s to 5% of the peak). */
     public static final double FLASH_TAU = 0.12;
+    /** Scene copy stops once the RGB distortion has decayed to this intensity. */
+    static final double GLITCH_BLIT_CUTOFF = 0.03;
+    static final double FLASH_DRAW_CUTOFF = 0.001;
+
+    static boolean needsGlitchBlit(double burst) {
+        return burst > GLITCH_BLIT_CUTOFF;
+    }
+
     /** Fog colour / distance blend time constant. */
     public static final double FOG_TAU = 0.75;
 
