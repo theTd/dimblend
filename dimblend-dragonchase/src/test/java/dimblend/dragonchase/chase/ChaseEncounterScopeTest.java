@@ -59,6 +59,21 @@ class ChaseEncounterScopeTest {
         assertFalse(scope.allEncounterCrewOnSable(List.of()));
     }
 
+    @Test
+    void targetConsistIsGovernedOnlyBeforeVictoryAndWhileCrewIsAboard() {
+        var aboard = player(10_150, true, true, false, target);
+        var onFoot = player(10_160, true, true, false, null);
+
+        assertTrue(ChaseDirector.targetFloorApplies(
+                DragonChaseSavedData.Phase.WAITING, Long.MIN_VALUE, scope, List.of(aboard)));
+        assertTrue(ChaseDirector.targetFloorApplies(
+                DragonChaseSavedData.Phase.ACTIVE, Long.MIN_VALUE, scope, List.of(aboard)));
+        assertFalse(ChaseDirector.targetFloorApplies(
+                DragonChaseSavedData.Phase.ACTIVE, Long.MIN_VALUE, scope, List.of(aboard, onFoot)));
+        assertFalse(ChaseDirector.targetFloorApplies(
+                DragonChaseSavedData.Phase.WON, Long.MIN_VALUE, scope, List.of(aboard)));
+    }
+
     private static ChaseEncounterScope.Player player(double x, boolean rotating, boolean alive, boolean spectator,
             UUID ridingCar) {
         return new ChaseEncounterScope.Player(UUID.randomUUID(), x, rotating, alive, spectator, ridingCar);

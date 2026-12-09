@@ -18,8 +18,18 @@ public final class WarpGateColumns {
         return Impl.get().touchesGate(level, worldBox);
     }
 
+    /** True at or beyond an exit from the contiguous End bands containing {@code originRegion}. */
+    public static boolean reachesEndExit(ServerLevel level, AABB worldBox, int originRegion) {
+        return Impl.get().reachesEndExit(level, worldBox, originRegion);
+    }
+
     public interface Impl {
         boolean touchesGate(ServerLevel level, AABB worldBox);
+
+        /** Layout-only query, including unloaded and frameless seam columns. */
+        default boolean reachesEndExit(ServerLevel level, AABB worldBox, int originRegion) {
+            return false;
+        }
 
         Impl NONE = (level, box) -> false;
 

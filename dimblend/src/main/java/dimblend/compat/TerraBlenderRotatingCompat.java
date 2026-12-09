@@ -1,5 +1,6 @@
 package dimblend.compat;
 
+import dimblend.worldgen.OverworldBiomeSourcePairing;
 import dimblend.worldgen.OverworldSlice;
 import dimblend.worldgen.RotatingChunkGenerator;
 import dimblend.worldgen.SlicedOverworldChunkGenerator;
@@ -84,6 +85,7 @@ public final class TerraBlenderRotatingCompat {
                 LOGGER.warn("TerraBlender init failed for {}", logKey.location(), cause);
             }
         }
+        OverworldBiomeSourcePairing.refreshAfterTerraBlender(rotatingGenerator);
     }
 
     private static Holder<DimensionType> dimensionTypeForDelegate(

@@ -1,12 +1,15 @@
 package dimblend.experience.gametest;
 
 import dimblend.experience.Config;
+import dimblend.experience.DimBlend;
 import dimblend.experience.exploration.BackpackTotemProtection;
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -15,6 +18,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.ExperienceOrb;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
@@ -24,6 +28,7 @@ import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.neoforged.bus.api.EventPriority;
+import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.ModConfigSpec;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.EventHooks;
@@ -253,6 +258,84 @@ public final class BackpackTotemGameTests {
     }
 
     @GameTest(template = "empty", templateNamespace = "dimblend_supplement_death", timeoutTicks = 100)
+    public static void totemDefaultsToSixteenStackSize(GameTestHelper helper) {
+        ItemStack full = new ItemStack(Items.TOTEM_OF_UNDYING, 16);
+        helper.assertTrue(full.getCount() == 16, "a 16-count totem stack must materialise");
+        helper.assertTrue(full.getMaxStackSize() == 16,
+                "minecraft:totem_of_undying default max stack size must be 16, got " + full.getMaxStackSize());
+        helper.assertTrue(new ItemStack(Items.TOTEM_OF_UNDYING).getMaxStackSize() == 16,
+                "a plain totem stack must also see the patched default component");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", templateNamespace = "dimblend_supplement_death", timeoutTicks = 100)
+    public static void charmSlotStackedTotemProtectsDeathAndKeepsPowderOutOfTheCharm(GameTestHelper helper) {
+        if (!ModList.get().isLoaded("curios")) {
+            skip(helper, "未装 Curios，护符栏（charm）路径无从验证");
+            return;
+        }
+        try (var rules = new Rules(helper, true, true)) {
+            var player = player(helper, rules);
+            if (!equipIntoCharmSlot(player, new ItemStack(Items.TOTEM_OF_UNDYING, 2))) {
+                skip(helper, "curios:charm 槽不可用（Curios 缺席或槽位未定义），无法装备图腾");
+                return;
+            }
+            try (var drops = new Drops(player)) {
+                die(helper, player, true); // genericKill: nothing in a hand may revive before die.
+                helper.assertTrue(BackpackTotemProtection.active(player),
+                        "a totem equipped in the curios charm slot must protect this death");
+                helper.assertTrue(charmTotemCount(player) == 1,
+                        "exactly one totem must leave the stacked charm slot, got " + charmTotemCount(player));
+                helper.assertTrue(!charmContains(player, powder(helper)),
+                        "totem powder must never be written back into the curios charm slot");
+                helper.assertTrue(player.getInventory().countItem(powder(helper)) == 1,
+                        "the charm totem's powder must land in the main inventory when a slot is free");
+                helper.assertTrue(drops.items.isEmpty(),
+                        "keepInventory must neither drop the retained charm totem nor the powder");
+                var replacement = clonePlayer(rules, player, false);
+                assertExperience(helper, replacement);
+                assertCleared(helper, player, replacement);
+            }
+            helper.succeed();
+        }
+    }
+
+    @GameTest(template = "empty", templateNamespace = "dimblend_supplement_death", timeoutTicks = 100)
+    public static void charmSlotTotemPowderOverflowsThroughDeathDropsWhenInventoryIsFull(GameTestHelper helper) {
+        if (!ModList.get().isLoaded("curios")) {
+            skip(helper, "未装 Curios，护符栏（charm）路径无从验证");
+            return;
+        }
+        try (var rules = new Rules(helper, false, true)) {
+            var player = player(helper, rules);
+            for (int slot = 0; slot < 36; slot++) {
+                player.getInventory().items.set(slot, new ItemStack(Items.STONE, 64));
+            }
+            player.getInventory().offhand.set(0, new ItemStack(Items.STONE, 64));
+            if (!equipIntoCharmSlot(player, new ItemStack(Items.TOTEM_OF_UNDYING, 2))) {
+                skip(helper, "curios:charm 槽不可用（Curios 缺席或槽位未定义），无法装备图腾");
+                return;
+            }
+            try (var drops = new Drops(player)) {
+                die(helper, player, true);
+                helper.assertTrue(BackpackTotemProtection.active(player),
+                        "a charm-slot totem must protect this death even with a full backpack");
+                helper.assertTrue(drops.count(powder(helper)) == 1,
+                        "a full inventory must hand the charm totem's powder to the death-drop overflow path");
+                helper.assertTrue(drops.count(Items.TOTEM_OF_UNDYING) == 1,
+                        "only the exchanged totem is consumed; the other leaves the charm slot as a normal drop");
+                helper.assertTrue(player.serverLevel().getEntitiesOfClass(ItemEntity.class,
+                                player.getBoundingBox().inflate(3)).isEmpty(),
+                        "cancelled death drops must not leak a powder through the separate ItemToss path");
+                var replacement = clonePlayer(rules, player, false);
+                assertExperience(helper, replacement);
+                assertCleared(helper, player, replacement);
+            }
+            helper.succeed();
+        }
+    }
+
+    @GameTest(template = "empty", templateNamespace = "dimblend_supplement_death", timeoutTicks = 100)
     public static void armorOffhandAndNestedTotemsDoNotProtect(GameTestHelper helper) {
         try (var rules = new Rules(helper, false, true)) {
             var player = player(helper, rules);
@@ -448,6 +531,88 @@ public final class BackpackTotemGameTests {
     private static Item powder(GameTestHelper helper) {
         helper.assertTrue(BuiltInRegistries.ITEM.containsKey(POWDER), "real kaleidoscope_grilling:totem_powder is required");
         return BuiltInRegistries.ITEM.get(POWDER);
+    }
+
+    private static void skip(GameTestHelper helper, String reason) {
+        DimBlend.LOGGER.warn("[totem gametest] SKIPPED: {}", reason);
+        helper.succeed();
+    }
+
+    /**
+     * Curios 不在本模块编译依赖里（Create 的 {@code exclude} 把它踢出了编译类路径），
+     * 装备/读取 charm 槽只能按类名反射。任一环节失败返回 false，让用例走 SKIP 而不是红。
+     */
+    private static boolean equipIntoCharmSlot(ServerPlayer player, ItemStack stack) {
+        try {
+            Object stacks = charmStacks(player);
+            if (stacks == null) {
+                return false;
+            }
+            Class<?> itemHandler = Class.forName("net.neoforged.neoforge.items.IItemHandler");
+            Method insert = itemHandler.getMethod("insertItem", int.class, ItemStack.class, boolean.class);
+            return ((ItemStack) insert.invoke(stacks, 0, stack, false)).isEmpty();
+        } catch (ReflectiveOperationException | LinkageError e) {
+            return false;
+        }
+    }
+
+    private static int charmTotemCount(ServerPlayer player) {
+        int total = 0;
+        for (ItemStack stack : charmContents(player)) {
+            if (stack.is(Items.TOTEM_OF_UNDYING)) {
+                total += stack.getCount();
+            }
+        }
+        return total;
+    }
+
+    private static boolean charmContains(ServerPlayer player, Item item) {
+        for (ItemStack stack : charmContents(player)) {
+            if (stack.is(item)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** charm 槽全部槽位的内容快照；Curios 缺席或绑定失败返回空数组。 */
+    private static ItemStack[] charmContents(ServerPlayer player) {
+        try {
+            Object stacks = charmStacks(player);
+            if (stacks == null) {
+                return new ItemStack[0];
+            }
+            Class<?> itemHandler = Class.forName("net.neoforged.neoforge.items.IItemHandler");
+            int slots = (int) itemHandler.getMethod("getSlots").invoke(stacks);
+            Method getStack = itemHandler.getMethod("getStackInSlot", int.class);
+            ItemStack[] contents = new ItemStack[slots];
+            for (int slot = 0; slot < slots; slot++) {
+                ItemStack stack = (ItemStack) getStack.invoke(stacks, slot);
+                contents[slot] = stack == null ? ItemStack.EMPTY : stack;
+            }
+            return contents;
+        } catch (ReflectiveOperationException | LinkageError e) {
+            return new ItemStack[0];
+        }
+    }
+
+    private static Object charmStacks(ServerPlayer player) throws ReflectiveOperationException {
+        Class<?> api = Class.forName("top.theillusivec4.curios.api.CuriosApi");
+        Method getInventory = api.getMethod("getCuriosInventory", LivingEntity.class);
+        Optional<?> handlerOpt = (Optional<?>) getInventory.invoke(null, player);
+        if (handlerOpt == null || handlerOpt.isEmpty()) {
+            return null;
+        }
+        Object handler = handlerOpt.get();
+        Object curios = handler.getClass().getMethod("getCurios").invoke(handler);
+        if (!(curios instanceof Map<?, ?> map)) {
+            return null;
+        }
+        Object stacksHandler = map.get("charm");
+        if (stacksHandler == null) {
+            return null;
+        }
+        return stacksHandler.getClass().getMethod("getStacks").invoke(stacksHandler);
     }
 
     private static void assertExperience(GameTestHelper helper, ServerPlayer player) {

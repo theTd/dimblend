@@ -22,6 +22,7 @@ import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.biome.Climate;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -30,7 +31,7 @@ import org.junit.jupiter.api.Test;
  *
  * <p>BOP registers {@code end_corruption} only in the TerraBlender highlands pool (weight 3), so
  * the filter applies to every delegate answer and falls back to vanilla highlands. The window is
- * {@code |quartZ| <= 35}: the biome itself must sit outside {@code |z| <= 128}, and BOP features
+ * {@code |quartZ| <= 67}: the biome itself must sit outside {@code |z| <= 256}, and BOP features
  * spread up to 7 blocks inward from the nearest allowed biome (see report r5 §8).</p>
  *
  * <p>Like {@code RotatingBiomeSourceBarrenTest}, this source is built without a chunk generator
@@ -39,7 +40,7 @@ import org.junit.jupiter.api.Test;
  */
 class RotatingBiomeSourceCorruptionFilterTest {
     private static final int BAND_SIZE = BandIndex.DEFAULT_BAND_SIZE;
-    private static final int BARREN_REGION = 40;
+    private static final int FORCED_END_REGION = 40;
 
     private static final HolderOwner<Biome> OWNER = new HolderOwner<>() {
     };
@@ -50,6 +51,11 @@ class RotatingBiomeSourceCorruptionFilterTest {
     private static final Holder<Biome> MIDLANDS = holder(Biomes.END_MIDLANDS);
     private static final Holder<Biome> BARRENS = holder(Biomes.END_BARRENS);
 
+    @BeforeAll
+    static void prepareMinecraftStatics() throws ReflectiveOperationException {
+        RotatingChunkGeneratorStartupTest.prepareMinecraftStatics();
+    }
+
     @AfterEach
     void detachFakeOverrides() {
         RegionOverrides.Impl.install(RegionOverrides.Impl.NONE);
@@ -59,9 +65,9 @@ class RotatingBiomeSourceCorruptionFilterTest {
     void corruptionInsideTheWindowBecomesEndHighlands() {
         RotatingBiomeSource source = sourceOf(CORRUPTION, List.of(CORRUPTION, HIGHLANDS));
 
-        for (int quartZ : new int[]{0, -35, 35}) {
+        for (int quartZ : new int[]{0, -67, 67}) {
             assertSame(HIGHLANDS, source.getNoiseBiome(0, 16, quartZ, null),
-                    "|quartZ| <= 35 内不得出现 end_corruption，quartZ=" + quartZ);
+                    "|quartZ| <= 67 内不得出现 end_corruption，quartZ=" + quartZ);
         }
     }
 
@@ -69,10 +75,18 @@ class RotatingBiomeSourceCorruptionFilterTest {
     void corruptionOutsideTheWindowKeepsTheDelegateAnswer() {
         RotatingBiomeSource source = sourceOf(CORRUPTION, List.of(CORRUPTION, HIGHLANDS));
 
-        for (int quartZ : new int[]{-36, 36}) {
+        for (int quartZ : new int[]{-68, 68}) {
             assertSame(CORRUPTION, source.getNoiseBiome(0, 16, quartZ, null),
-                    "|quartZ| > 35 的腐化群系保持不变，quartZ=" + quartZ);
+                    "|quartZ| > 67 的腐化群系保持不变，quartZ=" + quartZ);
         }
+    }
+
+    @Test
+    void chunkPaletteFilterVisitsBothBoundaryChunks() {
+        assertTrue(RotatingBiomeSource.overlapsCorruptionWindow(-272));
+        assertTrue(RotatingBiomeSource.overlapsCorruptionWindow(256));
+        assertFalse(RotatingBiomeSource.overlapsCorruptionWindow(-288));
+        assertFalse(RotatingBiomeSource.overlapsCorruptionWindow(272));
     }
 
     @Test
@@ -81,7 +95,7 @@ class RotatingBiomeSourceCorruptionFilterTest {
 
         assertSame(MIDLANDS, source.getNoiseBiome(0, 16, 0, null),
                 "过滤只认 biomesoplenty:end_corruption");
-        assertSame(MIDLANDS, source.getNoiseBiome(0, 16, -35, null));
+        assertSame(MIDLANDS, source.getNoiseBiome(0, 16, -67, null));
     }
 
     @Test
@@ -94,26 +108,19 @@ class RotatingBiomeSourceCorruptionFilterTest {
         assertFalse(answer.is(Biomes.END_HIGHLANDS));
 
         // The absence is remembered, not re-scanned into a different answer.
-        assertSame(CORRUPTION, source.getNoiseBiome(0, 0, 35, null));
+        assertSame(CORRUPTION, source.getNoiseBiome(0, 0, 67, null));
     }
 
     @Test
-    void forcedBarrenRegionStillAnswersEndBarrens() {
-        force(BARREN_REGION);
+    void forcedEndUsesTheSameCorruptionWindowAsRegularEnd() {
+        force(FORCED_END_REGION);
         RotatingBiomeSource source = sourceOf(CORRUPTION, List.of(CORRUPTION, HIGHLANDS, BARRENS));
+        int quartX = quart(FORCED_END_REGION * BAND_SIZE);
 
-        assertSame(BARRENS, source.getNoiseBiome(quart(BARREN_REGION * BAND_SIZE), 16, 0, null),
-                "barren 分支先于 delegate，也不受腐化过滤影响");
-        assertTrue(BARRENS.is(Biomes.END_BARRENS));
-    }
-
-    @Test
-    void forcedBarrenRegionWithoutEndBarrensStillFiltersCorruption() {
-        force(BARREN_REGION);
-        RotatingBiomeSource source = sourceOf(CORRUPTION, List.of(CORRUPTION, HIGHLANDS));
-
-        assertSame(HIGHLANDS, source.getNoiseBiome(quart(BARREN_REGION * BAND_SIZE), 16, 0, null),
-                "没有 end_barrens 可退回时，delegate 的腐化答案仍要被过滤");
+        assertSame(HIGHLANDS, source.getNoiseBiome(quartX, 16, -67, null));
+        assertSame(HIGHLANDS, source.getNoiseBiome(quartX, 16, 67, null));
+        assertSame(CORRUPTION, source.getNoiseBiome(quartX, 16, -68, null));
+        assertSame(CORRUPTION, source.getNoiseBiome(quartX, 16, 68, null));
     }
 
     /** One stub source that answers {@code answer} everywhere and offers exactly {@code offered}. */
@@ -131,7 +138,7 @@ class RotatingBiomeSourceCorruptionFilterTest {
         return Holder.Reference.createStandAlone(OWNER, key);
     }
 
-    /** Installs a fake api implementation: only {@code regions} are barren. */
+    /** Installs a fake api implementation: only {@code regions} are forced to the End. */
     private static void force(int... regions) {
         Set<Integer> barren = new HashSet<>();
         for (int region : regions) {

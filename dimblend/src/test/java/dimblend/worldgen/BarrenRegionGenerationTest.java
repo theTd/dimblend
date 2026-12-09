@@ -13,7 +13,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * The override → delegate decision that makes a forced region generate as barren End, and the
+ * The override → delegate decision that makes a forced region generate as a normal End band, and the
  * {@link RegionOverrides} read path that feeds it. The End delegate index is discovered from the
  * assigner kind array, which is exactly what {@link BandLayout} passes in.
  */
@@ -36,7 +36,7 @@ class BarrenRegionGenerationTest {
     @Test
     void forcedRegionResolvesToTheFirstEndDelegate() {
         force(40);
-        assertTrue(BarrenRegionGeneration.isBarrenRegion(40));
+        assertTrue(RegionOverrides.isBarren(40));
         assertEquals(END_INDEX, BarrenRegionGeneration.delegateIndexFor(KINDS, 40, 0),
                 "the seeded draw is replaced by the End delegate");
         assertEquals(END_INDEX, BarrenRegionGeneration.delegateIndexFor(KINDS, 40, 4),
@@ -46,15 +46,15 @@ class BarrenRegionGenerationTest {
     @Test
     void neighbourAndOtherRegionsKeepTheirOwnDelegate() {
         force(40);
-        assertFalse(BarrenRegionGeneration.isBarrenRegion(39));
-        assertFalse(BarrenRegionGeneration.isBarrenRegion(41));
+        assertFalse(RegionOverrides.isBarren(39));
+        assertFalse(RegionOverrides.isBarren(41));
         assertEquals(1, BarrenRegionGeneration.delegateIndexFor(KINDS, 39, 1));
         assertEquals(4, BarrenRegionGeneration.delegateIndexFor(KINDS, 41, 4));
     }
 
     @Test
     void noOverrideMeansNoChange() {
-        assertFalse(BarrenRegionGeneration.isBarrenRegion(40));
+        assertFalse(RegionOverrides.isBarren(40));
         assertEquals(2, BarrenRegionGeneration.delegateIndexFor(KINDS, 40, 2));
     }
 
@@ -74,7 +74,7 @@ class BarrenRegionGenerationTest {
                 "a layout that cannot generate End keeps its normal delegate instead of crashing");
     }
 
-    /** Installs a fake api implementation: writes always fail, only {@code regions} are barren. */
+    /** Installs a fake api implementation: writes always fail, only {@code regions} are forced to the End. */
     private static void force(int... regions) {
         Set<Integer> barren = new HashSet<>();
         for (int region : regions) {

@@ -76,6 +76,14 @@ public final class MinimumSpeedState {
         markGoverned(level.dimension(), subLevelId, level.getGameTime());
     }
 
+    /** Releases the chase brake floor immediately while preserving any independent gate claim. */
+    public static void releaseChaseFloor(ServerLevel level, UUID subLevelId) {
+        Entry entry = lookup(level.dimension(), subLevelId);
+        if (entry != null) {
+            entry.chaseUntil = Long.MIN_VALUE;
+        }
+    }
+
     /**
      * Marks an actual chase impulse. This also refreshes the chase's brake floor.
      */

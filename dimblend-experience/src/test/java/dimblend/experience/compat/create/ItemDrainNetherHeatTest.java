@@ -68,15 +68,6 @@ class ItemDrainNetherHeatTest {
     }
 
     @Test
-    void pipeIntakeOnlyNeedsTheSwitch() {
-        // ④ 管道注水：只看开关；下界不再维持原版禁止（与 ③ 的桶右键无关）
-        assertTrue(ItemDrainNetherHeat.pipeIntakeAllowed(true, false), "主世界 + 开 → 允许");
-        assertTrue(ItemDrainNetherHeat.pipeIntakeAllowed(true, true), "下界 + 开 → 允许（限制已取消）");
-        assertFalse(ItemDrainNetherHeat.pipeIntakeAllowed(false, false), "关开关 → 禁止");
-        assertFalse(ItemDrainNetherHeat.pipeIntakeAllowed(false, true), "关开关 + 下界 → 禁止");
-    }
-
-    @Test
     void growthBoostRunsOnlyOutsideNether() {
         // ② 的 N2 侧：下界内不做骨粉也不再抽水；下界外维持原逻辑
         assertTrue(ItemDrainNetherHeat.growthBoostAllowed(false));

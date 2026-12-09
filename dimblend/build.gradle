@@ -223,6 +223,7 @@ tasks.named('test', Test).configure {
     useJUnitPlatform()
     // Minecraft's logging configuration writes logs relative to the working directory.
     workingDir = layout.buildDirectory.get().asFile
+    classpath += files(tasks.named('createMinecraftArtifacts').flatMap { it.resourcesArtifact })
 }
 
 // Weather regression tests exercise the actual DerivedLevelData/NBT classes.

@@ -140,8 +140,7 @@ public final class ItemDrainNetherEvaporation {
             // 避免回注后按"欠账"集中多扣
             state.remainder = 0;
         }
-        // capability 排液不走 behaviour 的 updateFluids（ItemDrain 的 fluidUpdateCallback
-        // 是 no-op），手动标脏 + 同步，保证存档与护目镜显示正确（与 N2 同口径）
+        // 水箱行为会延迟同步。蒸发后也立即标记存档并同步护目镜显示。
         be.setChanged();
         be.sendData();
     }
@@ -156,8 +155,7 @@ public final class ItemDrainNetherEvaporation {
 
     /**
      * 群系判定（{@code Level} 版）：{@code getBiome} 是 {@code LevelReader} 的默认方法，
-     * 客户端 level 同样可算。供双端都要判群系的调用方使用（「下界太热」②③④ 的
-     * 客户端侧取消），避免再写第二套群系判据。
+     * 供服务端规则和需要判断群系的客户端显示共用。
      */
     public static boolean isNetherBiome(Level level, BlockPos pos) {
         BlockPos worldPos = SableWorldPosition.projectBlock(level, pos);

@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
 import dimblend.experience.exploration.ExplorationAttachments;
+import dimblend.experience.exploration.TotemStackDefaults;
 
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
@@ -81,6 +82,11 @@ public class DimBlend {
 
         // 探索限制板块的数据附件（远行诅咒层级、村民职业记录等）
         ExplorationAttachments.ATTACHMENTS.register(modEventBus);
+
+        // 不死图腾堆叠 16：原版物品，无条件生效。MAX_STACK_SIZE 必须在物品原型定型期
+        // 写入 ModifyDefaultComponentsEvent（IModBusEvent → MOD bus）；Curios charm 槽的
+        // 叠加上限随物品上限一起变成 16。
+        modEventBus.addListener(TotemStackDefaults::onModifyDefaultComponents);
 
         // 自研空中二段跳（脚底 cloud 粒子 + 服务端/客户端同步重置摔落高度）
         dimblend.experience.jump.MidAirJumpNetwork.register(modEventBus);

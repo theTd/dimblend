@@ -67,12 +67,18 @@ class MultimeterDataTest {
     }
 
     @Test
-    void charmSlotTagOnlyAddsOurItem() throws IOException {
+    void charmSlotTagCarriesMultimeterAndTotem() throws IOException {
         JsonObject tag = json("data/curios/tags/item/charm.json");
         assertFalse(tag.get("replace").getAsBoolean(), "charm tag must be additive");
         JsonArray values = tag.getAsJsonArray("values");
-        assertEquals(1, values.size(), "charm tag should only carry our item in this module");
-        assertEquals(ITEM_ID, values.get(0).getAsString());
+        assertEquals(2, values.size(), "charm tag should carry the multimeter and the totem only");
+        List<String> shipped = new java.util.ArrayList<>();
+        for (var element : values) {
+            shipped.add(element.getAsString());
+        }
+        assertTrue(shipped.contains(ITEM_ID), "charm tag must keep " + ITEM_ID);
+        assertTrue(shipped.contains("minecraft:totem_of_undying"),
+                "charm tag must allow the totem in the curios charm slot");
     }
 
     @Test

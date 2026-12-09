@@ -1,11 +1,25 @@
 package dimblend.experience.compat.create;
 
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.List;
+
 import com.simibubi.create.AllBlockEntityTypes;
+import com.simibubi.create.content.fluids.FlowSource;
+import com.simibubi.create.content.fluids.FluidPropagator;
+import com.simibubi.create.content.fluids.FluidTransportBehaviour;
+import com.simibubi.create.content.fluids.OpenEndedPipe;
+import com.simibubi.create.content.fluids.PipeConnection;
 import com.simibubi.create.content.fluids.drain.ItemDrainBlockEntity;
+import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.fluid.SmartFluidTankBehaviour;
 
 import dimblend.experience.Config;
+import dimblend.experience.mixin.compat.create.PipeConnectionSableSourceMixin.SourceAccessor;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 
@@ -35,15 +49,19 @@ import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
  * behaviour 的公开 capability，与侧面/底面同一实例，抽取与注水门控完全一致。
  * 已知限制：配置热切换不主动调用 {@code Level.invalidateCapabilities}，用
  * {@code BlockCapabilityCache} 缓存“UP 面接口存在性”的第三方消费者可能滞留至
- * 方块更新/重载；注水门控在 handler 内逐次判标志，滞留缓存下 fill 仍会被拒，
- * 残余影响仅存在性判定——对缓存型消费者（如 Create 管道）而言存在性即传输触发
- * 开关，实际观感是“热开启后顶面管道可能需方块更新才开始注水”。</li>
+ * 方块更新/重载；注水门控在 handler 内逐次判标志，滞留缓存下 fill 仍会被拒。
+ * 空池会尝试恢复已有向池压力、仍被 Create 记作开放或阻塞的管口。</li>
  * </ol>
  *
  * <p>调用方：mixin 每 tick 调 {@link #openInsertion}/{@link #closeInsertion}；
  * {@link #registerCapabilities} 由 {@code DimBlend} 在 Create 在场时挂到 mod 总线。</p>
  */
 public final class ItemDrainPipeRefill {
+
+    private static final int RECOVERY_INTERVAL_TICKS = 20;
+    private static final Direction[] INTAKE_FACES = {
+            Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST, Direction.UP
+    };
 
     /** 置回“允许注水”（调用方保证：服务端、开关已开；逐 tick 幂等）。 */
     public static void openInsertion(ItemDrainBlockEntity be) {
@@ -66,8 +84,7 @@ public final class ItemDrainPipeRefill {
      * 会抛 ISE）、非 UP 面、或查不到水箱 behaviour 时返回 null，落穿给 Create 自己的
      * 注册结果（即原版：UP 面无接口、其余面原门控）。
      *
-     * <p><b>「下界太热」④ 已取消（2026-11-25）</b>：UP 面不再因下界群系返回 null，
-     * 是否放行只看开关（与 {@code closeInsertion} 的逐拍门控同一口径）。</p>
+     * <p>各群系的 UP 面都只受补水开关控制。</p>
      */
     public static void registerCapabilities(RegisterCapabilitiesEvent event) {
         event.registerBlockEntity(
@@ -80,6 +97,73 @@ public final class ItemDrainPipeRefill {
                     SmartFluidTankBehaviour tank = tankOf(be);
                     return tank == null ? null : tank.getCapability();
                 });
+    }
+
+    /** 调用方已开启注水。每秒分批检查空池周围已加载的末端管。 */
+    public static RecoveryState recoverStaleEndpoints(ServerLevel level, ItemDrainBlockEntity drain,
+            RecoveryState recovery) {
+        BlockPos drainPos = drain.getBlockPos();
+        if ((level.getGameTime() + drainPos.getX() + drainPos.getY() + drainPos.getZ()) % RECOVERY_INTERVAL_TICKS != 0) {
+            return recovery;
+        }
+        SmartFluidTankBehaviour tank = tankOf(drain);
+        if (tank == null || !tank.getPrimaryHandler().getFluid().isEmpty()) {
+            return recovery;
+        }
+
+        for (Direction face : INTAKE_FACES) {
+            BlockPos pipePos = drainPos.relative(face);
+            LevelChunk chunk = level.getChunkSource().getChunkNow(pipePos.getX() >> 4, pipePos.getZ() >> 4);
+            if (chunk == null || !(chunk.getBlockEntities().get(pipePos) instanceof SmartBlockEntity pipeEntity)
+                    || pipeEntity.isRemoved()) {
+                continue;
+            }
+            FluidTransportBehaviour pipe = pipeEntity.getBehaviour(FluidTransportBehaviour.TYPE);
+            // A pressurized face already has connection data. Reading it here avoids creating interfaces.
+            PipeConnection connection = pipe == null || pipe.interfaces == null
+                    ? null : pipe.interfaces.get(face.getOpposite());
+            if (connection == null || connection.comparePressure() < 0 || connection.getPressure().getSecond() <= 0) {
+                continue;
+            }
+            FlowSource source = ((SourceAccessor) connection).dimblend$getSource().orElse(null);
+            if (!isStaleTerminal(source)
+                    || level.getCapability(Capabilities.FluidHandler.BLOCK, drainPos, face) == null) {
+                continue;
+            }
+            if (recovery == null) {
+                recovery = new RecoveryState();
+            }
+            if (recovery.claim(face, source)) {
+                FluidPropagator.propagateChangedPipe(level, pipePos, pipeEntity.getBlockState());
+            }
+        }
+        return recovery;
+    }
+
+    private static boolean isStaleTerminal(FlowSource source) {
+        return source instanceof OpenEndedPipe || source instanceof FlowSource.Blocked;
+    }
+
+    /** One ledger per drain BE. Weak references retain the history only while Create retains those endpoints. */
+    public static final class RecoveryState {
+        private final List<Attempt> attempts = new ArrayList<>();
+
+        boolean claim(Direction face, FlowSource source) {
+            if (!isStaleTerminal(source)) {
+                return false;
+            }
+            attempts.removeIf(attempt -> attempt.source().get() == null);
+            for (Attempt attempt : attempts) {
+                if (attempt.face() == face && attempt.source().get() == source) {
+                    return false;
+                }
+            }
+            attempts.add(new Attempt(face, new WeakReference<>(source)));
+            return true;
+        }
+
+        private record Attempt(Direction face, WeakReference<FlowSource> source) {
+        }
     }
 
     /** 分液池的水箱 behaviour（Create 公开 API {@code SmartBlockEntity#getBehaviour}）。 */

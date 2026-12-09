@@ -18,7 +18,7 @@ import net.minecraft.server.MinecraftServer;
 public final class RegionOverrides {
     /** What a region is forced to become. */
     public enum Override {
-        /** End lane with plain end stone islands only: one barren biome, no features, no structures, no generation-time mobs. */
+        /** Normal End lane. The legacy name is retained for saved region overrides. */
         END_BARREN
     }
 
@@ -36,7 +36,7 @@ public final class RegionOverrides {
         return Impl.get().overrideOf(region);
     }
 
-    /** True when {@code region} must be generated barren. Lock-free; safe on worldgen threads. */
+    /** True when {@code region} has the legacy override selecting a normal End lane. Lock-free; safe on worldgen threads. */
     public static boolean isBarren(int region) {
         return overrideOf(region).filter(o -> o == Override.END_BARREN).isPresent();
     }
