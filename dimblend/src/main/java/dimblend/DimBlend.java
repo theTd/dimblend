@@ -139,6 +139,7 @@ public final class DimBlend {
         NeoForge.EVENT_BUS.register(WATCHDOG);
         NeoForge.EVENT_BUS.addListener(dimblend.diagnostics.SlowTickRecorder::onServerStopping);
         NeoForge.EVENT_BUS.register(PURGE);
+        dimblend.compat.AetherVoidRescue.register(NeoForge.EVENT_BUS);
     }
 
     public static HangWatchdog watchdog() {

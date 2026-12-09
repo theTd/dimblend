@@ -70,6 +70,16 @@ class RecipeEditRulesTest {
     private static final ResourceLocation ENDER_PEARLS = ResourceLocation.parse("c:ender_pearls");
     private static final ResourceLocation VOID_CORE = ResourceLocation.parse("voidscape:machine_core");
 
+    @Test
+    void sturdyAssemblyChangesOnlyTheLoopCount() {
+        var id = ResourceLocation.parse("creatorsword:sequenced_assembly/sturdy");
+        RecipeEdit.FieldModify rule = fieldRuleFor(RecipeEditRules.edits(), id);
+        assertEquals(Set.of("loops"), rule.fieldEdits().keySet());
+        assertEquals(5, rule.fieldEdits().get("loops").getAsInt());
+        assertEquals(Set.of(ResourceLocation.parse("creatorsword:incomplete_sturdy_book")),
+                ((RecipeEdit.ModifyRecipeFields) rule).requiredItems());
+    }
+
     /** 需求（2026-10-31 用户口径）：保留 Create 自带的加热搅拌，不得再删除它。 */
     @Test
     void heatedBrassMixingIsNoLongerDeleted() {

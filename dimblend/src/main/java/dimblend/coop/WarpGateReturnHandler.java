@@ -1,25 +1,14 @@
 package dimblend.coop;
 
-import dev.ryanhcode.sable.Sable;
-import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.SableCompanion;
-import dev.ryanhcode.sable.companion.math.JOMLConversion;
-import dev.ryanhcode.sable.mixinterface.player_freezing.PlayerFreezeExtension;
-import dev.ryanhcode.sable.mixinterface.respawn_point.ServerPlayerRespawnExtension;
-import dev.ryanhcode.sable.network.packets.tcp.ClientboundFreezePlayerPacket;
-import dev.ryanhcode.sable.sublevel.tracking_points.SubLevelTrackingPointSavedData;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import javax.annotation.Nullable;
-import net.minecraft.core.BlockPos;
-import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.IEventBus;
@@ -27,7 +16,6 @@ import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
-import org.joml.Vector3d;
 
 public final class WarpGateReturnHandler {
     private static final int COOLDOWN_TICKS = 20;
@@ -126,77 +114,5 @@ public final class WarpGateReturnHandler {
     private static void onServerStopping(ServerStoppingEvent event) {
         PENDING.clear();
         LAST_RETURN.clear();
-    }
-
-    private static final class MovingSpawn {
-        static boolean hasTrackingPoint(ServerPlayer player) {
-            return ((ServerPlayerRespawnExtension) player).sable$getRespawnPoint() != null;
-        }
-
-        @Nullable
-        static DimensionTransition resolve(ServerPlayer player) {
-            ServerLevel target = player.serverLevel().getServer().getLevel(player.getRespawnDimension());
-            if (target == null) {
-                return null;
-            }
-            UUID pointId = ((ServerPlayerRespawnExtension) player).sable$getRespawnPoint();
-            var data = SubLevelTrackingPointSavedData.getOrLoad(target);
-            var trackingPoint = data.getTrackingPoint(pointId);
-            if (trackingPoint == null) {
-                return null;
-            }
-            BlockPos bed = BlockPos.containing(trackingPoint.point().x, trackingPoint.point().y, trackingPoint.point().z);
-            if (!trackingPoint.inSubLevel()) {
-                return standUp(target, bed, player.getRespawnAngle()).map(stand ->
-                        new DimensionTransition(target, stand, Vec3.ZERO, player.getRespawnAngle(), 0.0F,
-                                DimensionTransition.DO_NOTHING)).orElse(null);
-            }
-            var container = SubLevelContainer.getContainer(target);
-            UUID subLevelId = trackingPoint.subLevelID();
-            if (container == null || subLevelId == null) {
-                return null;
-            }
-
-            var subLevel = container.getSubLevel(subLevelId);
-            if (subLevel == null) {
-                var holding = container.getHoldingChunkMap();
-                var held = holding.getHoldingSubLevel(subLevelId);
-                var pointer = held != null ? held.pointer() : trackingPoint.lastSavedSubLevelPointer();
-                if (pointer != null) {
-                    holding.snatchAndLoad(pointer, subLevelId);
-                    subLevel = container.getSubLevel(subLevelId);
-                }
-            }
-            if (subLevel == null || subLevel.isRemoved() || Sable.HELPER.getContaining(target, bed) != subLevel) {
-                return null;
-            }
-            // Sable's normal resolver accepts a saved point even when the bed there was broken.
-            // Resolve a stand-up cell in the plot first, then project it and freeze on that cell.
-            Optional<Vec3> localSpawn = standUp(target, bed, player.getRespawnAngle());
-            if (localSpawn.isEmpty()) {
-                return null;
-            }
-            Vec3 stand = localSpawn.get();
-            if (Sable.HELPER.getContaining(target, stand) != subLevel) {
-                return null;
-            }
-            Vector3d anchor = new Vector3d(stand.x, stand.y, stand.z);
-            Vec3 worldSpawn = JOMLConversion.toMojang(subLevel.logicalPose().transformPosition(new Vector3d(anchor)));
-            return new DimensionTransition(target, worldSpawn, Vec3.ZERO, player.getRespawnAngle(), 0.0F,
-                    entity -> {
-                        ((PlayerFreezeExtension) entity).sable$freezeTo(subLevelId, anchor);
-                        player.connection.send(new ClientboundCustomPayloadPacket(
-                                new ClientboundFreezePlayerPacket(subLevelId, anchor)));
-                    });
-        }
-
-        private static Optional<Vec3> standUp(ServerLevel target, BlockPos bed, float angle) {
-            var state = target.getBlockState(bed);
-            if (state.getBlock() instanceof BedBlock && BedBlock.canSetSpawn(target)) {
-                return BedBlock.findStandUpPosition(EntityType.PLAYER, target, bed, state.getValue(BedBlock.FACING), angle);
-            }
-            return state.getRespawnPosition(EntityType.PLAYER, target, bed, angle)
-                    .map(ServerPlayer.RespawnPosAngle::position);
-        }
     }
 }

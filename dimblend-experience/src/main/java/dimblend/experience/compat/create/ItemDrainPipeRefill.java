@@ -22,6 +22,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
+import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 
 /**
  * 分液池管道补水（全局功能不限维度；保湿见 {@link ItemDrainIrrigation}，催熟见
@@ -167,6 +168,12 @@ public final class ItemDrainPipeRefill {
     }
 
     /** 分液池的水箱 behaviour（Create 公开 API {@code SmartBlockEntity#getBehaviour}）。 */
+    /** Water consumed by the drain’s own farmland or evaporation behaviour. */
+    static IFluidHandler localTank(ItemDrainBlockEntity drain) {
+        SmartFluidTankBehaviour tank = tankOf(drain);
+        return tank == null ? null : tank.getPrimaryHandler();
+    }
+
     private static SmartFluidTankBehaviour tankOf(ItemDrainBlockEntity be) {
         return be.getBehaviour(SmartFluidTankBehaviour.TYPE);
     }

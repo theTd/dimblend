@@ -224,7 +224,7 @@ public final class ItemDrainPipeRefillGameTests {
                 .setValue(CreativeMotorBlock.FACING, Direction.EAST));
         IFluidHandler source = fluidHandler(helper, helper.absolutePos(SOURCE), Direction.EAST);
         helper.assertTrue(source != null
-                        && source.fill(new FluidStack(Fluids.WATER, 4000), FluidAction.EXECUTE) == 4000,
+                        && source.fill(filteredWater(4000), FluidAction.EXECUTE) == 4000,
                 "source tank must hold enough water to exercise the network");
         return source;
     }
@@ -278,4 +278,10 @@ public final class ItemDrainPipeRefillGameTests {
         }
         return handler.fill(new FluidStack(Fluids.WATER, mb), FluidAction.EXECUTE);
     }
+    private static FluidStack filteredWater(int amount) {
+        FluidStack water = new FluidStack(Fluids.WATER, amount);
+        dimblend.experience.compat.water.WaterFluids.stamp(water, 1);
+        return water;
+    }
+
 }

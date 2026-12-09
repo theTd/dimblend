@@ -191,11 +191,16 @@ public final class ChaseDirector {
         boolean attended = !consist.isEmpty() && scope != null && players.stream().anyMatch(scope::isCrew);
         tickChase(level, data, consist, nest, scope, bandSize, now, attended);
         tickSpeedFloor(level, data, consist, nest, scope, players);
-        if (data.phase == DragonChaseSavedData.Phase.ACTIVE && nest != null
+        if (nest != null && data.phase == DragonChaseSavedData.Phase.ACTIVE) {
+            ChaseWorldCrystals.tick(level, data, nest.boundingBox().toMojang());
+        }
+        if (data.phase == DragonChaseSavedData.Phase.ACTIVE && nest != null && attended
                 && data.unattendedSince == Long.MIN_VALUE) {
             ChaseSpawnRule.publish(level, centerX(nest), centerZ(nest));
             ChaseBreathZones.tick(level, data, consist, scope.participants(players));
-            tickPendingCar(level, data, now);
+            if (!(data.showcasePending() && data.phaseBShowcaseStartTick >= 0L)) {
+                tickPendingCar(level, data, now);
+            }
         } else {
             ChaseSpawnRule.clear(level);
         }
@@ -541,15 +546,17 @@ public final class ChaseDirector {
                 data.unattendedSince = Long.MIN_VALUE;
                 startIfApproached(level, data, corridor, nest, now);
             } else {
-                waitForCrew(level, data, now);
+                waitForCrew(level, data, now, false);
             }
             return;
         }
         if (data.phase != DragonChaseSavedData.Phase.ACTIVE) {
             return;
         }
+        ChaseDragonHandle dragon = data.dragonId == null ? null : ChaseDragons.find(level, data.dragonId);
+        boolean showcasing = isShowcasing(dragon);
         if (nest == null) {
-            waitForCrew(level, data, now);
+            waitForCrew(level, data, now, showcasing);
             return;
         }
 
@@ -569,7 +576,6 @@ public final class ChaseDirector {
         double nestVx = ChaseTrackScan.speedX(nest);
         double minSpeed = currentMinSpeed(data);
 
-        ChaseDragonHandle dragon = data.dragonId == null ? null : ChaseDragons.find(level, data.dragonId);
         if (dragon != null && dragon.mode() == ChaseDragonHandle.Mode.DYING) {
             killChase(level, data);
             return;
@@ -580,13 +586,8 @@ public final class ChaseDirector {
         if (dragon instanceof ChaseDragon chaseDragon) {
             chaseDragon.setEncounterPaused(!attended);
         }
-        if (!attended || dragon == null) {
-            data.lastNestCenterX = nestX;
-            waitForCrew(level, data, now);
-            return;
-        }
-        data.unattendedSince = Long.MIN_VALUE;
-        if (dragon.isAliveAndLoaded()) {
+        boolean dragonReady = dragon != null && dragon.isAliveAndLoaded();
+        if (dragonReady && (attended || showcasing)) {
             Vec3 nestPos = new Vec3(nestX, ChaseMath.TRACK_Y, nestZ);
             Vec3 trainFront = trainRef != null
                     ? new Vec3(trainRef.frontX(), ChaseMath.TRACK_Y, nestZ)
@@ -594,17 +595,23 @@ public final class ChaseDirector {
                     // never the nest itself, or the retreat target would collapse to zero distance.
                     : new Vec3(nestX - DragonChaseTuning.keepAwayDistance(), ChaseMath.TRACK_Y, nestZ);
             dragon.setChaseAnchors(nestPos, trainFront);
-            List<EndCrystal> crystals = DragonCarriages.aliveCrystals(level);
-            dragon.setHealingCrystals(crystals);
-            // §3.4 crystal-heal: every crystal car's crystals heal, loaded or not, so the count is
-            // the registry's live slots rather than only what this level currently holds.
-            dragon.setHealingCrystalCount(DragonCarriages.healingCrystalCount(level));
+            maybeTriggerPhaseB(level, data, dragon);
+            showcasing = isShowcasing(dragon);
+        }
+        if (!attended || dragon == null) {
+            data.lastNestCenterX = nestX;
+            waitForCrew(level, data, now, showcasing);
+            return;
+        }
+        data.unattendedSince = Long.MIN_VALUE;
+        if (dragonReady) {
+            syncHealingCrystals(level, data, dragon);
             dragon.setBossBarName(Component.translatable("boss.dimblend_dragonchase.dragon",
                     ChaseMath.romanOrArabic(data.generation), ChaseMath.tenths(nestVx), ChaseMath.tenths(minSpeed)));
             dragon.setBossBarViewers(bossBarViewers(level, scope, nestX, nestZ));
         }
 
-        if (data.graceElapsed(now) && !anyBehind(corridor, data.nestId, nestX)) {
+        if (checksChaseFailure(data, now, showcasing) && !anyBehind(corridor, data.nestId, nestX)) {
             failChase(level, data);
             return;
         }
@@ -627,18 +634,40 @@ public final class ChaseDirector {
         }
 
         forceEndAhead(level, data, nestX, bandSize);
-        if (dragon.isAliveAndLoaded()) {
+        if (dragonReady) {
             tryDispatchDragonActions(data, dragon, nestX, now);
-            maybeTriggerPhaseB(level, data, dragon);
         }
     }
 
-    private static void waitForCrew(ServerLevel level, DragonChaseSavedData data, long now) {
+    static void syncHealingCrystals(ServerLevel level, DragonChaseSavedData data, ChaseDragonHandle dragon) {
+        List<EndCrystal> crystals = DragonCarriages.aliveCrystals(level);
+        int worldCrystals = ChaseWorldCrystals.addHealingCrystals(level, data, crystals);
+        dragon.setHealingCrystals(crystals);
+        // Healing counts all living crystals. The entity list is for beams to loaded targets.
+        dragon.setHealingCrystalCount(DragonCarriages.healingCrystalCount(level) + worldCrystals);
+    }
+
+    private static boolean isShowcasing(ChaseDragonHandle dragon) {
+        return dragon != null && dragon.mode() == ChaseDragonHandle.Mode.CHASE_SHOWCASE;
+    }
+
+    private static void waitForCrew(ServerLevel level, DragonChaseSavedData data, long now, boolean showcasing) {
+        if (showcasing) {
+            // Preserve the timeout's remaining budget if it was already running.
+            if (data.unattendedSince != Long.MIN_VALUE) {
+                data.unattendedSince++;
+            }
+            return;
+        }
         if (data.unattendedSince == Long.MIN_VALUE) {
             data.unattendedSince = now;
-        } else if (data.graceElapsed(now) && now - data.unattendedSince >= UNATTENDED_TIMEOUT_TICKS) {
+        } else if (checksChaseFailure(data, now, false) && now - data.unattendedSince >= UNATTENDED_TIMEOUT_TICKS) {
             failChase(level, data);
         }
+    }
+
+    static boolean checksChaseFailure(DragonChaseSavedData data, long now, boolean showcasing) {
+        return !showcasing && data.graceElapsed(now);
     }
 
     private static double currentMinSpeed(DragonChaseSavedData data) {
@@ -685,6 +714,7 @@ public final class ChaseDirector {
         data.phaseATrack = level.random.nextInt(ChaseMusicMath.TRACK_COUNT);
         data.phaseBTrack = -1;
         data.phaseBTriggered = false;
+        data.resetPhaseBShowcase();
         data.setDirty();
     }
 
@@ -806,14 +836,28 @@ public final class ChaseDirector {
         if (dragon.mode() == ChaseDragonHandle.Mode.DYING) {
             return;
         }
-        if (!ChaseMusicMath.shouldTriggerPhaseB(data.phaseBTriggered,
+        long now = level.getGameTime();
+        if (ChaseMusicMath.shouldTriggerPhaseB(data.phaseBTriggered,
                 data.phase == DragonChaseSavedData.Phase.ACTIVE, dragon.getHealth(), dragon.getMaxHealth())) {
+            data.phaseBTriggered = true;
+            data.musicPhase = ChaseMusicPhase.PHASE_B;
+            data.phaseBTrack = level.random.nextInt(ChaseMusicMath.TRACK_COUNT);
+            data.setDirty();
+        }
+        if (!data.showcasePending()) {
             return;
         }
-        data.phaseBTriggered = true;
-        data.musicPhase = ChaseMusicPhase.PHASE_B;
-        data.phaseBTrack = level.random.nextInt(ChaseMusicMath.TRACK_COUNT);
-        data.setDirty();
+        if (data.phaseBShowcaseStartTick >= 0L) {
+            if (!isShowcasing(dragon)) {
+                // SavedData and the entity have separate snapshots. Never replay an introduction
+                // when the dragon already saved a later flight mode.
+                data.finishPhaseBShowcase(now);
+            }
+        } else if (isShowcasing(dragon) || dragon.startPhaseBShowcase()) {
+            data.phaseBShowcaseStartTick = now;
+            data.showcaseQueuedBreathFraction = (double) dragon.getHealth() / dragon.getMaxHealth();
+            data.setDirty();
+        }
     }
 
     private static void resetMusic(ServerLevel level) {
@@ -940,6 +984,7 @@ public final class ChaseDirector {
         // §3.4 batch 1204: held breath curtains are deliberately NOT cleared here — they are bound
         // to the ender latch (HeldBreathCurtains.tick), which may outlive the chase that fired it.
         data.breathZones.clear();
+        data.worldCrystalIds.clear();
         data.pendingCarKind = null;
         data.musicPhase = ChaseMusicPhase.IDLE;
         data.nestTicketEnsured = false;
@@ -1124,8 +1169,7 @@ public final class ChaseDirector {
         if (dragon instanceof Entity entity && dragon.isAliveAndLoaded()) {
             // The real thing: hurt goes through the dragon's own death path, so the vanilla death
             // animation and sound play and onKilled -> killChase runs exactly once.
-            entity.hurt(level.damageSources().genericKill(), Float.MAX_VALUE);
-            return true;
+            return entity.hurt(level.damageSources().genericKill(), Float.MAX_VALUE);
         }
         killChase(level, data);
         discardDragon(level, data);
@@ -1183,9 +1227,13 @@ public final class ChaseDirector {
         }
         // Real health from the entity (the cap and crystal healing are applied there).
         double fraction = dragon.getMaxHealth() > 0.0F ? dragon.getHealth() / dragon.getMaxHealth() : 1.0D;
-        int index = ChaseMath.firstUnfiredThreshold(fraction, data.breathFired);
+        int index = ChaseMath.firstUnfiredThreshold(Math.min(fraction, data.showcaseQueuedBreathFraction),
+                data.breathFired);
         if (index >= 0 && breatheBehindNest(dragon, nestX)) {
             data.breathFired[index] = true;
+            if (ChaseMath.firstUnfiredThreshold(data.showcaseQueuedBreathFraction, data.breathFired) < 0) {
+                data.showcaseQueuedBreathFraction = 1.0D;
+            }
             data.setDirty();
             return;
         }

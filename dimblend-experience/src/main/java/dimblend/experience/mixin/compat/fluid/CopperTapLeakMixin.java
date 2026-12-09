@@ -4,6 +4,9 @@ import com.adonis.fluid.block.CopperTap.CopperTapBlock;
 import com.adonis.fluid.block.CopperTap.CopperTapBlockEntity;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import dimblend.experience.compat.dirtywater.DirtyWaterCompat;
+import dimblend.experience.compat.water.WaterFluids;
+import net.neoforged.neoforge.fluids.FluidStack;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
@@ -43,7 +46,8 @@ public abstract class CopperTapLeakMixin {
             source = level.getCapability(Capabilities.FluidHandler.BLOCK, sourcePos, null);
         }
         // Waterlogged leaves/grates have only the tap's synthetic infinite handler.
-        if (source == null || source.drain(1, IFluidHandler.FluidAction.SIMULATE).isEmpty()) {
+        FluidStack available = source == null ? FluidStack.EMPTY : source.drain(1, IFluidHandler.FluidAction.SIMULATE);
+        if (available.isEmpty() || (DirtyWaterCompat.purityAvailable() && WaterFluids.dirty(available))) {
             dimblend$idleDripTicks = 0;
             return;
         }

@@ -8,7 +8,8 @@
     "compat.kaleidoscope.MillstoneNativeRecipeMixin",
     "compat.kaleidoscope.MillstoneSearchRecipeMixin",
     "compat.twilightforest.UncraftingMenuMixin",
-    "FillingBySpoutPurityMixin"
+    "FillingBySpoutPurityMixin",
+    "bowls.RecipeManagerBowlInputsMixin"
   ],
   "client": [
     "client.LanguageOverrideMixin",

@@ -11,6 +11,9 @@ import java.util.UUID;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerBossEvent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -110,6 +113,9 @@ public class ChaseDragon extends EnderDragon implements ChaseDragonHandle {
     private static final double BREATH_PARTICLE_RADIUS = 256.0D;
     private static final int CRYSTAL_RESYNC_INTERVAL = 100;
 
+    private static final EntityDataAccessor<Float> DATA_HEAD_UP =
+            SynchedEntityData.defineId(ChaseDragon.class, EntityDataSerializers.FLOAT);
+
     private final DamageBudget damageBudget = new DamageBudget();
     private final ServerBossEvent bossBar;
     private final List<ServerPlayer> appliedViewers = new ArrayList<>();
@@ -164,6 +170,12 @@ public class ChaseDragon extends EnderDragon implements ChaseDragonHandle {
     @Nullable
     private Vec3 breathTo;
 
+    // The regular attack fields stay frozen; only this mode and the showcase clock change.
+    private ChaseDragonHandle.Mode interruptedMode = ChaseDragonHandle.Mode.CHASE_CATCH_UP;
+    private int showcaseTicks;
+    private Vec3 showcaseOffset = Vec3.ZERO;
+    private Vec3 showcaseRelativeVelocity = Vec3.ZERO;
+
     private boolean bossBarShown;
     private boolean encounterPaused;
     private boolean checkRestoredEncounter;
@@ -181,6 +193,16 @@ public class ChaseDragon extends EnderDragon implements ChaseDragonHandle {
         this.bossBar.setVisible(false);
         this.swaySeed = this.getUUID().getMostSignificantBits();
         this.setHealth(this.getMaxHealth());
+    }
+
+    @Override
+    protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        super.defineSynchedData(builder);
+        builder.define(DATA_HEAD_UP, 0.0F);
+    }
+
+    public float headUpProgress() {
+        return this.entityData.get(DATA_HEAD_UP);
     }
 
     public static ChaseDragon createPrologue(ServerLevel level, Vec3 pos) {
@@ -335,6 +357,25 @@ public class ChaseDragon extends EnderDragon implements ChaseDragonHandle {
         this.level()
                 .playSound(null, this.getX(), this.getY(), this.getZ(), SoundEvents.ENDER_DRAGON_SHOOT, this.getSoundSource(),
                         3.0F, 1.0F);
+        return true;
+    }
+
+    @Override
+    public boolean startPhaseBShowcase() {
+        if (this.level().isClientSide || !this.isAlive()) {
+            return false;
+        }
+        ChaseDragonHandle.Mode resume = switch (this.mode) {
+            case CHASE_BREATH, CHASE_FIREBALL -> this.mode;
+            case CHASE_FOLLOW, CHASE_CATCH_UP -> ChaseDragonHandle.Mode.CHASE_CATCH_UP;
+            default -> null;
+        };
+        if (resume == null) {
+            return false;
+        }
+        this.interruptedMode = resume;
+        this.showcaseTicks = 0;
+        this.mode = ChaseDragonHandle.Mode.CHASE_SHOWCASE;
         return true;
     }
 
@@ -501,7 +542,8 @@ public class ChaseDragon extends EnderDragon implements ChaseDragonHandle {
     }
 
     private boolean applyIncomingDamage(DamageSource source, float amount) {
-        if (this.level().isClientSide || this.mode == ChaseDragonHandle.Mode.DYING || !this.isAlive()) {
+        if (this.level().isClientSide || this.mode == ChaseDragonHandle.Mode.DYING
+                || this.mode == ChaseDragonHandle.Mode.CHASE_SHOWCASE || !this.isAlive()) {
             return false;
         }
         if (amount <= 0.0F || this.isInvulnerableTo(source)) {
@@ -601,11 +643,11 @@ public class ChaseDragon extends EnderDragon implements ChaseDragonHandle {
         super.tick();
     }
 
-    /** True for the five modes of a spawned chase dragon; false for the prologue's two. */
+    /** True for a spawned chase dragon, including its death animation. */
     private boolean isChaseDragon() {
         return switch (this.mode) {
             case PROLOGUE_ORBIT, PROLOGUE_DEPART -> false;
-            case CHASE_FOLLOW, CHASE_FIREBALL, CHASE_BREATH, CHASE_CATCH_UP, DYING -> true;
+            case CHASE_FOLLOW, CHASE_FIREBALL, CHASE_BREATH, CHASE_SHOWCASE, CHASE_CATCH_UP, DYING -> true;
         };
     }
 
@@ -660,6 +702,9 @@ public class ChaseDragon extends EnderDragon implements ChaseDragonHandle {
             this.tickHealing();
             this.tickServerFlight();
             this.tickBossBar();
+        } else if (this.mode == ChaseDragonHandle.Mode.CHASE_SHOWCASE) {
+            // Complete the introduction if the crew leaves so the unattended timeout can resume.
+            this.tickServerFlight();
         }
 
         this.yBodyRot = this.getYRot();
@@ -738,6 +783,7 @@ public class ChaseDragon extends EnderDragon implements ChaseDragonHandle {
             case CHASE_FOLLOW -> this.tickFollow();
             case CHASE_FIREBALL -> this.tickFireballRetreat();
             case CHASE_BREATH -> this.tickBreath();
+            case CHASE_SHOWCASE -> this.tickShowcase();
             case CHASE_CATCH_UP -> this.tickCatchUp();
             case DYING -> {
             }
@@ -911,6 +957,48 @@ public class ChaseDragon extends EnderDragon implements ChaseDragonHandle {
         if (this.breathTicks >= BREATH_TICKS) {
             this.finishBreath();
         }
+    }
+
+    private void tickShowcase() {
+        if (this.nestCenter == null) {
+            // The director restores live anchors after entity ticks on world load.
+            return;
+        }
+        double frontX = this.trainFrontX();
+        double stationX = ChaseDragonFlight.breathRetreatX(this.nestCenter.x, frontX);
+        Vec3 station = new Vec3(stationX, this.nestCenter.y + BREATH_HOVER_HEIGHT, this.nestCenter.z);
+        if (this.showcaseTicks == 0) {
+            double stationVx = this.trainFront != null && (this.nestCenter.x + frontX) * 0.5D < this.nestCenter.x - 28.0D
+                    ? (this.nestVelocity.x + this.trainVelocity.x) * 0.5D : this.nestVelocity.x;
+            this.showcaseOffset = this.position().subtract(station);
+            this.showcaseRelativeVelocity = this.getDeltaMovement().subtract(stationVx, 0.0D, this.nestVelocity.z);
+        }
+
+        int tick = ++this.showcaseTicks;
+        Vec3 hover = station.add(PhaseBShowcase.retreatOffset(this.showcaseOffset, this.showcaseRelativeVelocity, tick));
+        this.applyVelocity(hover.subtract(this.position()));
+        this.faceChaseDirection();
+        this.entityData.set(DATA_HEAD_UP, PhaseBShowcase.headUp(tick));
+
+        int shot = PhaseBShowcase.shotIndex(tick);
+        if (shot >= 0 && this.level() instanceof ServerLevel level) {
+            Vec3 from = this.showcaseMuzzle();
+            ChaseFireball.spawnVisual(level, this, from, from.add(0.0D, 5.0D + shot, 0.0D),
+                    PhaseBShowcase.FIREBALL_TRAVEL_TICKS);
+            level.playSound(null, from.x, from.y, from.z, SoundEvents.ENDER_DRAGON_SHOOT,
+                    this.getSoundSource(), 3.0F, 1.0F);
+        }
+        if (tick >= PhaseBShowcase.DURATION_TICKS) {
+            this.mode = this.interruptedMode;
+            this.interruptedMode = ChaseDragonHandle.Mode.CHASE_CATCH_UP;
+            ChaseDragons.listener().onShowcaseFinished(this);
+        }
+    }
+
+    /** Mouth at full raise, estimated from the vanilla neck links and muzzle at rest. */
+    private Vec3 showcaseMuzzle() {
+        float yaw = this.yawRadians();
+        return this.position().add(Mth.sin(yaw) * 1.6D, 3.8D, -Mth.cos(yaw) * 1.6D);
     }
 
     private void finishBreath() {
@@ -1215,7 +1303,15 @@ public class ChaseDragon extends EnderDragon implements ChaseDragonHandle {
             tag.putDouble("OrbitZ", this.orbitCenter.z);
             tag.putDouble("OrbitTrackY", this.orbitTrackY);
         }
-        switch (this.mode) {
+        if (this.mode == ChaseDragonHandle.Mode.CHASE_SHOWCASE) {
+            tag.putString("InterruptedMode", this.interruptedMode.name());
+            tag.putInt("ShowcaseTicks", this.showcaseTicks);
+            writeVector(tag, "ShowcaseOffset", this.showcaseOffset);
+            writeVector(tag, "ShowcaseVelocity", this.showcaseRelativeVelocity);
+        }
+        ChaseDragonHandle.Mode attack = this.mode == ChaseDragonHandle.Mode.CHASE_SHOWCASE
+                ? this.interruptedMode : this.mode;
+        switch (attack) {
             case CHASE_FIREBALL -> {
                 tag.putInt("RetreatTicks", this.retreatTicks);
                 tag.putDouble("FireballBackOffset", this.fireballBackOffset);
@@ -1261,19 +1357,24 @@ public class ChaseDragon extends EnderDragon implements ChaseDragonHandle {
         this.breathTicks = 0;
         this.retreatTicks = 0;
         if (tag.contains("ChaseMode")) {
-            ChaseDragonHandle.Mode saved;
-            try {
-                saved = ChaseDragonHandle.Mode.valueOf(tag.getString("ChaseMode"));
-            } catch (IllegalArgumentException exception) {
-                // Pre-rewrite saves carry the removed CHASE_SWOOP (and anything else unknown):
-                // restart the chase cleanly instead of dropping the entity or throwing.
-                saved = ChaseDragonHandle.Mode.CHASE_FOLLOW;
+            this.mode = savedMode(tag.getString("ChaseMode"));
+            ChaseDragonHandle.Mode saved = this.mode;
+            if (this.mode == ChaseDragonHandle.Mode.CHASE_SHOWCASE) {
+                ChaseDragonHandle.Mode interrupted = savedMode(tag.getString("InterruptedMode"));
+                this.interruptedMode = switch (interrupted) {
+                    case CHASE_FIREBALL, CHASE_BREATH -> interrupted;
+                    default -> ChaseDragonHandle.Mode.CHASE_CATCH_UP;
+                };
+                this.showcaseTicks = Mth.clamp(tag.getInt("ShowcaseTicks"), 0, PhaseBShowcase.DURATION_TICKS - 1);
+                this.showcaseOffset = readVector(tag, "ShowcaseOffset");
+                this.showcaseRelativeVelocity = readVector(tag, "ShowcaseVelocity");
+                this.entityData.set(DATA_HEAD_UP, PhaseBShowcase.headUp(this.showcaseTicks));
+                saved = this.interruptedMode;
             }
             // Anchors are re-sent by the director every tick. Attack modes keep their progress so a
             // reload mid-manoeuvre still fires/sprays and then catches back up.
             switch (saved) {
                 case CHASE_FIREBALL -> {
-                    this.mode = saved;
                     this.retreatTicks = Math.max(0, tag.getInt("RetreatTicks"));
                     this.fireballBackOffset = tag.contains("FireballBackOffset")
                             ? tag.getDouble("FireballBackOffset")
@@ -1283,7 +1384,6 @@ public class ChaseDragon extends EnderDragon implements ChaseDragonHandle {
                             : 65.0D;
                 }
                 case CHASE_BREATH -> {
-                    this.mode = saved;
                     if (tag.contains("BreathFromX")) {
                         this.breathFrom = new Vec3(tag.getDouble("BreathFromX"), tag.getDouble("BreathFromY"),
                                 tag.getDouble("BreathFromZ"));
@@ -1296,10 +1396,30 @@ public class ChaseDragon extends EnderDragon implements ChaseDragonHandle {
                             ? tag.getDouble("BreathTrackY")
                             : this.breathFrom != null ? this.breathFrom.y : this.getY();
                     this.breathApproached = tag.getBoolean("BreathApproached");
-                    this.breathTicks = Mth.clamp(tag.getInt("BreathTicks"), 0, BREATH_TICKS - 1);
+                    int maxTicks = this.breathApproached ? BREATH_TICKS : BREATH_APPROACH_TIMEOUT;
+                    this.breathTicks = Mth.clamp(tag.getInt("BreathTicks"), 0, maxTicks - 1);
                 }
-                case DYING, PROLOGUE_ORBIT, PROLOGUE_DEPART, CHASE_FOLLOW, CHASE_CATCH_UP -> this.mode = saved;
+                default -> {
+                }
             }
         }
+    }
+
+    private static ChaseDragonHandle.Mode savedMode(String name) {
+        try {
+            return ChaseDragonHandle.Mode.valueOf(name);
+        } catch (IllegalArgumentException unknown) {
+            return ChaseDragonHandle.Mode.CHASE_FOLLOW;
+        }
+    }
+
+    private static void writeVector(CompoundTag tag, String key, Vec3 vector) {
+        tag.putDouble(key + "X", vector.x);
+        tag.putDouble(key + "Y", vector.y);
+        tag.putDouble(key + "Z", vector.z);
+    }
+
+    private static Vec3 readVector(CompoundTag tag, String key) {
+        return new Vec3(tag.getDouble(key + "X"), tag.getDouble(key + "Y"), tag.getDouble(key + "Z"));
     }
 }

@@ -47,6 +47,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
+import dimblend.dragonchase.chase.PhaseBGameTests;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
@@ -141,6 +142,7 @@ public final class DragonChaseGameTests {
         // §3.4 batch 1204: held breath curtains keep their own world-level checks beside this suite
         // (same fixture, same -PwithDragonChaseGameTest gate, separate batches).
         event.register(ChaseBreathCurtainGameTests.class);
+        event.register(PhaseBGameTests.class);
     }
 
     private static ServerLevel rotating(GameTestHelper helper) {

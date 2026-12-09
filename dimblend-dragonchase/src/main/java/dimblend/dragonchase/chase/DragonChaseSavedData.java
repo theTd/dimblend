@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntArrayTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtUtils;
@@ -115,6 +116,12 @@ public final class DragonChaseSavedData extends SavedData {
      * runs, so crystal healing back above 50% can neither revert Phase A nor re-trigger Phase B.
      */
     public boolean phaseBTriggered;
+    boolean phaseBShowcaseDone;
+    double showcaseQueuedBreathFraction = 1.0D;
+    long phaseBShowcaseStartTick = -1L;
+    // A nullable chunk key avoids reserving a real X/Z pair as a sentinel.
+    Long lastNestChunk;
+    final Set<UUID> worldCrystalIds = new LinkedHashSet<>();
 
     /** §3.4: one lingering breath cloud on the track, until a car (never the nest) crosses it. */
     public record BreathZone(double minX, double maxX) {
@@ -198,6 +205,7 @@ public final class DragonChaseSavedData extends SavedData {
         this.phaseATrack = -1;
         this.phaseBTrack = -1;
         this.phaseBTriggered = false;
+        resetPhaseBShowcase();
         this.breathZones.clear();
         this.pendingCarKind = null;
         this.pendingCarX = 0;
@@ -243,6 +251,36 @@ public final class DragonChaseSavedData extends SavedData {
         }
     }
 
+    void resetPhaseBShowcase() {
+        this.phaseBShowcaseDone = false;
+        this.showcaseQueuedBreathFraction = 1.0D;
+        this.phaseBShowcaseStartTick = -1L;
+        this.lastNestChunk = null;
+        this.worldCrystalIds.clear();
+    }
+
+    boolean showcasePending() {
+        return this.phase == Phase.ACTIVE && this.phaseBTriggered && !this.phaseBShowcaseDone;
+    }
+
+    void finishPhaseBShowcase(long now) {
+        if (!showcasePending() || this.phaseBShowcaseStartTick < 0L) {
+            return;
+        }
+        long pausedTicks = Math.max(0L, now - this.phaseBShowcaseStartTick);
+        if (this.pendingCarKind != null) {
+            this.pendingCarDeadline += pausedTicks;
+            if (this.pendingCarRetryAt > this.phaseBShowcaseStartTick) {
+                this.pendingCarRetryAt += pausedTicks;
+            }
+        }
+        if (this.fireballCooldownUntil > this.phaseBShowcaseStartTick) {
+            this.fireballCooldownUntil += pausedTicks;
+        }
+        this.phaseBShowcaseDone = true;
+        setDirty();
+    }
+
     /** Commit the original generation and the WON state together before touching the reward plot. */
     void checkpointVictory(ServerLevel level) throws IOException {
         // ServerChunkCache uses the dimension path's data directory for DimensionDataStorage.
@@ -251,6 +289,7 @@ public final class DragonChaseSavedData extends SavedData {
         writeSnapshot(file, victorySnapshot(level.registryAccess()));
 
         this.phase = Phase.WON;
+        this.worldCrystalIds.clear();
         this.settledGeneration = this.generation;
         this.generation = ChaseSettlement.nextGeneration(this.generation);
         this.unattendedSince = Long.MIN_VALUE;
@@ -264,6 +303,7 @@ public final class DragonChaseSavedData extends SavedData {
         snapshot.putInt("generation", ChaseSettlement.nextGeneration(this.generation));
         snapshot.putString("music_phase", ChaseMusicPhase.IDLE.name());
         snapshot.remove("pending_car");
+        snapshot.remove("world_crystals");
         snapshot.put("breath_zones", new ListTag());
         return snapshot;
     }
@@ -329,6 +369,17 @@ public final class DragonChaseSavedData extends SavedData {
         tag.putInt("music_phase_a_track", this.phaseATrack);
         tag.putInt("music_phase_b_track", this.phaseBTrack);
         tag.putBoolean("music_phase_b_triggered", this.phaseBTriggered);
+        tag.putBoolean("phase_b_showcase_done", this.phaseBShowcaseDone);
+        tag.putDouble("showcase_queued_breath_fraction", this.showcaseQueuedBreathFraction);
+        tag.putLong("phase_b_showcase_start", this.phaseBShowcaseStartTick);
+        if (this.lastNestChunk != null) {
+            tag.putLong("phase_b_nest_chunk", this.lastNestChunk);
+        }
+        ListTag crystals = new ListTag();
+        for (UUID id : this.worldCrystalIds) {
+            crystals.add(NbtUtils.createUUID(id));
+        }
+        tag.put("world_crystals", crystals);
 
         ListTag zones = new ListTag();
         for (BreathZone zone : this.breathZones) {
@@ -345,6 +396,7 @@ public final class DragonChaseSavedData extends SavedData {
             car.putInt("x", this.pendingCarX);
             car.putDouble("vx", this.pendingCarVx);
             car.putLong("deadline", this.pendingCarDeadline);
+            car.putLong("retry_at", this.pendingCarRetryAt);
             tag.put("pending_car", car);
         }
         return tag;
@@ -408,6 +460,19 @@ public final class DragonChaseSavedData extends SavedData {
         data.phaseATrack = tag.contains("music_phase_a_track") ? tag.getInt("music_phase_a_track") : -1;
         data.phaseBTrack = tag.contains("music_phase_b_track") ? tag.getInt("music_phase_b_track") : -1;
         data.phaseBTriggered = tag.getBoolean("music_phase_b_triggered");
+        data.phaseBShowcaseDone = tag.getBoolean("phase_b_showcase_done");
+        if (tag.contains("showcase_queued_breath_fraction")) {
+            data.showcaseQueuedBreathFraction = tag.getDouble("showcase_queued_breath_fraction");
+        }
+        data.phaseBShowcaseStartTick = tag.contains("phase_b_showcase_start") ? tag.getLong("phase_b_showcase_start") : -1L;
+        if (tag.contains("phase_b_nest_chunk")) {
+            data.lastNestChunk = tag.getLong("phase_b_nest_chunk");
+        }
+        for (Tag crystal : tag.getList("world_crystals", Tag.TAG_INT_ARRAY)) {
+            if (crystal instanceof IntArrayTag id && id.size() == 4) {
+                data.worldCrystalIds.add(NbtUtils.loadUUID(id));
+            }
+        }
 
         ListTag zones = tag.getList("breath_zones", Tag.TAG_COMPOUND);
         for (int i = 0; i < zones.size(); i++) {
@@ -425,6 +490,7 @@ public final class DragonChaseSavedData extends SavedData {
             data.pendingCarX = car.getInt("x");
             data.pendingCarVx = car.getDouble("vx");
             data.pendingCarDeadline = car.getLong("deadline");
+            data.pendingCarRetryAt = car.getLong("retry_at");
         }
         return data;
     }

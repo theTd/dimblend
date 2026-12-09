@@ -8,7 +8,6 @@ import com.simibubi.create.content.fluids.drain.ItemDrainBlockEntity;
 import dimblend.experience.Config;
 import dimblend.experience.DimBlend;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.BonemealableBlock;
@@ -22,7 +21,6 @@ import net.minecraft.world.level.block.SeagrassBlock;
 import net.minecraft.world.level.block.TallGrassBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluids;
-import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction;
@@ -116,7 +114,7 @@ public final class ItemDrainGrowthBoost {
         // 击发点重新上弦后同步一次（判定未生效/水不足等提前 return 的分支也要覆盖），
         // 否则 HUD 倒计时走到 0 后会停在旧值（见 ItemDrainHudSyncMixin）
         be.sendData();
-        IFluidHandler handler = level.getCapability(Capabilities.FluidHandler.BLOCK, be.getBlockPos(), Direction.DOWN);
+        IFluidHandler handler = ItemDrainPipeRefill.localTank(be);
         if (handler == null || handler.getTanks() < 1) {
             // 击发点静默分支全部留一次性 DEBUG 日志（2026-10-22，实机定位"倒计时走但不催不扣"）；
             // 正常池子不会命中这些分支，命中即配置/环境问题

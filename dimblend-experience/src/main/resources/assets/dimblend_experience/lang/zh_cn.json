@@ -369,7 +369,6 @@
 	"tooltip.dimblend_experience.crystalborn_catalyst.mode": "充能信号开始常规挖掘 充能红石块挖掘底部同类方块",
 	"tooltip.dimblend_experience.thermolith.mode": "使用 冰/熔岩块 右键设置工作模式",
 	"tooltip.dimblend_experience.thermolith.redstone_stop": "通入信号停止工作",
-	"message.dimblend_experience.dirty_water_rejected": "太脏了 至少先过滤一下",
 	"pack.dimblend_experience.thermolith_override": "DimBlend 温石模式贴图",
 	"dimblend_experience.bogey.survival_styles": "生存可用样式",
 	"hud.dimblend_experience.item_drain.evaporating": "蒸发中（%1$s×%2$s）",
@@ -421,5 +420,17 @@
 	"tooltip.dimblend_experience.pumpjack_hole.water": "压裂用水：%1$s / %2$s mB",
 	"tooltip.dimblend_experience.pumpjack.speed_too_low": "转速不足：需 ≥32 RPM",
 	"tooltip.dimblend_experience.pumpjack_hole.anchored": "已锚定",
-	"tooltip.dimblend_experience.diesel_stress_actual": "实际应力量："
+	"tooltip.dimblend_experience.diesel_stress_actual": "实际应力量：",
+  "message.dimblend_experience.dirty_water_rejected": "太脏了 至少过滤一下",
+  "tooltip.dimblend_experience.dirty_water_clogged": "太脏了 堵住了",
+  "tooltip.dimblend_experience.filter_saturated": "已饱和",
+	"tooltip.dimblend_experience.bowls.ceramic_food": "陶碗",
+	"tooltip.dimblend_experience.bowls.durable": "结实耐用",
+	"tooltip.dimblend_experience.bowls.disposable": "一次性用品",
+	"dimblend_experience.jei.cdg_burner_heat": "可控燃烧室（满阀）",
+	"dimblend_experience.jei.cdg_burner_heat.none": "无加热",
+	"dimblend_experience.jei.cdg_burner_heat.smouldering": "闷烧",
+	"dimblend_experience.jei.cdg_burner_heat.fading": "微弱加热",
+	"dimblend_experience.jei.cdg_burner_heat.kindled": "加热",
+	"dimblend_experience.jei.cdg_burner_heat.seething": "超级加热"
 }

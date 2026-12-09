@@ -134,21 +134,10 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             return isLoaded("sophisticatedcore")
                     && classPresent("net.p3pp3rf1y.sophisticatedcore.common.gui.StorageContainerMenuBase");
         }
-        if (mixinClassName.contains(".compat.dirtywater.")) {
-            if (!isLoaded("yet_another_thirst")) {
-                return false;
-            }
-            if (mixinClassName.endsWith(".BasinBlockEntityDirtyWaterMixin")
-                    || mixinClassName.endsWith(".BasinRecipeDirtyWaterMixin")
-                    || mixinClassName.endsWith(".GenericItemEmptyingDirtyWaterMixin")
-                    || mixinClassName.endsWith(".FluidHelperBasinHandDirtyWaterMixin")) {
-                return isLoaded("create");
-            }
-            if (mixinClassName.contains(".Stockpot") || mixinClassName.contains(".Teapot")) {
-                return isLoaded("kaleidoscope_cookery");
-            }
-            return true;
+        if (mixinClassName.endsWith(".compat.dirtywater.GenericItemEmptyingDirtyWaterMixin")) {
+            return isLoaded("yet_another_thirst") && isLoaded("create");
         }
+
         if (mixinClassName.endsWith(".compat.railways.PhantomSpriteManagerMixin")) {
             return isLoaded("railways") && isLoaded("dimblend")
                     && classPresent("com.railwayteam.railways.content.custom_tracks.phantom.PhantomSpriteManager");
@@ -596,7 +585,45 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             }
             return true;
         }
+        if (mixinClassName.contains(".compat.water.")) {
+            if (!isLoaded("yet_another_thirst") || !classPresent(targetClassName)) {
+                return false;
+            }
+            if (mixinClassName.endsWith(".GoggleWaterOverlayMixin")) {
+                return isLoaded("create");
+            }
+            return true;
+        }
+        if (mixinClassName.contains(".compat.bowls.")) {
+            return applyBowlMixin(targetClassName);
+        }
+        if (mixinClassName.endsWith(".compat.cdg.CdgBurnerNoRedstoneSuperheatMixin")) {
+            return isLoaded("createdieselgenerators");
+        }
+        if (mixinClassName.endsWith(".compat.creatorsword.SturdyDisenchantingMixin")
+                || mixinClassName.endsWith(".compat.creatorsword.SturdyManualDisenchantingMixin")) {
+            return isLoaded("disenchanting_table");
+        }
         return true;
+    }
+
+    private static boolean applyBowlMixin(String target) {
+        if (target.startsWith("net.minecraft.")) {
+            return true;
+        }
+        String modId = switch (target) {
+            case String name when name.startsWith("mezz.jei.") -> "jei";
+            case String name when name.startsWith("org.kaleidoscope_sculk.") -> "kaleidoscope_sculk";
+            case String name when name.startsWith("io.github.memorytoame.") -> "food";
+            case String name when name.startsWith("mushroomvillagertrader.") -> "mushroom_villager_trader";
+            case String name when name.startsWith("com.github.ysbbbbbb.kaleidoscopecookery.") -> "kaleidoscope_cookery";
+            case String name when name.startsWith("com.sshakusora.kaleidoscope_contraption.") -> "kaleidoscope_contraption";
+            case String name when name.startsWith("com.bmt.kaleidoscope_world_liquor.") -> "kaleidoscope_world_liquor";
+            case String name when name.startsWith("com.bmt.kaleidoscope_chinesefood.") -> "kaleidoscope_chinesefood";
+            case String name when name.startsWith("com.simibubi.create.") -> "create";
+            default -> null;
+        };
+        return modId != null && isLoaded(modId) && classPresent(target);
     }
 
     private static boolean isLoaded(String modId) {

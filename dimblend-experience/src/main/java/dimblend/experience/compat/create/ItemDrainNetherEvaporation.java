@@ -6,7 +6,6 @@ import dimblend.experience.Config;
 import dimblend.experience.DimBlend;
 import dimblend.experience.compat.sable.SableWorldPosition;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
@@ -16,7 +15,6 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.common.Tags;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
@@ -114,7 +112,7 @@ public final class ItemDrainNetherEvaporation {
         if (charge.amountMb() <= 0) {
             return;
         }
-        IFluidHandler handler = level.getCapability(Capabilities.FluidHandler.BLOCK, be.getBlockPos(), Direction.DOWN);
+        IFluidHandler handler = ItemDrainPipeRefill.localTank(be);
         if (handler == null || handler.getTanks() < 1) {
             DimBlend.LOGGER.debug("drain evaporation skipped at {}: no DOWN fluid capability", be.getBlockPos());
             return;

@@ -805,6 +805,27 @@ public final class RecipeEditRules {
                         "deeperdarker:soul_dust", "eternal_starlight:glacite_shard")
                 .build());
 
+        // Batch 1210: use the four cardinal slots for each filter core.
+        edits.add(modifyFields("织物滤芯", "yet_another_thirst:fabric_filter_core")
+                .setJson("pattern", "[\" S \",\"SWS\",\" S \"]")
+                .setJson("key", "{\"S\":{\"item\":\"minecraft:string\"},\"W\":{\"tag\":\"minecraft:wool\"}}")
+                .set("result.count", 1)
+                .requireItems("yet_another_thirst:fabric_filter_core")
+                .build());
+        edits.add(modifyFields("沙子滤芯", "yet_another_thirst:sand_filter_core")
+                .setJson("pattern", "[\" S \",\"GFG\",\" S \"]")
+                .setJson("key", """
+                        {"S":{"tag":"c:sands"},"G":{"tag":"c:gravels"},"F":{"item":"yet_another_thirst:fabric_filter_core"}}
+                        """)
+                .set("result.count", 1)
+                .requireItems("yet_another_thirst:sand_filter_core", "yet_another_thirst:fabric_filter_core")
+                .build());
+
+        edits.add(modifyFields("坚固附魔书五圈组装", "creatorsword:sequenced_assembly/sturdy")
+                .setJson("loops", "5")
+                .requireItems("creatorsword:incomplete_sturdy_book")
+                .build());
+
         return edits.build();
     }
 

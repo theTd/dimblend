@@ -3,6 +3,8 @@ package dimblend.experience.compat.yat;
 import com.adonis.fluid.block.CopperSink.CopperSinkBlockEntity;
 import dev.minhnh.yetanotherthirst.compat.FluidPurityHelper;
 import dev.minhnh.yetanotherthirst.core.purity.WaterPurity;
+import dimblend.experience.compat.water.WaterFluids;
+import dimblend.experience.compat.water.WaterItems;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.entity.player.Player;
@@ -21,7 +23,11 @@ public final class CopperSinkBottleInteraction {
         if (!emptying && !held.is(Items.GLASS_BOTTLE)) {
             return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
         }
-        var tank = sink.getTank();
+        if (WaterItems.dirty(held)) {
+            WaterItems.reject(player);
+            return ItemInteractionResult.SUCCESS;
+        }
+        var tank = WaterFluids.storage(sink.getTank());
         ItemStack result;
         if (emptying) {
             var water = FluidPurityHelper.addPurity(new FluidStack(Fluids.WATER, 250), WaterPurity.getPurity(held));

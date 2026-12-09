@@ -113,8 +113,8 @@ class Batch1116Unit2RulesTest {
 
     @Test
     void voidicWellUsesDirtyPurity() {
-        assertEquals(0, VoidicWellPurityRules.DIRTY_PURITY);
-        assertEquals(1, VoidicWellPurityRules.DIRTY_CAULDRON_BLOCK_PURITY);
+        assertEquals(1, VoidicWellPurityRules.FILTERED_PURITY);
+        assertEquals(2, VoidicWellPurityRules.FILTERED_CAULDRON_BLOCK_PURITY);
         assertEquals(3, VoidicWellPurityRules.FULL_CAULDRON_LEVEL);
     }
 }

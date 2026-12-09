@@ -41,17 +41,17 @@ public class ChaseDragonRenderer extends EnderDragonRenderer {
         if (level == null) {
             return;
         }
-        float dragonX = (float) Mth.lerp((double) partialTick, chase.xo, chase.getX());
-        float dragonY = (float) Mth.lerp((double) partialTick, chase.yo, chase.getY());
-        float dragonZ = (float) Mth.lerp((double) partialTick, chase.zo, chase.getZ());
+        double dragonX = Mth.lerp((double) partialTick, chase.xo, chase.getX());
+        double dragonY = Mth.lerp((double) partialTick, chase.yo, chase.getY());
+        double dragonZ = Mth.lerp((double) partialTick, chase.zo, chase.getZ());
         for (int crystalId : crystalIds) {
             Entity entity = level.getEntity(crystalId);
             if (!(entity instanceof EndCrystal crystal)) {
                 continue;
             }
-            float dx = (float) (crystal.getX() - (double) dragonX);
-            float dy = (float) (crystal.getY() - (double) dragonY);
-            float dz = (float) (crystal.getZ() - (double) dragonZ);
+            float dx = (float) (crystal.getX() - dragonX);
+            float dy = (float) (crystal.getY() - dragonY);
+            float dz = (float) (crystal.getZ() - dragonZ);
             poseStack.pushPose();
             EnderDragonRenderer.renderCrystalBeams(dx, dy + EndCrystalRenderer.getY(crystal, partialTick), dz, partialTick,
                     chase.tickCount, poseStack, bufferSource, packedLight);
