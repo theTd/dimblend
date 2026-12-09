@@ -1,0 +1,14 @@
+{
+  "productName": "TrainTripWorld 开服器",
+  "identifier": "com.traintripworld.server-launcher",
+  "build": { "frontendDist": "web-ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'",
+      "capabilities": [{ "identifier": "launcher-window", "webviews": ["main"], "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"] }]
+    }
+  },
+  "bundle": { "icon": ["assets/tray.ico"] }
+}

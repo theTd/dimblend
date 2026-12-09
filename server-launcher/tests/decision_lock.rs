@@ -22,8 +22,11 @@ use traintripworld_server_launcher::core::{
 #[test]
 fn seven_decisions_match_the_approved_table() {
     let expected = BTreeMap::from([
-        ("form_factor", ("daemon_web", "是")),
-        ("tech_stack", ("rust_embed", "否，改选")),
+        (
+            "form_factor",
+            ("tauri_desktop_local_socket", "是，同日修订"),
+        ),
+        ("tech_stack", ("rust_embed_tauri_windows", "否，改选")),
         (
             "pack_distribution",
             (
@@ -53,6 +56,39 @@ fn seven_decisions_match_the_approved_table() {
         );
     }
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn desktop_dependencies_and_embedded_frontend_are_target_scoped() {
+    let cargo: toml::Value = toml::from_str(include_str!("../Cargo.toml")).unwrap();
+    let windows = &cargo["target"]["cfg(windows)"];
+    assert!(
+        windows["dependencies"]["tauri"]["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|feature| feature.as_str() == Some("tray-icon"))
+    );
+    assert!(windows["build-dependencies"].get("tauri-build").is_some());
+    for scope in [&cargo, &cargo["target"]["cfg(unix)"]] {
+        for table in ["dependencies", "build-dependencies"] {
+            assert!(
+                scope
+                    .get(table)
+                    .and_then(|table| table.get("tauri"))
+                    .is_none()
+            );
+            assert!(
+                scope
+                    .get(table)
+                    .and_then(|table| table.get("tauri-build"))
+                    .is_none()
+            );
+        }
+    }
+    let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    assert_eq!(config["build"]["frontendDist"], "web-ui");
+    assert!(include_str!("../DECISIONS.md").contains("监听 HTTP TCP 端口数为 0"));
 }
 
 #[test]

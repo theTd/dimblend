@@ -1,6 +1,6 @@
 // 应用入口：门禁、外壳、路由、WS 分发、状态栏与横幅
 import { el, icon, clear, mount } from './ui-kit.js';
-import { api, setCsrf, onUnauthorized } from './api-client.js';
+import { api, desktop, invokeDesktop, setCsrf, onUnauthorized, waitOperation, operationApiError } from './api-client.js';
 import { createSocket } from './state-socket.js';
 import { mountAuth } from './screen-auth.js';
 import { mountSetup } from './screen-setup.js';
@@ -20,6 +20,10 @@ const banners = document.getElementById('banners');
 const main = document.getElementById('main');
 const sideNav = document.getElementById('side-nav');
 const tabbar = document.getElementById('tabbar');
+const closeTip = desktop
+  ? '关闭这个窗口不会关闭服务器。服务器会在右下角托盘里继续运行。'
+  : '关闭这个网页不会关闭服务器。';
+document.getElementById('side-close-tip').textContent = closeTip;
 
 let session = null;
 let state = null;
@@ -40,6 +44,8 @@ let dismissed = new Set();
 let pollTimer = null;
 let firstStartShown = false;
 let everConnected = false;
+let desktopReady = false;
+let handlingImport = false;
 
 const stateL = new Set();
 const cardL = new Set();
@@ -48,6 +54,7 @@ const configL = new Set();
 
 const ctx = {
   mode: 'local',
+  desktop,
   config: null,
   getState: () => state,
   onState(fn) { stateL.add(fn); return () => stateL.delete(fn); },
@@ -62,10 +69,10 @@ const ctx = {
   registerConsole(fn) { consoleL.add(fn); return () => consoleL.delete(fn); },
   unregisterConsole(fn) { consoleL.delete(fn); },
   isConnected: () => connected,
-  go: (route) => {
-    if (!route) return;
-    if (shellReady) { navigate(route); return; }
-    location.hash = route;
+  go: (destination) => {
+    if (!destination) return;
+    if (shellReady) { navigate(destination); return; }
+    location.hash = destination;
     if (session && session.auth === 'authenticated') enterShell();
   },
   setUnsaved(dirty, handlers) { unsaved = { dirty, handlers }; },
@@ -74,7 +81,76 @@ const ctx = {
   initialPlanId: null,
 };
 
-boot();
+if (desktop) {
+  installDesktopEvents().catch(showDesktopError);
+} else {
+  boot();
+}
+
+async function installDesktopEvents() {
+  const { listen } = window.__TAURI__.event;
+  await Promise.all([
+    ...['enter', 'drop', 'leave'].map((kind) => listen(`ttw-drag-${kind}`, ({ payload }) => {
+      const dropzone = document.querySelector('.dropzone:not([hidden])');
+      dropzone?.dispatchEvent(new CustomEvent(`ttw-drag-${kind}`, { detail: payload }));
+    })),
+    listen('ttw-import-available', () => { if (desktopReady) handleDesktopImports(); }),
+  ]);
+  document.addEventListener('click', openDesktopLink);
+  document.addEventListener('auxclick', openDesktopLink);
+  await bootDesktop();
+}
+
+function openDesktopLink(event) {
+  const link = event.target.closest?.('a[target="_blank"]');
+  if (!link) return;
+  event.preventDefault();
+  invokeDesktop('ttw_open_external', { url: link.href }).catch((err) => toast(err.message, { tone: 'red' }));
+}
+
+async function bootDesktop() {
+  try {
+    applySession(await api.get('/auth/session'));
+    await afterAuth();
+    desktopReady = true;
+    handleDesktopImports();
+  } catch (err) { showDesktopError(err, bootDesktop); }
+}
+
+function showDesktopError(err, retry = installDesktopEvents) {
+  app.hidden = true;
+  document.body.appendChild(gateRoot);
+  mount(gateRoot, el('section', { class: 'setup-shell stack' }, [
+    el('h1', { class: 'page-title', text: '无法连接本机启动器' }),
+    el('p', { text: err.message }),
+    el('button', { class: 'btn btn-primary', type: 'button', text: '重试连接', on: { click: retry } }),
+  ]));
+}
+
+async function handleDesktopImports() {
+  if (handlingImport) return;
+  handlingImport = true;
+  try {
+    for (;;) {
+      const imports = await invokeDesktop('ttw_take_imports');
+      if (!imports.length) break;
+      for (const item of imports) {
+        try {
+          const op = await waitOperation(item.operation_id);
+          if (op.status !== 'succeeded') throw operationApiError(op, '导入没有完成');
+          if (item.mode === 'setup') {
+            if (!shellReady) showSetupGate();
+          } else {
+            ctx.initialPlanId = op.result.plan_id;
+            if (currentRoute === '#/update') remountCurrent();
+            else navigate('#/update');
+          }
+        } catch (err) { toast(err.message, { tone: 'red' }); }
+      }
+    }
+  } catch (err) { toast(err.message, { tone: 'red' }); }
+  finally { handlingImport = false; }
+}
 
 async function boot() {
   const hash = location.hash || '';
@@ -138,7 +214,10 @@ async function afterAuth() {
   if (session && session.auth === 'authenticated' && pendingClaim) await claimPending();
   try { config = await api.get('/config'); ctx.config = config; } catch { /* 由向导处理 */ }
   let setup;
-  try { setup = await api.get('/setup'); } catch { setup = { complete: true, step: 'done' }; }
+  try { setup = await api.get('/setup'); } catch (err) {
+    if (desktop) throw err;
+    setup = { complete: true, step: 'done' };
+  }
   if (!setup.complete) {
     showSetupGate();
     return;
@@ -158,7 +237,7 @@ function showAuth(kind, extra) {
       setCsrf(next.csrf);
       afterAuth();
     },
-    go: (route) => navigate(route, true),
+    go: (destination) => navigate(destination, true),
   }, kind, extra || {});
 }
 
@@ -299,9 +378,9 @@ function parseRoute() {
   return { name: 'dashboard' };
 }
 
-function navigate(route, force) {
+function navigate(destination, force) {
   if (!shellReady) return;
-  const next = route || '#/dashboard';
+  const next = destination || '#/dashboard';
   if (unsaved.dirty && next !== currentRoute && !force) { askLeave(next); return; }
   if (location.hash === next && currentRoute === next) return;
   location.hash = next;
@@ -503,7 +582,7 @@ function renderBanners() {
     })));
   }
   if (localStorage.getItem('ttw.trayTipDismissed') !== '1') {
-    list.push(banner('blue', 'info', '关闭这个网页不会关闭服务器。服务器会在右下角托盘里继续运行。', el('button', {
+    list.push(banner('blue', 'info', closeTip, el('button', {
       class: 'btn btn-ghost btn-sm', type: 'button', text: '知道了',
       on: { click: () => { localStorage.setItem('ttw.trayTipDismissed', '1'); renderBanners(); } },
     })));

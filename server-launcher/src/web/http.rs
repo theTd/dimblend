@@ -1,5 +1,5 @@
 use std::{
-    net::{IpAddr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::Arc,
     time::Duration,
 };
@@ -58,6 +58,9 @@ pub fn router(state: WebState) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/assets/{*file}", get(static_file))
+        .route("/css/{*file}", get(static_file))
+        .route("/js/{*file}", get(static_file))
+        .route("/favicon.svg", get(favicon))
         .route("/ws", get(ws::upgrade))
         .route("/api/auth/session", get(session_gate))
         .route("/api/auth/bootstrap", post(bootstrap))
@@ -106,18 +109,26 @@ pub(crate) struct RequestContext {
     pub(crate) request_id: Uuid,
     pub(crate) session: Option<Authorized>,
     peer: IpAddr,
+    local_socket: Option<SessionId>,
 }
+
+/// Added by the owner-only socket adapter after accepting a local connection.
+#[derive(Clone, Copy)]
+pub(super) struct LocalSocketSession(pub SessionId);
 
 impl RequestContext {
     fn session_id(&self) -> AppResult<SessionId> {
-        Ok(self.session.as_ref().ok_or_else(auth_required)?.context.id)
+        self.local_socket
+            .or_else(|| self.session.as_ref().map(|session| session.context.id))
+            .ok_or_else(auth_required)
     }
 
     fn require_local(&self) -> AppResult<()> {
-        if self
-            .session
-            .as_ref()
-            .is_some_and(|session| session.context.is_local_bootstrap)
+        if self.local_socket.is_some()
+            || self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.context.is_local_bootstrap)
         {
             return Ok(());
         }
@@ -156,6 +167,14 @@ async fn barrier(State(state): State<WebState>, mut req: Request, next: Next) ->
 }
 
 fn authorize(auth: &Auth, req: &Request, request_id: Uuid) -> AppResult<RequestContext> {
+    if let Some(session) = req.extensions().get::<LocalSocketSession>() {
+        return Ok(RequestContext {
+            request_id,
+            session: None,
+            peer: Ipv4Addr::LOCALHOST.into(),
+            local_socket: Some(session.0),
+        });
+    }
     let endpoint = auth.endpoint();
     let headers = req.headers();
     let peer = req
@@ -205,8 +224,11 @@ fn authorize(auth: &Auth, req: &Request, request_id: Uuid) -> AppResult<RequestC
             path,
             "/api/auth/bootstrap" | "/api/auth/setup" | "/api/auth/login"
         );
-    let public_read =
-        read && (matches!(path, "/" | "/api/auth/session") || path.starts_with("/assets/"));
+    let public_read = read
+        && (matches!(path, "/" | "/api/auth/session" | "/favicon.svg")
+            || ["/assets/", "/css/", "/js/"]
+                .iter()
+                .any(|prefix| path.starts_with(prefix)));
     let session = session_cookie(headers, auth.cookie_name()).and_then(|token| auth.lookup(token));
     if !public_read && !credential_entry {
         let current = session.as_ref().ok_or_else(auth_required)?;
@@ -225,6 +247,7 @@ fn authorize(auth: &Auth, req: &Request, request_id: Uuid) -> AppResult<RequestC
         request_id,
         session,
         peer,
+        local_socket: None,
     })
 }
 
@@ -365,18 +388,40 @@ async fn index(Extension(context): Extension<RequestContext>) -> Response {
 
 async fn static_file(
     Extension(context): Extension<RequestContext>,
+    uri: Uri,
     file: Result<Path<String>, PathRejection>,
 ) -> Response {
     match path(file) {
-        Ok(file) => assets::static_file(&file).unwrap_or_else(|| context.error(missing_resource())),
+        Ok(file) => {
+            let file = match uri.path().split('/').nth(1) {
+                Some("css") => format!("css/{file}"),
+                Some("js") => format!("js/{file}"),
+                _ => file,
+            };
+            assets::static_file(&file).unwrap_or_else(|| context.error(missing_resource()))
+        }
         Err(error) => context.error(error),
     }
+}
+
+async fn favicon(Extension(context): Extension<RequestContext>) -> Response {
+    assets::static_file("favicon.svg").unwrap_or_else(|| context.error(missing_resource()))
 }
 
 async fn session_gate(
     State(state): State<WebState>,
     Extension(context): Extension<RequestContext>,
 ) -> Response {
+    if context.local_socket.is_some() {
+        return json_response(
+            StatusCode::OK,
+            SessionGate {
+                mode: SessionMode::Local,
+                auth: AuthState::Authenticated,
+                csrf: None,
+            },
+        );
+    }
     json_response(StatusCode::OK, state.auth.gate(context.session.as_ref()))
 }
 

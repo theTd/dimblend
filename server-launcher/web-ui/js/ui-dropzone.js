@@ -11,8 +11,9 @@ export function createDropzone(cfg) {
 
   let state = 'idle';
   let busy = null;
-  let onCancelRef = null;
   let dragDepth = 0;
+  let errorNodes = [];
+  let invalidMessage = '只能放一个文件夹或一个 .zip 文件';
 
   const folderInput = el('input', {
     type: 'file', hidden: true, multiple: true, webkitdirectory: true,
@@ -23,6 +24,7 @@ export function createDropzone(cfg) {
     on: { change: () => { const f = zipInput.files && zipInput.files[0]; zipInput.value = ''; if (f) cfg.onZip(f); } },
   });
 
+  let pathInput = null;
   const pathWrap = el('div', { class: 'dz-path', hidden: true }, [
     el('input', { class: 'input', type: 'text', placeholder: '例如 D:\\TrainTripWorld', 'aria-label': '客户端文件夹路径', ref: (n) => { pathInput = n; } }),
     el('button', {
@@ -30,7 +32,6 @@ export function createDropzone(cfg) {
       on: { click: () => { const v = pathInput.value.trim(); if (v && cfg.onPath) cfg.onPath(v); } },
     }, '使用这个路径'),
   ]);
-  let pathInput = null;
 
   function showPath() {
     pathWrap.hidden = false;
@@ -103,12 +104,12 @@ export function createDropzone(cfg) {
         el('div', { class: 'progress-track' }, [el('div', { class: 'progress-fill', vars: { width: p.total ? pct + '%' : '30%' } })]),
       ]),
       p.detail ? el('div', { class: 'dz-note truncate', text: p.detail }) : null,
-      el('div', { class: 'dz-actions' }, [
+      p.onCancel ? el('div', { class: 'dz-actions' }, [
         el('button', {
           class: 'btn btn-ghost btn-sm', type: 'button',
-          on: { click: () => { if (busy && busy.onCancel) busy.onCancel(); } },
+          on: { click: p.onCancel },
         }, '取消'),
-      ]),
+      ]) : null,
     ];
   }
 
@@ -119,17 +120,13 @@ export function createDropzone(cfg) {
     if (state === 'busy') busyView().forEach((n) => n && root.appendChild(n));
     if (state === 'error') (errorNodes || []).forEach((n) => n && root.appendChild(n));
     if (state === 'drag-over') {
-      const title = kind === 'update' || cfg.method === 'server' || kind === 'server' ? '松开鼠标，开始导入' : '松开鼠标，开始导入';
-      [el('div', { class: 'dz-icon' }, icon('upload', 'i-lg')), el('div', { class: 'dz-title', text: title })].forEach((n) => root.appendChild(n));
+      [el('div', { class: 'dz-icon' }, icon('upload', 'i-lg')), el('div', { class: 'dz-title', text: '松开鼠标，开始导入' })].forEach((n) => root.appendChild(n));
     }
     if (state === 'drag-invalid') invalidView(invalidMessage).forEach((n) => root.appendChild(n));
     root.appendChild(folderInput);
     root.appendChild(zipInput);
     root.appendChild(pathWrap);
   }
-
-  let errorNodes = [];
-  let invalidMessage = '只能放一个文件夹或一个 .zip 文件';
 
   function setState(next, payload) {
     state = next;
@@ -226,6 +223,28 @@ export function createDropzone(cfg) {
     if (info.type === 'zip-entry') { info.entry.file((f) => cfg.onZip(f)); return; }
     cfg.onZip(info.file);
   });
+
+  if (cfg.desktop) {
+    root.addEventListener('ttw-drag-enter', (e) => {
+      if (state === 'busy') return;
+      if (e.detail.length !== 1) { setInvalid(); return; }
+      setState('drag-over');
+    });
+    root.addEventListener('ttw-drag-leave', () => {
+      if (state === 'drag-over' || state === 'drag-invalid') setIdle();
+    });
+    root.addEventListener('ttw-drag-drop', (e) => {
+      if (state === 'busy') return;
+      const paths = e.detail;
+      if (paths.length !== 1) { setInvalid(); return; }
+      if ((!folderAllowed || cfg.method === 'server') && !paths[0].toLowerCase().endsWith('.zip')) {
+        setInvalid('请选择服务器包 .zip');
+        return;
+      }
+      setIdle();
+      cfg.onPath(paths[0]);
+    });
+  }
 
   if (local && cfg.onPath) {
     root.dataset.pathLink = '1';

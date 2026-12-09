@@ -1,28 +1,25 @@
 use std::{
     io,
     net::Ipv4Addr,
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    path::PathBuf,
+    os::windows::{
+        ffi::OsStrExt,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    },
+    path::Path,
     ptr::{null, null_mut},
     time::Duration,
 };
 
 use sha2::{Digest, Sha256};
-use tao::{
-    event::Event,
-    event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy},
-    platform::run_return::EventLoopExtRunReturn,
-};
 use tokio::{
-    net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions},
-    sync::{mpsc, oneshot, watch},
-};
-use tray_icon::{
-    Icon, TrayIconBuilder,
-    menu::{Menu, MenuEvent, MenuItem},
+    net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions},
+    sync::{mpsc, watch},
 };
 use windows_sys::Win32::{
-    Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_PIPE_BUSY, HANDLE, LocalFree},
+    Foundation::{
+        ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER, ERROR_NO_DATA, ERROR_PIPE_BUSY,
+        ERROR_PIPE_NOT_CONNECTED, HANDLE, LocalFree,
+    },
     Security::{
         Authorization::{
             ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -38,244 +35,80 @@ use windows_sys::Win32::{
             GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
         },
     },
-    UI::{
-        Shell::ShellExecuteW,
-        WindowsAndMessaging::{CreateIconFromResourceEx, SW_SHOWNORMAL},
-    },
+    UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
 };
 
-use crate::core::{AppError, AppResult, DataDirLock, DataPaths, PickKind, SessionMode};
+use crate::core::{AppError, AppResult, DataDirLock, DataPaths};
 
 use super::{
-    Auth,
     headless::{IpcCall, IpcReply, IpcRequest, receive_ipc, send_ipc},
     ws::wait_for_shutdown,
 };
 
-enum TrayEvent {
-    Open,
-    OpenUrl(String),
-    ShutdownRequested,
-    DaemonExited,
-    Notice(String),
-    Pick(PickKind, oneshot::Sender<Option<PathBuf>>),
+pub fn launch_browser_url(url: &str) -> AppResult<()> {
+    shell_open(&wide(url), "无法打开默认浏览器")
 }
 
-#[derive(Clone)]
-pub struct TrayHandle(EventLoopProxy<TrayEvent>);
-
-impl TrayHandle {
-    /// Schedules a fresh local bootstrap URL, or opens the HTTPS origin.
-    pub fn open_panel(&self) -> AppResult<()> {
-        self.send(TrayEvent::Open)
-    }
-
-    pub fn open_url(&self, url: String) -> AppResult<()> {
-        self.send(TrayEvent::OpenUrl(url))
-    }
-
-    pub fn notice(&self, message: String) -> AppResult<()> {
-        self.send(TrayEvent::Notice(message))
-    }
-
-    pub fn daemon_exited(&self) {
-        let _ = self.send(TrayEvent::DaemonExited);
-    }
-
-    pub async fn pick(&self, kind: PickKind) -> AppResult<Option<PathBuf>> {
-        let (reply, response) = oneshot::channel();
-        self.send(TrayEvent::Pick(kind, reply))?;
-        response.await.map_err(|_| tray_unavailable())
-    }
-
-    fn send(&self, event: TrayEvent) -> AppResult<()> {
-        self.0.send_event(event).map_err(|_| tray_unavailable())
-    }
+pub fn open_log_dir(path: &Path) -> AppResult<()> {
+    let directory = windows_ui_path(path);
+    let mut directory: Vec<_> = directory.as_os_str().encode_wide().collect();
+    directory.push(0);
+    shell_open(&directory, "无法打开日志目录")
 }
 
-pub struct TrayLoop {
-    events: EventLoop<TrayEvent>,
-    auth: Auth,
-    shutdown: mpsc::Sender<()>,
-}
-
-impl TrayLoop {
-    /// Create and run on the main thread. The daemon keeps the returned handle.
-    pub fn new(auth: Auth, shutdown: mpsc::Sender<()>) -> (Self, TrayHandle) {
-        let events = EventLoopBuilder::with_user_event().build();
-        let handle = TrayHandle(events.create_proxy());
-        (
-            Self {
-                events,
-                auth,
-                shutdown,
-            },
-            handle,
-        )
-    }
-
-    pub fn run(self, fingerprint: Option<&str>) -> AppResult<()> {
-        self.run_with_initial_url(fingerprint, None)
-    }
-
-    pub fn run_with_initial_url(
-        mut self,
-        fingerprint: Option<&str>,
-        initial_url: Option<String>,
-    ) -> AppResult<()> {
-        let menu = Menu::new();
-        let open = MenuItem::new("打开面板", true, None);
-        let exit = MenuItem::new("退出启动器", true, None);
-        menu.append_items(&[&open, &exit])
-            .map_err(|_| tray_unavailable())?;
-        let tray = TrayIconBuilder::new()
-            .with_icon(embedded_icon()?)
-            .with_tooltip("TrainTripWorld 服务端启动器")
-            .with_menu(Box::new(menu))
-            .build()
-            .map_err(|_| tray_unavailable())?;
-        let proxy = self.events.create_proxy();
-        let open = open.id().clone();
-        let exit = exit.id().clone();
-        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
-            if event.id == open {
-                let _ = proxy.send_event(TrayEvent::Open);
-            } else if event.id == exit {
-                let _ = proxy.send_event(TrayEvent::ShutdownRequested);
-            }
-        }));
-
-        let proxy = self.events.create_proxy();
-        if self.auth.endpoint().mode() == SessionMode::Remote {
-            let mut message = format!("面板入口 {}", self.auth.endpoint().origin());
-            if let Some(fingerprint) = fingerprint {
-                message.push_str(&format!("\n证书 SHA-256 {fingerprint}"));
-            }
-            if let Some(code) = self.auth.issue_initial_setup_code()? {
-                message.push_str(&format!("\n一次性设置码 {code}"));
-            }
-            let _ = proxy.send_event(TrayEvent::Notice(message));
-        }
-        if let Some(url) = initial_url {
-            let _ = proxy.send_event(TrayEvent::OpenUrl(url));
-        } else {
-            let _ = proxy.send_event(TrayEvent::Open);
-        }
-
-        self.events.run_return(|event, _, flow| {
-            *flow = ControlFlow::Wait;
-            match event {
-                Event::UserEvent(TrayEvent::Open) => {
-                    if let Err(error) = open_panel(&self.auth) {
-                        show_notice(&error.message_zh);
-                    }
-                }
-                Event::UserEvent(TrayEvent::OpenUrl(url)) => {
-                    if let Err(error) = launch_browser_url(&url) {
-                        show_notice(&error.message_zh);
-                    }
-                }
-                Event::UserEvent(TrayEvent::ShutdownRequested) => {
-                    let _ = self.shutdown.try_send(());
-                }
-                Event::UserEvent(TrayEvent::DaemonExited) => *flow = ControlFlow::Exit,
-                Event::UserEvent(TrayEvent::Notice(message)) => show_notice(&message),
-                Event::UserEvent(TrayEvent::Pick(kind, result)) => {
-                    if !result.is_closed() {
-                        let dialog = rfd::FileDialog::new();
-                        let path = match kind {
-                            PickKind::Folder => dialog.set_title("选择客户端目录").pick_folder(),
-                            PickKind::Zip => dialog
-                                .set_title("选择 ZIP 整合包")
-                                .add_filter("ZIP", &["zip"])
-                                .pick_file(),
-                        };
-                        let _ = result.send(path);
-                    }
-                }
-                _ => {}
-            }
-        });
-        drop(tray);
-        Ok(())
-    }
-}
-
-fn show_notice(message: &str) {
-    rfd::MessageDialog::new()
-        .set_title("TrainTripWorld 服务端启动器")
-        .set_description(message)
-        .show();
-}
-
-fn open_panel(auth: &Auth) -> AppResult<()> {
-    let url = match auth.endpoint().mode() {
-        SessionMode::Local => auth.bootstrap_url()?,
-        SessionMode::Remote => auth.endpoint().origin().to_owned(),
+pub fn windows_ui_path(path: &Path) -> std::path::PathBuf {
+    use std::{
+        ffi::OsString,
+        os::windows::ffi::OsStringExt,
+        path::{Component, Prefix},
     };
-    launch_browser_url(&url)
+
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return path.to_owned();
+    };
+    let mut directory: Vec<_> = path.as_os_str().encode_wide().collect();
+    match prefix.kind() {
+        Prefix::VerbatimDisk(_) => {
+            directory.drain(..4);
+        }
+        Prefix::VerbatimUNC(_, _) => {
+            directory.drain(2..8);
+        }
+        _ => return path.to_owned(),
+    }
+    OsString::from_wide(&directory).into()
 }
 
-fn launch_browser_url(url: &str) -> AppResult<()> {
+fn shell_open(target: &[u16], message: &str) -> AppResult<()> {
     let verb = wide("open");
-    let url = wide(url);
-    // ShellExecuteW receives NUL-terminated strings. Pass the URL as a single
-    // argument to the registered browser, without starting a command shell.
+    // The NUL-terminated target is passed directly to the Windows shell.
     let result = unsafe {
         ShellExecuteW(
             null_mut(),
             verb.as_ptr(),
-            url.as_ptr(),
+            target.as_ptr(),
             null(),
             null(),
             SW_SHOWNORMAL,
         )
     };
     if result as isize <= 32 {
-        return Err(AppError::new("INTERNAL", "无法打开默认浏览器"));
+        return Err(AppError::new("INTERNAL", message));
     }
     Ok(())
 }
-
-fn embedded_icon() -> AppResult<Icon> {
-    let bytes = include_bytes!("../../assets/tray.ico");
-    let count = u16::from_le_bytes([bytes[4], bytes[5]]);
-    let entry = bytes[6..]
-        .chunks_exact(16)
-        .take(count.into())
-        .find(|entry| entry[0] == 32 && entry[1] == 32)
-        .ok_or_else(tray_unavailable)?;
-    let len = u32::from_le_bytes(entry[8..12].try_into().expect("ICO entry length"));
-    let offset = u32::from_le_bytes(entry[12..16].try_into().expect("ICO entry offset"));
-    let image = bytes
-        .get(offset as usize..offset as usize + len as usize)
-        .ok_or_else(tray_unavailable)?;
-    // CreateIconFromResourceEx copies this embedded ICO image; Icon owns HICON.
-    let handle =
-        unsafe { CreateIconFromResourceEx(image.as_ptr(), len, 1, 0x0003_0000, 32, 32, 0) };
-    if handle.is_null() {
-        return Err(tray_unavailable());
-    }
-    Ok(Icon::from_handle(handle as isize))
-}
-
-fn tray_unavailable() -> AppError {
-    AppError::new("INTERNAL", "无法使用 Windows 托盘")
-}
-
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain([0]).collect()
 }
 
-pub struct IpcListener {
+pub(super) struct PrivatePipeListener {
     name: String,
     sddl: String,
     listener: NamedPipeServer,
 }
 
-impl IpcListener {
-    pub fn bind(paths: &DataPaths, _lock: &DataDirLock) -> io::Result<Self> {
-        let name = pipe_name(paths)?;
+impl PrivatePipeListener {
+    pub(super) fn bind(name: String) -> io::Result<Self> {
         let current = unsafe { GetCurrentProcess() };
         let sid = process_sid(current)?;
         let integrity = process_integrity_sid(current)?;
@@ -293,18 +126,53 @@ impl IpcListener {
         })
     }
 
+    pub(super) async fn accept(&mut self) -> io::Result<NamedPipeServer> {
+        loop {
+            match self.listener.connect().await {
+                Ok(()) => {
+                    let next = private_pipe(&self.name, &self.sddl, false)?;
+                    return Ok(std::mem::replace(&mut self.listener, next));
+                }
+                Err(error) if client_disconnected(&error) => {
+                    tracing::debug!(%error, "客户端在命名管道接收连接前断开");
+                    self.listener = private_pipe(&self.name, &self.sddl, false)?;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+}
+
+fn client_disconnected(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::BrokenPipe
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::NotConnected
+    ) || matches!(
+        error.raw_os_error().map(|code| code as u32),
+        Some(ERROR_NO_DATA | ERROR_PIPE_NOT_CONNECTED)
+    )
+}
+
+pub struct IpcListener(PrivatePipeListener);
+
+impl IpcListener {
+    pub fn bind(paths: &DataPaths, _lock: &DataDirLock) -> io::Result<Self> {
+        Ok(Self(PrivatePipeListener::bind(pipe_name(paths, false)?)?))
+    }
+
     pub async fn serve(
         mut self,
         calls: mpsc::Sender<IpcCall>,
         mut shutdown: watch::Receiver<bool>,
     ) -> io::Result<()> {
         loop {
-            tokio::select! {
+            let connected = tokio::select! {
                 _ = wait_for_shutdown(&mut shutdown) => break,
-                connected = self.listener.connect() => connected?,
-            }
-            let next = private_pipe(&self.name, &self.sddl, false)?;
-            let connected = std::mem::replace(&mut self.listener, next);
+                connected = self.0.accept() => connected?,
+            };
             tokio::select! {
                 _ = wait_for_shutdown(&mut shutdown) => break,
                 _ = receive_ipc(connected, &calls) => {}
@@ -315,14 +183,26 @@ impl IpcListener {
 }
 
 pub async fn forward_ipc(paths: &DataPaths, request: &IpcRequest) -> io::Result<IpcReply> {
-    let name = pipe_name(paths)?;
+    send_ipc(
+        connect_private_pipe(&pipe_name(paths, false)?).await?,
+        request,
+    )
+    .await
+}
+
+pub(super) async fn connect_private_pipe(name: &str) -> io::Result<NamedPipeClient> {
     let stream = tokio::time::timeout(Duration::from_secs(3), async {
         loop {
             match ClientOptions::new()
                 .security_qos_flags(SECURITY_IDENTIFICATION)
-                .open(&name)
+                .open(name)
             {
-                Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
+                Err(error)
+                    if matches!(
+                        error.raw_os_error().map(|code| code as u32),
+                        Some(ERROR_FILE_NOT_FOUND | ERROR_PIPE_BUSY)
+                    ) =>
+                {
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
                 result => break result,
@@ -347,10 +227,10 @@ pub async fn forward_ipc(paths: &DataPaths, request: &IpcRequest) -> io::Result<
             "IPC peer belongs to another user",
         ));
     }
-    send_ipc(stream, request).await
+    Ok(stream)
 }
 
-fn pipe_name(paths: &DataPaths) -> io::Result<String> {
+pub(super) fn pipe_name(paths: &DataPaths, rpc: bool) -> io::Result<String> {
     use std::os::windows::ffi::OsStrExt;
 
     let canonical = paths.root.canonicalize()?;
@@ -358,10 +238,12 @@ fn pipe_name(paths: &DataPaths) -> io::Result<String> {
     for unit in canonical.as_os_str().encode_wide() {
         digest.update(unit.to_le_bytes());
     }
-    Ok(format!(
-        r"\\.\pipe\ttw-server-launcher-{:x}",
-        digest.finalize()
-    ))
+    let hash = digest.finalize();
+    Ok(if rpc {
+        format!(r"\\.\pipe\traintripworld-server-launcher-{hash:x}-rpc")
+    } else {
+        format!(r"\\.\pipe\ttw-server-launcher-{hash:x}")
+    })
 }
 
 fn private_pipe(name: &str, sddl_text: &str, first: bool) -> io::Result<NamedPipeServer> {
@@ -563,4 +445,116 @@ pub(crate) fn interface_ipv4_addresses() -> io::Result<Vec<Ipv4Addr>> {
         }
     }
     Err(io::Error::other("network interfaces kept changing"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        app::{AppOptions, AppState},
+        core::config::WebConfig,
+        web::{
+            Auth, SessionId, WebEndpoint, WebState,
+            socket_transport::{RpcRequest, SocketClient, SocketTransport},
+        },
+    };
+
+    #[test]
+    fn classifies_transient_pipe_accept_errors() {
+        for kind in [
+            io::ErrorKind::BrokenPipe,
+            io::ErrorKind::ConnectionReset,
+            io::ErrorKind::ConnectionAborted,
+            io::ErrorKind::NotConnected,
+        ] {
+            assert!(client_disconnected(&io::Error::from(kind)));
+        }
+        for code in [ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED] {
+            assert!(client_disconnected(&io::Error::from_raw_os_error(
+                code as i32
+            )));
+        }
+        assert!(!client_disconnected(&io::Error::from(
+            io::ErrorKind::PermissionDenied
+        )));
+    }
+
+    #[tokio::test]
+    async fn rpc_and_ipc_accept_a_new_client_after_early_disconnect() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = DataPaths::new(temp.path()).unwrap();
+        let app = AppState::open(paths.clone(), AppOptions::default()).unwrap();
+        let rpc = SocketTransport::bind(&paths, app.data_lock()).unwrap();
+        let ipc = IpcListener::bind(&paths, app.data_lock()).unwrap();
+
+        // Close the first client before either server calls ConnectNamedPipe.
+        for rpc in [true, false] {
+            drop(
+                ClientOptions::new()
+                    .open(pipe_name(&paths, rpc).unwrap())
+                    .unwrap(),
+            );
+        }
+        let (quit, shutdown) = watch::channel(false);
+        let (calls, mut receiver) = mpsc::channel(1);
+        let auth = Auth::new(
+            WebEndpoint::from_config(&WebConfig::default(), None).unwrap(),
+            None,
+            app.password_store(),
+        );
+        let rpc_server = tokio::spawn(rpc.serve(
+            WebState::new(auth, app, shutdown.clone()),
+            SessionId(uuid::Uuid::new_v4()),
+        ));
+        let ipc_server = tokio::spawn(ipc.serve(calls, shutdown));
+
+        tokio::time::timeout(Duration::from_secs(8), async {
+            let client = SocketClient::for_paths(&paths).unwrap();
+            let (response, _) = client
+                .request(
+                    RpcRequest {
+                        method: "GET".into(),
+                        path: "/api/status".into(),
+                        headers: Vec::new(),
+                    },
+                    Default::default(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status, 200);
+
+            let respond = async {
+                let call = receiver.recv().await.unwrap();
+                assert!(matches!(call.request, IpcRequest::Focus));
+                assert!(
+                    call.reply
+                        .send(IpcReply::Accepted {
+                            operation_id: None,
+                            panel_url: None,
+                            setup_code: None,
+                        })
+                        .is_ok()
+                );
+            };
+            let (reply, ()) = tokio::join!(forward_ipc(&paths, &IpcRequest::Focus), respond);
+            assert!(matches!(reply.unwrap(), IpcReply::Accepted { .. }));
+        })
+        .await
+        .unwrap();
+
+        quit.send(true).unwrap();
+        rpc_server.await.unwrap().unwrap();
+        ipc_server.await.unwrap().unwrap();
+    }
+
+    #[test]
+    fn windows_ui_paths_use_dos_and_unc_prefixes() {
+        for (input, expected) in [
+            (r"\\?\C:\启动器\runtime", r"C:\启动器\runtime"),
+            (r"\\?\UNC\host\share\runtime", r"\\host\share\runtime"),
+            (r"C:\启动器\runtime", r"C:\启动器\runtime"),
+        ] {
+            assert_eq!(windows_ui_path(Path::new(input)).as_os_str(), expected);
+        }
+    }
 }

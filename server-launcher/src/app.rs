@@ -49,25 +49,6 @@ pub struct AppOptions {
     pub browser: Option<BrowserLauncher>,
 }
 
-#[cfg(windows)]
-impl AppOptions {
-    pub fn with_tray(mut self, tray: crate::web::tray_win::TrayHandle) -> Self {
-        let pick_tray = tray.clone();
-        self.picker = Some(Arc::new(move |kind| {
-            let handle = pick_tray.clone();
-            Box::pin(async move { handle.pick(kind).await })
-        }));
-        self.browser = Some(Arc::new(move |url: &str| {
-            if url.is_empty() {
-                tray.open_panel()
-            } else {
-                tray.open_url(url.to_owned())
-            }
-        }));
-        self
-    }
-}
-
 #[derive(Default, Clone)]
 struct WizardSession {
     plan_id: Option<Uuid>,
@@ -149,6 +130,10 @@ impl AppState {
     }
 
     pub fn lock_guard(&self) -> &DataDirLock {
+        &self._lock
+    }
+
+    pub fn data_lock(&self) -> &DataDirLock {
         &self._lock
     }
 

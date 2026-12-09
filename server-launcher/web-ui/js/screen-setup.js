@@ -1,6 +1,6 @@
 // 首次设置向导（UI_SPEC §6.1 + DESIGN §6 setup 端点）
 import { el, icon, mount, fmtBytes } from './ui-kit.js';
-import { api, putPlanFile, waitOperation, sleep, unwrapOperationError, operationApiError } from './api-client.js';
+import { api, downloadUrl, putPlanFile, waitOperation, sleep, unwrapOperationError, operationApiError } from './api-client.js';
 import { createStepper } from './ui-stepper.js';
 import { createDropzone } from './ui-dropzone.js';
 import { createRamSlider } from './ui-ram-slider.js';
@@ -80,12 +80,11 @@ export function mountSetup(container, ctx) {
   async function init() {
     try {
       const setup = await api.get('/setup');
-      S.eula = setup.step !== 'eula';
+      S.eula = S.eula || (setup.step !== 'eula' && !ctx.desktop) || ['runtime', 'settings', 'done'].includes(setup.step);
       S.step = ({ eula: 1, import: 2, runtime: 3, settings: 4, done: 4 })[setup.step] || 1;
       if (setup.plan_id) {
         S.plan = await api.get(`/import/plans/${setup.plan_id}`);
-        if (S.step === 1 && S.plan) { S.step = 2; S.eula = true; }
-        if (S.plan.status === 'ready' && S.step === 2) S.eula = true;
+        if (!S.eula) S.step = 1;
       }
       if (setup.operation_id) {
         S.step = 3;
@@ -198,12 +197,15 @@ export function mountSetup(container, ctx) {
       kind: S.method === 'server' ? 'server' : 'client',
       method: S.method,
       local: S.local,
-      onPickFolder: () => pickNative('folder'),
-      onPickZip: () => pickNative('zip'),
+      desktop: ctx.desktop,
+      onPickFolder: ctx.desktop ? () => pickNative('folder') : null,
+      onPickZip: ctx.desktop ? () => pickNative('zip') : null,
       onEntry: async (entry) => {
         const files = [];
-        await collectEntry(entry, '', files);
-        await startBrowserTree(files);
+        try {
+          await collectEntry(entry, '', files);
+          await startBrowserTree(files);
+        } catch (err) { showImportError(err.message || '无法读取这个文件夹'); }
       },
       onTreeFiles: (files) => startBrowserTree(collectFiles(files)),
       onZip: (file) => uploadZip(file),
@@ -253,7 +255,10 @@ export function mountSetup(container, ctx) {
   }
 
   function setBusy(stage, indeterminate, extra) {
-    dropzone.setBusy({ stage, indeterminate, fileLabel: (extra && extra.label) || '整合包', detail: extra && extra.detail });
+    dropzone.setBusy({
+      stage, indeterminate, fileLabel: extra?.label || '整合包', detail: extra?.detail,
+      onCancel: S.abort ? () => S.abort.abort() : null,
+    });
   }
 
   async function startLocalPath(path) {
@@ -315,7 +320,7 @@ export function mountSetup(container, ctx) {
     } catch (err) {
       dropzone.setIdle();
       if (err.code !== 'ABORTED') showImportError(err.message || '上传中断了');
-    }
+    } finally { S.abort = null; }
   }
 
   async function loadPlan(planId, hints) {
@@ -858,18 +863,14 @@ export function mountSetup(container, ctx) {
       toast('正在打包诊断包…', { tone: 'blue' });
       const done = await waitOperation(op.id);
       if (done.status === 'succeeded' && done.result && done.result.download_id) {
-        downloadDiagnostics(done.result.download_id);
+        const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '');
+        if (await downloadUrl(`/diagnostics/${encodeURIComponent(done.result.download_id)}/file`, `TrainTripWorld-诊断包-${stamp}.zip`)) {
+          toast('诊断包已导出', { tone: 'green' });
+        }
       } else {
         toast('诊断包没有生成', { tone: 'red' });
       }
     } catch (err) { toast(err.message || '导出失败了', { tone: 'red' }); }
-  }
-
-  function downloadDiagnostics(id) {
-    const a = document.createElement('a');
-    a.href = `/api/diagnostics/${encodeURIComponent(id)}/file`;
-    a.download = `TrainTripWorld-诊断包-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '')}.zip`;
-    document.body.appendChild(a); a.click(); a.remove();
   }
 
   init();

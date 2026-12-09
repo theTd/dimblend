@@ -1,5 +1,6 @@
 // 控制台（UI_SPEC §6.2.5）：环形缓冲、实时追加、搜索高亮、堆栈折叠、指令栏
 import { el, icon, clear, fmtLogTime, fmtBytes } from './ui-kit.js';
+import { desktop, invokeDesktop } from './api-client.js';
 
 const MAX_LINES = 5000;
 
@@ -117,12 +118,22 @@ export function createConsoleView(cfg) {
   function downloadBtn() {
     return el('button', {
       class: 'btn btn-icon btn-ghost btn-sm', type: 'button', 'aria-label': '下载完整日志',
-      on: { click: () => {
-        const text = items.map((it, i) => `${i + 1}\t${it.line.at || ''}\t${it.line.text}`).join('\n');
+      on: { click: async () => {
+        const text = items.flatMap((it, i) => [`${i + 1}\t${it.line.at || ''}\t${it.line.text}`, ...it.stack]).join('\n');
+        const filename = `TrainTripWorld-日志-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.txt`;
+        if (desktop) {
+          try {
+            const saved = await invokeDesktop('ttw_save_text', { filename, text });
+            cfg.toast?.(saved ? '日志已保存' : '已取消保存日志', { tone: saved ? 'green' : 'blue' });
+          } catch (err) {
+            cfg.toast?.(err.message || '无法保存日志', { tone: 'red' });
+          }
+          return;
+        }
         const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = `TrainTripWorld-日志-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.txt`;
+        a.download = filename;
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(a.href), 4000);
       } },

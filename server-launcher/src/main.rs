@@ -1,5 +1,7 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use std::fs::{self, File, OpenOptions};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -10,19 +12,48 @@ use tokio::sync::{mpsc, watch};
 use traintripworld_server_launcher::app::{AppOptions, AppState};
 use traintripworld_server_launcher::core::{
     AppError, AppResult, DataDirLock, DataPaths, LauncherConfig, ServerPhase, SessionMode,
+    config::WebConfig,
     paths::{check_no_links, normalize_absolute},
 };
 use traintripworld_server_launcher::web::{
-    Auth, WebState,
+    Auth, WebEndpoint, WebState,
     headless::{Cli, IpcCall, IpcListener, IpcReply, PanelListener, ShutdownSignal, forward_ipc},
 };
+
+#[cfg(windows)]
+mod launcher_tray;
 
 const MAX_LAUNCHER_LOG_BYTES: u64 = 4 * 1024 * 1024;
 
 fn main() -> ExitCode {
     let _ = rustls::crypto::ring::default_provider().install_default();
+    #[cfg(not(windows))]
     let cli = Cli::parse();
-    match run(cli) {
+    #[cfg(windows)]
+    let cli = {
+        use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+
+        let explicit_cli = std::env::args_os()
+            .skip(1)
+            .take_while(|arg| arg != "--")
+            .any(|arg| arg.to_string_lossy().starts_with('-'));
+        if explicit_cli {
+            // Attach only to an existing console. Redirected output handles are retained.
+            unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+        }
+        match Cli::try_parse() {
+            Ok(cli) => cli,
+            Err(error) if error.use_stderr() && !explicit_cli => {
+                return exit_status(launcher_tray::run(Err(error.to_string())));
+            }
+            Err(error) => error.exit(),
+        }
+    };
+    exit_status(run(cli))
+}
+
+fn exit_status(result: AppResult<()>) -> ExitCode {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("错误 [{}]: {}", error.code, error.message_zh);
@@ -32,6 +63,16 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> AppResult<()> {
+    #[cfg(windows)]
+    if !(cli.no_tray
+        || cli.remote
+        || cli.bind.is_some()
+        || cli.reset_password
+        || cli.port.is_some())
+    {
+        return launcher_tray::run(Ok(cli));
+    }
+
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
@@ -55,64 +96,20 @@ fn run(cli: Cli) -> AppResult<()> {
         Err(error) => return Err(error),
     };
 
-    init_launcher_logging(&paths.logs);
+    let _ = init_launcher_logging(&paths.logs);
 
-    let mut persisted = LauncherConfig::load(&paths.config)?;
-    let (mut web_config, endpoint) = cli.web_config(persisted.web.clone())?;
-    if cli.reset_password {
-        if endpoint.mode() != SessionMode::Remote {
-            return Err(AppError::new("STATE_CONFLICT", "当前面板使用本机令牌"));
-        }
-        web_config.password_phc = None;
-        persisted.web = web_config.clone();
-        persisted.save(&paths.config)?;
-    }
-
+    let (web_config, endpoint) = load_web_config(&cli, &paths)?;
     let ipc_listener = IpcListener::bind(&paths, &lock)?;
     let panel_listener =
         runtime.block_on(PanelListener::bind(&endpoint, &paths, cli.tls_files()))?;
     let fingerprint = panel_listener.fingerprint().map(str::to_owned);
 
-    let initial_import = if !cli.reset_password {
-        cli.import
-            .as_ref()
-            .or(cli.path.as_ref())
-            .map(|p| normalize_absolute(p))
-            .transpose()?
-    } else {
-        None
-    };
-
-    // Subscribe before showing the panel entry and keep the subscriptions through shutdown.
+    let initial_import = initial_import_path(&cli)?;
     let shutdown_signal = ShutdownSignal::new()?;
-    let (_tray_shutdown_tx, tray_shutdown_rx) = mpsc::channel::<()>(2);
     let app_options = AppOptions {
         web_config: Some(web_config.clone()),
         ..AppOptions::default()
     };
-
-    // Auth requires PasswordStore from AppState, while TrayLoop on Windows needs Auth.
-    // Build a shared PasswordStore slot or build AppState after TrayLoop using a deferred
-    // tray handle on Windows.
-    #[cfg(windows)]
-    if !cli.no_tray {
-        return run_with_windows_tray(
-            &runtime,
-            paths,
-            lock,
-            web_config,
-            endpoint,
-            app_options,
-            ipc_listener,
-            panel_listener,
-            fingerprint,
-            initial_import,
-            shutdown_signal,
-            _tray_shutdown_tx,
-            tray_shutdown_rx,
-        );
-    }
-
     let app = AppState::with_lock(paths, lock, app_options)?;
     let auth = Auth::new(
         endpoint,
@@ -147,73 +144,32 @@ fn run(cli: Cli) -> AppResult<()> {
         ipc_listener,
         panel_listener,
         shutdown_signal,
-        tray_shutdown_rx,
-        None,
     ))
 }
 
-#[cfg(windows)]
-#[allow(clippy::too_many_arguments)]
-fn run_with_windows_tray(
-    runtime: &tokio::runtime::Runtime,
-    paths: DataPaths,
-    lock: DataDirLock,
-    web_config: traintripworld_server_launcher::core::config::WebConfig,
-    endpoint: traintripworld_server_launcher::web::WebEndpoint,
-    mut app_options: AppOptions,
-    ipc_listener: IpcListener,
-    panel_listener: PanelListener,
-    fingerprint: Option<String>,
-    initial_import: Option<std::path::PathBuf>,
-    shutdown_signal: ShutdownSignal,
-    tray_shutdown_tx: mpsc::Sender<()>,
-    tray_shutdown_rx: mpsc::Receiver<()>,
-) -> AppResult<()> {
-    use traintripworld_server_launcher::web::{PasswordStore, tray_win::TrayLoop};
+fn load_web_config(cli: &Cli, paths: &DataPaths) -> AppResult<(WebConfig, WebEndpoint)> {
+    let mut persisted = LauncherConfig::load(&paths.config)?;
+    let (mut web_config, endpoint) = cli.web_config(persisted.web.clone())?;
+    if cli.reset_password {
+        if endpoint.mode() != SessionMode::Remote {
+            return Err(AppError::new("STATE_CONFLICT", "当前面板使用本机令牌"));
+        }
+        web_config.password_phc = None;
+        persisted.web = web_config.clone();
+        persisted.save(&paths.config)?;
+    }
+    Ok((web_config, endpoint))
+}
 
-    let deferred_store: Arc<Mutex<Option<PasswordStore>>> = Arc::new(Mutex::new(None));
-    let store_slot = deferred_store.clone();
-    let password_store: PasswordStore = Arc::new(move |phc| {
-        let store = store_slot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-            .ok_or_else(|| AppError::new("INTERNAL", "配置存储器尚未初始化"))?;
-        store(phc)
-    });
-
-    let auth = Auth::new(endpoint, web_config.password_phc.clone(), password_store);
-    let (tray_loop, tray_handle) = TrayLoop::new(auth.clone(), tray_shutdown_tx);
-    app_options = app_options.with_tray(tray_handle.clone());
-    let app = AppState::with_lock(paths, lock, app_options)?;
-    *deferred_store
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(app.password_store());
-
-    let initial_url = if let Some(import_path) = initial_import {
-        let (_, url) = runtime.block_on(app.create_cli_import(&auth, import_path))?;
-        Some(url)
-    } else {
-        None
-    };
-
-    let exit_tray = tray_handle;
-    let daemon = runtime.spawn(run_daemon(
-        app,
-        auth,
-        ipc_listener,
-        panel_listener,
-        shutdown_signal,
-        tray_shutdown_rx,
-        Some(Arc::new(move || exit_tray.daemon_exited())),
-    ));
-
-    let tray_result = tray_loop.run_with_initial_url(fingerprint.as_deref(), initial_url);
-    let daemon_result = runtime
-        .block_on(daemon)
-        .map_err(|_| AppError::new("INTERNAL", "后台守护任务异常终止"))?;
-    tray_result?;
-    daemon_result
+fn initial_import_path(cli: &Cli) -> AppResult<Option<PathBuf>> {
+    if cli.reset_password {
+        return Ok(None);
+    }
+    cli.import
+        .as_ref()
+        .or(cli.path.as_ref())
+        .map(|path| normalize_absolute(path))
+        .transpose()
 }
 
 async fn run_daemon(
@@ -221,9 +177,7 @@ async fn run_daemon(
     auth: Auth,
     ipc_listener: IpcListener,
     panel_listener: PanelListener,
-    mut shutdown_signal: ShutdownSignal,
-    mut tray_shutdown_rx: mpsc::Receiver<()>,
-    on_exit: Option<Arc<dyn Fn() + Send + Sync>>,
+    mut shutdown: ShutdownSignal,
 ) -> AppResult<()> {
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let (ipc_tx, mut ipc_rx) = mpsc::channel::<IpcCall>(16);
@@ -233,55 +187,52 @@ async fn run_daemon(
     let ipc_task = tokio::spawn(ipc_listener.serve(ipc_tx, shutdown_rx));
 
     let ipc_app = app.clone();
-    let ipc_auth = auth.clone();
     let ipc_worker = tokio::spawn(async move {
         while let Some(call) = ipc_rx.recv().await {
-            let reply = ipc_app.handle_ipc(&ipc_auth, call.request).await;
+            let reply = ipc_app.handle_ipc(&auth, call.request).await;
             let _ = call.reply.send(reply);
         }
     });
 
-    let mut panel_finished = None;
+    let mut panel_finished = false;
     let mut stalled_shutdown = false;
-    loop {
+    let result = loop {
         tokio::select! {
             res = &mut panel_task => {
-                panel_finished = Some(res);
-                break;
+                panel_finished = true;
+                break panel_task_result(res);
             }
-            _ = shutdown_signal.recv() => {
-                tracing::info!("received OS shutdown signal");
-                if app.request_graceful_shutdown().await? {
-                    break;
+            _ = shutdown.recv() => {
+                tracing::info!("收到启动器退出请求");
+                match app.request_graceful_shutdown().await {
+                    Ok(true) => break Ok(()),
+                    Ok(false) => stalled_shutdown = true,
+                    Err(error) => break Err(error),
                 }
-                stalled_shutdown = true;
-            }
-            Some(()) = tray_shutdown_rx.recv() => {
-                tracing::info!("received tray quit request");
-                if app.request_graceful_shutdown().await? {
-                    break;
-                }
-                stalled_shutdown = true;
             }
             _ = wait_until_stopped(&app), if stalled_shutdown => {
-                break;
+                break Ok(());
             }
         }
-    }
+    };
 
     let _ = shutdown_tx.send(true);
-    let panel_result = match panel_finished {
-        Some(res) => res.map_err(|_| AppError::new("INTERNAL", "HTTP 服务任务异常中断"))?,
-        None => panel_task
-            .await
-            .map_err(|_| AppError::new("INTERNAL", "HTTP 服务任务异常中断"))?,
+    let panel_result = if panel_finished {
+        Ok(())
+    } else {
+        panel_task_result(panel_task.await)
     };
     let _ = ipc_task.await;
     ipc_worker.abort();
-    if let Some(notify) = on_exit {
-        notify();
-    }
-    panel_result
+    let _ = ipc_worker.await;
+    result.and(panel_result)
+}
+
+fn panel_task_result(result: Result<AppResult<()>, tokio::task::JoinError>) -> AppResult<()> {
+    result.map_err(|error| {
+        tracing::error!(%error, "HTTP 服务任务异常中断");
+        AppError::new("INTERNAL", "HTTP 服务任务异常中断")
+    })?
 }
 
 async fn wait_until_stopped(app: &AppState) {
@@ -319,11 +270,30 @@ fn handle_forwarded_reply(reply: IpcReply) -> AppResult<()> {
     }
 }
 
-fn init_launcher_logging(logs_dir: &Path) {
-    let log_path = logs_dir.join("launcher.log");
-    if check_no_links(&log_path).is_err() {
-        return;
+fn init_launcher_logging(logs_dir: &Path) -> Option<String> {
+    match try_init_launcher_logging(logs_dir) {
+        Ok(()) => None,
+        Err(error) => {
+            let warning = format!("无法写入 launcher.log（{}）", error.message_zh);
+            if tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_target(false)
+                .with_writer(std::io::stderr)
+                .try_init()
+                .is_err()
+            {
+                eprintln!("{warning}");
+            } else {
+                tracing::warn!("{warning}");
+            }
+            Some(warning)
+        }
     }
+}
+
+fn try_init_launcher_logging(logs_dir: &Path) -> AppResult<()> {
+    let log_path = logs_dir.join("launcher.log");
+    check_no_links(&log_path)?;
     if let Ok(meta) = fs::symlink_metadata(&log_path)
         && meta.is_file()
         && meta.len() >= MAX_LAUNCHER_LOG_BYTES
@@ -340,16 +310,15 @@ fn init_launcher_logging(logs_dir: &Path) {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    if let Ok(file) = options.open(&log_path) {
-        let writer = SharedLogFile(Arc::new(Mutex::new(file)));
-        let _ = tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_target(false)
-            .with_writer(move || writer.clone())
-            .try_init();
-    }
+    let file = options.open(&log_path)?;
+    let writer = SharedLogFile(Arc::new(Mutex::new(file)));
+    tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_target(false)
+        .with_writer(move || writer.clone())
+        .try_init()
+        .map_err(|_| AppError::new("INTERNAL", "无法初始化启动器日志"))
 }
-
 #[derive(Clone)]
 struct SharedLogFile(Arc<Mutex<File>>);
 

@@ -1,6 +1,6 @@
 // 备份与安全回档（UI_SPEC §6.4/§7.5）：列表、立即备份、两步确认回档
 import { el, icon, mount, fmtBytes, fmtFriendly, fmtFull } from './ui-kit.js';
-import { api, waitOperation, unwrapOperationError } from './api-client.js';
+import { api, downloadUrl, waitOperation, unwrapOperationError } from './api-client.js';
 import { createStepper } from './ui-stepper.js';
 import { toast } from './ui-toast.js';
 import { openModal } from './ui-modal.js';
@@ -412,11 +412,10 @@ export function mountBackups(container, ctx) {
       const op = await api.post('/diagnostics', {});
       const done = await waitOperation(op.id);
       if (done.status === 'succeeded' && done.result && done.result.download_id) {
-        const a = document.createElement('a');
-        a.href = `/api/diagnostics/${encodeURIComponent(done.result.download_id)}/file`;
-        a.download = `TrainTripWorld-诊断包-${stamp()}.zip`;
-        document.body.appendChild(a); a.click(); a.remove();
-        toast('诊断包已导出', { tone: 'green' });
+        const path = `/diagnostics/${encodeURIComponent(done.result.download_id)}/file`;
+        if (await downloadUrl(path, `TrainTripWorld-诊断包-${stamp()}.zip`)) {
+          toast('诊断包已导出', { tone: 'green' });
+        }
       } else {
         toast('诊断包没有生成', { tone: 'red' });
       }

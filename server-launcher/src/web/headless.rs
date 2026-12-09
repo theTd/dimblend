@@ -1,6 +1,6 @@
 use std::{
     io,
-    net::{IpAddr, Ipv4Addr, TcpListener},
+    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -43,6 +43,8 @@ pub struct Cli {
     pub tls_key: Option<PathBuf>,
     #[arg(long)]
     pub no_tray: bool,
+    #[arg(long)]
+    pub remote: bool,
     #[arg(long, value_name = "PATH", conflicts_with_all = ["path", "reset_password"])]
     pub import: Option<PathBuf>,
     #[arg(value_name = "PATH", conflicts_with = "reset_password")]
@@ -73,6 +75,9 @@ impl Cli {
         }
         if let Some(origin) = &self.public_origin {
             config.public_origin = Some(origin.clone());
+        }
+        if self.remote {
+            config.mode = SessionMode::Remote;
         }
         let selected_ip = if config.bind.is_unspecified() && config.public_origin.is_none() {
             let mut addresses = interface_ipv4_addresses()?;
@@ -141,7 +146,21 @@ impl PanelListener {
         paths: &DataPaths,
         tls_files: Option<(&Path, &Path)>,
     ) -> AppResult<Self> {
-        let listener = TcpListener::bind(endpoint.bind_addr())?;
+        Self::from_bound(
+            TcpListener::bind(endpoint.bind_addr())?,
+            endpoint,
+            paths,
+            tls_files,
+        )
+        .await
+    }
+
+    pub(super) async fn from_bound(
+        listener: TcpListener,
+        endpoint: &WebEndpoint,
+        paths: &DataPaths,
+        tls_files: Option<(&Path, &Path)>,
+    ) -> AppResult<Self> {
         listener.set_nonblocking(true)?;
         let tls = match endpoint.mode() {
             SessionMode::Remote => Some(prepare_tls(endpoint, paths, tls_files).await?),
@@ -154,6 +173,10 @@ impl PanelListener {
             }
         };
         Ok(Self { listener, tls })
+    }
+
+    pub fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.listener.local_addr()
     }
 
     pub fn fingerprint(&self) -> Option<&str> {
@@ -386,7 +409,7 @@ pub use super::tray_win::{IpcListener, forward_ipc};
 pub use unix_ipc::{IpcListener, forward_ipc};
 
 #[cfg(unix)]
-mod unix_ipc {
+pub(super) mod unix_ipc {
     use std::{
         fs,
         os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
@@ -400,17 +423,16 @@ mod unix_ipc {
 
     use super::*;
 
-    pub struct IpcListener {
+    pub(in crate::web) struct PrivateUnixListener {
         listener: UnixListener,
         path: PathBuf,
         identity: (u64, u64),
     }
 
-    impl IpcListener {
-        /// The data lock excludes a second daemon while removing a stale socket.
-        pub fn bind(paths: &DataPaths, _lock: &DataDirLock) -> io::Result<Self> {
-            create_private_dirs(&paths.root).map_err(io::Error::other)?;
-            let path = paths.root.join("launcher.sock");
+    impl PrivateUnixListener {
+        /// The caller holds the daemon lock while replacing a stale socket.
+        pub(in crate::web) fn bind(path: PathBuf) -> io::Result<Self> {
+            create_private_dirs(path.parent().expect("socket parent")).map_err(io::Error::other)?;
             match socket_metadata(&path) {
                 Ok(_) => fs::remove_file(&path)?,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -427,28 +449,45 @@ mod unix_ipc {
             Ok(result)
         }
 
+        pub(in crate::web) async fn accept(&self) -> io::Result<UnixStream> {
+            loop {
+                let (stream, _) = self.listener.accept().await?;
+                if is_same_user(&stream).unwrap_or(false) {
+                    return Ok(stream);
+                }
+            }
+        }
+    }
+
+    pub struct IpcListener(PrivateUnixListener);
+
+    impl IpcListener {
+        pub fn bind(paths: &DataPaths, _lock: &DataDirLock) -> io::Result<Self> {
+            Ok(Self(PrivateUnixListener::bind(
+                paths.root.join("launcher.sock"),
+            )?))
+        }
+
         pub async fn serve(
             self,
             calls: mpsc::Sender<IpcCall>,
             mut shutdown: watch::Receiver<bool>,
         ) -> io::Result<()> {
             loop {
-                let (stream, _) = tokio::select! {
+                let stream = tokio::select! {
                     _ = wait_for_shutdown(&mut shutdown) => break,
-                    incoming = self.listener.accept() => incoming?,
+                    incoming = self.0.accept() => incoming?,
                 };
-                if is_same_user(&stream)? {
-                    tokio::select! {
-                        _ = wait_for_shutdown(&mut shutdown) => break,
-                        _ = receive_ipc(stream, &calls) => {}
-                    }
+                tokio::select! {
+                    _ = wait_for_shutdown(&mut shutdown) => break,
+                    _ = receive_ipc(stream, &calls) => {}
                 }
             }
             Ok(())
         }
     }
 
-    impl Drop for IpcListener {
+    impl Drop for PrivateUnixListener {
         fn drop(&mut self) {
             if socket_metadata(&self.path)
                 .is_ok_and(|meta| (meta.dev(), meta.ino()) == self.identity)
@@ -459,8 +498,21 @@ mod unix_ipc {
     }
 
     pub async fn forward_ipc(paths: &DataPaths, request: &IpcRequest) -> io::Result<IpcReply> {
-        let path = paths.root.join("launcher.sock");
-        socket_metadata(&path)?;
+        send_ipc(
+            connect_private_socket(&paths.root.join("launcher.sock")).await?,
+            request,
+        )
+        .await
+    }
+
+    pub(in crate::web) async fn connect_private_socket(path: &Path) -> io::Result<UnixStream> {
+        let metadata = socket_metadata(path)?;
+        if metadata.mode() & 0o777 != 0o600 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "IPC path must have mode 0600",
+            ));
+        }
         let stream = UnixStream::connect(path).await?;
         if !is_same_user(&stream)? {
             return Err(io::Error::new(
@@ -468,7 +520,7 @@ mod unix_ipc {
                 "IPC peer belongs to another user",
             ));
         }
-        send_ipc(stream, request).await
+        Ok(stream)
     }
 
     fn socket_metadata(path: &Path) -> io::Result<fs::Metadata> {

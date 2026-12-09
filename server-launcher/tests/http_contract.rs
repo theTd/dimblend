@@ -751,6 +751,9 @@ async fn web_request_barriers_security_and_static_assets() {
         ("/assets/css/tokens.css", "text/css; charset=utf-8"),
         ("/assets/js/app.js", "application/javascript; charset=utf-8"),
         ("/assets/favicon.svg", "image/svg+xml"),
+        ("/css/tokens.css", "text/css; charset=utf-8"),
+        ("/js/app.js", "application/javascript; charset=utf-8"),
+        ("/favicon.svg", "image/svg+xml"),
     ] {
         let response = h.send(h.request(Method::GET, path, None, None)).await;
         assert_eq!(response.status(), StatusCode::OK);

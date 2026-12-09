@@ -13,6 +13,7 @@ export function mountSettings(container, ctx) {
   let dirtyCount = 0;
   let saving = false;
   let destroyed = false;
+  const errors = new Map();
 
   const savebar = el('div', { class: 'savebar', hidden: true });
   const page = el('div', { class: 'settings-layout' });
@@ -153,8 +154,6 @@ export function mountSettings(container, ctx) {
     ]);
   }
 
-  const errors = new Map();
-
   function validate() {
     errors.clear();
     if (!Number.isInteger(form.server_port) || !(form.server_port >= 1 && form.server_port <= 65535)) errors.set('port', '端口要是 1 到 65535 之间的整数');
@@ -206,8 +205,8 @@ export function mountSettings(container, ctx) {
     } catch (err) {
       saving = false;
       renderSavebar();
-      const field = err.details && err.details.field;
-      if (field === 'server_port') { portInput.classList.add('is-invalid'); errors.set('port', '这个端口被别的程序占用了，换一个，比如 25566'); }
+      const invalidField = err.details && err.details.field;
+      if (invalidField === 'server_port') { portInput.classList.add('is-invalid'); errors.set('port', '这个端口被别的程序占用了，换一个，比如 25566'); }
       if (err.details && err.details.current_revision != null) revision = err.details.current_revision;
       renderSavebar();
       toast(err.message || '保存失败了', { tone: 'red' });
@@ -302,7 +301,7 @@ export function mountSettings(container, ctx) {
             el('span', { class: 'field-label', text: '允许其它电脑或手机打开这个管理页' }),
             el('button', { class: 'toggle', type: 'button', role: 'switch', 'aria-checked': 'false', disabled: true, 'aria-label': '远程管理开关（本版本只读）' }),
           ]),
-          el('div', { class: 'field-help', text: '本版本请在启动器的托盘菜单里开启或关闭远程管理，网页内不提供切换。开启后同一个 Wi-Fi 下的设备可以用浏览器打开管理页。' }),
+          el('div', { class: 'field-help', text: '需要远程管理时，在服务器电脑上以 --remote 启动。连接地址和首次设置码会显示在终端。' }),
         ]),
       ]);
     }
@@ -318,7 +317,7 @@ export function mountSettings(container, ctx) {
     return card('远程管理', [
       el('div', { class: 'field' }, [
         el('div', { class: 'field-label', text: '允许其它电脑或手机打开这个管理页' }),
-        el('div', { class: 'note note-green' }, [icon('shield-check', 'i-sm'), el('span', { text: '远程管理已开启（HTTPS）。密码只能通过服务器那台电脑上的命令或托盘重置。' })]),
+        el('div', { class: 'note note-green' }, [icon('shield-check', 'i-sm'), el('span', { text: '远程管理已开启（HTTPS）。在服务器电脑上使用 --reset-password 重置密码。' })]),
       ]),
       row,
       el('div', { class: 'row' }, [
