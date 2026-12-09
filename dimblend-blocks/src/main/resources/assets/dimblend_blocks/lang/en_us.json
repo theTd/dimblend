@@ -29,6 +29,7 @@
   "dimblend_blocks.dump_funnel.value": ">%s stacks",
   "dimblend_blocks.dump_funnel.no_filter": "Filter required",
   "block.dimblend_blocks.dump_gauge": "Dump Gauge",
+  "block.dimblend_blocks.pull_ring_switch": "Pull-Ring Switch",
   "block.dimblend_blocks.dump_gauge.tooltip.1": "Requests a dump from the network whenever storage holds more than the target",
   "dimblend_blocks.dump_gauge.board.title": "Target Dump Amount",
   "dimblend_blocks.dump_gauge.board.row.items": "Items",

@@ -1,0 +1,6 @@
+{
+  "parent": "dimblend_blocks:block/pull_ring_switch/base",
+  "textures": {
+    "bridge": "create:block/redstone_bridge_powered"
+  }
+}

@@ -1,0 +1,96 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "#bridge",
+    "bridge": "create:block/redstone_bridge",
+    "blue": "dimblend_blocks:block/pull_ring_switch/plate_blue",
+    "red": "dimblend_blocks:block/pull_ring_switch/plate_red"
+  },
+  "elements": [
+    {
+      "from": [2, 13, 2],
+      "to": [14, 14, 14],
+      "faces": {
+        "down": { "uv": [0, 7, 6, 13], "texture": "#bridge", "rotation": 270 },
+        "up": { "uv": [5.0, 0.0, 11.0, 6.0], "texture": "#bridge" },
+        "north": { "uv": [6.0, 7.0, 6.5, 13.0], "texture": "#bridge", "rotation": 90 },
+        "south": { "uv": [6.0, 7.0, 6.5, 13.0], "texture": "#bridge", "rotation": 90 },
+        "east": { "uv": [0.0, 14.0, 6.0, 14.5], "texture": "#bridge" },
+        "west": { "uv": [0.0, 14.0, 6.0, 14.5], "texture": "#bridge" }
+      }
+    },
+    {
+      "from": [2, 14, 2],
+      "to": [3, 16, 14],
+      "faces": {
+        "up": { "uv": [5.0, 0.0, 5.5, 6.0], "texture": "#bridge" },
+        "north": { "uv": [6.5, 12.5, 7.5, 13.0], "texture": "#bridge", "rotation": 90 },
+        "south": { "uv": [6.5, 7.0, 7.5, 7.5], "texture": "#bridge", "rotation": 90 },
+        "east": { "uv": [0.0, 13.0, 6.0, 14.0], "texture": "#bridge" },
+        "west": { "uv": [0.0, 13.0, 6.0, 14.0], "texture": "#bridge" }
+      }
+    },
+    {
+      "from": [13, 14, 2],
+      "to": [14, 16, 14],
+      "faces": {
+        "up": { "uv": [10.5, 0.0, 11.0, 6.0], "texture": "#bridge" },
+        "north": { "uv": [6.5, 7.0, 7.5, 7.5], "texture": "#bridge", "rotation": 90 },
+        "south": { "uv": [6.5, 12.5, 7.5, 13.0], "texture": "#bridge", "rotation": 90 },
+        "east": { "uv": [0.0, 13.0, 6.0, 14.0], "texture": "#bridge" },
+        "west": { "uv": [0.0, 13.0, 6.0, 14.0], "texture": "#bridge" }
+      }
+    },
+    {
+      "from": [3, 14, 2],
+      "to": [13, 16, 3],
+      "faces": {
+        "up": { "uv": [5.5, 0.0, 10.5, 0.5], "texture": "#bridge" },
+        "north": { "uv": [6.5, 7.5, 7.5, 12.5], "texture": "#bridge", "rotation": 90 },
+        "south": { "uv": [6.5, 7.5, 7.5, 12.5], "texture": "#bridge", "rotation": 90 }
+      }
+    },
+    {
+      "from": [3, 14, 13],
+      "to": [13, 16, 14],
+      "faces": {
+        "up": { "uv": [5.5, 5.5, 10.5, 6.0], "texture": "#bridge" },
+        "north": { "uv": [6.5, 7.5, 7.5, 12.5], "texture": "#bridge", "rotation": 90 },
+        "south": { "uv": [6.5, 7.5, 7.5, 12.5], "texture": "#bridge", "rotation": 90 }
+      }
+    },
+    {
+      "from": [6, 12.5, 2.5],
+      "to": [10, 13, 6.5],
+      "faces": {
+        "down": { "uv": [0, 0, 4, 4], "texture": "#blue" },
+        "north": { "uv": [0, 4, 4, 4.5], "texture": "#blue" },
+        "south": { "uv": [0, 4, 4, 4.5], "texture": "#blue" },
+        "east": { "uv": [0, 4, 4, 4.5], "texture": "#blue" },
+        "west": { "uv": [0, 4, 4, 4.5], "texture": "#blue" }
+      }
+    },
+    {
+      "from": [6, 12.5, 9.5],
+      "to": [10, 13, 13.5],
+      "faces": {
+        "down": { "uv": [0, 0, 4, 4], "texture": "#red" },
+        "north": { "uv": [0, 4, 4, 4.5], "texture": "#red" },
+        "south": { "uv": [0, 4, 4, 4.5], "texture": "#red" },
+        "east": { "uv": [0, 4, 4, 4.5], "texture": "#red" },
+        "west": { "uv": [0, 4, 4, 4.5], "texture": "#red" }
+      }
+    },
+    {
+      "from": [7, 12, 7],
+      "to": [9, 13, 9],
+      "faces": {
+        "down": { "uv": [11, 0, 12, 1], "texture": "#bridge" },
+        "north": { "uv": [11, 2, 12, 2.5], "texture": "#bridge" },
+        "south": { "uv": [11, 2, 12, 2.5], "texture": "#bridge" },
+        "east": { "uv": [11, 2, 12, 2.5], "texture": "#bridge" },
+        "west": { "uv": [11, 2, 12, 2.5], "texture": "#bridge" }
+      }
+    }
+  ]
+}

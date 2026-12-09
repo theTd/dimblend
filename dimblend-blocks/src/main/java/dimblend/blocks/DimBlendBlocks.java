@@ -14,6 +14,7 @@ import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import dimblend.blocks.compat.copycats.CreativeCopycats;
 import dimblend.blocks.compat.create.CreativeKinetics;
+import dimblend.blocks.compat.create.pullswitch.PullRingSwitches;
 import dimblend.blocks.compat.enderstorage.TrainEnderChests;
 import dimblend.blocks.compat.enderstorage.client.TrainEnderChestClient;
 import dimblend.blocks.fragile.FragileIces;
@@ -21,6 +22,7 @@ import dimblend.blocks.fragile.FragileStones;
 import dimblend.blocks.oil.OilPipes;
 import dimblend.blocks.gametest.CableBracketGameTest;
 import dimblend.blocks.gametest.CreativeCopycatHidingGameTest;
+import dimblend.blocks.gametest.PullRingSwitchGameTest;
 import dimblend.blocks.gametest.TrainEnderChestGameTest;
 import dimblend.blocks.gametest.TrainPressuredTubeGameTest;
 import dimblend.blocks.gametest.WaterBucketLavaQuenchGameTest;
@@ -82,8 +84,10 @@ public class DimBlendBlocks {
 
             // 卸料漏斗双形态（Create 漏斗子类 + 装置内卸料行为）
             dimblend.blocks.compat.create.funnel.DumpFunnels.register(modEventBus);
+            PullRingSwitches.register(modEventBus);
             if (FMLEnvironment.dist.isClient()) {
                 dimblend.blocks.compat.create.funnel.DumpFunnelClient.register(modEventBus);
+                dimblend.blocks.compat.create.pullswitch.client.PullRingSwitchRenderer.register(modEventBus);
             }
 
             // 卸料仪表：Deployer 的自定义 PanelType + 面板物品（两张模组都在场才注册）
@@ -134,6 +138,9 @@ public class DimBlendBlocks {
     private static void onRegisterGameTests(RegisterGameTestsEvent event) {
         // 水桶浇岩浆：只依赖原版与自有方块，常驻注册
         event.register(WaterBucketLavaQuenchGameTest.class);
+        if (ModList.get().isLoaded("create")) {
+            event.register(PullRingSwitchGameTest.class);
+        }
 
         // C5 隐藏 GameTest：类内硬引用 CreativeCopycats（Copycats+ 类型），
         // 仅 copycats 在场（dev 下 -PwithCopycats）时注册

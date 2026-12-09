@@ -29,6 +29,7 @@
 	"dimblend_blocks.dump_funnel.value": ">%s組",
 	"dimblend_blocks.dump_funnel.no_filter": "需要設定過濾",
 	"block.dimblend_blocks.dump_gauge": "卸料儀錶",
+	"block.dimblend_blocks.pull_ring_switch": "拉環開關",
 	"block.dimblend_blocks.dump_gauge.tooltip.1": "庫存高於目標時自動向網路下單卸料",
 	"dimblend_blocks.dump_gauge.board.title": "目標卸料數量",
 	"dimblend_blocks.dump_gauge.board.row.items": "個",
