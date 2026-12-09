@@ -209,6 +209,11 @@ public class DimBlend {
                 dimblend.experience.compat.connected.LinkedTransmitterDebugSettings.SPEC);
         dimblend.experience.compat.creatorsword.SturdyEnchantmentClamp.register(
                 net.neoforged.neoforge.common.NeoForge.EVENT_BUS);
+        // 脆冰拾取/背包转换：自然冰一旦进玩家手里就换成 dimblend_blocks:fragile_ice。
+        // ItemEntityPickupEvent.Pre 只登记（该事件禁止 ItemEntity#setItem），实际替换在同一 tick 的
+        // PlayerTickEvent.Post 里做；创造模式跳过，dimblend_blocks 缺席时按物品注册表整条空转。
+        dimblend.experience.loot.FragileIcePickupConversion.register(
+                net.neoforged.neoforge.common.NeoForge.EVENT_BUS);
     }
 
     private void commonSetup(FMLCommonSetupEvent event) {
@@ -282,6 +287,8 @@ public class DimBlend {
         event.register(dimblend.experience.gametest.FlintIgnitionGameTests.class);
         if (ModList.get().isLoaded("dimblend_blocks")) {
             event.register(dimblend.experience.gametest.Batch1207LootAndIceGameTests.class);
+            // 脆冰拾取/背包转换：夹具要求 dimblend_blocks:fragile_ice 已在注册表（与上面同一前提）。
+            event.register(dimblend.experience.gametest.FragileIcePickupGameTests.class);
         }
         // A10 战利品地图过滤只碰原版战利品类型，无条件注册
         event.register(LootMapFilterGameTests.class);
