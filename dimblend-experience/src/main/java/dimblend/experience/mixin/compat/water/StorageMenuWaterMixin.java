@@ -21,7 +21,8 @@ public abstract class StorageMenuWaterMixin {
         WaterItems.interact(player, () -> original.call(slot, button, click, player));
     }
 
-    @WrapOperation(method = {"doClick", "mergeItemStack"}, at = @At(value = "INVOKE",
+    @WrapOperation(method = {"doClick", "mergeItemStack(Lnet/minecraft/world/item/ItemStack;IIZZZ)Lnet/minecraft/world/item/ItemStack;"},
+            at = @At(value = "INVOKE",
             target = "Lnet/minecraft/world/inventory/Slot;mayPlace(Lnet/minecraft/world/item/ItemStack;)Z"),
             require = 8, allow = 8)
     private boolean dimblend$guardSlot(Slot slot, ItemStack stack, Operation<Boolean> original) {

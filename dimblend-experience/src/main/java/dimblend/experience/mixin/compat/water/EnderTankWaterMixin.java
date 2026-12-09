@@ -20,7 +20,7 @@ public abstract class EnderTankWaterMixin {
         return WaterFluids.storage(handler);
     }
 
-    @WrapOperation(method = "tick", at = @At(value = "INVOKE",
+    @WrapOperation(method = "ejectLiquid()V", at = @At(value = "INVOKE",
             target = "Lnet/neoforged/neoforge/fluids/capability/IFluidHandler;drain(ILnet/neoforged/neoforge/fluids/capability/IFluidHandler$FluidAction;)Lnet/neoforged/neoforge/fluids/FluidStack;"),
             require = 2, allow = 2)
     private FluidStack dimblend$guardActiveOutput(IFluidHandler tank, int amount, FluidAction action,
