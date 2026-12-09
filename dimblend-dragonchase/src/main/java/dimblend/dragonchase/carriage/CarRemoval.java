@@ -11,6 +11,7 @@ import dimblend.dragonchase.DimBlendDragonChase;
 import dimblend.dragonchase.structure.CarKind;
 import dimblend.dragonchase.structure.CarMotion;
 import dimblend.dragonchase.structure.CarPlans;
+import dimblend.dragonchase.structure.DragonCars;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -48,6 +49,7 @@ public final class CarRemoval {
         CarRegistry.Car record = record(level, car);
         if (record == null) {
             warnUnregistered("dissolve", car);
+            DragonCars.releaseNestTicket(level, car);
             remove(level, null, car);
             return;
         }
@@ -218,6 +220,9 @@ public final class CarRemoval {
             return;
         }
         uncoupleAllActors(car);
+        if (record != null && record.kind == CarKind.NEST) {
+            DragonCars.releaseNestTicket(level, car);
+        }
         container.removeSubLevel(car, SubLevelRemovalReason.REMOVED);
     }
 

@@ -13,6 +13,8 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 
 public final class RotatingBiomeSource extends BiomeSource {
     public static final MapCodec<RotatingBiomeSource> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
@@ -23,14 +25,14 @@ public final class RotatingBiomeSource extends BiomeSource {
     /** BOP 的腐化群系只注册在 highlands 池里；走廊内退回 vanilla highlands。 */
     private static final ResourceKey<Biome> BOP_END_CORRUPTION = ResourceKey.create(
             Registries.BIOME, ResourceLocation.fromNamespaceAndPath("biomesoplenty", "end_corruption"));
-    /** {@code |quartZ| <= 35} 覆盖 {@code |z| <= 128} 加上 BOP feature 的 7 格外溢。 */
-    private static final int END_CORRUPTION_FILTER_QUART_Z = 35;
+    /**
+     * Protects {@code |z| <= 256} with the corridor's 15-block margin for feature spillover.
+     * Both the biome source and the generated chunk palette use these inclusive quart bounds.
+     */
+    private static final int END_CORRUPTION_FILTER_QUART_Z = 67;
 
     private final List<BiomeSource> sources;
     private final int bandSize;
-    @javax.annotation.Nullable
-    private volatile Holder<Biome> barrens;
-    private volatile boolean barrensResolved;
     @javax.annotation.Nullable
     private volatile Holder<Biome> endHighlands;
     private volatile boolean endHighlandsResolved;
@@ -66,16 +68,6 @@ public final class RotatingBiomeSource extends BiomeSource {
     public Holder<Biome> getNoiseBiome(int x, int y, int z, Climate.Sampler sampler) {
         int blockX = x << 2;
         int region = BandLayout.regionOfBlockX(blockX, this.bandSize);
-        // Forced barren regions answer end_barrens for every query, not only for the palette
-        // createBiomes stores. This source is asked outside chunk generation too (structure
-        // placement state, locate, spawn-rule checks, the client's ungenerated positions); an End
-        // highlands/midlands answer there would let chorus/end-city rules see a non-barren biome.
-        if (BarrenRegionGeneration.isBarrenRegion(region)) {
-            Holder<Biome> barren = this.barrenBiome();
-            if (barren != null) {
-                return barren;
-            }
-        }
         RotatingChunkGenerator rotating = this.generator;
         BandLayout layout = rotating == null ? null : rotating.layoutOrNull();
         if (layout == null) {
@@ -93,21 +85,41 @@ public final class RotatingBiomeSource extends BiomeSource {
         return filterEndCorruption(this.sources.get(index).getNoiseBiome(x, y, z, sampler), z);
     }
 
-    /**
-     * 末地走廊 {@code |z| <= 128}（{@code |quartZ| <= 35}）内不允许 BOP 腐化群系：
-     * 它是 highlands 池成员，这里换成 vanilla {@code end_highlands}。找不到 highlands 时
-     * 保留 delegate 答案，mock 或非末地布局不因本过滤而崩溃。
-     */
+    private static boolean suppressEndCorruption(int quartZ) {
+        return quartZ >= -END_CORRUPTION_FILTER_QUART_Z && quartZ <= END_CORRUPTION_FILTER_QUART_Z;
+    }
+
+    static boolean overlapsCorruptionWindow(int minBlockZ) {
+        int minQuartZ = minBlockZ >> 2;
+        return minQuartZ <= END_CORRUPTION_FILTER_QUART_Z && minQuartZ + 3 >= -END_CORRUPTION_FILTER_QUART_Z;
+    }
+
     private Holder<Biome> filterEndCorruption(Holder<Biome> answer, int quartZ) {
-        if (quartZ < -END_CORRUPTION_FILTER_QUART_Z || quartZ > END_CORRUPTION_FILTER_QUART_Z
-                || !answer.is(BOP_END_CORRUPTION)) {
+        if (!suppressEndCorruption(quartZ) || !answer.is(BOP_END_CORRUPTION)) {
             return answer;
         }
         Holder<Biome> highlands = this.endHighlandsBiome();
         return highlands != null ? highlands : answer;
     }
 
-    /** 同 {@link #barrenBiome()}：只扫一次，先写字段再写标志。 */
+    /**
+     * The End delegate fills its own palette directly, including any blended biomes. Replace
+     * corruption cells in that palette before later generation passes read it.
+     */
+    static void filterEndCorruptionPalette(ChunkAccess chunk, Holder<Biome> highlands, Climate.Sampler sampler) {
+        int minQuartZ = chunk.getPos().getMinBlockZ() >> 2;
+        for (LevelChunkSection section : chunk.getSections()) {
+            if (!section.getBiomes().maybeHas(biome -> biome.is(BOP_END_CORRUPTION))) {
+                continue;
+            }
+            section.fillBiomesFromNoise((x, y, z, ignored) -> {
+                Holder<Biome> biome = section.getNoiseBiome(x, y, z);
+                return suppressEndCorruption(minQuartZ + z) && biome.is(BOP_END_CORRUPTION) ? highlands : biome;
+            }, sampler, 0, 0, 0);
+        }
+    }
+
+    /** Resolve the replacement once from the union of delegate biome sets. */
     @javax.annotation.Nullable
     private Holder<Biome> endHighlandsBiome() {
         if (!this.endHighlandsResolved) {
@@ -122,30 +134,5 @@ public final class RotatingBiomeSource extends BiomeSource {
             this.endHighlandsResolved = true;
         }
         return this.endHighlands;
-    }
-
-    /**
-     * {@code minecraft:end_barrens} taken from this source's own biome set — the union of the
-     * delegates' sources, and {@code TheEndBiomeSource.collectPossibleBiomes} always includes it —
-     * so no registry access is needed here. Null when nothing offers it (a mock or End-less test
-     * layout), in which case the normal delegate answer stands: a forced region must not crash.
-     *
-     * <p>Resolved once, lock-free: a duplicate race just repeats the scan. {@code barrens} is
-     * written before {@code barrensResolved}, so a reader that sees the flag sees the field.
-     */
-    @javax.annotation.Nullable
-    private Holder<Biome> barrenBiome() {
-        if (!this.barrensResolved) {
-            Holder<Biome> found = null;
-            for (Holder<Biome> candidate : this.possibleBiomes()) {
-                if (candidate.is(Biomes.END_BARRENS)) {
-                    found = candidate;
-                    break;
-                }
-            }
-            this.barrens = found;
-            this.barrensResolved = true;
-        }
-        return this.barrens;
     }
 }

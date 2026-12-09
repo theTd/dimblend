@@ -1,17 +1,24 @@
 package dimblend.dragonchase.gametest;
 
+import com.crystaelix.simurail.content.automatic_coupler.AutomaticCouplerBlockEntity;
 import com.crystaelix.simurail.content.bogey.PhysicsBogeyBlockEntity;
 import com.crystaelix.simurail.content.bogey.PhysicsBogeyControlMode;
 import com.simibubi.create.content.trains.track.ITrackBlock;
 import com.simibubi.create.content.trains.track.TrackPropagator;
+import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.api.sublevel.ticket.SubLevelLoadingTicketType;
+import dev.ryanhcode.sable.companion.math.BoundingBox3i;
+import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
 import dimblend.api.CorridorRails;
+import dimblend.api.MinimumSpeedState;
 import dimblend.api.NonCrewCarriages;
 import dimblend.api.RegionLanes;
 import dimblend.api.RegionOverrides;
+import dimblend.api.WarpGateColumns;
 import dimblend.dragonchase.DimBlendDragonChase;
 import dimblend.dragonchase.DragonChaseRegistries;
 import dimblend.dragonchase.block.DragonChaseBlocks;
@@ -31,10 +38,13 @@ import dimblend.dragonchase.structure.CarPlans;
 import dimblend.dragonchase.structure.DragonCars;
 import dimblend.dragonchase.structure.NestRewardTable;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.QuartPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
@@ -42,27 +52,51 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.GenerationChunkHolder;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.util.Mth;
+import net.minecraft.util.StaticCache2D;
+import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.chunk.UpgradeData;
+import net.minecraft.world.level.chunk.status.ChunkPyramid;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.WorldOptions;
+import net.minecraft.world.level.levelgen.blending.Blender;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.BuiltinStructureSets;
+import net.minecraft.world.level.levelgen.structure.BuiltinStructures;
+import net.minecraft.world.level.levelgen.structure.StructureCheck;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.pieces.PiecesContainer;
+import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
+import net.minecraft.world.level.levelgen.structure.structures.EndCityPieces;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
+import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import org.joml.Vector3d;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * The four end-to-end checks of the chase that a pure unit test cannot see: a real Sable
+ * End-to-end checks of the chase that a pure unit test cannot see: a real Sable
  * sub-level assembly, the real {@code PhysicsBogeyBlockEntity}, the real rotating dimension's
  * worldgen and the real entity damage budget.
  *
@@ -100,7 +134,7 @@ public final class DragonChaseGameTests {
     /** The retreat / forward-shot / catch-up site (spans RETREAT_X - 112 .. RETREAT_X + 16). */
     private static final int RETREAT_X = 2048;
     /** A random-drawn region (the only kind an override may target) that no test has generated. */
-    private static final int BARREN_REGION = 90;
+    private static final int FORCED_END_REGION = 90;
 
     public static void register(RegisterGameTestsEvent event) {
         event.register(DragonChaseGameTests.class);
@@ -232,6 +266,8 @@ public final class DragonChaseGameTests {
         helper.assertTrue(data.phase == DragonChaseSavedData.Phase.WON,
                 "the kill moves the chase to WON, got " + data.phase);
         helper.assertTrue(data.generation == 2, "the kill bumps the generation once, got " + data.generation);
+        helper.assertTrue(container.getAllTickets().containsKey(nest.getUniqueId()),
+                "victory retains the nest ticket until gate removal");
         ChaseDirector.killChase(level, data);
         helper.assertTrue(data.generation == 2,
                 "a repeated kill cannot reward or bump twice, got " + data.generation);
@@ -245,6 +281,169 @@ public final class DragonChaseGameTests {
                     "WON must survive the lose check with nothing behind the nest, got " + data.phase);
             helper.assertTrue(container.getSubLevel(nest.getUniqueId()) != null && !nest.isRemoved(),
                     "the rewarded nest must not be deleted after the kill (P0-1)");
+            ChaseDirector.debugReset(level);
+            forceSite(level, NEST_X, false);
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "empty", templateNamespace = DimBlendDragonChase.MODID,
+            batch = "dc_victory_floor", timeoutTicks = 200)
+    public static void wonFloorFollowsTheNestCoupler(GameTestHelper helper) {
+        ServerLevel level = rotating(helper);
+        forceSite(level, NEST_X, true);
+        ServerSubLevel nest = DragonCars.buildNest(level, NEST_X);
+        helper.assertTrue(nest != null, "the nest assembles");
+        preloadPlot(level, nest);
+
+        BlockPos couplerPos = new BlockPos(NEST_X - 13, TRACK_Y + 3, 0);
+        BlockPos base = couplerPos.below();
+        CarPlans.Cell eastCoupler = CarPlans.of(CarKind.NEST).couplers().getLast();
+        level.setBlockAndUpdate(base, Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(couplerPos, CarBlocks.stateFor(eastCoupler));
+        ServerSubLevel playerCar = SubLevelAssemblyHelper.assembleBlocks(level, base, List.of(base, couplerPos),
+                new BoundingBox3i(new BoundingBox(base.getX(), base.getY(), base.getZ(),
+                        couplerPos.getX(), couplerPos.getY(), couplerPos.getZ())));
+        playerCar.updateBoundingBox();
+        playerCar.forceUpdateGlobalBounds();
+        preloadPlot(level, playerCar);
+
+        BlockPos nestCouplerPos = CarMotion.plotPos(nest, CarPlans.of(CarKind.NEST).couplers().getFirst());
+        var nestCoupler = (AutomaticCouplerBlockEntity) level.getBlockEntity(nestCouplerPos);
+        var playerCoupler = (AutomaticCouplerBlockEntity) level.getBlockEntity(playerCar.getPlot().getCenterBlock().above());
+        helper.assertTrue(nestCoupler != null && playerCoupler != null, "both couplers exist in the assembled plots");
+        nestCoupler.setPartner(playerCoupler.getBlockPos());
+        helper.assertTrue(!NonCrewCarriages.ids(level).contains(playerCar.getUniqueId()),
+                "the second car is an ordinary player assembly");
+
+        DragonChaseSavedData data = setWonNest(level, nest, 0);
+        data.targetCarId = playerCar.getUniqueId();
+        helper.assertTrue(level.players().isEmpty(), "there is no encounter crew aboard");
+        stopCar(helper, nest);
+        stopCar(helper, playerCar);
+        directorTick(level);
+        assertFloor(helper, level, nest);
+        assertFloor(helper, level, playerCar);
+
+        nestCoupler.removePartner();
+        stopCar(helper, nest);
+        stopCar(helper, playerCar);
+        directorTick(level);
+        assertFloor(helper, level, nest);
+        helper.assertTrue(MinimumSpeedState.brakeFloor(level, playerCar.getUniqueId()) == 0.0
+                        && Math.abs(CarMotion.velocity(playerCar).x) < 1.0E-4,
+                "the detached target car immediately stays stopped and can use its parking brake");
+
+        ChaseDirector.debugReset(level);
+        ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+        container.removeSubLevel(playerCar, SubLevelRemovalReason.REMOVED);
+        forceSite(level, NEST_X, false);
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", templateNamespace = DimBlendDragonChase.MODID,
+            batch = "dc_flush_gate", timeoutTicks = 200)
+    public static void wonNestDissolvesAtTheFlushGateFace(GameTestHelper helper) {
+        ServerLevel level = rotating(helper);
+        int endRegion = 32;
+        int slabX = (endRegion + 1) * RegionLanes.bandSize(level);
+        level.getChunk(slabX >> 4, 0);
+        ServerSubLevel nest = gateTestNest(helper, level, endRegion);
+        moveNestNoseTo(nest, slabX);
+        AABB box = nest.boundingBox().toMojang();
+        helper.assertTrue(Math.abs(box.maxX - slabX) < 1.0E-7, "the nest is flush with the west gate face");
+        helper.assertTrue(!WarpGateColumns.touchesGate(level, box), "the nest does not overlap the gate blocks");
+        helper.assertTrue(WarpGateColumns.touchesGate(level, box.move(0.01, 0.0, 0.0)),
+                "the loaded corridor has a gate directly in front of the nest");
+        assertGateDissolve(helper, level, nest);
+    }
+
+    @GameTest(template = "empty", templateNamespace = DimBlendDragonChase.MODID,
+            batch = "dc_unloaded_gate", timeoutTicks = 200)
+    public static void wonNestSurvivesEndToEndButDissolvesBeyondAnUnloadedExit(GameTestHelper helper) {
+        ServerLevel level = rotating(helper);
+        int origin = 92;
+        int bandSize = RegionLanes.bandSize(level);
+        helper.assertTrue(RegionOverrides.forceLane(level.getServer(), origin, RegionOverrides.Override.END_BARREN)
+                        && RegionOverrides.forceLane(level.getServer(), origin + 1, RegionOverrides.Override.END_BARREN),
+                "both test bands are End");
+        ServerSubLevel nest = gateTestNest(helper, level, origin);
+        moveNestNoseTo(nest, (origin + 1) * bandSize + 4);
+        directorTick(level);
+        helper.assertTrue(DragonChaseSavedData.get(level).phase == DragonChaseSavedData.Phase.WON && !nest.isRemoved(),
+                "a same-lane seam leaves the won nest running");
+
+        int firstNonEnd = origin + 2;
+        while ("end".equals(RegionLanes.laneName(level, firstNonEnd))) {
+            firstNonEnd++;
+        }
+        int slabX = firstNonEnd * bandSize;
+        helper.assertTrue(level.getChunkSource().getChunkNow(slabX >> 4, 0) == null,
+                "the exit chunk has never been loaded");
+        moveNestNoseTo(nest, slabX + 32);
+        helper.assertTrue(nest.boundingBox().minX() > slabX + 1.0,
+                "the nest appears wholly past the blocking seam as on reload");
+        assertGateDissolve(helper, level, nest);
+    }
+
+    private static DragonChaseSavedData setWonNest(ServerLevel level, ServerSubLevel nest, int originRegion) {
+        DragonChaseSavedData data = DragonChaseSavedData.get(level);
+        data.prologueUsed = true;
+        data.phase = DragonChaseSavedData.Phase.WON;
+        data.nestId = nest.getUniqueId();
+        data.nestRegion = originRegion;
+        data.nestCenterX = Mth.floor(nest.boundingBox().toMojang().getCenter().x);
+        data.graceUntil = 0L;
+        return data;
+    }
+
+    private static void directorTick(ServerLevel level) {
+        ChaseDirector.onLevelTick(new LevelTickEvent.Post(() -> true, level));
+    }
+
+    private static void stopCar(GameTestHelper helper, ServerSubLevel car) {
+        helper.assertTrue(CarMotion.setVelocity(car, 0.0, 0.0, 0.0), "the car has a valid rigid body");
+    }
+
+    private static void assertFloor(GameTestHelper helper, ServerLevel level, ServerSubLevel car) {
+        helper.assertTrue(MinimumSpeedState.brakeFloor(level, car.getUniqueId()) == 2.0
+                        && Math.abs(CarMotion.velocity(car).x - 2.0) < 1.0E-4,
+                "the nest coupler chain receives the 2 m/s floor, car " + car.getUniqueId());
+    }
+
+    private static ServerSubLevel gateTestNest(GameTestHelper helper, ServerLevel level, int originRegion) {
+        forceSite(level, NEST_X, true);
+        ServerSubLevel nest = DragonCars.buildNest(level, NEST_X);
+        helper.assertTrue(nest != null, "the gate test nest assembles");
+        preloadPlot(level, nest);
+        setWonNest(level, nest, originRegion);
+        stopCar(helper, nest);
+        return nest;
+    }
+
+    private static void moveNestNoseTo(ServerSubLevel nest, double maxX) {
+        var pose = nest.logicalPose();
+        pose.position().add(maxX - nest.boundingBox().maxX(), 0.0, 0.0);
+        RigidBodyHandle.of(nest).teleport(pose.position(), pose.orientation());
+        nest.updateBoundingBox();
+        nest.forceUpdateGlobalBounds();
+    }
+
+    private static void assertGateDissolve(GameTestHelper helper, ServerLevel level, ServerSubLevel nest) {
+        ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+        var id = nest.getUniqueId();
+        helper.assertTrue(container.collectForceLoadTickets().getOrDefault(nest, Set.of()).stream()
+                        .anyMatch(ticket -> ticket.type() == SubLevelLoadingTicketType.COMMAND_FORCED),
+                "the nest starts with a COMMAND_FORCED ticket");
+        directorTick(level);
+        helper.assertTrue(DragonChaseSavedData.get(level).phase == DragonChaseSavedData.Phase.IDLE
+                        && DragonCarriages.isDissolvingNest(level, id),
+                "the blocking seam begins the dissolve");
+        helper.runAfterDelay(12, () -> {
+            helper.assertTrue(nest.isRemoved() && container.getSubLevel(id) == null,
+                    "the dissolve removes the actual Sable sub-level");
+            helper.assertTrue(!container.getAllTickets().containsKey(id),
+                    "the dissolve releases the persistent COMMAND_FORCED ticket");
             ChaseDirector.debugReset(level);
             forceSite(level, NEST_X, false);
             helper.succeed();
@@ -474,11 +673,7 @@ public final class DragonChaseGameTests {
     // 3. Worldgen: the forced END_BARREN region (§3.3, §4)
     // ------------------------------------------------------------------------------------------
 
-    /**
-     * Forces a random region to barren End and proves the whole pipeline agrees: the layout reports
-     * the End lane, the biome source answers {@code end_barrens}, and the generated chunk carries
-     * that single biome and no structure starts.
-     */
+    /** The legacy override keeps normal End biome, start, reference and piece generation. */
     @GameTest(template = "empty", templateNamespace = DimBlendDragonChase.MODID,
             batch = "dc_worldgen", timeoutTicks = 200)
     public static void barrenEndOverrideBiomeAndStructures(GameTestHelper helper) {
@@ -488,32 +683,19 @@ public final class DragonChaseGameTests {
         if (bandSize <= 0) {
             return;
         }
-        int blockX = BARREN_REGION * bandSize + 256;
-        helper.assertTrue(RegionOverrides.forceLane(level.getServer(), BARREN_REGION,
+        int blockX = FORCED_END_REGION * bandSize + 256;
+        helper.assertTrue(RegionOverrides.forceLane(level.getServer(), FORCED_END_REGION,
                         RegionOverrides.Override.END_BARREN),
                 "a random-drawn region accepts the END_BARREN override");
-        helper.assertTrue("end".equals(RegionLanes.laneName(level, BARREN_REGION)),
-                "the forced region reports the end lane, got " + RegionLanes.laneName(level, BARREN_REGION));
+        helper.assertTrue("end".equals(RegionLanes.laneName(level, FORCED_END_REGION)),
+                "the forced region reports the end lane, got " + RegionLanes.laneName(level, FORCED_END_REGION));
 
-        Holder<Biome> noiseBiome = level.getChunkSource().getGenerator().getBiomeSource()
-                .getNoiseBiome(blockX >> 2, 16, 0, level.getChunkSource().randomState().sampler());
-        helper.assertTrue(noiseBiome.is(Biomes.END_BARRENS),
-                "the barren region's biome source answers end_barrens at quart X " + (blockX >> 2)
-                        + ", got " + keyOf(noiseBiome));
+        assertEndCityGenerated(helper, level, FORCED_END_REGION * bandSize, bandSize, blockX);
 
-        var chunk = level.getChunk(blockX >> 4, 0);
-        helper.assertTrue(chunk.getAllStarts().isEmpty(),
-                "a barren End chunk carries no structure starts, got " + chunk.getAllStarts().keySet());
-        helper.assertTrue(level.getBiome(new BlockPos(blockX, 64, 0)).is(Biomes.END_BARRENS),
-                "the generated chunk's palette is the single barren biome, got "
-                        + keyOf(level.getBiome(new BlockPos(blockX, 64, 0))));
-
-        // §4 corridor contract in a forced barren region: the End lane's profile is the phantom
-        // wide gauge with no foundation row (CorridorTrackProfile.END: material cobblestone,
-        // width 0). Track Y=64, roadbed Y=63.
+        // The End lane has phantom wide gauge with no foundation row.
         BlockState trackState = level.getBlockState(new BlockPos(blockX, TRACK_Y, 0));
         helper.assertTrue(trackState.getBlock() instanceof ITrackBlock,
-                "the barren End corridor carries a rail, got "
+                "the forced End corridor carries a rail, got "
                         + BuiltInRegistries.BLOCK.getKey(trackState.getBlock()));
         ResourceLocation phantomWide =
                 ResourceLocation.fromNamespaceAndPath("railways", "track_phantom_wide");
@@ -522,18 +704,167 @@ public final class DragonChaseGameTests {
                     "the End lane's rail is the phantom wide gauge, got "
                             + BuiltInRegistries.BLOCK.getKey(trackState.getBlock()));
         }
-        // The cell under the track is the roadbed row the End lane never writes: no lane material
-        // may show up there. Vanilla End islands still generate at this X (the forced region keeps
-        // the End generator), so unchanged terrain is either the island's own end_stone or air —
-        // a foundation row would be cobblestone, which is exactly what this rejects.
         BlockState underTrack = level.getBlockState(new BlockPos(blockX, TRACK_Y - 1, 0));
         helper.assertFalse(isRoadbedMaterial(underTrack),
                 "the End lane writes no foundation under its track, got "
                         + BuiltInRegistries.BLOCK.getKey(underTrack.getBlock()));
-        helper.assertTrue(underTrack.isAir() || underTrack.is(Blocks.END_STONE),
-                "the cell under the End track is untouched End island or air, got "
-                        + BuiltInRegistries.BLOCK.getKey(underTrack.getBlock()));
         helper.succeed();
+    }
+
+    private static void assertEndCityGenerated(
+            GameTestHelper helper, ServerLevel level, int minX, int bandSize, int corridorX) {
+        var registries = level.registryAccess();
+        var source = level.getChunkSource();
+        var generator = source.getGenerator();
+        var templates = level.getStructureManager();
+        // GameTestServer skips the starts step; decoration checks the manager's options separately.
+        var structureCheck = new StructureCheck(source.chunkScanner(), registries, templates, level.dimension(),
+                generator, source.randomState(), level, generator.getBiomeSource(), level.getSeed(),
+                level.getServer().getFixerUpper());
+        var structures = new StructureManager(level, new WorldOptions(level.getSeed(), true, false), structureCheck);
+        var city = registries.registryOrThrow(Registries.STRUCTURE).getHolderOrThrow(BuiltinStructures.END_CITY)
+                .value();
+        var corridor = structureProbe(level, new ChunkPos(corridorX >> 4, 0));
+        // Seed a valid start so the corridor assertion also exercises the overlap filter.
+        var corridorBase = new EndCityPieces.EndCityPiece(templates, "base_floor",
+                new BlockPos(corridorX, 80, 0), Rotation.NONE, true);
+        corridor.setStartForStructure(city,
+                new StructureStart(city, corridor.getPos(), 0, new PiecesContainer(List.of(corridorBase))));
+        generator.createStructures(registries, source.getGeneratorState(), structures, corridor, templates);
+        helper.assertTrue(corridor.getAllStarts().isEmpty(), "the protected End corridor still rejects starts");
+
+        var placement = (RandomSpreadStructurePlacement) registries.registryOrThrow(Registries.STRUCTURE_SET)
+                .getHolderOrThrow(BuiltinStructureSets.END_CITIES).value().placement();
+        int spacing = placement.spacing();
+        int minChunkX = (minX + 384) >> 4;
+        int maxChunkX = (minX + bandSize - 384) >> 4;
+        for (int gridZ = 1; gridZ <= 24; gridZ++) {
+            for (int gridX = Math.floorDiv(minChunkX, spacing); gridX <= Math.floorDiv(maxChunkX, spacing); gridX++) {
+                ChunkPos pos = placement.getPotentialStructureChunk(level.getSeed(), gridX * spacing, gridZ * spacing);
+                if (pos.x < minChunkX || pos.x > maxChunkX || pos.getMinBlockZ() < 384) {
+                    continue;
+                }
+                var probe = structureProbe(level, pos);
+                generator.createStructures(registries, source.getGeneratorState(), structures, probe, templates);
+                StructureStart start = probe.getStartForStructure(city);
+                if (start == null || !start.isValid()) {
+                    continue;
+                }
+
+                assertEndCityPlaced(helper, level, structures, probe, start);
+                return;
+            }
+        }
+        helper.fail("no valid End City start generated in the forced End search outside the protected corridor");
+    }
+
+    private static ProtoChunk structureProbe(ServerLevel level, ChunkPos pos) {
+        return new ProtoChunk(pos, UpgradeData.EMPTY, level, level.registryAccess().registryOrThrow(Registries.BIOME),
+                null);
+    }
+
+    private static void assertEndCityPlaced(GameTestHelper helper, ServerLevel level, StructureManager structures,
+                                           ProtoChunk origin, StructureStart start) {
+        var source = level.getChunkSource();
+        var generator = source.getGenerator();
+        BoundingBox base = start.getPieces().getFirst().getBoundingBox();
+        ChunkPos originPos = origin.getPos();
+        ChunkPos piecePos = new ChunkPos(base.getCenter());
+        var city = start.getStructure();
+        var end = level.getServer().getLevel(Level.END);
+        int biomeX = QuartPos.fromBlock(originPos.getBlockX(7));
+        int biomeY = QuartPos.fromBlock(base.minY());
+        int biomeZ = QuartPos.fromBlock(originPos.getBlockZ(7));
+        Holder<Biome> noiseBiome = generator.getBiomeSource().getNoiseBiome(biomeX, biomeY, biomeZ,
+                end.getChunkSource().randomState().sampler());
+        helper.assertTrue(!noiseBiome.is(Biomes.END_BARRENS) && city.biomes().contains(noiseBiome),
+                "the forced End biome source preserves the End City biome, got " + keyOf(noiseBiome));
+
+        var pyramid = ChunkPyramid.GENERATION_PYRAMID;
+        var referenceStep = pyramid.getStepTo(ChunkStatus.STRUCTURE_REFERENCES);
+        var biomeStep = pyramid.getStepTo(ChunkStatus.BIOMES);
+        var decorationStep = pyramid.getStepTo(ChunkStatus.FEATURES);
+        int writeRadius = decorationStep.blockStateWriteRadius();
+        Set<ChunkPos> preparationChunks = new LinkedHashSet<>();
+        preparationChunks.add(originPos);
+        ChunkPos.rangeClosed(piecePos, writeRadius).forEach(preparationChunks::add);
+
+        // Each prepared chunk needs its own 8-chunk reference neighborhood within the shared cache.
+        int preparationRadius = Math.max(writeRadius, piecePos.getChessboardDistance(originPos));
+        int cacheRadius = referenceStep.directDependencies().size() - 1 + preparationRadius;
+        Map<Long, ProtoChunk> chunks = new HashMap<>();
+        chunks.put(originPos.toLong(), origin);
+        StaticCache2D<GenerationChunkHolder> cache = StaticCache2D.create(piecePos.x, piecePos.z,
+                cacheRadius, (x, z) -> {
+                    ChunkPos pos = new ChunkPos(x, z);
+                    ProtoChunk chunk = chunks.computeIfAbsent(pos.toLong(), ignored -> structureProbe(level, pos));
+                    chunk.setPersistedStatus(ChunkStatus.STRUCTURE_STARTS);
+                    return new GenerationChunkHolder(pos) {
+                        @Override
+                        public ChunkAccess getChunkIfPresentUnchecked(ChunkStatus status) {
+                            return chunk.getPersistedStatus().isOrAfter(status) ? chunk : null;
+                        }
+
+                        @Override
+                        public ChunkStatus getPersistedStatus() {
+                            return chunk.getPersistedStatus();
+                        }
+
+                        @Override
+                        public int getTicketLevel() {
+                            return 33;
+                        }
+
+                        @Override
+                        public int getQueueLevel() {
+                            return 0;
+                        }
+                    };
+                });
+        for (ChunkPos pos : preparationChunks) {
+            ProtoChunk chunk = chunks.get(pos.toLong());
+            var referenceRegion = new WorldGenRegion(level, cache, referenceStep, chunk);
+            generator.createReferences(referenceRegion, structures.forWorldGenRegion(referenceRegion), chunk);
+            chunk.setPersistedStatus(ChunkStatus.STRUCTURE_REFERENCES);
+        }
+        ProtoChunk pieceChunk = chunks.get(piecePos.toLong());
+        helper.assertTrue(pieceChunk.getReferencesForStructure(city).contains(originPos.toLong()),
+                "the decorated chunk references the End City start");
+
+        for (ChunkPos pos : preparationChunks) {
+            ProtoChunk chunk = chunks.get(pos.toLong());
+            var biomeRegion = new WorldGenRegion(level, cache, biomeStep, chunk);
+            // The biome worker reads references. A ServerLevel lookup queues onto the server thread joining here.
+            generator.createBiomes(source.randomState(), Blender.empty(), structures.forWorldGenRegion(biomeRegion), chunk)
+                    .join();
+            // Decoration needs heightmaps even on the empty terrain used to isolate block placement.
+            Heightmap.primeHeightmaps(chunk, ChunkStatus.NOISE.heightmapsAfter());
+            Heightmap.primeHeightmaps(chunk, ChunkStatus.FINAL_HEIGHTMAPS);
+            chunk.setPersistedStatus(ChunkStatus.CARVERS);
+        }
+        Holder<Biome> paletteBiome = origin.getNoiseBiome(biomeX, biomeY, biomeZ);
+        helper.assertTrue(!paletteBiome.is(Biomes.END_BARRENS) && city.biomes().contains(paletteBiome),
+                "the generated palette preserves the End City biome, got " + keyOf(paletteBiome));
+
+        var decorationRegion = new WorldGenRegion(level, cache, decorationStep, pieceChunk) {
+            @Override
+            public boolean setBlock(BlockPos pos, BlockState state, int flags, int recursionLeft) {
+                if (!ensureCanWrite(pos)) {
+                    return false;
+                }
+                // WorldGenRegion would register POI changes in the live ServerLevel.
+                if (!PoiTypes.forState(getBlockState(pos)).equals(PoiTypes.forState(state))) {
+                    return getChunk(pos).setBlockState(pos, state, false) != null;
+                }
+                return super.setBlock(pos, state, flags, recursionLeft);
+            }
+        };
+        generator.applyBiomeDecoration(decorationRegion, pieceChunk, structures.forWorldGenRegion(decorationRegion));
+        boolean placed = BlockPos.betweenClosedStream(base).anyMatch(cell -> {
+            BlockState state = decorationRegion.getBlockState(cell);
+            return state.is(Blocks.PURPUR_BLOCK) || state.is(Blocks.END_STONE_BRICKS);
+        });
+        helper.assertTrue(placed, "the delegate decoration places the End City base blocks");
     }
 
     /** Roadbed materials of the corridor lanes' profiles; the End lane has none of them. */

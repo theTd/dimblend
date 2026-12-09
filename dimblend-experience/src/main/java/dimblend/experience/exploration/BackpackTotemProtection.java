@@ -1,61 +1,83 @@
 package dimblend.experience.exploration;
 
+import net.minecraft.core.NonNullList;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.neoforged.neoforge.event.entity.living.LivingDropsEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 
-/** One actual death: exchange one inventory totem before drops, retain XP and the S.O.L record. */
+/**
+ * One actual death: exchange one totem before drops, retain XP and the S.O.L record.
+ *
+ * <p>Search order: the Curios {@code charm} slot first (a totem deliberately equipped there is
+ * the most natural reading of a dedicated charm slot), then the 36 main-inventory slots. Armor,
+ * offhand and nested containers stay strictly excluded. The charm slot is accessed purely
+ * through {@link CuriosCharmSlot}'s reflection so this class keeps zero compile-time Curios
+ * imports and behaves identically whether or not Curios is installed.</p>
+ *
+ * <p>Powder policy: {@code kaleidoscope_grilling:totem_powder} is not a Curios charm item, so a
+ * charm-slot totem always hands its powder to the main inventory through the same
+ * merge/free-slot/overflow contract the stacked inventory branch uses — never back into the
+ * charm slot. When the inventory is full the powder waits for {@link #collectOverflowPowder},
+ * because an early toss would bypass the death-drop cancellation rules.</p>
+ */
 public final class BackpackTotemProtection {
     private static final String KEY = "dimblend_experience:backpack_totem_death";
     private static final ResourceLocation POWDER =
             ResourceLocation.fromNamespaceAndPath("kaleidoscope_grilling", "totem_powder");
 
-    /** Called only after NeoForge has accepted death, before vanilla drops/clears the inventory. */
+    /**
+     * Called only after NeoForge has accepted death, before vanilla drops/clears the inventory.
+     *
+     * <p>Vanilla mainhand/offhand revival runs before this and stays untouched: a held totem
+     * never reaches {@code die}, so it can never be double-spent here.</p>
+     */
     public static void begin(ServerPlayer player) {
         if (active(player)) return;
         // No substitute item is invented when the optional content mod is absent.
         if (!BuiltInRegistries.ITEM.containsKey(POWDER)) return;
-        var inventory = player.getInventory();
-        for (int slot = 0; slot < inventory.items.size(); slot++) {
-            ItemStack stack = inventory.items.get(slot);
-            if (!stack.is(Items.TOTEM_OF_UNDYING)) continue;
-            CompoundTag death = new CompoundTag();
-            death.putInt("level", player.experienceLevel);
-            death.putFloat("progress", player.experienceProgress);
-            death.putInt("total", player.totalExperience);
-            player.getPersistentData().put(KEY, death);
-            ItemStack powder = new ItemStack(BuiltInRegistries.ITEM.get(POWDER));
+        Inventory inventory = player.getInventory();
+
+        int charmSlot = CuriosCharmSlot.findTotem(player);
+        int inventorySlot = firstTotemSlot(inventory.items);
+        TotemProtectionRules.Source source =
+                TotemProtectionRules.chooseSource(charmSlot >= 0, inventorySlot >= 0);
+        if (source == TotemProtectionRules.Source.CHARM_SLOT
+                && !CuriosCharmSlot.extractOne(player, charmSlot)) {
+            // The unequip event vetoed the extraction (or the slot changed between the scan and
+            // the extraction). Fall back to the backpack totem instead of silently dropping the
+            // protection the player is owed.
+            source = TotemProtectionRules.chooseSource(false, inventorySlot >= 0);
+        }
+        if (source == TotemProtectionRules.Source.NONE) return;
+
+        CompoundTag death = new CompoundTag();
+        death.putInt("level", player.experienceLevel);
+        death.putFloat("progress", player.experienceProgress);
+        death.putInt("total", player.totalExperience);
+        player.getPersistentData().put(KEY, death);
+
+        ItemStack powder = new ItemStack(BuiltInRegistries.ITEM.get(POWDER));
+        if (source == TotemProtectionRules.Source.CHARM_SLOT) {
+            handPowderToInventory(inventory, death, powder);
+        } else {
+            ItemStack stack = inventory.items.get(inventorySlot);
             if (stack.getCount() == 1) {
-                inventory.items.set(slot, powder);
+                // The emptied slot is the natural home for the powder: it is guaranteed free,
+                // so no capacity check is needed here.
+                inventory.items.set(inventorySlot, powder);
             } else {
                 stack.shrink(1);
-                // Inventory.add discards uninserted items for creative players. This is
-                // exactly one powder: resolve real capacity before transferring it.
-                int powderSlot = inventory.getSlotWithRemainingSpace(powder);
-                if (powderSlot == -1) powderSlot = inventory.getFreeSlot();
-                if (powderSlot == -1) {
-                    // Wait for death-drop capture; an early toss bypasses its cancellation.
-                    death.putBoolean("overflow_powder", true);
-                } else {
-                    ItemStack destination = inventory.getItem(powderSlot);
-                    if (destination.isEmpty()) {
-                        inventory.setItem(powderSlot, powder);
-                        destination = powder;
-                    } else {
-                        destination.grow(1);
-                    }
-                    destination.setPopTime(5);
-                }
+                handPowderToInventory(inventory, death, powder);
             }
-            inventory.setChanged();
-            return;
         }
+        inventory.setChanged();
     }
 
     public static boolean active(Player player) {
@@ -104,6 +126,38 @@ public final class BackpackTotemProtection {
 
     public static void clear(Player player) {
         player.getPersistentData().remove(KEY);
+    }
+
+    /** The 36 main-inventory slots only; armor, offhand and containers are deliberately not scanned. */
+    private static int firstTotemSlot(NonNullList<ItemStack> items) {
+        for (int slot = 0; slot < items.size(); slot++) {
+            ItemStack stack = items.get(slot);
+            if (stack.is(Items.TOTEM_OF_UNDYING)) return slot;
+        }
+        return -1;
+    }
+
+    /**
+     * Main inventory first: merge into an existing powder stack, else fill an empty main slot.
+     * When both are unavailable the powder waits for {@link #collectOverflowPowder}; an early
+     * {@code drop} here would bypass the death-drop cancellation rules.
+     */
+    private static void handPowderToInventory(Inventory inventory, CompoundTag death, ItemStack powder) {
+        int destination = TotemProtectionRules.powderDestination(
+                inventory.getSlotWithRemainingSpace(powder), inventory.getFreeSlot());
+        if (destination == TotemProtectionRules.NO_ROOM) {
+            // Wait for death-drop capture; an early toss bypasses its cancellation.
+            death.putBoolean("overflow_powder", true);
+            return;
+        }
+        ItemStack target = inventory.getItem(destination);
+        if (target.isEmpty()) {
+            inventory.setItem(destination, powder);
+            target = powder;
+        } else {
+            target.grow(1);
+        }
+        target.setPopTime(5);
     }
 
     private BackpackTotemProtection() {}

@@ -31,8 +31,7 @@ class DragonChaseSavedDataTest {
         UUID otherCar = UUID.randomUUID();
         for (DragonChaseSavedData.Phase phase : DragonChaseSavedData.Phase.values()) {
             data.phase = phase;
-            boolean protectedPhase = phase == DragonChaseSavedData.Phase.WAITING
-                    || phase == DragonChaseSavedData.Phase.ACTIVE;
+            boolean protectedPhase = phase != DragonChaseSavedData.Phase.IDLE;
             assertEquals(protectedPhase, data.isNestForceLoadProtected(data.nestId), phase.name());
             assertFalse(data.isNestForceLoadProtected(otherCar), phase.name());
             assertFalse(data.isNestForceLoadProtected(null), phase.name());

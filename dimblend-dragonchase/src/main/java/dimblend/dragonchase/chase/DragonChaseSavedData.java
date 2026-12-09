@@ -6,6 +6,7 @@ import dimblend.dragonchase.structure.CarKind;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -148,13 +149,16 @@ public final class DragonChaseSavedData extends SavedData {
      */
     public boolean nestTicketEnsured;
 
+    /** Previously governed cars, so victory can release departing coupler members on the next tick. */
+    final Set<UUID> floorCars = new HashSet<>();
+
     public static DragonChaseSavedData get(ServerLevel level) {
         return level.getDataStorage().computeIfAbsent(FACTORY, FILE_ID);
     }
 
     boolean isNestForceLoadProtected(UUID subLevelId) {
         return this.nestId != null && this.nestId.equals(subLevelId)
-                && (this.phase == Phase.WAITING || this.phase == Phase.ACTIVE);
+                && this.phase != Phase.IDLE;
     }
 
     /** §2.7: the first tick after a load starts the 10 s grace. */

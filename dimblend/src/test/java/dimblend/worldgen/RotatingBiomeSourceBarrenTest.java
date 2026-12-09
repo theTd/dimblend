@@ -1,6 +1,5 @@
 package dimblend.worldgen;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -20,25 +19,13 @@ import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.biome.Climate;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-/**
- * {@link RotatingBiomeSource} answers {@code minecraft:end_barrens} for every position inside a
- * region another mod forced to {@link RegionOverrides.Override#END_BARREN}.
- *
- * <p>Why it matters beyond the saved palette: the biome source is asked outside chunk generation
- * too — structure placement state, {@code findNearestMapStructure}, spawn-rule checks, ungenerated
- * client positions. An End highlands/midlands answer there would keep end-city/chorus eligibility
- * alive in a region the chase turned into an empty island field (requirements §3.3, §4).
- *
- * <p>The source is built without a {@link RotatingChunkGenerator} and without registry access on
- * purpose: the barren answer must come from the End source's own biome set, must not depend on the
- * seeded layout, and must degrade to the delegate answer — not throw — when no source offers
- * {@code end_barrens} (a mock or End-less layout).
- */
+/** The legacy force-End identifier never overwrites an End delegate's biome answer. */
 class RotatingBiomeSourceBarrenTest {
     private static final int BAND_SIZE = BandIndex.DEFAULT_BAND_SIZE;
-    private static final int BARREN_REGION = 40;
+    private static final int FORCED_END_REGION = 40;
 
     private static final HolderOwner<Biome> OWNER = new HolderOwner<>() {
     };
@@ -46,66 +33,45 @@ class RotatingBiomeSourceBarrenTest {
     private static final Holder<Biome> HIGHLANDS = holder(Biomes.END_HIGHLANDS);
     private static final Holder<Biome> SMALL_ISLANDS = holder(Biomes.SMALL_END_ISLANDS);
 
+    @BeforeAll
+    static void prepareMinecraftStatics() throws ReflectiveOperationException {
+        RotatingChunkGeneratorStartupTest.prepareMinecraftStatics();
+    }
+
     @AfterEach
     void detachFakeOverrides() {
         RegionOverrides.Impl.install(RegionOverrides.Impl.NONE);
     }
 
     @Test
-    void forcedRegionAnswersEndBarrensEverywhereInsideIt() {
-        force(BARREN_REGION);
-        RotatingBiomeSource source = sourceOf(List.of(HIGHLANDS, BARRENS));
+    void forcedEndKeepsTheDelegateAnswerEvenWhenEndBarrensIsAvailable() {
+        force(FORCED_END_REGION);
+        RotatingBiomeSource source = sourceOf(List.of(HIGHLANDS, SMALL_ISLANDS, BARRENS));
 
-        assertSame(BARRENS, source.getNoiseBiome(quartInBarrenRegion(0), 16, 0, null),
-                "区域的第一个方块");
-        assertSame(BARRENS, source.getNoiseBiome(quartInBarrenRegion(BAND_SIZE - 4), 16, 0, null),
-                "区域的最后一个方块");
-        assertSame(BARRENS, source.getNoiseBiome(quartInBarrenRegion(255), 100, 0, null),
-                "同一区域里的任何高度");
+        assertSame(HIGHLANDS, source.getNoiseBiome(quartInForcedEnd(0), 16, 0, null));
+        assertSame(HIGHLANDS, source.getNoiseBiome(quartInForcedEnd(BAND_SIZE - 4), 16, 0, null));
+
+        RotatingBiomeSource islands = sourceOf(List.of(SMALL_ISLANDS, HIGHLANDS, BARRENS));
+        assertSame(SMALL_ISLANDS, islands.getNoiseBiome(quartInForcedEnd(255), 100, 0, null));
     }
 
     @Test
     void neighboursOfTheForcedRegionKeepTheirDelegateAnswer() {
-        force(BARREN_REGION);
+        force(FORCED_END_REGION);
         RotatingBiomeSource source = sourceOf(List.of(HIGHLANDS, BARRENS));
 
         assertSame(HIGHLANDS,
-                source.getNoiseBiome(quart((BARREN_REGION - 1) * BAND_SIZE), 16, 0, null));
+                source.getNoiseBiome(quart((FORCED_END_REGION - 1) * BAND_SIZE), 16, 0, null));
         assertSame(HIGHLANDS,
-                source.getNoiseBiome(quart((BARREN_REGION + 1) * BAND_SIZE), 16, 0, null));
-    }
-
-    @Test
-    void sourceWithoutAnEndBarrensHolderFallsBackToTheDelegate() {
-        force(BARREN_REGION);
-        // A mock/unrelated source: no end_barrens in possibleBiomes(). A forced region must not
-        // throw and must not invent a holder from nowhere.
-        RotatingBiomeSource source = sourceOf(List.of(HIGHLANDS));
-
-        Holder<Biome> answer = source.getNoiseBiome(quartInBarrenRegion(64), 16, 0, null);
-        assertSame(HIGHLANDS, answer, "找不到 end_barrens 时退回 delegate 的答案，而不是抛异常");
-        assertFalse(answer.is(Biomes.END_BARRENS));
-
-        // Repeated queries keep answering the delegate: the absent holder is remembered, not
-        // re-scanned into a different answer.
-        assertSame(HIGHLANDS, source.getNoiseBiome(quartInBarrenRegion(128), 0, 0, null));
-    }
-
-    @Test
-    void endBarrensIsFoundEvenWhenItIsNotTheFirstOfferedBiome() {
-        force(BARREN_REGION);
-        RotatingBiomeSource source = sourceOf(List.of(HIGHLANDS, SMALL_ISLANDS, BARRENS));
-
-        assertSame(BARRENS, source.getNoiseBiome(quartInBarrenRegion(0), 0, 0, null),
-                "按名字找，不按位置猜");
+                source.getNoiseBiome(quart((FORCED_END_REGION + 1) * BAND_SIZE), 16, 0, null));
     }
 
     @Test
     void noOverrideLeavesEveryRegionOnItsDelegate() {
         RotatingBiomeSource source = sourceOf(List.of(HIGHLANDS, BARRENS));
 
-        assertSame(HIGHLANDS, source.getNoiseBiome(quartInBarrenRegion(0), 16, 0, null));
-        assertTrue(RegionOverrides.overrideOf(BARREN_REGION).isEmpty());
+        assertSame(HIGHLANDS, source.getNoiseBiome(quartInForcedEnd(0), 16, 0, null));
+        assertTrue(RegionOverrides.overrideOf(FORCED_END_REGION).isEmpty());
     }
 
     /** One stub source whose whole biome set is {@code offered} and which answers {@code offered.get(0)}. */
@@ -114,8 +80,8 @@ class RotatingBiomeSourceBarrenTest {
     }
 
     /** Quart X inside the forced region, offset 0..bandSize-4 blocks from its west edge. */
-    private static int quartInBarrenRegion(int offset) {
-        return quart(BARREN_REGION * BAND_SIZE + offset);
+    private static int quartInForcedEnd(int offset) {
+        return quart(FORCED_END_REGION * BAND_SIZE + offset);
     }
 
     private static int quart(int blockX) {
@@ -127,7 +93,7 @@ class RotatingBiomeSourceBarrenTest {
         return Holder.Reference.createStandAlone(OWNER, key);
     }
 
-    /** Installs a fake api implementation: only {@code regions} are barren. */
+    /** Installs a fake api implementation: only {@code regions} are forced to the End. */
     private static void force(int... regions) {
         Set<Integer> barren = new HashSet<>();
         for (int region : regions) {

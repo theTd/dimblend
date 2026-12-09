@@ -5,6 +5,7 @@
   "minVersion": "0.8",
   "mixins": [
     "BetterCavesMasterControllerMixin",
+    "BiomeSourceCacheAccessor",
     "BlockStateRandomTickMixin",
     "ConstantHeightMixin",
     "LayerLightSectionStorageMixin",
@@ -57,6 +58,7 @@
     "BiasedToBottomHeightMixin",
     "UniformHeightMixin",
     "MobSunBurnMixin",
+    "MultiNoiseBiomeSourcePairingMixin",
     "NoiseBasedChunkGeneratorAccessor",
     "NoiseBasedChunkGeneratorMixin",
     "StructureDensityMappingMixin",

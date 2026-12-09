@@ -2,6 +2,7 @@ package dimblend.worldgen;
 
 import dimblend.DimBlendRegistries;
 import dimblend.api.WarpGateColumns;
+import java.util.function.IntPredicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.chunk.ChunkGenerator;
@@ -32,15 +33,9 @@ public final class WarpGateColumnsImpl implements WarpGateColumns.Impl {
 
     @Override
     public boolean touchesGate(ServerLevel level, AABB worldBox) {
-        if (level == null || worldBox == null || !level.dimension().equals(DimBlendRegistries.ROTATING_LEVEL)) {
-            return false;
-        }
-        ChunkGenerator generator = level.getChunkSource().getGenerator();
-        if (!(generator instanceof RotatingChunkGenerator rotating)) {
-            return false;
-        }
-        BandLayout layout = rotating.layoutOrNull();
-        if (layout == null) {
+        RotatingChunkGenerator rotating = rotatingGenerator(level);
+        BandLayout layout = rotating == null ? null : rotating.layoutOrNull();
+        if (layout == null || worldBox == null) {
             // Layout is published when the level is constructed (createState); before that no
             // gate can exist and asking for it must not throw.
             return false;
@@ -89,6 +84,46 @@ public final class WarpGateColumnsImpl implements WarpGateColumns.Impl {
                         return true;
                     }
                 }
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public boolean reachesEndExit(ServerLevel level, AABB worldBox, int originRegion) {
+        RotatingChunkGenerator rotating = rotatingGenerator(level);
+        BandLayout layout = rotating == null ? null : rotating.layoutOrNull();
+        return layout != null && worldBox != null && reachesEndExit(worldBox, originRegion, rotating.bandSize(),
+                region -> "end".equals(BandLayout.laneName(layout.delegate(region))));
+    }
+
+    private static RotatingChunkGenerator rotatingGenerator(ServerLevel level) {
+        if (level == null || !level.dimension().equals(DimBlendRegistries.ROTATING_LEVEL)) {
+            return null;
+        }
+        ChunkGenerator generator = level.getChunkSource().getGenerator();
+        return generator instanceof RotatingChunkGenerator rotating ? rotating : null;
+    }
+
+    static boolean reachesEndExit(AABB box, int originRegion, int bandSize, IntPredicate isEndLane) {
+        if (box.getXsize() <= 0.0 || !isEndLane.test(originRegion)) {
+            return false;
+        }
+
+        // A west-side approach stops with maxX at slabX. An east-side approach stops with
+        // minX at slabX + 1. Allow roundoff at the faces rather than a full block of advance.
+        int east = (int) Math.floor((box.maxX + EDGE_EPSILON) / bandSize);
+        int west = (int) Math.floor((box.minX - 1.0 - EDGE_EPSILON) / bandSize);
+        // Walk from the saved spawn band so this also detects a nest reloaded beyond the exit,
+        // even if its current band happens to be another End band.
+        for (int region = originRegion + 1; region <= east; region++) {
+            if (!isEndLane.test(region)) {
+                return true;
+            }
+        }
+        for (int region = originRegion - 1; region >= west; region--) {
+            if (!isEndLane.test(region)) {
+                return true;
             }
         }
         return false;

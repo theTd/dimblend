@@ -379,6 +379,8 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                 || mixinClassName.endsWith(".compat.create.ItemDrainGrowthBoostMixin")
                 || mixinClassName.endsWith(".compat.create.ItemDrainNetherEvaporationMixin")
                 || mixinClassName.endsWith(".compat.create.ItemDrainPipeRefillMixin")
+                || mixinClassName.endsWith(".compat.create.FluidNetworkSourceRefreshMixin")
+                || mixinClassName.endsWith(".compat.create.PipeConnectionSableSourceMixin$SourceAccessor")
                 || mixinClassName.endsWith(".compat.create.ItemDrainHudSyncMixin")
                 || mixinClassName.endsWith(".compat.create.ItemDrainGoggleMixin")
                 || mixinClassName.endsWith(".compat.create.PortableEngineAttachMixin")
@@ -412,6 +414,7 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         }
         // ---- 2026-11-25 批次新增门控（Slices 4 / 4B / 5 / 5B / 6 / 7C） ----
         if (mixinClassName.endsWith(".compat.sable.CreateGeneratorPlacementBanMixin")
+                || mixinClassName.endsWith(".compat.create.PipeConnectionSableSourceMixin")
                 || mixinClassName.endsWith(".compat.create.CreateWindmillBearingSableGuardMixin")
                 || mixinClassName.endsWith(".compat.create.CreateWaterWheelSableGuardMixin")) {
             return isLoaded("create") && isLoaded("sable");

@@ -153,6 +153,12 @@ public final class DragonCarriages {
         return ids;
     }
 
+    public static boolean isDissolvingNest(ServerLevel level, UUID id) {
+        CarRegistry.Car record = CarRegistry.get(level).find(id);
+        return record != null && !record.removed && record.kind == CarKind.NEST
+                && record.dissolvePhase == CarRules.DISSOLVING;
+    }
+
     /**
      * Reward-wagon style dissolve (§3.3 warp gate rule): uncouple, mob-death particle burst of
      * radius 5 at the bogie's y-1 with the dissolve sound, then remove the sub-level 10 ticks later.

@@ -37,6 +37,7 @@ import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
@@ -353,18 +354,17 @@ public final class RotatingChunkGenerator extends ChunkGenerator implements Stru
     ) {
         this.ensureRuntime(structureManager.registryAccess());
         int index = this.bandIndex(chunk.getPos());
-        CompletableFuture<ChunkAccess> biomes = this.delegates.get(index).createBiomes(
+        ChunkGenerator delegate = this.delegates.get(index);
+        CompletableFuture<ChunkAccess> biomes = delegate.createBiomes(
                 this.delegateRandom(index), blender, structureManager, chunk);
-        if (!BarrenRegionGeneration.isBarrenChunk(this, chunk.getPos())) {
+        if (!RotatingBiomeSource.overlapsCorruptionWindow(chunk.getPos().getMinBlockZ())
+                || !"end".equals(BandLayout.laneName(delegate))) {
             return biomes;
         }
-        // Forced barren region: the End delegate supplied End island terrain, but its biome
-        // source also paints highlands/midlands (chorus, end-city eligible). Rewrite the whole
-        // palette to end_barrens once it has filled, before any later status reads it.
-        Holder<Biome> barren = BarrenRegionGeneration.barrenBiome(structureManager.registryAccess());
-        Climate.Sampler sampler = randomState.sampler();
+        Holder<Biome> highlands = structureManager.registryAccess().registryOrThrow(Registries.BIOME)
+                .getHolderOrThrow(Biomes.END_HIGHLANDS);
         return biomes.thenApply(filled -> {
-            BarrenRegionGeneration.fillBarrenBiome(filled, barren, sampler);
+            RotatingBiomeSource.filterEndCorruptionPalette(filled, highlands, randomState.sampler());
             return filled;
         });
     }
@@ -637,9 +637,6 @@ public final class RotatingChunkGenerator extends ChunkGenerator implements Stru
         // finished on all 3x3 chunks, so CARVERS and every feature/structure/corridor/wall/depot
         // write into center is complete; compact enclosed interior source-water marks off-thread.
         PostProcessFluidFilter.pruneEnclosedInteriorWaterMarks(level.getChunk(center.x, center.z));
-        if (BarrenRegionGeneration.isBarrenChunk(this, center)) {
-            return;
-        }
         this.delegate(center).spawnOriginalMobs(level);
     }
 
@@ -666,8 +663,7 @@ public final class RotatingChunkGenerator extends ChunkGenerator implements Stru
         // Overlap-only and out-of-zone origins still generate; dropBlockedStarts
         // is the AABB spillover net (corridor Z and walled-boundary X).
         ChunkPos pos = chunk.getPos();
-        if (!BarrenRegionGeneration.isBarrenChunk(this, pos)
-                && !OakTrackCorridor.originFullyInsideNoStructureZone(pos.z)
+        if (!OakTrackCorridor.originFullyInsideNoStructureZone(pos.z)
                 && !RegionBoundaryNoStructureZone.originFullyInside(this, pos)) {
             int index = this.bandIndex(pos);
             StructureNoiseSetup.run(() -> this.delegates.get(index).createStructures(
@@ -681,14 +677,8 @@ public final class RotatingChunkGenerator extends ChunkGenerator implements Stru
     public void applyBiomeDecoration(WorldGenLevel level, ChunkAccess chunk, StructureManager structures) {
         this.ensureRuntimeFromLevel(level);
         ChunkPos pos = chunk.getPos();
-        // A barren region runs no delegate decoration: that pass is also where vanilla places
-        // structure pieces (ChunkGenerator.java:337-347, structures.startsForStructure) and every
-        // biome feature, both of which the chase terrain must not have. Everything dimblend writes
-        // for the corridor below is independent of the delegate and still runs.
-        if (!BarrenRegionGeneration.isBarrenChunk(this, pos)) {
-            int index = this.bandIndex(pos);
-            this.delegates.get(index).applyBiomeDecoration(level, chunk, structures);
-        }
+        int index = this.bandIndex(pos);
+        this.delegates.get(index).applyBiomeDecoration(level, chunk, structures);
         OakTrackCorridor.place(level, chunk);
         OakTrackCorridor.placeLoadedVaultNeighbors(level, chunk.getPos());
         // After the corridor: the wall/gate overwrites boundary columns (track, roadbed).
@@ -703,9 +693,6 @@ public final class RotatingChunkGenerator extends ChunkGenerator implements Stru
     @Override
     public void createReferences(WorldGenLevel level, StructureManager structures, ChunkAccess chunk) {
         this.ensureRuntimeFromLevel(level);
-        if (BarrenRegionGeneration.isBarrenChunk(this, chunk.getPos())) {
-            return;
-        }
         int index = this.bandIndex(chunk.getPos());
         this.delegates.get(index).createReferences(level, structures, chunk);
     }

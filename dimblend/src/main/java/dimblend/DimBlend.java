@@ -29,6 +29,7 @@ import dimblend.time.TimeLockPayload;
 import dimblend.weather.ServerGlobalWeatherLock;
 import dimblend.worldgen.ChunkGenMonitor;
 import dimblend.worldgen.CorridorLavaOriginals;
+import dimblend.worldgen.OverworldBiomeSourcePairing;
 import dimblend.worldgen.PregenConfig;
 import dimblend.worldgen.PregenController;
 import dimblend.worldgen.RegionBoundaryWallProtector;
@@ -95,6 +96,7 @@ public final class DimBlend {
         if (FMLEnvironment.dist == Dist.CLIENT) {
             dimblend.client.DimBlendClient.register(modBus);
         }
+        NeoForge.EVENT_BUS.addListener(EventPriority.HIGH, OverworldBiomeSourcePairing::onServerAboutToStart);
         NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, TerraBlenderRotatingCompat::onServerAboutToStart);
         NeoForge.EVENT_BUS.addListener(CreateTrackGraphCompat::onChunkLoad);
         NeoForge.EVENT_BUS.addListener(CreateTrackGraphCompat::onServerTick);
