@@ -8,8 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.server.Bootstrap;
-import net.minecraft.world.SimpleContainer;
-import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
@@ -74,7 +72,6 @@ class WaterBoundaryTest {
         CustomData.update(DataComponents.CUSTOM_DATA, bottle, tag -> tag.putInt("Purity", 0));
         assertTrue(WaterItems.dirty(bucket));
         assertTrue(WaterItems.dirty(bottle));
-        assertFalse(WaterItems.allows(new Slot(new SimpleContainer(1), 0, 0, 0), bucket));
 
         var poison = PotionContents.createItemStack(Items.POTION, Potions.POISON);
         CustomData.update(DataComponents.CUSTOM_DATA, poison, tag -> tag.putInt("Purity", 0));
@@ -84,17 +81,42 @@ class WaterBoundaryTest {
     }
 
     @Test
-    void automatedInsertReturnsTheEntireDirtyStackAndLegacyContentsCanBeRemoved() {
-        var dirty = new ItemStack(Items.WATER_BUCKET);
-        CustomData.update(DataComponents.CUSTOM_DATA, dirty, tag -> tag.putInt("Purity", 0));
+    void automationRejectsDirtyInsertionAndExtractionWithoutChangingTheSlot() {
+        var bucket = new ItemStack(Items.WATER_BUCKET);
+        var bottle = PotionContents.createItemStack(Items.POTION, Potions.WATER);
         var raw = new ItemStackHandler(1);
         var automation = AutomationItems.guard(raw);
-        assertSame(dirty, automation.insertItem(0, dirty, true));
-        assertSame(dirty, automation.insertItem(0, dirty, false));
+        for (var dirty : new ItemStack[]{bucket, bottle}) {
+            CustomData.update(DataComponents.CUSTOM_DATA, dirty, tag -> tag.putInt("Purity", 0));
+            assertFalse(automation.isItemValid(0, dirty));
+            assertSame(dirty, automation.insertItem(0, dirty, true));
+            assertSame(dirty, automation.insertItem(0, dirty, false));
+            assertTrue(raw.getStackInSlot(0).isEmpty());
+            raw.setStackInSlot(0, dirty);
+            assertTrue(automation.extractItem(0, 1, true).isEmpty());
+            assertTrue(automation.extractItem(0, 1, false).isEmpty());
+            assertTrue(ItemStack.matches(dirty, raw.extractItem(0, 1, false)));
+        }
+
+        var clean = new ItemStack(Items.WATER_BUCKET);
+        CustomData.update(DataComponents.CUSTOM_DATA, clean, tag -> tag.putInt("Purity", 3));
+        assertTrue(automation.isItemValid(0, clean));
+        assertTrue(automation.insertItem(0, clean, false).isEmpty());
+        assertTrue(ItemStack.matches(clean, automation.extractItem(0, 1, true)));
+        assertTrue(ItemStack.matches(clean, automation.extractItem(0, 1, false)));
         assertTrue(raw.getStackInSlot(0).isEmpty());
-        raw.setStackInSlot(0, dirty);
-        assertTrue(WaterItems.dirty(automation.extractItem(0, 1, false)));
-        assertTrue(raw.getStackInSlot(0).isEmpty());
+    }
+
+    @Test
+    void tankKeepsCleanWaterWhenDirtyWaterIsOffered() {
+        var tank = new FluidTank(1_000);
+        var storage = WaterFluids.storage(tank);
+        assertEquals(250, storage.fill(water(2, 250), FluidAction.EXECUTE));
+        for (var action : FluidAction.values()) {
+            assertEquals(0, storage.fill(water(0, 250), action));
+        }
+        assertEquals(250, tank.getFluidAmount());
+        assertEquals(2, WaterFluids.purity(tank.getFluid()));
     }
 
     private static FluidStack water(int purity, int amount) {

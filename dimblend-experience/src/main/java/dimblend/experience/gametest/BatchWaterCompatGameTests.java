@@ -10,12 +10,33 @@ import com.mikoalopex.createfirefightingadd.content.fluids.nozzle.BucketControll
 import com.mikoalopex.createfirefightingadd.content.fluids.water_intake.WaterIntakeBlockEntity;
 import dev.minhnh.yetanotherthirst.core.block.FilterFrameBlockEntity;
 import dev.minhnh.yetanotherthirst.core.item.FilterCoreItem;
+import dimblend.carwash.server.ChassisWashing;
+import dimblend.experience.compat.dirtywater.DirtyWaterFeedback;
 import dimblend.experience.compat.water.WaterFluids;
-import net.minecraft.world.SimpleContainer;
+import dimblend.experience.compat.water.WaterInteractionEvents;
+import dimblend.experience.compat.water.WaterRules;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import com.mojang.authlib.GameProfile;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.server.level.ClientInformation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.vehicle.MinecartHopper;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.entity.DispenserBlockEntity;
+import net.minecraft.world.level.block.entity.HopperBlockEntity;
+import net.minecraft.world.phys.AABB;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent.RightClickBlock;
 import com.adonis.fluid.block.CopperSink.CopperSinkBlockEntity;
 import com.adonis.fluid.block.CopperTap.CopperTapBlock;
 import com.adonis.fluid.block.CopperTap.CopperTapBlockEntity;
@@ -27,8 +48,14 @@ import com.simibubi.create.AllItems;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.AllFluids;
 import com.simibubi.create.content.fluids.spout.FillingBySpout;
+import com.simibubi.create.content.kinetics.belt.transport.TransportedItemStack;
 import com.simibubi.create.content.kinetics.mixer.MixingRecipe;
 import com.simibubi.create.content.kinetics.motor.CreativeMotorBlockEntity;
+import com.simibubi.create.content.logistics.box.PackageItem;
+import com.simibubi.create.content.logistics.depot.DepotBehaviour;
+import com.simibubi.create.content.logistics.depot.EjectorBlockEntity;
+import com.simibubi.create.content.logistics.packager.PackagerBlock;
+import com.simibubi.create.content.logistics.packager.PackagerBlockEntity;
 import com.simibubi.create.content.processing.basin.BasinBlockEntity;
 import com.simibubi.create.content.processing.basin.BasinRecipe;
 import com.simibubi.create.content.processing.burner.BlazeBurnerBlock;
@@ -609,29 +636,306 @@ public final class BatchWaterCompatGameTests {
         });
     }
 
-    /** fill 闸门：显式 0 只许工业，untagged 可进空盆/药水盆，1/2/3 一律放行，越界不 clamp。 */
     @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
-    public static void dirtyItemsStayInPlayerStorageAndLegacyWaterCanBeRemoved(GameTestHelper helper) {
+    public static void playerCanStoreDirtyWaterButAutomationCannotMoveIt(GameTestHelper helper) {
         var player = helper.makeMockPlayer(GameType.SURVIVAL);
-        var chest = new SimpleContainer(27);
+        helper.setBlock(MID, Blocks.HOPPER);
+        helper.setBlock(MID.above(), Blocks.CHEST);
+        var level = helper.getLevel();
+        var chestPos = helper.absolutePos(MID.above());
+        var chest = (ChestBlockEntity) level.getBlockEntity(chestPos);
+        var hopper = (HopperBlockEntity) helper.getBlockEntity(MID);
         var menu = ChestMenu.threeRows(0, player.getInventory(), chest);
         ItemStack dirtyBottle = purityWaterBottle(0);
 
         menu.setCarried(dirtyBottle.copy());
         menu.clicked(0, 0, ClickType.PICKUP, player);
-        helper.assertTrue(chest.getItem(0).isEmpty() && ItemStack.matches(menu.getCarried(), dirtyBottle),
-                "a rejected click must keep the dirty bottle on the cursor");
-        menu.setCarried(ItemStack.EMPTY);
-        player.getInventory().setItem(0, dirtyBottle.copy());
-        menu.clicked(0, 0, ClickType.SWAP, player);
-        helper.assertTrue(chest.getItem(0).isEmpty() && ItemStack.matches(player.getInventory().getItem(0), dirtyBottle),
-                "a rejected hotbar swap must leave the source and destination unchanged");
+        helper.assertTrue(ItemStack.matches(chest.getItem(0), dirtyBottle) && menu.getCarried().isEmpty(),
+                "a player can put a dirty bottle into a chest");
+        player.getInventory().setItem(0, dirtyWaterBucket());
+        menu.clicked(1, 0, ClickType.SWAP, player);
+        assertItemPurity(helper, chest.getItem(1), 0, "dirty bucket swapped into a chest");
 
-        chest.setItem(0, dirtyBottle.copy());
+        var automation = level.getCapability(Capabilities.ItemHandler.BLOCK, chestPos, Direction.DOWN);
+        helper.assertTrue(automation != null, "chest must expose the automated item capability");
+        for (boolean simulate : new boolean[]{true, false}) {
+            helper.assertTrue(automation.extractItem(0, 1, simulate).isEmpty(), "automated extraction must fail");
+            helper.assertTrue(automation.extractItem(1, 1, simulate).isEmpty(), "automated bucket extraction must fail");
+            helper.assertTrue(ItemStack.matches(automation.insertItem(2, dirtyBottle, simulate), dirtyBottle),
+                    "automated insertion must return the entire bottle");
+        }
+        helper.assertTrue(!automation.isItemValid(2, dirtyBottle), "automation must reject dirty water in its validity probe");
+        helper.assertTrue(!HopperBlockEntity.suckInItems(level, hopper) && hopper.isEmpty(),
+                "the hopper must not move either dirty stack out of the chest");
+        chest.setItem(2, new ItemStack(Items.STICK));
+        helper.assertTrue(HopperBlockEntity.suckInItems(level, hopper) && hopper.getItem(0).is(Items.STICK),
+                "a clean stack can still be extracted past the dirty stacks");
+
         menu.clicked(0, 0, ClickType.QUICK_MOVE, player);
-        helper.assertTrue(chest.getItem(0).isEmpty(), "legacy dirty water must shift out of the chest");
-        helper.assertTrue(player.getInventory().contains(dirtyBottle), "the player must retain legacy dirty water");
+        helper.assertTrue(chest.getItem(0).isEmpty() && player.getInventory().contains(dirtyBottle),
+                "the player can shift-click the dirty bottle back out");
         helper.succeed();
+    }
+
+    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
+    public static void dirtyItemsStayInDispenserAndDropper(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(MID);
+        for (Block block : new Block[]{Blocks.DISPENSER, Blocks.DROPPER}) {
+            var state = block.defaultBlockState().setValue(BlockStateProperties.FACING, Direction.UP);
+            helper.setBlock(MID, state);
+            var machine = (DispenserBlockEntity) level.getBlockEntity(pos);
+            machine.setItem(0, dirtyWaterBucket());
+            machine.setItem(1, purityWaterBottle(0));
+            helper.assertTrue(machine.getRandomSlot(level.random) == -1, "dirty stacks must never be selected");
+            state.tick(level, pos, level.random);
+            helper.assertTrue(machine.getItem(0).is(Items.WATER_BUCKET) && machine.getItem(1).is(Items.POTION),
+                    "both dirty stacks must stay in the machine after firing");
+            helper.assertTrue(level.getFluidState(pos.above()).isEmpty(), "a dirty bucket must not be dispensed");
+            var output = new AABB(pos).inflate(1);
+            helper.assertTrue(level.getEntitiesOfClass(ItemEntity.class, output).isEmpty(),
+                    "a dirty stack must not be ejected");
+
+            machine.setItem(2, new ItemStack(Items.STICK));
+            state.tick(level, pos, level.random);
+            var ejected = level.getEntitiesOfClass(ItemEntity.class, output);
+            helper.assertTrue(machine.getItem(2).isEmpty() && ejected.size() == 1 && ejected.getFirst().getItem().is(Items.STICK),
+                    "a clean stack must still be ejected");
+            ejected.getFirst().discard();
+            // Replacing the machine drops its inventory and would contaminate the next output check.
+            machine.clearContent();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
+    public static void droppedDirtyWaterStaysAvailableToThePlayer(GameTestHelper helper) {
+        helper.setBlock(MID, Blocks.HOPPER);
+        var level = helper.getLevel();
+        var hopper = (HopperBlockEntity) helper.getBlockEntity(MID);
+        var pos = helper.absolutePos(MID);
+        var drop = new ItemEntity(level, pos.getX() + 0.5, pos.getY() + 1.05, pos.getZ() + 0.5, dirtyWaterBucket());
+        drop.setNoPickUpDelay();
+        level.addFreshEntity(drop);
+        helper.assertTrue(!HopperBlockEntity.suckInItems(level, hopper) && hopper.isEmpty() && drop.isAlive(),
+                "the hopper must leave a dropped dirty bucket on the ground");
+
+        var cart = new MinecartHopper(level, drop.getX(), drop.getY(), drop.getZ());
+        helper.assertTrue(!cart.suckInItems() && cart.isEmpty() && drop.isAlive(),
+                "the hopper minecart must leave the same dirty bucket on the ground");
+        var player = helper.makeMockPlayer(GameType.SURVIVAL);
+        drop.playerTouch(player);
+        helper.assertTrue(!drop.isAlive() && player.getInventory().contains(dirtyWaterBucket()),
+                "the player can pick up the bucket directly");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
+    public static void weightedEjectorLeavesDirtyWaterOnItsDepot(GameTestHelper helper)
+            throws ReflectiveOperationException {
+        helper.setBlock(MID, AllBlocks.WEIGHTED_EJECTOR.get());
+        var ejector = (EjectorBlockEntity) helper.getBlockEntity(MID);
+        var depot = ejector.getBehaviour(DepotBehaviour.TYPE);
+        Method launch = EjectorBlockEntity.class.getDeclaredMethod("launchItems");
+        launch.setAccessible(true);
+
+        ItemStack dirty = dirtyWaterBucket();
+        depot.setCenteredHeldItem(new TransportedItemStack(dirty.copy()));
+        launch.invoke(ejector);
+        helper.assertTrue(ItemStack.matches(depot.getHeldItemStack(), dirty),
+                "a dirty bucket placed directly on the depot must survive an activation");
+
+        depot.setCenteredHeldItem(new TransportedItemStack(new ItemStack(Items.STICK)));
+        launch.invoke(ejector);
+        helper.assertTrue(depot.getHeldItemStack().isEmpty(), "the same setup must launch a clean item");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
+    public static void packagerRefusesToUnpackDirtyWater(GameTestHelper helper) {
+        var behind = MID.relative(Direction.EAST);
+        helper.setBlock(behind, Blocks.CHEST);
+        helper.setBlock(MID, AllBlocks.PACKAGER.getDefaultState()
+                .setValue(PackagerBlock.FACING, Direction.WEST));
+        var packager = (PackagerBlockEntity) helper.getBlockEntity(MID);
+        var dirty = PackageItem.containing(List.of(new ItemStack(Items.STICK), dirtyWaterBucket()));
+        helper.assertTrue(!packager.unwrapBox(dirty, true), "the package must fail its simulated unpack");
+        helper.assertTrue(!packager.unwrapBox(dirty, false), "the dirty package must remain intact");
+        var chest = (ChestBlockEntity) helper.getBlockEntity(behind);
+        helper.assertTrue(chest.isEmpty(), "reject the entire package before transferring any of its contents");
+        var clean = PackageItem.containing(List.of(new ItemStack(Items.STICK)));
+        helper.assertTrue(packager.unwrapBox(clean, false) && chest.getItem(0).is(Items.STICK),
+                "the same setup must still unpack a clean package");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
+    public static void dirtyRightClicksOnlyBlockFluidTargetsInSurvival(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(MID);
+        List<String> prompts = new ArrayList<>();
+        var player = new ServerPlayer(level.getServer(), level, new GameProfile(UUID.randomUUID(), "water-test"),
+                ClientInformation.createDefault()) {
+            @Override
+            public void displayClientMessage(Component message, boolean overlay) {
+                if (overlay && message.getContents() instanceof TranslatableContents text) {
+                    prompts.add(text.getKey());
+                }
+            }
+        };
+        player.setItemInHand(InteractionHand.MAIN_HAND, dirtyWaterBucket());
+        for (Block target : new Block[]{Blocks.DIRT, Blocks.STONE, Blocks.CHEST, Blocks.CRAFTING_TABLE, Blocks.AIR,
+                AllBlocks.ITEM_DRAIN.get(), block("yet_another_thirst:filter_frame")}) {
+            helper.setBlock(MID, target);
+            var event = waterClick(player, pos);
+            WaterInteractionEvents.useBlock(event);
+            helper.assertTrue(!event.isCanceled() && prompts.isEmpty(), "click must pass on " + target);
+        }
+        for (Block target : new Block[]{Blocks.CAULDRON, AllBlocks.BASIN.get(), AllBlocks.FLUID_TANK.get(),
+                AllBlocks.CREATIVE_FLUID_TANK.get(), AllBlocks.SPOUT.get(), block("fluid:copper_sink")}) {
+            helper.setBlock(MID, target);
+            var event = waterClick(player, pos);
+            WaterInteractionEvents.useBlock(event);
+            helper.assertTrue(event.isCanceled() && event.getCancellationResult() == InteractionResult.SUCCESS
+                    && prompts.equals(List.of(DirtyWaterFeedback.MESSAGE_KEY)), "click must be consumed with one prompt on " + target);
+            prompts.clear();
+        }
+
+        var creative = helper.makeMockPlayer(GameType.CREATIVE);
+        GameType.CREATIVE.updatePlayerAbilities(creative.getAbilities());
+        creative.setItemInHand(InteractionHand.MAIN_HAND, dirtyWaterBucket());
+        helper.setBlock(MID, Blocks.CAULDRON);
+        var creativeClick = waterClick(creative, pos);
+        WaterInteractionEvents.useBlock(creativeClick);
+        helper.assertTrue(!creativeClick.isCanceled(), "creative mode bypasses the water-specific restriction");
+        helper.useBlock(MID, creative, creativeClick.getHitVec());
+        helper.assertTrue(level.getBlockState(pos).is(Blocks.WATER_CAULDRON),
+                "creative pouring must also reach the cauldron handler");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
+    public static void dirtyBucketCanPlaceWaterOnStone(GameTestHelper helper) {
+        helper.setBlock(MID, Blocks.STONE);
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(MID);
+        var player = helper.makeMockPlayer(GameType.SURVIVAL);
+        // Start the ray below the GameTest structure's barrier ceiling.
+        player.setPos(pos.getX() + 0.5, pos.getY() + 1.75 - player.getEyeHeight(), pos.getZ() + 0.5);
+        player.setXRot(90);
+        player.setItemInHand(InteractionHand.MAIN_HAND, dirtyWaterBucket());
+        var event = waterClick(player, pos);
+        WaterInteractionEvents.useBlock(event);
+        helper.assertTrue(!event.isCanceled(), "stone must let dirty water reach BucketItem.use");
+        var placed = Items.WATER_BUCKET.use(level, player, InteractionHand.MAIN_HAND);
+        helper.assertTrue(placed.getObject().is(Items.BUCKET) && level.getFluidState(pos.above()).isSource(),
+                "the dirty bucket must place a water source and return an empty bucket");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
+    public static void dirtyBucketWashesChassisWhenCarwashIsLoaded(GameTestHelper helper) {
+        if (!ModList.get().isLoaded("dimblend_carwash")) {
+            helper.succeed();
+            return;
+        }
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(MID);
+        var player = helper.makeMockPlayer(GameType.SURVIVAL);
+        helper.setBlock(MID, block("dimblend_blocks:creative_copycat_panel").defaultBlockState()
+                .setValue(BlockStateProperties.FACING, Direction.DOWN));
+        ChassisWashing.soil(level, pos);
+        helper.assertTrue(ChassisWashing.canWashArea5x5x5(level, pos), "the fixture must have a dirty chassis");
+        player.setItemInHand(InteractionHand.MAIN_HAND, dirtyWaterBucket());
+        var event = NeoForge.EVENT_BUS.post(waterClick(player, pos));
+        helper.assertTrue(event.isCanceled() && player.getMainHandItem().is(Items.BUCKET),
+                "the carwash listener must receive the click and exchange the dirty bucket");
+        helper.assertTrue(!ChassisWashing.canWashArea5x5x5(level, pos), "washing must clear the single soil increment");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
+    public static void creativeTankSetsAndClearsFromBuckets(GameTestHelper helper) {
+        helper.setBlock(MID, AllBlocks.CREATIVE_FLUID_TANK.get());
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(MID);
+        var player = helper.makeMockPlayer(GameType.SURVIVAL);
+        var tank = level.getCapability(Capabilities.FluidHandler.BLOCK, pos, null);
+        helper.assertTrue(tank != null && tank.getFluidInTank(0).isEmpty(), "the creative tank must start empty");
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.LAVA_BUCKET));
+        helper.useBlock(MID, player);
+        helper.assertTrue(tank.getFluidInTank(0).is(Fluids.LAVA), "a full bucket must configure the creative tank");
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.BUCKET));
+        helper.useBlock(MID, player);
+        helper.assertTrue(tank.getFluidInTank(0).isEmpty(), "an empty bucket must clear the creative tank");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
+    public static void hatchUsesHorizontalFacingAndPreservesTankPurity(GameTestHelper helper) {
+        if (!ModList.get().isLoaded("create_dragons_plus")) {
+            helper.succeed();
+            return;
+        }
+        var level = helper.getLevel();
+        var player = helper.makeMockPlayer(GameType.SURVIVAL);
+        var pos = helper.absolutePos(MID);
+        var target = MID.relative(Direction.EAST);
+        var tankPos = helper.absolutePos(target);
+        var hatch = block(WaterRules.FLUID_HATCH.toString()).defaultBlockState()
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST);
+        helper.assertTrue(!hatch.hasProperty(BlockStateProperties.FACING), "the hatch has a four-way facing property");
+        helper.setBlock(target, AllBlocks.FLUID_TANK.get());
+        helper.setBlock(MID, hatch);
+        player.setItemInHand(InteractionHand.MAIN_HAND, dirtyWaterBucket());
+        var event = waterClick(player, pos);
+        WaterInteractionEvents.useBlock(event);
+        helper.assertTrue(!event.isCanceled(), "dirty water is allowed through a hatch attached to a copper tank");
+        helper.useBlock(MID, player, event.getHitVec());
+        var copperTank = level.getCapability(Capabilities.FluidHandler.BLOCK, tankPos, Direction.WEST);
+        helper.assertTrue(copperTank != null && copperTank.getFluidInTank(0).getAmount() == 1000
+                && WaterFluids.dirty(copperTank.getFluidInTank(0)) && player.getMainHandItem().is(Items.BUCKET),
+                "the hatch must deposit the dirty water with its purity intact");
+
+        helper.setBlock(target, Blocks.AIR);
+        helper.setBlock(target, AllBlocks.FLUID_TANK.get());
+        helper.setBlock(MID, hatch);
+        copperTank = level.getCapability(Capabilities.FluidHandler.BLOCK, tankPos, Direction.WEST);
+        helper.assertTrue(copperTank != null && copperTank.fill(water(2, 1000), FluidAction.EXECUTE) == 1000,
+                "the fixture must put clean water in the copper tank");
+        helper.assertTrue(WaterFluids.purity(copperTank.getFluidInTank(0)) == 2,
+                "the fixture's clean water must have purity 2 before opening the hatch");
+        player.setItemInHand(InteractionHand.MAIN_HAND, dirtyWaterBucket());
+        helper.useBlock(MID, player, event.getHitVec());
+        helper.assertTrue(player.getMainHandItem().is(Items.WATER_BUCKET)
+                && copperTank.getFluidInTank(0).getAmount() == 1000 && WaterFluids.purity(copperTank.getFluidInTank(0)) == 2,
+                "the hatch must preserve the clean tank and the dirty bucket when the fluids do not match: held="
+                        + player.getMainHandItem() + ", tank=" + copperTank.getFluidInTank(0)
+                        + ", purity=" + WaterFluids.purity(copperTank.getFluidInTank(0)));
+
+        helper.setBlock(target, AllBlocks.CREATIVE_FLUID_TANK.get());
+        helper.setBlock(MID, hatch);
+        event = waterClick(player, pos);
+        WaterInteractionEvents.useBlock(event);
+        helper.assertTrue(!event.isCanceled(), "a creative tank is a valid hatch destination");
+        helper.useBlock(MID, player, event.getHitVec());
+        helper.assertTrue(player.getMainHandItem().is(Items.WATER_BUCKET), "Create keeps the bucket at a creative tank");
+
+        helper.setBlock(target, block("fluid:copper_sink"));
+        helper.setBlock(MID, hatch);
+        event = waterClick(player, pos);
+        WaterInteractionEvents.useBlock(event);
+        helper.assertTrue(event.isCanceled(), "a hatch attached to a disallowed tank must reject dirty water");
+        helper.succeed();
+    }
+
+    private static RightClickBlock waterClick(Player player, BlockPos pos) {
+        return new RightClickBlock(player, InteractionHand.MAIN_HAND, pos,
+                new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false));
+    }
+
+    private static ItemStack dirtyWaterBucket() {
+        return WaterPurity.addPurity(new ItemStack(Items.WATER_BUCKET), 0);
     }
 
     @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)

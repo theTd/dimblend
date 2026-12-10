@@ -1,0 +1,22 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "createdieselgenerators"
+    }
+  ],
+  "type": "dimblend_experience:lighter_skin",
+  "category": "misc",
+  "skin": "soul",
+  "ingredients": [
+    {
+      "item": "createdieselgenerators:lighter"
+    },
+    {
+      "item": "minecraft:soul_sand"
+    }
+  ],
+  "result": {
+    "id": "createdieselgenerators:lighter"
+  }
+}

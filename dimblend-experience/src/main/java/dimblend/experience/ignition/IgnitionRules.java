@@ -1,6 +1,9 @@
 package dimblend.experience.ignition;
 
 public final class IgnitionRules {
+    public static final float MIN_EXPLOSION_RADIUS = 0.25F;
+    public static final float MAX_EXPLOSION_RADIUS = 32.0F;
+
     private IgnitionRules() {}
 
     public static int flintCost(int damage, boolean infiniteMaterials) {
@@ -19,8 +22,8 @@ public final class IgnitionRules {
         if (amountMb <= 0 || !(burnerStrength > 0.0F)) {
             return 0.0F;
         }
-        float radius = 4.0F * (amountMb / 4000.0F) * burnerStrength;
-        return Math.clamp(radius, 0.25F, 16.0F);
+        float radius = 8.0F * (amountMb / 4000.0F) * burnerStrength;
+        return Math.clamp(radius, MIN_EXPLOSION_RADIUS, MAX_EXPLOSION_RADIUS);
     }
 
     public static int directFuse(float radius) {

@@ -7,6 +7,7 @@ import com.simibubi.create.content.redstone.link.LinkHandler;
 import com.simibubi.create.content.redstone.link.RedstoneLinkBlock;
 import com.simibubi.create.content.redstone.link.RedstoneLinkBlockEntity;
 import dimblend.blocks.DimBlendBlocks;
+import dimblend.blocks.compat.create.pullswitch.PullRingSwitchActiveHolds;
 import dimblend.blocks.compat.create.pullswitch.PullRingSwitchBlock;
 import dimblend.blocks.compat.create.pullswitch.PullRingSwitchBlockEntity;
 import dimblend.blocks.compat.create.pullswitch.PullRingSwitches;
@@ -114,13 +115,43 @@ public final class PullRingSwitchGameTest {
         var blockEntity = switchEntity(helper);
         Player player = helper.makeMockPlayer(GameType.SURVIVAL);
         pull(helper, player);
+        // The vanilla client repeats the click every 4 ticks while the key is down; the server-side keep-alive must
+        // ride that cadence without ever restarting the one-second window.
         for (int tick = 4; tick <= 28; tick += 4) {
             helper.runAfterDelay(tick, () -> pull(helper, player));
         }
-        helper.runAfterDelay(37, () ->
-                helper.assertTrue(blockEntity.getTransmittedSignal() == 15, "The held signal lost its 10-tick tail"));
-        helper.runAfterDelay(38, () -> {
-            helper.assertTrue(blockEntity.getTransmittedSignal() == 0, "The held signal outlasted its repeat tail");
+        // Letting go at 29 must end the hold exactly 0.2s later, not 10 ticks later.
+        helper.runAfterDelay(29, () -> PullRingSwitchActiveHolds.releaseAll(player.getUUID()));
+        helper.runAfterDelay(32, () ->
+                helper.assertTrue(blockEntity.getTransmittedSignal() == 15, "The release cut the signal before its 4-tick tail"));
+        helper.runAfterDelay(33, () -> {
+            helper.assertTrue(blockEntity.getTransmittedSignal() == 0, "The held signal outlasted the 0.2s release tail");
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "empty_3x3", templateNamespace = DimBlendBlocks.MODID)
+    public static void pullRingTapKeepsItsFullSecondWhenReleasedImmediately(GameTestHelper helper) {
+        placeSwitch(helper);
+        var blockEntity = switchEntity(helper);
+        Player player = helper.makeMockPlayer(GameType.SURVIVAL);
+        pull(helper, player);
+        helper.assertTrue(PullRingSwitchActiveHolds.isTracking(player.getUUID()),
+                "A pull must leave an index entry for the release packet to find");
+        // A tap is released one tick later in real play; the release may not truncate the one-second floor.
+        helper.runAfterDelay(1, () -> {
+            helper.assertTrue(PullRingSwitchActiveHolds.isTracking(player.getUUID()),
+                    "The held ring left the index before the release was even sent");
+            PullRingSwitchActiveHolds.releaseAll(player.getUUID());
+            // Prove the release really detached the static index instead of passing through without doing anything;
+            // a silently skipped release would still satisfy the signal assertions below.
+            helper.assertFalse(PullRingSwitchActiveHolds.isTracking(player.getUUID()),
+                    "Releasing did not detach the player's hold from the static index");
+        });
+        helper.runAfterDelay(19, () ->
+                helper.assertTrue(blockEntity.getTransmittedSignal() == 15, "The release truncated the tap's 1.0s floor"));
+        helper.runAfterDelay(20, () -> {
+            helper.assertTrue(blockEntity.getTransmittedSignal() == 0, "The tap outlasted its 1.0s floor");
             helper.succeed();
         });
     }

@@ -1,16 +1,18 @@
 package dimblend.experience.mixin.compat.water;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
-import dimblend.experience.compat.water.WaterFluids;
 import dimblend.experience.compat.water.AutomationItems;
-import net.neoforged.neoforge.items.IItemHandler;
+import dimblend.experience.compat.water.WaterFluids;
+import dimblend.experience.compat.water.WaterRules;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.capabilities.BlockCapability;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
+import net.neoforged.neoforge.items.IItemHandler;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
@@ -27,6 +29,10 @@ public abstract class BlockCapabilityWaterMixin {
             return result;
         }
         BlockState target = state == null ? level.getBlockState(pos) : state;
-        return WaterFluids.isWaterSource(WaterFluids.blockId(target)) ? result : WaterFluids.storage(handler);
+        ResourceLocation block = WaterFluids.blockId(target);
+        // Create checks for CreativeSmartFluidTank before setting or clearing its fluid from a bucket.
+        // Wrapping the capability would hide that runtime type and disable both interactions.
+        return WaterRules.CREATIVE_TANK.equals(block) || WaterFluids.isWaterSource(block)
+                ? result : WaterFluids.storage(handler);
     }
 }

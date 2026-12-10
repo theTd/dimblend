@@ -58,6 +58,10 @@ public final class WaterFluids {
         return handler instanceof StorageHandler ? handler : STORAGE_HANDLERS.computeIfAbsent(handler, StorageHandler::new);
     }
 
+    public static IFluidHandler unwrapForBasinFill(IFluidHandler handler) {
+        return handler instanceof StorageHandler storage ? storage.delegate() : handler;
+    }
+
     public static FluidStack drainStorage(IFluidHandler handler, int amount, FluidAction action) {
         if (amount <= 0) {
             return FluidStack.EMPTY;

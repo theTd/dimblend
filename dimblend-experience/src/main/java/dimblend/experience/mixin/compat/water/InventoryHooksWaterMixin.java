@@ -24,11 +24,14 @@ public abstract class InventoryHooksWaterMixin {
     }
 
     @WrapOperation(method = "lambda$extractHook$0", at = @At(value = "INVOKE",
-            target = "Lnet/neoforged/neoforge/items/IItemHandler;extractItem(IIZ)Lnet/minecraft/world/item/ItemStack;",
-            ordinal = 0), require = 1, allow = 1)
+            target = "Lnet/neoforged/neoforge/items/IItemHandler;extractItem(IIZ)Lnet/minecraft/world/item/ItemStack;"),
+            require = 2, allow = 2)
     private static ItemStack dimblend$rejectHopperExtraction(IItemHandler inventory, int slot, int amount,
             boolean simulate, Operation<ItemStack> original) {
+        if (WaterItems.dirty(inventory.getStackInSlot(slot))) {
+            return ItemStack.EMPTY;
+        }
         ItemStack stack = original.call(inventory, slot, amount, simulate);
-        return WaterItems.dirty(stack) ? ItemStack.EMPTY : stack;
+        return simulate && WaterItems.dirty(stack) ? ItemStack.EMPTY : stack;
     }
 }

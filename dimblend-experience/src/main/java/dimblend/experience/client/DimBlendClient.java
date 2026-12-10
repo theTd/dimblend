@@ -1,6 +1,7 @@
 package dimblend.experience.client;
 
 import dimblend.experience.DimBlend;
+import dimblend.experience.client.cdg.LighterDynamicLight;
 import dimblend.experience.chassis.ChassisEvents;
 import dimblend.experience.chassis.ChassisNetwork;
 import dimblend.experience.chassis.ChassisSelection;
@@ -75,6 +76,9 @@ public final class DimBlendClient {
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(CameraTooltips::onItemTooltip));
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(NvgTooltips::onItemTooltip));
         if (net.neoforged.fml.ModList.get().isLoaded("createdieselgenerators")) {
+            if (net.neoforged.fml.ModList.get().isLoaded("sodiumdynamiclights")) {
+                event.enqueueWork(LighterDynamicLight::register);
+            }
             event.enqueueWork(() -> {
                 NeoForge.EVENT_BUS.addListener(
                         dimblend.experience.client.cdg.OilScannerChunkBorderRenderer::onRenderLevelStage);

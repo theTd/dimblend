@@ -21,6 +21,9 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                 return isLoaded("kaleidoscope_grilling") && isLoaded("touhou_little_maid")
                         && classPresent(targetClassName);
             }
+            if (name.equals("LighterRenameTooltipMixin")) {
+                return isLoaded("createdieselgenerators") && isLoaded("create") && classPresent(targetClassName);
+            }
             String optionalMod = switch (name) {
                     case "WetlandBrazierLighterMixin" -> "wetland_whimsy";
                     case "CreteorLighterMixin" -> "eternal_starlight";
@@ -36,6 +39,7 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                     case "LowHeatedBurnerLighterMixin" -> "createlowheated";
                     case "SprayIgnitionMixin" -> "createfirefightingadd";
                     case "LighterItemParityMixin", "CreeperLighterMixin", "CanisterBlockIgnitionMixin", "CanisterTntRendererMixin" -> "createdieselgenerators";
+                    case "LighterSkinRendererMixin" -> "createdieselgenerators";
                     default -> null;
             };
             return optionalMod == null || isLoaded(optionalMod) && classPresent(targetClassName);
@@ -614,7 +618,8 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             if (!isLoaded("yet_another_thirst") || !classPresent(targetClassName)) {
                 return false;
             }
-            if (mixinClassName.endsWith(".GoggleWaterOverlayMixin")) {
+            if (targetClassName.startsWith("com.simibubi.create.")
+                    || mixinClassName.endsWith(".GoggleWaterOverlayMixin")) {
                 return isLoaded("create");
             }
             return true;
