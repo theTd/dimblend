@@ -19,7 +19,11 @@ public final class ItemDrainOcclusion {
     }
 
     public static boolean allowsGrowthBoost(boolean nether, boolean occluded) {
-        return ItemDrainNetherHeat.growthBoostAllowed(nether) && !occluded;
+        return allowsGrowthBoost(nether, false, occluded);
+    }
+
+    public static boolean allowsGrowthBoost(boolean nether, boolean voidRegion, boolean occluded) {
+        return ItemDrainNetherHeat.growthBoostAllowed(nether) && !voidRegion && !occluded;
     }
 
     private ItemDrainOcclusion() {

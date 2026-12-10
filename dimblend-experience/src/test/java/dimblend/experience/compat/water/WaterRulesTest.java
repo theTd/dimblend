@@ -66,12 +66,6 @@ class WaterRulesTest {
         assertFalse(WaterRules.saturated(10, 11, 100, true));
     }
 
-    @Test
-    void clogPowersRedstoneAtFullStrength() {
-        assertEquals(15, WaterRules.filterSignal(true));
-        assertEquals(0, WaterRules.filterSignal(false));
-    }
-
     private static ResourceLocation id(String name) {
         return ResourceLocation.parse(name);
     }

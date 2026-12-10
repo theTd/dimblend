@@ -8,6 +8,8 @@ import com.simibubi.create.content.kinetics.mixer.MechanicalMixerBlockEntity;
 import com.simibubi.create.content.fluids.potion.PotionMixingRecipes;
 import com.mikoalopex.createfirefightingadd.content.fluids.nozzle.BucketControllerBlockEntity;
 import com.mikoalopex.createfirefightingadd.content.fluids.water_intake.WaterIntakeBlockEntity;
+import dev.minhnh.yetanotherthirst.core.block.AbstractFilterFrameBlock;
+import dev.minhnh.yetanotherthirst.core.block.FilterCoreType;
 import dev.minhnh.yetanotherthirst.core.block.FilterFrameBlockEntity;
 import dev.minhnh.yetanotherthirst.core.item.FilterCoreItem;
 import dimblend.carwash.server.ChassisWashing;
@@ -955,7 +957,7 @@ public final class BatchWaterCompatGameTests {
     }
 
     @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
-    public static void filterTreatsUntaggedInputAsDirtyAndClogPowersEveryFace(GameTestHelper helper) {
+    public static void filterTreatsUntaggedInputAsDirtyAndClogsWithoutPower(GameTestHelper helper) {
         helper.setBlock(MID, block("yet_another_thirst:filter_frame"));
         var filter = (FilterFrameBlockEntity) helper.getBlockEntity(MID);
         ItemStack core = BuiltInRegistries.ITEM.get(ResourceLocation.parse("yet_another_thirst:fabric_filter_core"))
@@ -972,13 +974,15 @@ public final class BatchWaterCompatGameTests {
         helper.assertTrue(WaterFluids.purity(filter.getOutputTank().getFluid()) == 1, "untagged input must filter to purity 1");
         helper.assertTrue(FilterCoreItem.readLifespan(filter.getFilterCore(), 80) == 40,
                 "ten mB of purity zero must consume forty lifespan");
-        helper.assertTrue(level.getBlockState(pos).isSignalSource(), "redstone must stay connected to an unclogged frame");
-        helper.assertTrue(level.getBlockState(pos).getSignal(level, pos, Direction.UP) == 0, "unclogged output must be zero");
+        helper.assertFalse(level.getBlockState(pos).isSignalSource(), "an unclogged frame must use native redstone behavior");
 
         FilterFrameBlockEntity.tick(level, pos, level.getBlockState(pos), filter);
+        var clogged = level.getBlockState(pos);
+        helper.assertTrue(clogged.getValue(AbstractFilterFrameBlock.CORE_TYPE) == FilterCoreType.CLOGGED_FABRIC,
+                "the exhausted fabric core must clog");
+        helper.assertFalse(clogged.isSignalSource(), "a clogged frame must use native redstone behavior");
         for (Direction side : Direction.values()) {
-            helper.assertTrue(level.getBlockState(pos).getSignal(level, pos, side) == 15,
-                    "clogged frame must power " + side);
+            helper.assertTrue(clogged.getSignal(level, pos, side) == 0, "clogged frame must emit zero power toward " + side);
         }
         helper.succeed();
     }

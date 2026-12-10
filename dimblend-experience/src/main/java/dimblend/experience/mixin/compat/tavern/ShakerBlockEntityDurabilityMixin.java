@@ -4,12 +4,16 @@ import com.github.ysbbbbbb.kaleidoscopetavern.blockentity.mixology.ShakerBlockEn
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
+import dimblend.experience.compat.tavern.ShakerPotionRules;
 import dimblend.experience.compat.tavern.WineDurability;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Shaker ingredient path: inserting a bottle spends one of its four uses and does <b>not</b> hand
@@ -39,6 +43,17 @@ public abstract class ShakerBlockEntityDurabilityMixin {
 
     private static final String ADD_INGREDIENT =
             "addIngredient(Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/entity/LivingEntity;)Z";
+
+    @Inject(method = ADD_INGREDIENT, at = @At("HEAD"), cancellable = true,
+            remap = false, require = 1, allow = 1)
+    private void dimblend$rejectPotion(ItemStack stack, LivingEntity entity, CallbackInfoReturnable<Boolean> cir) {
+        if (ShakerPotionRules.isBlockedPotion(stack)) {
+            if (entity instanceof Player player && !player.level().isClientSide()) {
+                player.displayClientMessage(Component.translatable("message.dimblend_experience.shaker.potion_blocked"), true);
+            }
+            cir.setReturnValue(false);
+        }
+    }
 
     /** The cup always receives a full bottle: {@code copyWithCount(1)} result gets damage 0. */
     @WrapOperation(

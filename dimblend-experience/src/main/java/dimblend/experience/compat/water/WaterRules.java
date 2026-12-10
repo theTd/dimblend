@@ -49,10 +49,6 @@ public final class WaterRules {
         return !clogged && filtered == FILTER_SPEED && theoreticalSupply > FILTER_SPEED && outputSpace > 0;
     }
 
-    public static int filterSignal(boolean clogged) {
-        return clogged ? 15 : 0;
-    }
-
     private WaterRules() {
     }
 }

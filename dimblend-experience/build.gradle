@@ -297,7 +297,7 @@ dependencies {
     // Kaleidoscope Tavern 提升进 dev 运行（默认为 compileOnly；batch1204GameTestModsDir
     // 的整合包夹具不含 tavern，两个属性可叠加）。世界名酒仍按整合包 jar 提供。
     // 用法：./gradlew :dimblend-experience:runGameTestServer -PwithTavern
-    if (project.hasProperty('withTavern')) {
+    if (project.hasProperty('withTavern') || project.hasProperty('withBatchCompat')) {
         localRuntime "maven.modrinth:kaleidoscopetavern:W9ILsQt7"
     }
     // Exercise the optional DnDecor state mixin against an explicitly supplied mod jar.
@@ -399,6 +399,15 @@ dependencies {
 if (project.hasProperty('withBatchCompat') || project.hasProperty('withLinkedTransmitter')
         || project.hasProperty('withBatch1203Experience')) {
     neoForge.runs.gameTestServer.systemProperty 'neoforge.enabledGameTestNamespaces', 'dimblend_compat_batch'
+}
+if (project.hasProperty('withBatchCompat') && !project.hasProperty('withChassis')
+        && !project.hasProperty('withSupplement')) {
+    // GameTestServer loads dimensions from minecraft:flat. Keep this void fixture out of the jar.
+    def grapeVoidFixture = sourceSets.create('grapeVoidFixture')
+    neoForge.mods.named(project.mod_id) {
+        sourceSet(grapeVoidFixture)
+    }
+    neoForge.runs.gameTestServer.systemProperty 'dimblend.test.grapeVoid', 'true'
 }
 if (project.hasProperty('withSleepRest')) {
     neoForge.runs.gameTestServer.systemProperty 'neoforge.enabledGameTestNamespaces', 'dimblend_sleep'

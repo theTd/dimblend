@@ -7,6 +7,8 @@ import com.simibubi.create.content.fluids.drain.ItemDrainBlockEntity;
 
 import dimblend.experience.Config;
 import dimblend.experience.DimBlend;
+import dimblend.experience.compat.grapes.GrapeRegionRules;
+import dimblend.experience.exploration.VoidGrowthRules;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
@@ -26,7 +28,7 @@ import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction;
 
 /**
- * 分液池催熟（原版骨粉逻辑，全局功能不限维度；保湿见 {@link ItemDrainIrrigation}）。
+ * 分液池催熟（原版骨粉逻辑；保湿见 {@link ItemDrainIrrigation}）。
  *
  * <p>规则（需求口径）：存水不低于阈值（默认 200mb）时，每周期（默认 30 秒）在
  * 覆盖范围内<b>随机挑一株</b>植物走原版骨粉逻辑催熟；催熟<b>生效才扣</b>
@@ -197,6 +199,13 @@ public final class ItemDrainGrowthBoost {
                 && !(plant instanceof PinkPetalsBlock);
     }
 
+    private static boolean canBoostTarget(ServerLevel level, BlockPos pos, BlockState state, BonemealableBlock plant) {
+        return isCropCandidate(plant)
+                && !VoidGrowthRules.pausesDrainGrowth(level, pos)
+                && !GrapeRegionRules.isUnsuitable(level, pos, state)
+                && plant.isValidBonemealTarget(level, pos, state);
+    }
+
     /**
      * 在覆盖柱体（7x7 的 y 与 y+1 两层，边界数学见
      * {@link IrrigationMath#coverageCells}）内随机挑一株骨粉候选；无候选返回 null。
@@ -213,8 +222,7 @@ public final class ItemDrainGrowthBoost {
                         continue;
                     }
                     BlockState state = level.getBlockState(pos);
-                    if (state.getBlock() instanceof BonemealableBlock plant && isCropCandidate(plant)
-                            && plant.isValidBonemealTarget(level, pos, state)) {
+                    if (state.getBlock() instanceof BonemealableBlock plant && canBoostTarget(level, pos, state, plant)) {
                         candidates.add(new Target(pos, state, plant));
                     }
                 }
@@ -234,8 +242,7 @@ public final class ItemDrainGrowthBoost {
                         continue;
                     }
                     BlockState state = level.getBlockState(pos);
-                    if (state.getBlock() instanceof BonemealableBlock plant && isCropCandidate(plant)
-                            && plant.isValidBonemealTarget(level, pos, state)) {
+                    if (state.getBlock() instanceof BonemealableBlock plant && canBoostTarget(level, pos, state, plant)) {
                         return true;
                     }
                 }
