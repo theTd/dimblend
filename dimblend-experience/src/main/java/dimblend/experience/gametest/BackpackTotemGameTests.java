@@ -515,13 +515,13 @@ public final class BackpackTotemGameTests {
         return player;
     }
 
-    private static void die(GameTestHelper helper, ServerPlayer player, boolean bypassTotem) {
+    static void die(GameTestHelper helper, ServerPlayer player, boolean bypassTotem) {
         boolean hurt = player.hurt(bypassTotem ? player.damageSources().genericKill() : player.damageSources().generic(), 1000);
         helper.assertTrue(hurt, "the lethal damage must be accepted rather than blocked by fixture invulnerability");
         helper.assertTrue(player.isDeadOrDying(), "backpack protection preserves progress, never revives the player");
     }
 
-    private static ServerPlayer clonePlayer(Rules rules, ServerPlayer original, boolean keepEverything) {
+    static ServerPlayer clonePlayer(Rules rules, ServerPlayer original, boolean keepEverything) {
         var replacement = rules.newPlayer();
         replacement.restoreFrom(original, keepEverything);
         EventHooks.firePlayerRespawnEvent(replacement, keepEverything);
@@ -542,7 +542,7 @@ public final class BackpackTotemGameTests {
      * Curios 不在本模块编译依赖里（Create 的 {@code exclude} 把它踢出了编译类路径），
      * 装备/读取 charm 槽只能按类名反射。任一环节失败返回 false，让用例走 SKIP 而不是红。
      */
-    private static boolean equipIntoCharmSlot(ServerPlayer player, ItemStack stack) {
+    static boolean equipIntoCharmSlot(ServerPlayer player, ItemStack stack) {
         try {
             Object stacks = charmStacks(player);
             if (stacks == null) {
@@ -653,7 +653,7 @@ public final class BackpackTotemGameTests {
     }
 
     /** Every test restores shared world/config values, even on assertion failure. */
-    private static final class Rules implements AutoCloseable {
+    static final class Rules implements AutoCloseable {
         private final GameTestHelper helper;
         private final boolean keep;
         private final boolean messages;
@@ -661,7 +661,7 @@ public final class BackpackTotemGameTests {
         private final double ratio;
         private final List<ServerPlayer> players = new ArrayList<>();
 
-        private Rules(GameTestHelper helper, boolean keepInventory, boolean rotating) {
+        Rules(GameTestHelper helper, boolean keepInventory, boolean rotating) {
             this.helper = helper;
             var rules = helper.getLevel().getGameRules();
             keep = rules.getBoolean(GameRules.RULE_KEEPINVENTORY);
@@ -674,7 +674,7 @@ public final class BackpackTotemGameTests {
             Config.DEATH_EXP_CLEAR_RATIO.set(1.0);
         }
 
-        private ServerPlayer newPlayer() {
+        ServerPlayer newPlayer() {
             var player = BedRestGameTests.player(helper);
             players.add(player);
             var position = player.position();

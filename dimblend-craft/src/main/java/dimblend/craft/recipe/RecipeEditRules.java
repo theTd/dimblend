@@ -842,6 +842,19 @@ public final class RecipeEditRules {
                 .requireItems("yet_another_thirst:sand_filter_core", "yet_another_thirst:fabric_filter_core")
                 .build());
 
+        // Batch 1210 Part 3: 黏土碗（yet_another_thirst:clay_bowl）产物 4 -> 1。
+        // 上游唯一产出配方 data/yet_another_thirst/recipe/clay_bowl.json（YAT 1.5.2 逐字核实）：
+        // crafting_shaped，pattern ["# #", " # "]、key # = minecraft:clay_ball、
+        // result = {"id": "yet_another_thirst:clay_bowl", "count": 4}（3 粘土球 => 4 碗）。
+        // 只写 result.count：RecipeJsonEditor.writePath 的中间段必须已存在、末段是「键存在则覆盖、
+        // 不存在则新增」，所以 result 整个对象（含 id）与 pattern / key 全部原样保留。
+        //（全包枚举：产出 clay_bowl 的配方只有这一条；它也不在任何删除规则里，
+        // 与 terracotta_bowl 的熔炼/营火配方无关。）
+        edits.add(modifyFields("黏土碗产量", "yet_another_thirst:clay_bowl")
+                .set("result.count", 1)
+                .requireItems("yet_another_thirst:clay_bowl")
+                .build());
+
         edits.add(modifyFields("坚固附魔书五圈组装", "creatorsword:sequenced_assembly/sturdy")
                 .setJson("loops", "5")
                 .requireItems("creatorsword:incomplete_sturdy_book")

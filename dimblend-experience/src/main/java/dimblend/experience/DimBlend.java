@@ -15,6 +15,7 @@ import dimblend.experience.compat.cdg.CdgAttachments;
 import dimblend.experience.compat.create.ItemDrainPipeRefill;
 import dimblend.experience.curse.CurseEffects;
 import dimblend.experience.compat.simurail.TrainForceGroups;
+import dimblend.experience.compat.tavern.RegionalCocktailEvents;
 import dimblend.experience.datagen.DataGenerators;
 import dimblend.experience.gametest.CdgKineticOverloadGameTests;
 import dimblend.experience.gametest.CdgPlacementGuardGameTests;
@@ -76,6 +77,7 @@ public class DimBlend {
 
         // R19 诅咒中毒效果注册；R19/R20 的事件订阅在 curse 包（@EventBusSubscriber，不需要 mixin）
         CurseEffects.EFFECTS.register(modEventBus);
+        RegionalCocktailEvents.register(modEventBus);
 
         // A10 第三层：地图→纸的全局战利品修饰器序列化器（无条件，规则本体由 Config 门控）
         LootMapGlobalModifiers.SERIALIZERS.register(modEventBus);
@@ -386,6 +388,7 @@ public class DimBlend {
         // 用例整体无意义，连类都不注册。
         if (ModList.get().isLoaded("kaleidoscope_tavern")) {
             event.register(dimblend.experience.gametest.WineDurabilityGameTests.class);
+            event.register(dimblend.experience.gametest.RegionalCocktailGameTests.class);
         }
         // E5a 水下持枪=空手：GameTest 引用 TaCZ 的 IGun/GunData fixture，仅 TaCZ 在场时注册
         if (ModList.get().isLoaded("tacz")) {

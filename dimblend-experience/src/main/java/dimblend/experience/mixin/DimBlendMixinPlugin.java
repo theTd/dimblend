@@ -258,6 +258,10 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             return isLoaded("kaleidoscope_tavern")
                     && classPresent("com.github.ysbbbbbb.kaleidoscopetavern.crafting.recipe.BarrelRecipe");
         }
+        if (mixinClassName.endsWith(".compat.tavern.ShakerBlockPlacementMixin")
+                || mixinClassName.endsWith(".compat.tavern.ShakerBlockEntityDurabilityMixin")) {
+            return isLoaded("kaleidoscope_tavern") && classPresent(targetClassName);
+        }
         if (mixinClassName.contains(".compat.tavern.")) {
             return isLoaded("kaleidoscope_tavern")
                     && classPresent("com.github.ysbbbbbb.kaleidoscopetavern.blockentity.brew.BarrelBlockEntity");

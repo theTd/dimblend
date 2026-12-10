@@ -12,6 +12,7 @@ import dimblend.experience.Config;
 import dimblend.experience.compat.create.ItemDrainGrowthBoost;
 import dimblend.experience.compat.create.ItemDrainNetherEvaporation;
 import dimblend.experience.compat.create.ItemDrainOcclusion;
+import dimblend.experience.exploration.VoidGrowthRules;
 import net.minecraft.server.level.ServerLevel;
 
 /**
@@ -26,7 +27,7 @@ import net.minecraft.server.level.ServerLevel;
  * 倒计时复位（防止护目镜/Jade 的「下次催熟」停在旧值）。注意这里和
  * {@code ItemDrainNetherEvaporation} 不冲突：蒸发是「下界里水会烧掉」，
  * 催熟是「池子把周围烤到不长」；下界里两者同时成立时，本规则让 N2 不再
- * 抵消 ② 的封禁。下界以外遮挡时暂停倒计时，解除遮挡时继续计时并刷新 HUD。</p>
+ * 抵消 ② 的封禁。虚空区同样复位倒计时。其他区域遮挡时暂停倒计时，解除遮挡时继续计时并刷新 HUD。</p>
  */
 @Mixin(ItemDrainBlockEntity.class)
 public abstract class ItemDrainGrowthBoostMixin implements ItemDrainGrowthBoost.HasState {
@@ -51,8 +52,10 @@ public abstract class ItemDrainGrowthBoostMixin implements ItemDrainGrowthBoost.
         }
         boolean enabled = Config.ITEM_DRAIN_GROWTH.get();
         boolean nether = enabled && ItemDrainNetherEvaporation.isNetherBiome(serverLevel, self.getBlockPos());
-        boolean occluded = enabled && !nether && ItemDrainOcclusion.isOccluded(serverLevel, self.getBlockPos());
-        if (!enabled || !ItemDrainOcclusion.allowsGrowthBoost(nether, occluded)) {
+        boolean voidRegion = enabled && !nether && VoidGrowthRules.pausesDrainGrowth(serverLevel, self.getBlockPos());
+        boolean occluded = enabled && !nether && !voidRegion
+                && ItemDrainOcclusion.isOccluded(serverLevel, self.getBlockPos());
+        if (!enabled || !ItemDrainOcclusion.allowsGrowthBoost(nether, voidRegion, occluded)) {
             if (occluded) {
                 this.dimblend$growthPausedByCover = this.dimblend$growth.countdown > 0;
                 return;
