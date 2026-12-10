@@ -24,19 +24,23 @@ class WaterRulesTest {
     }
 
     @Test
-    void onlyPlayerInventoryAndBackpackStorageAllowDirtyItemInsertion() {
-        assertFalse(WaterRules.deniesSlot(true, true, false));
-        assertFalse(WaterRules.deniesSlot(true, false, true));
-        assertTrue(WaterRules.deniesSlot(true, false, false));
-        assertFalse(WaterRules.deniesSlot(false, false, false));
+    void handFilledVesselsAreRecognizedWithoutCapabilities() {
+        assertTrue(WaterRules.hasDirectFluidInteraction(id("kaleidoscope_cookery:stockpot")));
+        assertTrue(WaterRules.hasDirectFluidInteraction(id("kaleidoscope_cookery:teapot")));
+        assertTrue(WaterRules.hasDirectFluidInteraction(id("kaleidoscope_tavern:barrel")));
+        assertTrue(WaterRules.hasDirectFluidInteraction(id("fluid:copper_sink")));
+        assertTrue(WaterRules.hasDirectFluidInteraction(id("fluid:copper_tap")));
+        assertFalse(WaterRules.hasDirectFluidInteraction(id("minecraft:barrel")));
+        assertFalse(WaterRules.hasDirectFluidInteraction(id("minecraft:dirt")));
     }
 
     @Test
     void dirtyWaterDestinationsAreExactRegistryIds() {
-        for (String allowed : new String[]{"create:item_drain", "create:fluid_tank", "yet_another_thirst:filter_frame"}) {
+        for (String allowed : new String[]{"create:item_drain", "create:fluid_tank",
+                "create:creative_fluid_tank", "yet_another_thirst:filter_frame"}) {
             assertTrue(WaterRules.acceptsDirtyPipeWater(id(allowed)), allowed);
         }
-        for (String denied : new String[]{"create:creative_fluid_tank", "enderstorage:ender_tank",
+        for (String denied : new String[]{"enderstorage:ender_tank",
                 "create_connected:fluid_vessel", "createpropulsion:platinum_fluid_tank", "fluid:copper_sink",
                 "create_dragons_plus:fragile_fluid_tank", "create_dragons_plus:fluid_hatch", "minecraft:cauldron"}) {
             assertFalse(WaterRules.acceptsDirtyPipeWater(id(denied)), denied);

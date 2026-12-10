@@ -1,5 +1,6 @@
 package dimblend.experience.compat.cdg;
 
+import dimblend.experience.ignition.IgnitionRules;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.game.ClientboundExplodePacket;
@@ -66,7 +67,8 @@ public final class PrimedCanisterEntity extends PrimedTnt {
         if (tag.contains("ExplosionRadius")) {
             float radius = tag.getFloat("ExplosionRadius");
             if (Float.isFinite(radius)) {
-                explosionRadius = Math.clamp(radius, 0.25F, 16.0F);
+                explosionRadius = Math.clamp(radius, IgnitionRules.MIN_EXPLOSION_RADIUS,
+                        IgnitionRules.MAX_EXPLOSION_RADIUS);
             }
         }
     }

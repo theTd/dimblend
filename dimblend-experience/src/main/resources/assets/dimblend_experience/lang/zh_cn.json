@@ -1,4 +1,6 @@
 {
+  "item.dimblend_experience.safe_totem": "保险箱图腾",
+  "item.dimblend_experience.lighter_skin_name": "%s-打火机",
 	"message.dimblend_experience.nickname.empty": "§c昵称不能为空",
 	"message.dimblend_experience.nickname.too_long": "§c昵称最长 %s 字符",
 	"message.dimblend_experience.nickname.no_item_form": "§c注视的方块没有物品形态，无法起昵称",

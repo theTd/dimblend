@@ -1,0 +1,22 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "createdieselgenerators"
+    }
+  ],
+  "type": "dimblend_experience:lighter_skin",
+  "category": "misc",
+  "skin": "fire",
+  "ingredients": [
+    {
+      "item": "createdieselgenerators:lighter"
+    },
+    {
+      "item": "minecraft:blaze_powder"
+    }
+  ],
+  "result": {
+    "id": "createdieselgenerators:lighter"
+  }
+}

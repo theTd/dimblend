@@ -1,0 +1,22 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "createdieselgenerators"
+    }
+  ],
+  "type": "dimblend_experience:lighter_skin",
+  "category": "misc",
+  "skin": "dragon",
+  "ingredients": [
+    {
+      "item": "createdieselgenerators:lighter"
+    },
+    {
+      "item": "minecraft:dragon_breath"
+    }
+  ],
+  "result": {
+    "id": "createdieselgenerators:lighter"
+  }
+}

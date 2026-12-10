@@ -1,4 +1,6 @@
 {
+  "item.dimblend_experience.safe_totem": "Safe Totem",
+  "item.dimblend_experience.lighter_skin_name": "%s-Lighter",
   "message.dimblend_experience.chassis.casing_recovery": "Wrench pickup is disabled here; mine this part to recover a Railway Casing",
   "message.dimblend_experience.nickname.empty": "§cNickname cannot be empty",
   "message.dimblend_experience.nickname.too_long": "§cNickname is limited to %s characters",

@@ -133,9 +133,12 @@ public final class PullRingSwitchBlock extends Block implements IBE<PullRingSwit
     }
 
     private void pull(Level level, BlockPos pos, Player player) {
-        if (!level.isClientSide()) {
-            withBlockEntityDo(level, pos, blockEntity -> blockEntity.pull(player.getUUID()));
+        if (level.isClientSide()) {
+            // The server keeps the authoritative hold; the client only needs to remember it owes a release packet.
+            PullRingSwitchClientBridge.notifyClientPull();
+            return;
         }
+        withBlockEntityDo(level, pos, blockEntity -> blockEntity.pull(player.getUUID()));
     }
 
     @Override

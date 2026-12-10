@@ -38,6 +38,19 @@ public final class PullRingSwitchBlockEntity extends SmartBlockEntity {
 
     void pull(UUID player) {
         timing.pull(player, level.getGameTime());
+        PullRingSwitchActiveHolds.register(player, this);
+        updatePoweredState(true);
+    }
+
+    /** Trims this switch's hold for {@code player} to the 0.2s release tail; a no-op on the client. */
+    void release(UUID player) {
+        if (level == null || level.isClientSide()) {
+            return;
+        }
+        // An expired session was already dropped by the timing map, so the index entry is stale too.
+        if (timing.release(player, level.getGameTime())) {
+            PullRingSwitchActiveHolds.unregister(player, this);
+        }
         updatePoweredState(true);
     }
 
@@ -58,7 +71,7 @@ public final class PullRingSwitchBlockEntity extends SmartBlockEntity {
             drop = Mth.clamp(drop + (getBlockState().getValue(PullRingSwitchBlock.POWERED) ? 0.25F : -0.2F), 0, 1);
             return;
         }
-        timing.prune(level.getGameTime());
+        timing.prune(level.getGameTime(), player -> PullRingSwitchActiveHolds.unregister(player, this));
         updatePoweredState(true);
     }
 
@@ -85,7 +98,7 @@ public final class PullRingSwitchBlockEntity extends SmartBlockEntity {
 
     @Override
     public void invalidate() {
-        timing.clear();
+        timing.clear(player -> PullRingSwitchActiveHolds.unregister(player, this));
         // Create removes the transmitter from the network and recomputes the receivers during unload.
         super.invalidate();
     }

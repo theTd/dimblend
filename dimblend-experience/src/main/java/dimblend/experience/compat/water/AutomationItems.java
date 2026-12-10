@@ -41,7 +41,8 @@ public class AutomationItems implements IItemHandler {
 
     @Override
     public ItemStack extractItem(int slot, int amount, boolean simulate) {
-        return delegate.extractItem(slot, amount, simulate);
+        return WaterItems.dirty(delegate.getStackInSlot(slot))
+                ? ItemStack.EMPTY : delegate.extractItem(slot, amount, simulate);
     }
 
     @Override

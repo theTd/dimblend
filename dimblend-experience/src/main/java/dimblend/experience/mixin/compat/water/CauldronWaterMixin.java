@@ -22,7 +22,7 @@ public abstract class CauldronWaterMixin {
     private static void dimblend$rejectDirtyPour(BlockState state, Level level, BlockPos pos, Player player,
             InteractionHand hand, ItemStack stack, int amount, int purity, ItemStack empty,
             CallbackInfoReturnable<ItemInteractionResult> cir) {
-        if (WaterItems.dirty(stack)) {
+        if (!player.hasInfiniteMaterials() && WaterItems.dirty(stack)) {
             WaterItems.reject(player);
             cir.setReturnValue(ItemInteractionResult.SUCCESS);
         }

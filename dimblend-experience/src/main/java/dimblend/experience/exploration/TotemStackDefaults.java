@@ -1,6 +1,8 @@
 package dimblend.experience.exploration;
 
+import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Items;
 import net.neoforged.neoforge.event.ModifyDefaultComponentsEvent;
 
@@ -18,11 +20,16 @@ public final class TotemStackDefaults {
 
     /** 图腾的新堆叠上限；{@link #onModifyDefaultComponents} 把它写进物品原型。 */
     public static final int MAX_STACK_SIZE = 16;
+    static final String NAME_KEY = "item.dimblend_experience.safe_totem";
 
     /** MOD-bus handler for {@link ModifyDefaultComponentsEvent}. */
     public static void onModifyDefaultComponents(ModifyDefaultComponentsEvent event) {
-        event.modify(Items.TOTEM_OF_UNDYING,
-                builder -> builder.set(DataComponents.MAX_STACK_SIZE, MAX_STACK_SIZE));
+        event.modify(Items.TOTEM_OF_UNDYING, TotemStackDefaults::applyDefaults);
+    }
+
+    static void applyDefaults(DataComponentPatch.Builder builder) {
+        builder.set(DataComponents.MAX_STACK_SIZE, MAX_STACK_SIZE);
+        builder.set(DataComponents.ITEM_NAME, Component.translatable(NAME_KEY));
     }
 
     private TotemStackDefaults() {

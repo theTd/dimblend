@@ -69,6 +69,7 @@ public class DimBlend {
         // 自我注册；创造栏投放由 ExperienceItems 自己的 @EventBusSubscriber 监听，这里只挂
         // 注册器，不重复注册事件。
         dimblend.experience.item.ExperienceItems.ITEMS.register(modEventBus);
+        dimblend.experience.compat.cdg.LighterSkinRecipe.register(modEventBus);
 
         // 音效事件注册（无条件，播放侧由条件 mixin + Config 门控）
         ModSounds.SOUNDS.register(modEventBus);

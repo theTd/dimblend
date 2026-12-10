@@ -93,6 +93,8 @@ public class DimBlendBlocks {
             if (FMLEnvironment.dist.isClient()) {
                 dimblend.blocks.compat.create.funnel.DumpFunnelClient.register(modEventBus);
                 dimblend.blocks.compat.create.pullswitch.client.PullRingSwitchRenderer.register(modEventBus);
+                // 拉环开关松手检测：客户端只上报"键抬起了"，服务端据此把尾延迟收敛到 0.2s
+                dimblend.blocks.compat.create.pullswitch.client.PullRingSwitchClientHold.register();
             }
 
             // 卸料仪表：Deployer 的自定义 PanelType + 面板物品（两张模组都在场才注册）
