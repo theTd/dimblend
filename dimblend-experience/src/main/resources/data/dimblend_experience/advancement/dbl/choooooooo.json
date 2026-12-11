@@ -1,0 +1,30 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "create"
+    }
+  ],
+  "parent": "dimblend_experience:dbl/root",
+  "display": {
+    "icon": {
+      "id": "create:steam_whistle"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.dbl.choooooooo.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.dbl.choooooooo.desc"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "heard_special_horn": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "sends_telemetry_event": true
+}

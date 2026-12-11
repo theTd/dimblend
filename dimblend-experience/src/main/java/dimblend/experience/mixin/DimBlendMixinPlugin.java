@@ -90,6 +90,11 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.contains(".compat.solcarrot.")) {
             return isLoaded("solcarrot");
         }
+        // 沉浸式进食（food）的两条 SOL 桥：目标都是该 mod 自己的网络包处理类，
+        // 版本不同可能改类名，所以除在场性外再按目标类字节码存在性过滤。
+        if (mixinClassName.contains(".compat.food.")) {
+            return isLoaded("food") && classPresent(targetClassName);
+        }
         if (mixinClassName.endsWith(".compat.yat.SleepThirstSuspensionMixin")) {
             return isLoaded("yet_another_thirst");
         }
@@ -258,7 +263,8 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             return isLoaded("kaleidoscope_tavern")
                     && classPresent("com.github.ysbbbbbb.kaleidoscopetavern.crafting.recipe.BarrelRecipe");
         }
-        if (mixinClassName.endsWith(".compat.tavern.ShakerBlockPlacementMixin")
+        if (mixinClassName.endsWith(".compat.tavern.StorageCabinetPopMixin")
+                || mixinClassName.endsWith(".compat.tavern.ShakerBlockPlacementMixin")
                 || mixinClassName.endsWith(".compat.tavern.ShakerBlockEntityDurabilityMixin")) {
             return isLoaded("kaleidoscope_tavern") && classPresent(targetClassName);
         }
@@ -293,10 +299,17 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                     && classPresent("com.momosoftworks.coldsweat.common.block.ThermolithBlock")
                     && classPresent("com.momosoftworks.coldsweat.common.blockentity.ThermolithBlockEntity");
         }
+        // CDG / CCA 的引擎类在版本之间搬过包：模组在场但目标类改名时按字节码存在性跳过，
+        // 而不是让整包在启动期 NoClassDefFoundError（横切约定：单独安装本模组不崩）。
         if (mixinClassName.endsWith(".compat.cdg.DieselEngineRampMixin")
-                || mixinClassName.endsWith(".compat.cdg.HugeDieselEngineMixin")
-                // 巨型机单轴归属（2026-12-07）：引擎侧 getShaft 闸门 + 曲轴侧登记表收敛
-                || mixinClassName.endsWith(".compat.cdg.HugeDieselEngineSingleShaftMixin")
+                || mixinClassName.endsWith(".compat.cdg.HugeDieselEngineMixin")) {
+            return isLoaded("createdieselgenerators") && classPresent(targetClassName);
+        }
+        if (mixinClassName.endsWith(".compat.cca.ElectricMotorMixin")) {
+            return isLoaded("createaddition") && classPresent(targetClassName);
+        }
+        // 巨型机单轴归属（2026-12-07）：引擎侧 getShaft 闸门 + 曲轴侧登记表收敛
+        if (mixinClassName.endsWith(".compat.cdg.HugeDieselEngineSingleShaftMixin")
                 || mixinClassName.endsWith(".compat.cdg.PoweredEngineShaftSingleEngineMixin")
                 || mixinClassName.endsWith(".compat.cdg.CdgEngineTankCapacityMixin")
                 || mixinClassName.endsWith(".compat.cdg.CdgModularEngineTankCapacityMixin")
@@ -312,8 +325,7 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                 || mixinClassName.endsWith(".compat.cdg.EngineFuelGateMixin")) {
             return isLoaded("createdieselgenerators");
         }
-        if (mixinClassName.endsWith(".compat.cca.ElectricMotorMixin")
-                || mixinClassName.endsWith(".compat.cca.ElectricMotorSoundClientMixin")
+        if (mixinClassName.endsWith(".compat.cca.ElectricMotorSoundClientMixin")
                 || mixinClassName.endsWith(".compat.cca.AlternatorIdleDrainMixin")
                 || mixinClassName.endsWith(".compat.cca.AlternatorCapacityMixin")
                 || mixinClassName.endsWith(".compat.cca.AlternatorOverstressLatchMixin")
@@ -499,6 +511,9 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".compat.cookery.TeapotReiCategoryMixin")) {
             return isLoaded("kaleidoscope_cookery") && isLoaded("roughlyenoughitems");
         }
+        if (mixinClassName.endsWith(".compat.cookery.FoodBiteAdvancementMixin")) {
+            return isLoaded("kaleidoscope_cookery") && classPresent(targetClassName);
+        }
         if (mixinClassName.contains(".compat.cookery.")) {
             return isLoaded("kaleidoscope_cookery");
         }
@@ -551,6 +566,9 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                 || mixinClassName.endsWith(".compat.yat.WaterPurityBlockPosMixin")
                 || mixinClassName.endsWith(".compat.yat.WaterPurityDrinkFilterMixin")) {
             return isLoaded("yet_another_thirst");
+        }
+        if (mixinClassName.endsWith(".compat.yat.DirtyWaterAdvancementMixin")) {
+            return isLoaded("yet_another_thirst") && classPresent(targetClassName);
         }
         if (mixinClassName.endsWith(".compat.disenchantingtable.DisenchantmentHelperCurseMixin")) {
             return isLoaded("disenchanting_table")

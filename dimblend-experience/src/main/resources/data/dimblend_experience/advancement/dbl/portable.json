@@ -1,0 +1,30 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "simulated"
+    }
+  ],
+  "parent": "dimblend_experience:dbl/root",
+  "display": {
+    "icon": {
+      "id": "simulated:red_portable_engine"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.dbl.portable.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.dbl.portable.desc"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "portable_engine_self_destruct": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "sends_telemetry_event": true
+}

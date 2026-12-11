@@ -5,8 +5,10 @@ import com.simibubi.create.AllShapes;
 import com.simibubi.create.content.equipment.wrench.IWrenchable;
 import com.simibubi.create.foundation.block.IBE;
 
+import dimblend.blocks.api.PullRingPulledEvent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.ItemInteractionResult;
@@ -132,13 +134,25 @@ public final class PullRingSwitchBlock extends Block implements IBE<PullRingSwit
                 && AllItems.WRENCH.isIn(player.getOffhandItem());
     }
 
+    /**
+     * 一次「拉下」的唯一入口：客户端只回报欠一次释放包，服务端由 BE 记住保持时长。
+     *
+     * <p>前置判定（潜行、扳手、副手扳手递让）都在 {@link #useItemOn} / {@link #useWithoutItem}
+     * 里做完，空手与手持物品两条路径最终都收敛到这里；{@link PullRingPulledEvent} 由
+     * {@code PullRingSwitchBlockEntity#pull} 在登记保持时长之后、通知红石之前发一次，
+     * 既不会双发、不会发在客户端，也保证监听者先于汽笛的同步 {@code neighborChanged}
+     * 收到这次拉下（汽笛判定依赖这个顺序）。</p>
+     */
     private void pull(Level level, BlockPos pos, Player player) {
         if (level.isClientSide()) {
             // The server keeps the authoritative hold; the client only needs to remember it owes a release packet.
             PullRingSwitchClientBridge.notifyClientPull();
             return;
         }
-        withBlockEntityDo(level, pos, blockEntity -> blockEntity.pull(player.getUUID()));
+        if (!(level instanceof ServerLevel serverLevel)) {
+            return;
+        }
+        withBlockEntityDo(level, pos, blockEntity -> blockEntity.pull(serverLevel, player));
     }
 
     @Override

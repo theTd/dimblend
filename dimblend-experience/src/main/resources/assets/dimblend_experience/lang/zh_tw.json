@@ -131,5 +131,7 @@
 	"tooltip.dimblend_experience.pumpjack_hole.anchored": "已錨定",
 	"tooltip.dimblend_experience.diesel_stress_actual": "實際應力量：",
   "tooltip.dimblend_experience.canister_ignition": "點燃後會爆炸 威力取決於油量和燃燒等級",
-  "tooltip.dimblend_experience.canister_mining": "不失為新穎的暴力採礦法"
+  "tooltip.dimblend_experience.canister_mining": "不失為新穎的暴力採礦法",
+  "tooltip.dimblend_experience.bed.train": "只能在列車上互動",
+  "tooltip.dimblend_experience.bed.rest": "不跳過夜晚 躺下回血"
 }

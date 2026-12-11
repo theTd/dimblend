@@ -4,14 +4,17 @@ import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BehaviourType;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import dimblend.blocks.api.CreativeCopycatHiding;
+import dimblend.carwash.api.CarwashCleanedEvent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.neoforge.common.NeoForge;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.function.BiConsumer;
@@ -103,6 +106,7 @@ public class ChassisGrimeBehaviour extends BlockEntityBehaviour {
      * 档位不变但碎石激活期间弄脏时只重掷高 4 位（换碎石图，泥图保持档位内的那张）。
      * 可见快照变化或创造模式半砖被洗净时经 Create 的 {@code sendData} 同步客户端，
      * 客户端收到后重建网格/起滴水；其余情况只标记存盘。
+     * 脏值降到 0 时在 {@code NeoForge.EVENT_BUS} 上同步发 {@link CarwashCleanedEvent}。
      */
     public void changeDirt(int delta, RandomSource random) {
         Level level = blockEntity.getLevel();
@@ -129,6 +133,13 @@ public class ChassisGrimeBehaviour extends BlockEntityBehaviour {
         // 只标区块待存盘：脏值不影响比较器输出，不走 setChanged 的邻居通知
         if (level != null) {
             level.blockEntityChanged(blockEntity.getBlockPos());
+        }
+        // 洗净（脏值由 >0 落到恰好 0）在同一调用栈内同步广播：此刻脏值已置 0 并标存盘，
+        // 而水桶换空桶发生在 washArea5x5x5 返回之后，监听方看到的手持物品仍是水桶。
+        if (level instanceof ServerLevel serverLevel
+                && CarwashCleanedEvent.shouldFire(previousDirt, next)) {
+            NeoForge.EVENT_BUS.post(new CarwashCleanedEvent(serverLevel, blockEntity.getBlockPos(),
+                    blockEntity, ChassisBlocks.isCreativeSlab(blockEntity.getBlockState())));
         }
         // 创造模式半砖洗净一次就 +1 序号：外观档位没变也要发包，客户端凭序号差往下滴水。
         // 首次同步只对齐序号（见 readWashDripSeq），所以载入既有世界/列车不会假滴水。

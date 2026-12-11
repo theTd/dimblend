@@ -1,5 +1,7 @@
 package dimblend.experience.mixin.compat.cca;
 
+import dimblend.experience.advancement.DblAdvancementTriggers;
+
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.mrh0.createaddition.blocks.electric_motor.ElectricMotorBlockEntity;
 import dimblend.experience.Config;
@@ -82,14 +84,14 @@ public abstract class ElectricMotorMixin {
     private int dimblend$latchAge;
 
     @Shadow
-    protected float motorSpeed;
+    private float motorSpeed;
 
     @Shadow
     private boolean active;
 
     /** 面板权威设定值的 Shadow（getRPM 读的是 motorSpeed 已映射值，不能用）。 */
     @Shadow(remap = false)
-    protected com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollValueBehaviour generatedSpeed;
+    private com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollValueBehaviour generatedSpeed;
     /**
      * D1 反转 + D2 映射：在全部传播点前重算 motorSpeed。
      * tick() 内共 4 处无参调用（首帧/CC setRPM 传播/active 启动/active 停转，
@@ -97,7 +99,9 @@ public abstract class ElectricMotorMixin {
      * 本 selector 一个匹配 tick 内全部 4 处。
      * recompute 为幂等直写：同 tick 多次传播/多调用点无叠加、无递归。
      */
-    @Inject(method = "tick()V", at = @At(value = "INVOKE", target = "Lcom/mrh0/createaddition/blocks/electric_motor/ElectricMotorBlockEntity;updateGeneratedRotation()V"))
+    @Inject(method = "tick()V", at = @At(value = "INVOKE",
+            target = "Lcom/mrh0/createaddition/blocks/electric_motor/ElectricMotorBlockEntity;updateGeneratedRotation()V"),
+            require = 4, allow = 4)
     private void dimblend$recomputeBeforePropagate(CallbackInfo ci) {
         dimblend$recompute();
     }
@@ -119,7 +123,7 @@ public abstract class ElectricMotorMixin {
     @Unique
     private static final float dimblend$PROPAGATE_EPSILON = 1.0E-3F;
 
-    @Inject(method = "tick()V", at = @At("HEAD"))
+    @Inject(method = "tick()V", at = @At("HEAD"), require = 1, allow = 1)
     private void dimblend$followSignalLive(CallbackInfo ci) {
         ElectricMotorBlockEntity self = (ElectricMotorBlockEntity) (Object) this;
         if (!(self.getLevel() instanceof ServerLevel serverLevel)) {
@@ -152,6 +156,7 @@ public abstract class ElectricMotorMixin {
             }
             dimblend$latchedSpeed = frozen;
             dimblend$latchAge = 0;
+            DblAdvancementTriggers.onElectricMotorOverload(serverLevel, self.getBlockPos());
             MotorOverstressLatch.tickEffects(serverLevel, self.getBlockPos(), dimblend$latchAge);
             dimblend$latchAge++;
             return;
@@ -168,7 +173,7 @@ public abstract class ElectricMotorMixin {
      * 时 HEAD 读到的是旧 active=true，只有 TAIL 能看到新值。过载恢复的退出在 HEAD
      * 已处理（updateFromNetwork 系 tick 外异步事件）；TAIL 只补 active=false。
      */
-    @Inject(method = "tick()V", at = @At("TAIL"))
+    @Inject(method = "tick()V", at = @At("TAIL"), require = 1, allow = 1)
     private void dimblend$resetLatchOnPowerLoss(CallbackInfo ci) {
         ElectricMotorBlockEntity self = (ElectricMotorBlockEntity) (Object) this;
         if (!(self.getLevel() instanceof ServerLevel)) {
@@ -193,7 +198,9 @@ public abstract class ElectricMotorMixin {
     }
 
     /** D2：滚动值回调路径（int 版内部 super 传播前的重算，覆盖滚动面板改动）。 */
-    @Inject(method = "updateGeneratedRotation(I)V", at = @At(value = "INVOKE", target = "Lcom/simibubi/create/content/kinetics/base/GeneratingKineticBlockEntity;updateGeneratedRotation()V"))
+    @Inject(method = "updateGeneratedRotation(I)V", at = @At(value = "INVOKE",
+            target = "Lcom/simibubi/create/content/kinetics/base/GeneratingKineticBlockEntity;updateGeneratedRotation()V"),
+            require = 1, allow = 1)
     private void dimblend$recomputeBeforePanelPropagate(int newSpeed, CallbackInfo ci) {
         dimblend$recompute();
     }
@@ -202,7 +209,9 @@ public abstract class ElectricMotorMixin {
      * initialize() 的传播点（世界重载路径）——与 tick 同型，保证存档加载后
      * 首次传播即按信号映射。
      */
-    @Inject(method = "initialize()V", at = @At(value = "INVOKE", target = "Lcom/mrh0/createaddition/blocks/electric_motor/ElectricMotorBlockEntity;updateGeneratedRotation()V"))
+    @Inject(method = "initialize()V", at = @At(value = "INVOKE",
+            target = "Lcom/mrh0/createaddition/blocks/electric_motor/ElectricMotorBlockEntity;updateGeneratedRotation()V"),
+            require = 1, allow = 1)
     private void dimblend$recomputeOnInitialize(CallbackInfo ci) {
         dimblend$recompute();
     }

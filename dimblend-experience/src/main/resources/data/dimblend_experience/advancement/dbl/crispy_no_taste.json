@@ -1,0 +1,37 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "dimblend_blocks"
+    }
+  ],
+  "parent": "dimblend_experience:dbl/root",
+  "display": {
+    "icon": {
+      "id": "dimblend_blocks:fragile_ice"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.dbl.crispy_no_taste.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.dbl.crispy_no_taste.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "has_item": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "dimblend_blocks:fragile_ice"
+          }
+        ]
+      }
+    }
+  },
+  "sends_telemetry_event": true
+}

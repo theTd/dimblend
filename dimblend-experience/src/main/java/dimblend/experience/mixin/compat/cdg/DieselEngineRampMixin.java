@@ -1,5 +1,7 @@
 package dimblend.experience.mixin.compat.cdg;
 
+import dimblend.experience.advancement.DblAdvancementTriggers;
+
 import com.jesz.createdieselgenerators.content.diesel_engine.IEngine;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -18,6 +20,7 @@ import dimblend.experience.compat.cdg.CdgLoadGrace;
 import dimblend.experience.compat.cdg.CdgOverloadFuse;
 import dimblend.experience.compat.cdg.CdgOverloadMath;
 import dimblend.experience.compat.cdg.CdgOverloadProbe;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -196,8 +199,11 @@ public abstract class DieselEngineRampMixin {
             if (loadGrace) {
                 return; // 读档宽限：倒计时暂停，宽限过后接着走
             }
-            if (CdgOverloadFuse.tickFuse(level, self.getBlockPos(), state,
-                    () -> CdgEngineDamage.markDamaged(engine))) {
+            BlockPos pos = self.getBlockPos();
+            if (CdgOverloadFuse.tickFuse(level, pos, state, () -> {
+                CdgEngineDamage.markDamaged(engine);
+                DblAdvancementTriggers.onDieselEngineOverload(level, pos);
+            })) {
                 // 引信归零：markDamaged 已把损坏位置上并清了闩锁/引信/爬梯，这里只做收尾清态
                 state.rampTicks = 0;
                 state.fluctTicksLeft = 0;

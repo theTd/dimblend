@@ -3,8 +3,7 @@ package dimblend.experience.compat.grapes;
 import java.util.Map;
 import java.util.Set;
 
-import dimblend.api.RegionLanes;
-import dimblend.compat.VoidscapeBand;
+import dimblend.experience.exploration.RotatingGrowthRegion;
 import dimblend.experience.exploration.VoidGrowthRules;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -80,10 +79,7 @@ public final class GrapeRegionRules {
         ResourceLocation dimension = level.dimension().location();
         // Core is compile-only. Its lookup is only needed in the rotating dimension.
         if (dimension.equals(VoidGrowthRules.ROTATING_DIMENSION) && ModList.get().isLoaded("dimblend")) {
-            if (VoidscapeBand.isVoidscapePos(level, pos)) {
-                return "voidscape";
-            }
-            return RegionLanes.laneName(level, RegionLanes.regionOfBlockX(level, pos.getX()));
+            return RotatingGrowthRegion.laneAt(level, pos);
         }
         return nativeLane(dimension);
     }

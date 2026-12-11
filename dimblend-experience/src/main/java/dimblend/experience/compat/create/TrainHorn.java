@@ -15,16 +15,19 @@ import com.simibubi.create.foundation.blockEntity.SyncedBlockEntity;
 
 import dimblend.experience.DimBlend;
 import dimblend.experience.ModSounds;
+import dimblend.experience.advancement.DblAdvancements;
+import dimblend.experience.advancement.PullRingHornTracker;
 import dimblend.experience.compat.create.HornPlaybackMath.SignalHistory;
 import dimblend.experience.compat.sable.SableWorldPosition;
 import dimblend.experience.exploration.RotatingDimension;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.TickTask;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -38,7 +41,9 @@ import net.neoforged.neoforge.registries.DeferredHolder;
 
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -276,15 +281,42 @@ public final class TrainHorn {
     }
 
     private static void broadcast(ServerLevel level, TrainHornPayload payload) {
-        Packet<?> packet = new ClientboundCustomPayloadPacket(payload);
-        var players = level.getServer().getPlayerList();
-        if (payload.dimensionWide()) {
-            players.broadcastAll(packet, level.dimension());
-        } else {
-            Vec3 world = SableWorldPosition.project(level, payload.pos().getCenter());
-            players.broadcast(null, world.x, world.y, world.z, HornPlaybackMath.BROADCAST_RADIUS,
-                    level.dimension(), packet);
+        var packet = new ClientboundCustomPayloadPacket(payload);
+        var server = level.getServer();
+        Vec3 world = payload.dimensionWide() ? null : SableWorldPosition.project(level, payload.pos().getCenter());
+        double radiusSquared = HornPlaybackMath.BROADCAST_RADIUS * HornPlaybackMath.BROADCAST_RADIUS;
+        PullRingHornTracker tracker = payload.start() && ModList.get().isLoaded("dimblend_blocks")
+                ? PullRingHornTracker.forServer(server) : null;
+        int hornTick = server.getTickCount();
+        List<ServerPlayer> awaitingPull = new ArrayList<>();
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (player.level().dimension() == level.dimension()
+                    && (world == null || player.position().distanceToSqr(world) < radiusSquared)) {
+                player.connection.send(packet);
+                if (tracker != null && !player.isSpectator()) {
+                    if (tracker.wasPulledRecently(player.getUUID(), hornTick, 2L)) {
+                        awardSpecialHorn(player);
+                    } else {
+                        awaitingPull.add(player);
+                    }
+                }
+            }
         }
+        if (tracker != null && !awaitingPull.isEmpty()) {
+            // A direct redstone update can broadcast before the pull-ring event is posted.
+            server.tell(new TickTask(server.getTickCount(), () -> {
+                int now = server.getTickCount();
+                for (ServerPlayer player : awaitingPull) {
+                    if (tracker.wasPulledRecently(player.getUUID(), now, 2L)) {
+                        awardSpecialHorn(player);
+                    }
+                }
+            }));
+        }
+    }
+
+    private static void awardSpecialHorn(ServerPlayer player) {
+        DblAdvancements.award(player, DblAdvancements.CHOOOOOOOO, DblAdvancements.CRITERION_HEARD_SPECIAL_HORN);
     }
 
     /**

@@ -4,6 +4,7 @@ import java.util.List;
 import javax.annotation.Nullable;
 
 import dimblend.blocks.DimBlendBlocks;
+import dimblend.blocks.api.FragileStoneFormedEvent;
 import dimblend.blocks.fragile.WaterBucketLavaQuenchMath.FlowTraceResult;
 import dimblend.blocks.fragile.WaterBucketLavaQuenchMath.LavaCellSample;
 import net.minecraft.core.BlockPos;
@@ -35,6 +36,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.Tags;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 
@@ -279,10 +281,7 @@ public final class WaterBucketLavaQuench {
                     level.setBlockAndUpdate(sourcePos, obsidian);
                 }
                 for (int i = 0; i < path.size() - 1; i++) {
-                    BlockPos flowPos = path.get(i);
-                    if (chunkReady(level, flowPos) && isPureLavaCell(level, flowPos)) {
-                        level.setBlockAndUpdate(flowPos, fragileStone);
-                    }
+                    placeFragileStone(level, path.get(i), fragileStone);
                 }
                 if (!sourcePos.equals(clickedPos) && chunkReady(level, sourcePos)) {
                     level.levelEvent(LAVA_EXTINGUISH_EVENT, sourcePos, 0);
@@ -292,9 +291,7 @@ public final class WaterBucketLavaQuench {
             case ORPHAN_FLOW -> {
                 BlockState fragileStone = FragileStones.FRAGILE_STONE.get().defaultBlockState();
                 for (BlockPos flowPos : path) {
-                    if (chunkReady(level, flowPos) && isPureLavaCell(level, flowPos)) {
-                        level.setBlockAndUpdate(flowPos, fragileStone);
-                    }
+                    placeFragileStone(level, flowPos, fragileStone);
                 }
                 yield QuenchOutcome.SOLIDIFIED;
             }
@@ -303,6 +300,18 @@ public final class WaterBucketLavaQuench {
                 yield QuenchOutcome.SMOKE_OVER_16;
             }
         };
+    }
+
+    /**
+     * 落一块易碎石头并立刻发 {@link FragileStoneFormedEvent}。
+     *
+     * <p>三条前置（区块就位、确实是纯岩浆格、写入真的生效）都在这里收口，
+     * 上游「源头 16 格内」与「孤立岩浆流」两支共用同一份口径，避免两处各写一遍守卫漏发/多发。</p>
+     */
+    private static void placeFragileStone(ServerLevel level, BlockPos pos, BlockState fragileStone) {
+        if (chunkReady(level, pos) && isPureLavaCell(level, pos) && level.setBlockAndUpdate(pos, fragileStone)) {
+            NeoForge.EVENT_BUS.post(new FragileStoneFormedEvent(level, pos, fragileStone));
+        }
     }
 
     private static LavaCellSample sampleCell(ServerLevel level, BlockPos pos) {

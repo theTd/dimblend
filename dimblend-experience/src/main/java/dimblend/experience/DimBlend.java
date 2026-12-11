@@ -16,13 +16,21 @@ import dimblend.experience.compat.create.ItemDrainPipeRefill;
 import dimblend.experience.curse.CurseEffects;
 import dimblend.experience.compat.simurail.TrainForceGroups;
 import dimblend.experience.compat.tavern.RegionalCocktailEvents;
+import dimblend.experience.advancement.DblAdvancements;
+import dimblend.experience.advancement.DblBlockEventListeners;
+import dimblend.experience.advancement.DblCarwashEventListeners;
+import dimblend.experience.advancement.DblInventoryAdvancements;
+import dimblend.experience.compat.cookery.StoveSlimeIgnition;
 import dimblend.experience.datagen.DataGenerators;
 import dimblend.experience.gametest.CdgKineticOverloadGameTests;
 import dimblend.experience.gametest.CdgPlacementGuardGameTests;
+import dimblend.experience.gametest.DblAdvancementsGameTests;
 import dimblend.experience.gametest.CdgTankCapacityGameTests;
 import dimblend.experience.gametest.GutterOutletBiomeProjectionGameTests;
 import dimblend.experience.gametest.SableBiomeProjectionGameTests;
+import dimblend.experience.gametest.SableGrapeRegionGameTests;
 import dimblend.experience.gametest.SableLavaMeltGameTests;
+import dimblend.experience.gametest.SableSpeedAdvancementGameTests;
 import dimblend.experience.gametest.SableVoidFitGameTests;
 import dimblend.experience.gametest.CopycatObsidianHardnessGameTests;
 import dimblend.experience.gametest.DeployerIcePlacementGameTests;
@@ -78,6 +86,16 @@ public class DimBlend {
         // R19 诅咒中毒效果注册；R19/R20 的事件订阅在 curse 包（@EventBusSubscriber，不需要 mixin）
         CurseEffects.EFFECTS.register(modEventBus);
         RegionalCocktailEvents.register(modEventBus);
+        DblInventoryAdvancements.register();
+        if (ModList.get().isLoaded("dimblend_blocks")) {
+            DblBlockEventListeners.register();
+        }
+        if (ModList.get().isLoaded("dimblend_carwash")) {
+            DblCarwashEventListeners.register();
+        }
+        StoveSlimeIgnition.registerIgniteListener(player ->
+                DblAdvancements.award(player, DblAdvancements.TASTY_AND_FLAMMABLE,
+                        DblAdvancements.CRITERION_LIT_STOVE_SLIME));
 
         // A10 第三层：地图→纸的全局战利品修饰器序列化器（无条件，规则本体由 Config 门控）
         LootMapGlobalModifiers.SERIALIZERS.register(modEventBus);
@@ -166,6 +184,9 @@ public class DimBlend {
             dimblend.experience.compat.sable.SableVoidFit.register();
             // G6：岩浆熔毁 Sable 结构方块（同门控同款惰性解析）
             dimblend.experience.compat.sable.SableLavaMelt.register();
+            // 「回到未来」挑战进度：每 tick 读一次脚下/乘坐载具的刚体线速度。同样只在
+            // Sable 在场时注册监听，无 Sable 的安装里本类不会被类加载（不要改成 @EventBusSubscriber）。
+            dimblend.experience.compat.sable.SableSpeedAdvancement.register();
             if (ModList.get().isLoaded("dimblend")) {
                 dimblend.experience.compat.sable.SableRegionPurgeCompat.register();
             }
@@ -258,6 +279,7 @@ public class DimBlend {
                 && ModList.get().isLoaded("simulated")) {
             event.register(dimblend.experience.gametest.SupplementCompassGameTests.class);
         }
+        event.register(DblAdvancementsGameTests.class);
         event.register(dimblend.experience.gametest.BedRestGameTests.class);
         if (ModList.get().isLoaded("yet_another_thirst")) {
             event.register(dimblend.experience.gametest.ThirstBedRestGameTests.class);
@@ -329,6 +351,7 @@ public class DimBlend {
             event.register(SableBiomeProjectionGameTests.class);
             event.register(SableVoidFitGameTests.class);
             event.register(SableLavaMeltGameTests.class);
+            event.register(SableSpeedAdvancementGameTests.class);
             // 另引用 Create: Fluid 类：dev 下 -PwithFluid
             if (ModList.get().isLoaded("fluid")) {
                 event.register(GutterOutletBiomeProjectionGameTests.class);
@@ -389,6 +412,12 @@ public class DimBlend {
         if (ModList.get().isLoaded("kaleidoscope_tavern")) {
             event.register(dimblend.experience.gametest.WineDurabilityGameTests.class);
             event.register(dimblend.experience.gametest.RegionalCocktailGameTests.class);
+            // 葡萄区域适宜性在移动载具上的行为：引用 Sable 刚体位姿与 dimblend 核心的区域车道，
+            // tavern / dimblend / sable / create 齐备才注册（缺一都不加载本类）。
+            if (ModList.get().isLoaded("dimblend") && ModList.get().isLoaded("sable")
+                    && ModList.get().isLoaded("create")) {
+                event.register(SableGrapeRegionGameTests.class);
+            }
         }
         // E5a 水下持枪=空手：GameTest 引用 TaCZ 的 IGun/GunData fixture，仅 TaCZ 在场时注册
         if (ModList.get().isLoaded("tacz")) {
