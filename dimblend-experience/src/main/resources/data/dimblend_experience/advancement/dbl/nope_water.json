@@ -1,0 +1,34 @@
+{
+  "parent": "dimblend_experience:dbl/root",
+  "display": {
+    "icon": {
+      "id": "minecraft:bucket"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.dbl.nope_water.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.dbl.nope_water.desc"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "placed_water_bucket": {
+      "trigger": "minecraft:placed_block",
+      "conditions": {
+        "location": [
+          {
+            "condition": "minecraft:match_tool",
+            "predicate": {
+              "items": "minecraft:water_bucket"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "sends_telemetry_event": true
+}

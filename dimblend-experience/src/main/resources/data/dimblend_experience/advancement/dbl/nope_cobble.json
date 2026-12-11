@@ -1,0 +1,24 @@
+{
+  "parent": "dimblend_experience:dbl/root",
+  "display": {
+    "icon": {
+      "id": "minecraft:cobblestone"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.dbl.nope_cobble.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.dbl.nope_cobble.desc"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "fragile_stone_formed": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "sends_telemetry_event": true
+}

@@ -1,0 +1,30 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "createdieselgenerators"
+    }
+  ],
+  "parent": "dimblend_experience:dbl/root",
+  "display": {
+    "icon": {
+      "id": "createdieselgenerators:large_diesel_engine"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.dbl.boom_boom_boom.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.dbl.boom_boom_boom.desc"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "diesel_engine_overload": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "sends_telemetry_event": true
+}

@@ -1,6 +1,5 @@
 package dimblend.experience.exploration;
 
-import dimblend.compat.VoidscapeBand;
 import dimblend.experience.DimBlend;
 import dimblend.experience.compat.grapes.GrapeRegionRules;
 import net.minecraft.core.BlockPos;
@@ -50,7 +49,7 @@ public final class VoidGrowthRules {
     public static boolean isVoidRegion(ServerLevel level, BlockPos pos) {
         ResourceLocation dimension = level.dimension().location();
         boolean rotatingVoid = dimension.equals(ROTATING_DIMENSION) && ModList.get().isLoaded("dimblend")
-                && VoidscapeBand.isVoidscapePos(level, pos);
+                && RotatingGrowthRegion.isVoid(level, pos);
         return isVoidRegion(dimension, rotatingVoid);
     }
 

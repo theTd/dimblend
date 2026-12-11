@@ -72,6 +72,14 @@ public final class DimBlendClient {
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(SupplementTooltips::onItemTooltip));
         // E5c 潮涌核心 / 信标：列车用法与重量两条灰字提示（只按原版物品判定，无第三方类型）
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(TrainUtilityTooltips::onItemTooltip));
+        // 床：载具上照样能休息 + 只回血不跳时间（BlockItem + BedBlock 判定，不用 beds 物品标签）
+        event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(BedTooltips::onItemTooltip));
+        // 森罗酒馆：调酒物品描述补一条蓝色「区域特调 (**)」效果行。
+        // 注册按酒馆在场性门控，第三方类型收在 RegionalCocktailTooltips.TavernItems 里惰性加载。
+        if (net.neoforged.fml.ModList.get().isLoaded("kaleidoscope_tavern")) {
+            event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(
+                    dimblend.experience.compat.tavern.RegionalCocktailTooltips::onItemTooltip));
+        }
         // CameraCapture 相机提示（同样只按注册名判定，不解析第三方类型）
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(CameraTooltips::onItemTooltip));
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(NvgTooltips::onItemTooltip));

@@ -1,0 +1,53 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "kaleidoscope_cookery"
+    }
+  ],
+  "parent": "dimblend_experience:dbl/root",
+  "display": {
+    "icon": {
+      "id": "minecraft:slime_ball"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.dbl.tasty_and_flammable.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.dbl.tasty_and_flammable.desc"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "lit_stove_slime": {
+      "trigger": "minecraft:impossible"
+    },
+    "eat_item": {
+      "trigger": "minecraft:consume_item",
+      "conditions": {
+        "item": {
+          "items": [
+            "kaleidoscope_cookery:qingtuan",
+            "kaleidoscope_cookery:slime_ball_meal"
+          ]
+        }
+      }
+    },
+    "eat_bite": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "lit_stove_slime"
+    ],
+    [
+      "eat_item",
+      "eat_bite"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

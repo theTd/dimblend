@@ -8,14 +8,19 @@ import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import com.simibubi.create.foundation.blockEntity.behaviour.ValueBoxTransform;
 
+import dimblend.blocks.api.PullRingPulledEvent;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
+import net.neoforged.neoforge.common.NeoForge;
 
 public final class PullRingSwitchBlockEntity extends SmartBlockEntity {
     private final PullRingSwitchTiming timing = new PullRingSwitchTiming();
@@ -36,9 +41,15 @@ public final class PullRingSwitchBlockEntity extends SmartBlockEntity {
         return level == null ? 0 : timing.signalAt(level.getGameTime());
     }
 
-    void pull(UUID player) {
-        timing.pull(player, level.getGameTime());
-        PullRingSwitchActiveHolds.register(player, this);
+    void pull(ServerLevel serverLevel, Player player) {
+        timing.pull(player.getUUID(), serverLevel.getGameTime());
+        PullRingSwitchActiveHolds.register(player.getUUID(), this);
+        // 发布必须在 updatePoweredState 之前：后者同步通知 Create 的 link 网络，汽笛的
+        // neighborChanged 就在这一栈里起播，晚一步发事件会让「谁拉了拉环」的判定落空。
+        if (player instanceof ServerPlayer serverPlayer) {
+            NeoForge.EVENT_BUS.post(
+                    new PullRingPulledEvent(serverLevel, serverPlayer, worldPosition, serverLevel.getGameTime()));
+        }
         updatePoweredState(true);
     }
 

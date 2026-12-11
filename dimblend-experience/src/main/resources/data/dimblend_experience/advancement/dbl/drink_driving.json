@@ -1,0 +1,30 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "kaleidoscope_tavern"
+    }
+  ],
+  "parent": "dimblend_experience:dbl/root",
+  "display": {
+    "icon": {
+      "id": "kaleidoscope_tavern:molotov"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.dbl.drink_driving.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.dbl.drink_driving.desc"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "obtained_colored_wine": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "sends_telemetry_event": true
+}

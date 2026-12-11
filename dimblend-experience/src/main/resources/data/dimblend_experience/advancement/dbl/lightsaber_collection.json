@@ -1,0 +1,24 @@
+{
+  "parent": "dimblend_experience:dbl/root",
+  "display": {
+    "icon": {
+      "id": "minecraft:wind_charge"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.dbl.lightsaber_collection.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.dbl.lightsaber_collection.desc"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "collected_five_lightsabers": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "sends_telemetry_event": true
+}

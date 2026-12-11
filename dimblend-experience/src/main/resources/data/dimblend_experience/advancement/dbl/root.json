@@ -1,0 +1,23 @@
+{
+  "display": {
+    "icon": {
+      "id": "railways:track_create_andesite_wide"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.dbl.root.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.dbl.root.desc"
+    },
+    "background": "create:textures/block/andesite_casing.png",
+    "frame": "task",
+    "show_toast": false,
+    "announce_to_chat": false,
+    "hidden": true
+  },
+  "criteria": {
+    "never": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

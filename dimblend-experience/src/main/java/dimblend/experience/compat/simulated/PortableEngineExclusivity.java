@@ -1,5 +1,7 @@
 package dimblend.experience.compat.simulated;
 
+import dimblend.experience.advancement.DblAdvancementTriggers;
+
 import dimblend.experience.Config;
 import dimblend.experience.DimBlend;
 import dimblend.experience.compat.create.KineticComponentScan;
@@ -191,8 +193,8 @@ public final class PortableEngineExclusivity {
         LOADED_ENGINES.computeIfAbsent(level, key -> new HashSet<>()).add(pos);
         List<BlockPos> engines = KineticComponentScan.collectMatching(
                 level, pos, new HashSet<>(), PortableEngineExclusivity::isPortableEngine);
-        if (engines.size() >= 2) {
-            level.destroyBlock(pos, true);
+        if (engines.size() >= 2 && level.destroyBlock(pos, true)) {
+            DblAdvancementTriggers.onPortableEngineDestroyed(level, pos);
         }
     }
 
@@ -217,8 +219,9 @@ public final class PortableEngineExclusivity {
                 continue;
             }
             for (BlockPos victim : victimsKeepingOne(engines, level.random.nextInt(engines.size()))) {
-                if (level.isLoaded(victim) && isPortableEngine(level.getBlockState(victim))) {
-                    level.destroyBlock(victim, true);
+                if (level.isLoaded(victim) && isPortableEngine(level.getBlockState(victim))
+                        && level.destroyBlock(victim, true)) {
+                    DblAdvancementTriggers.onPortableEngineDestroyed(level, victim);
                 }
             }
         }

@@ -1,5 +1,8 @@
 package dimblend.experience.compat.create;
 
+import dimblend.experience.advancement.DblAdvancements;
+import dimblend.experience.advancement.DblNearbyPlayers;
+
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.content.kinetics.steamEngine.PoweredShaftBlock;
 import com.simibubi.create.content.kinetics.steamEngine.PoweredShaftBlockEntity;
@@ -86,6 +89,9 @@ public final class SteamEngineOverload {
         SteamEngineExhaustAccess.setRemaining(engine, SteamEngineOverloadMath.EXHAUST_DURATION_TICKS);
         SteamEngineExhaustHeatZones.refresh(level, enginePos);
         engine.notifyUpdate();
+        DblNearbyPlayers.forEachWithin(level, enginePos, 8.0,
+                player -> DblAdvancements.award(player, DblAdvancements.OVERPRESSURE,
+                        DblAdvancements.CRITERION_STEAM_ENGINE_OVERLOAD));
     }
 
     /**

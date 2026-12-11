@@ -1,5 +1,7 @@
 package dimblend.experience.mixin.compat.cdg;
 
+import dimblend.experience.advancement.DblAdvancementTriggers;
+
 import com.jesz.createdieselgenerators.content.diesel_engine.huge.HugeDieselEngineBlockEntity;
 import com.jesz.createdieselgenerators.content.diesel_engine.huge.PoweredEngineShaftBlockEntity;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
@@ -169,6 +171,7 @@ public abstract class HugeDieselEngineMixin {
                 }
                 CdgEngineDamage.detachHugeShaft(self);
                 CdgEngineDamage.markDamaged(self);
+                DblAdvancementTriggers.onDieselEngineOverload(level, pos);
             })) {
                 // 引信归零：markDamaged 已把损坏位置上并清了闩锁/引信/爬梯
                 state.rampTicks = 0;

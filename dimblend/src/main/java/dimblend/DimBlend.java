@@ -229,5 +229,6 @@ public final class DimBlend {
 
     private static void onRegisterGameTests(RegisterGameTestsEvent event) {
         event.register(dimblend.gametest.CorridorLavaSourceGameTests.class);
+        event.register(dimblend.gametest.WildEndGatewayGameTests.class);
     }
 }

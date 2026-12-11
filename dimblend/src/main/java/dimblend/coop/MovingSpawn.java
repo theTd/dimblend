@@ -3,6 +3,7 @@ package dimblend.coop;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.JOMLConversion;
+import dev.ryanhcode.sable.mixinterface.entity.entity_sublevel_collision.EntityMovementExtension;
 import dev.ryanhcode.sable.mixinterface.player_freezing.PlayerFreezeExtension;
 import dev.ryanhcode.sable.mixinterface.respawn_point.ServerPlayerRespawnExtension;
 import dev.ryanhcode.sable.network.packets.tcp.ClientboundFreezePlayerPacket;
@@ -25,6 +26,31 @@ public final class MovingSpawn {
 
     public static boolean hasTrackingPoint(ServerPlayer player) {
         return ((ServerPlayerRespawnExtension) player).sable$getRespawnPoint() != null;
+    }
+
+    /**
+     * Drop Sable's {@code trackingSubLevel}, the sub-level the player is currently standing on.
+     *
+     * <p>Sable replays that reference every tick: {@code ServerPlayerMixin#tick} at HEAD
+     * ({@code mixin/entity/entities_stick_sublevels/player}) moves the player by the difference
+     * between the tracked sub-level's current and previous pose. A teleport that only calls
+     * {@code stopRiding()} and then {@code changeDimension(...)} leaves the old train in the
+     * field, so the first tick at the destination applies the train's movement of that tick to
+     * the new position — a player who walked off a moving train lands tens of blocks away from
+     * the bed instead of on it. A player who never stood on a sub-level already has {@code null}
+     * here, which makes this a no-op for the ordinary case.</p>
+     *
+     * <p>Call it after {@code stopRiding()} and before any dimension change. A still-moving
+     * destination bed is re-attached by the freeze callback built in
+     * {@code resolve(ServerPlayer)}, so the destination sub-level is set again on the next tick
+     * against the spawn cell rather than the old train's pose.</p>
+     *
+     * <p>Lives here rather than in the caller on purpose: {@code sable} is {@code compileOnly}
+     * and optional at runtime, so Sable's mixin interfaces may only be named by code that runs
+     * behind a {@code ModList.get().isLoaded("sable")} check.</p>
+     */
+    static void clearTrackingSubLevel(ServerPlayer player) {
+        ((EntityMovementExtension) player).sable$setTrackingSubLevel(null);
     }
 
     @Nullable

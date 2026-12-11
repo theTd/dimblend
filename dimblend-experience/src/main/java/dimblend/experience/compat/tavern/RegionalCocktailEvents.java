@@ -4,6 +4,7 @@ import com.github.ysbbbbbb.kaleidoscopetavern.item.CocktailBlockItem;
 import dimblend.api.RegionLanes;
 import dimblend.api.WorldPositions;
 import dimblend.experience.DimBlend;
+import dimblend.experience.advancement.DblAdvancements;
 import java.util.OptionalInt;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -105,6 +106,8 @@ public final class RegionalCocktailEvents {
                     RegionalCocktailRules.ONCE_PER_REGION_LIFETIME);
             if (next != afterMove) {
                 player.setData(STATE, next);
+                DblAdvancements.award(player, DblAdvancements.REGIONAL_SPECIAL,
+                        DblAdvancements.CRITERION_OBTAINED_REGIONAL_SPECIAL);
                 if (player.hasEffect(REGIONAL_SPECIAL)) {
                     player.removeEffect(REGIONAL_SPECIAL);
                 }
