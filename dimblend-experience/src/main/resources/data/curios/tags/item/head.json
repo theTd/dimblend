@@ -1,0 +1,9 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "dimblend_experience:creative_white_nvg",
+      "required": false
+    }
+  ]
+}

@@ -32,6 +32,9 @@ public abstract class PipeBehaviourWaterMixin implements PipeWaterStatus {
     private final long[] dimblend$lastRejection = new long[6];
 
     @Unique
+    private final long[] dimblend$lastDirectRejection = new long[6];
+
+    @Unique
     private int dimblend$blockedFaces;
 
     @Unique
@@ -40,6 +43,7 @@ public abstract class PipeBehaviourWaterMixin implements PipeWaterStatus {
     @Inject(method = "<init>", at = @At("TAIL"), require = 1, allow = 1)
     private void dimblend$initializeStatus(CallbackInfo ci) {
         Arrays.fill(dimblend$lastRejection, Long.MIN_VALUE);
+        Arrays.fill(dimblend$lastDirectRejection, Long.MIN_VALUE);
     }
 
     @WrapOperation(method = "tick", at = @At(value = "INVOKE",
@@ -75,6 +79,11 @@ public abstract class PipeBehaviourWaterMixin implements PipeWaterStatus {
     }
 
     @Override
+    public void dimblend$rejectedDirectDirtyWater(Direction face, long tick) {
+        dimblend$lastDirectRejection[face.get3DDataValue()] = tick;
+    }
+
+    @Override
     public int dimblend$blockedWaterFaces() {
         return dimblend$blockedFaces;
     }
@@ -92,16 +101,16 @@ public abstract class PipeBehaviourWaterMixin implements PipeWaterStatus {
         if (level == null || level.isClientSide) {
             return;
         }
-        int blocked = 0;
         int purity = -1;
         long now = level.getGameTime();
+        int pressured = 0;
         if (pipe.interfaces != null) {
             for (var entry : pipe.interfaces.entrySet()) {
                 Direction face = entry.getKey();
                 int index = face.get3DDataValue();
                 PipeConnection connection = entry.getValue();
-                if (dimblend$lastRejection[index] >= now - 1 && connection.hasPressure()) {
-                    blocked |= 1 << index;
+                if (connection.hasPressure()) {
+                    pressured |= 1 << index;
                 }
                 FluidStack drawn = connection.getProvidedFluid();
                 if (connection instanceof PipeSourceWaterStatus source && source.dimblend$isOpenWaterSource()
@@ -110,6 +119,10 @@ public abstract class PipeBehaviourWaterMixin implements PipeWaterStatus {
                 }
             }
         }
+        // 直推面的拒绝不经过 Create 的背压回路（泵在水带远侧时 back 面根本没有压强），
+        // 因此掩码由 WaterRules 统一结算，而不是只认 interfaces 里带压强的面。
+        int blocked = WaterRules.blockedWaterFaces(dimblend$lastRejection, dimblend$lastDirectRejection,
+                pressured, now);
         if (dimblend$blockedFaces != blocked || dimblend$sourcePurity != purity) {
             dimblend$blockedFaces = blocked;
             dimblend$sourcePurity = purity;

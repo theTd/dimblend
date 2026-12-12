@@ -92,6 +92,14 @@ public final class DimBlendClient {
         event.enqueueWork(() -> dimblend.experience.food.SolFoodPolicyNetwork.RECEIVER.install(
                 dimblend.experience.food.SolFoodClientState::accept));
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(NvgTooltips::onItemTooltip));
+        // 创造模式白色夜视仪：复用 hardcore_nvg 的 WhiteNvgRenderer（maxDamage == 0 恒走白贴图）。
+        // curios / hardcore_nvg 的客户端类型只出现在 CreativeNvgClient 里；条件不成立时
+        // 方法引用不会被链接，那个类也就不会被加载。
+        if (net.neoforged.fml.ModList.get().isLoaded("curios")
+                && net.neoforged.fml.ModList.get().isLoaded("hardcore_nvg")
+                && dimblend.experience.item.creative.CreativeNvgItems.CREATIVE_WHITE_NVG != null) {
+            event.enqueueWork(CreativeNvgClient::registerRenderer);
+        }
         if (net.neoforged.fml.ModList.get().isLoaded("createdieselgenerators")) {
             if (net.neoforged.fml.ModList.get().isLoaded("sodiumdynamiclights")) {
                 event.enqueueWork(LighterDynamicLight::register);

@@ -174,8 +174,10 @@ dependencies {
     compileOnly "maven.modrinth:create-firefighting-additions:s0eGgxnc"
     // hardcore_nvg（夜视仪低电量渐褪：读 PlayerVariables 附件）：MCreator 模组，Modrinth
     // 只到 1.1.0，1.1.2 在 CurseForge（file id 6333351），下载回来与实例那份字节一致；
-    // compileOnly 只给客户端图层编译可见。
+    // compileOnly 只给客户端图层与创造模式白色夜视仪编译可见。
     compileOnly "curse.maven:project-1074175:6333351"
+    // Curios 9.5.1+1.21.1（创造模式白色夜视仪实现 ICurioItem 与别名 mixin 编译可见；运行由整合包提供）。
+    compileOnly "maven.modrinth:curios:yohfFbgD"
     // Pinned to the supplied pack versions; compat classes load only behind mod gates.
     // Version numbers can be shared by Forge/Fabric files: use hash-verified NeoForge version IDs.
     compileOnly "maven.modrinth:yet-another-thirst:xmk0FTsX" // NeoForge 1.21-1.5.2
@@ -273,6 +275,14 @@ dependencies {
     // 用法：./gradlew :dimblend-experience:runGameTestServer -PwithFireHose
     if (project.hasProperty('withFireHose')) {
         localRuntime "maven.modrinth:create-firefighting-additions:s0eGgxnc"
+    }
+    // 水带脏水直推白名单 / 护目镜堵塞文案：需要水带 addon 与 YAT 同时在场。
+    // 单独一个开关，避免把 -PwithFireHose 与 -PwithBatchCompat 的夹具语义混在一起；
+    // 不要与 -PwithFireHose 同传（同一坐标会变成重复 mod）。
+    // 用法：./gradlew :dimblend-experience:runGameTestServer -PwithFireHoseWater
+    if (project.hasProperty('withFireHoseWater')) {
+        localRuntime "maven.modrinth:create-firefighting-additions:s0eGgxnc"
+        localRuntime "maven.modrinth:yet-another-thirst:xmk0FTsX"
     }
     // Focused 2026-10-16 compatibility GameTests, selected by their own template namespace.
     if (project.hasProperty('withBatchCompat')) {

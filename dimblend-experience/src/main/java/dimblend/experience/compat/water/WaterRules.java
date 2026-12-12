@@ -9,6 +9,14 @@ public final class WaterRules {
     public static final ResourceLocation ITEM_DRAIN = ResourceLocation.parse("create:item_drain");
     public static final ResourceLocation COPPER_TANK = ResourceLocation.parse("create:fluid_tank");
     public static final ResourceLocation CREATIVE_TANK = ResourceLocation.parse("create:creative_fluid_tank");
+    public static final ResourceLocation FLUID_VESSEL = ResourceLocation.parse("create_connected:fluid_vessel");
+    public static final ResourceLocation CREATIVE_FLUID_VESSEL =
+            ResourceLocation.parse("create_connected:creative_fluid_vessel");
+    public static final ResourceLocation FIRE_HOSE = ResourceLocation.parse("createfirefightingadd:fire_hose");
+    public static final ResourceLocation CONE_NOZZLE = ResourceLocation.parse("createfirefightingadd:cone_nozzle");
+    public static final ResourceLocation FLAT_NOZZLE = ResourceLocation.parse("createfirefightingadd:flat_nozzle");
+    public static final ResourceLocation FIRE_HYDRANT_CABINET =
+            ResourceLocation.parse("createfirefightingadd:fire_hydrant_cabinet");
     public static final ResourceLocation FILTER_FRAME = ResourceLocation.parse("yet_another_thirst:filter_frame");
     public static final ResourceLocation FLUID_HATCH = ResourceLocation.parse("create_dragons_plus:fluid_hatch");
     public static final ResourceLocation WATER_INTAKE = ResourceLocation.parse("createfirefightingadd:water_intake");
@@ -24,12 +32,45 @@ public final class WaterRules {
             ResourceLocation.parse("fluid:copper_sink"),
             ResourceLocation.parse("fluid:copper_tap"),
             ResourceLocation.parse("create:spout"));
+    // Storage that pipes and pumps may drain dirty water out of. Everything else stays wrapped by
+    // StorageHandler so a dirty tank cannot export back into a pipe network.
+    private static final Set<ResourceLocation> DIRTY_STORAGE_OUTPUTS = Set.of(
+            COPPER_TANK,
+            FLUID_VESSEL,
+            CREATIVE_TANK,
+            CREATIVE_FLUID_VESSEL,
+            FIRE_HOSE);
+    // Tanks whose clean water must survive a dirty bucket poured through an attached fluid hatch.
+    private static final Set<ResourceLocation> CLEAN_TANK_HATCH_PRESERVATION = Set.of(
+            COPPER_TANK,
+            FLUID_VESSEL);
 
     public static final int FILTER_SPEED = 10;
 
     public static boolean acceptsDirtyPipeWater(ResourceLocation block) {
         return ITEM_DRAIN.equals(block) || COPPER_TANK.equals(block)
-                || CREATIVE_TANK.equals(block) || FILTER_FRAME.equals(block);
+                || CREATIVE_TANK.equals(block) || FILTER_FRAME.equals(block)
+                || FLUID_VESSEL.equals(block) || CREATIVE_FLUID_VESSEL.equals(block)
+                || FIRE_HOSE.equals(block) || CONE_NOZZLE.equals(block)
+                || FLAT_NOZZLE.equals(block) || FIRE_HYDRANT_CABINET.equals(block);
+    }
+
+    /**
+     * Whether the block may hand dirty water back to automation. Only the tanks whose dirty water the
+     * player is expected to be able to plumb onward qualify; nozzles, the hydrant cabinet and every
+     * other storage stay blocked.
+     */
+    public static boolean allowsDirtyStorageOutput(ResourceLocation block) {
+        return DIRTY_STORAGE_OUTPUTS.contains(block);
+    }
+
+    /**
+     * Whether a clean tank behind a fluid hatch must keep its clean water when a dirty bucket is
+     * offered. YAT blends water across purities, so the hatch's initial simulation has to be stopped
+     * before it consumes the bucket.
+     */
+    public static boolean preservesCleanTankAtHatch(ResourceLocation block) {
+        return CLEAN_TANK_HATCH_PRESERVATION.contains(block);
     }
 
     public static boolean blocksDirtyPipeFlow(ResourceLocation block) {
@@ -47,6 +88,32 @@ public final class WaterRules {
 
     public static boolean saturated(int filtered, int theoreticalSupply, int outputSpace, boolean clogged) {
         return !clogged && filtered == FILTER_SPEED && theoreticalSupply > FILTER_SPEED && outputSpace > 0;
+    }
+
+    /**
+     * Face mask the goggles read for "dirty water refused on this port", indexed by
+     * {@link net.minecraft.core.Direction#get3DDataValue()}.
+     *
+     * <p>{@code pressureRejections} are the pipe-network refusals; they only count while Create
+     * actually drives pressure toward that face ({@code PipeConnection#hasPressure()}, passed in as
+     * {@code pressuredFaces}), i.e. a pump is really pushing through the pipe. {@code directRejections}
+     * come from the fire hose pushing straight into its neighbouring container: that path runs with no
+     * back-face pressure at all when the pump sits on the hose's far side, so it must never wait for
+     * pressure. Both keep the same two-tick memory ({@code >= now - 1}) so the line clears by itself
+     * once the refusal stops.</p>
+     */
+    public static int blockedWaterFaces(long[] pressureRejections, long[] directRejections,
+            int pressuredFaces, long now) {
+        int blocked = 0;
+        for (int face = 0; face < 6; face++) {
+            if ((pressuredFaces & (1 << face)) != 0 && pressureRejections[face] >= now - 1) {
+                blocked |= 1 << face;
+            }
+            if (directRejections[face] >= now - 1) {
+                blocked |= 1 << face;
+            }
+        }
+        return blocked;
     }
 
     private WaterRules() {

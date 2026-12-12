@@ -78,9 +78,12 @@ public class DimBlend {
         // Datagen（runData）：工厂切石机配方等服务端数据
         modEventBus.addListener(DataGenerators::gatherData);
 
-        // E5c：万用表物品（无条件注册，避免老存档里的物品变空气）。DeferredRegister 不会
-        // 自我注册；创造栏投放由 ExperienceItems 自己的 @EventBusSubscriber 监听，这里只挂
-        // 注册器，不重复注册事件。
+        // E5c：万用表物品（无条件注册，避免老存档里的物品变空气）。创造模式白色夜视仪为条件注册
+        // 例外（依赖 curios + hardcore_nvg），必须在 ITEMS.register(modEventBus) 之前挂入注册表。
+        if (ModList.get().isLoaded("curios") && ModList.get().isLoaded("hardcore_nvg")) {
+            dimblend.experience.item.creative.CreativeNvgItems.register(
+                    dimblend.experience.item.ExperienceItems.ITEMS);
+        }
         dimblend.experience.item.ExperienceItems.ITEMS.register(modEventBus);
         dimblend.experience.compat.cdg.LighterSkinRecipe.register(modEventBus);
 
@@ -196,6 +199,8 @@ public class DimBlend {
             dimblend.experience.compat.sable.SableVoidFit.register();
             // G6：岩浆熔毁 Sable 结构方块（同门控同款惰性解析）
             dimblend.experience.compat.sable.SableLavaMelt.register();
+            // Sable 载具不许有水：写入口径 + 每 5 tick 预算清扫（同门控惰性解析）
+            dimblend.experience.compat.sable.SableWaterClear.register();
             // 「回到未来」挑战进度：每 tick 读一次脚下/乘坐载具的刚体线速度。同样只在
             // Sable 在场时注册监听，无 Sable 的安装里本类不会被类加载（不要改成 @EventBusSubscriber）。
             dimblend.experience.compat.sable.SableSpeedAdvancement.register();
@@ -321,6 +326,7 @@ public class DimBlend {
         }
 
         event.register(LimitedWaterGameTests.class);
+        event.register(dimblend.experience.gametest.SurvivalWaterlogGameTests.class);
         event.register(dimblend.experience.gametest.FlintIgnitionGameTests.class);
         if (ModList.get().isLoaded("dimblend_blocks")) {
             event.register(dimblend.experience.gametest.Batch1207LootAndIceGameTests.class);
@@ -363,6 +369,7 @@ public class DimBlend {
             event.register(SableBiomeProjectionGameTests.class);
             event.register(SableVoidFitGameTests.class);
             event.register(SableLavaMeltGameTests.class);
+            event.register(dimblend.experience.gametest.SableWaterClearGameTests.class);
             event.register(SableSpeedAdvancementGameTests.class);
             // 另引用 Create: Fluid 类：dev 下 -PwithFluid
             if (ModList.get().isLoaded("fluid")) {
@@ -386,6 +393,10 @@ public class DimBlend {
         // 引用 Create: Fire Fighting Add 类：仅该 addon 在场（dev 下 -PwithFireHose）时注册
         if (ModList.get().isLoaded("createfirefightingadd")) {
             event.register(FireHoseDropGameTests.class);
+            // 脏水直推白名单/护目镜：水带与 YAT 同时在场才有意义（dev 下 -PwithFireHoseWater）
+            if (ModList.get().isLoaded("create") && ModList.get().isLoaded("yet_another_thirst")) {
+                event.register(dimblend.experience.gametest.FireHoseWaterGameTests.class);
+            }
         }
         if (ModList.get().isLoaded("simurail")) {
             event.register(dimblend.experience.gametest.SimurailBogeyInteractionGameTests.class);

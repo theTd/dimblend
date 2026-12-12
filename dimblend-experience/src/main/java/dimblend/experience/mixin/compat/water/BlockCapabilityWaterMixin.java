@@ -32,7 +32,8 @@ public abstract class BlockCapabilityWaterMixin {
         ResourceLocation block = WaterFluids.blockId(target);
         // Create checks for CreativeSmartFluidTank before setting or clearing its fluid from a bucket.
         // Wrapping the capability would hide that runtime type and disable both interactions.
-        return WaterRules.CREATIVE_TANK.equals(block) || WaterFluids.isWaterSource(block)
+        // The same exemption is what lets pipes and pumps drain a dirty tank or hose at all.
+        return WaterRules.allowsDirtyStorageOutput(block) || WaterFluids.isWaterSource(block)
                 ? result : WaterFluids.storage(handler);
     }
 }

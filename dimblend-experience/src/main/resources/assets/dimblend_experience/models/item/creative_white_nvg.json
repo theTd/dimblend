@@ -1,0 +1,7 @@
+{
+  "parent": "hardcore_nvg:custom/whitenvginv",
+  "textures": {
+    "0": "hardcore_nvg:block/white_texture",
+    "particle": "hardcore_nvg:item/white_texture"
+  }
+}
