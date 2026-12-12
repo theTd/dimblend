@@ -14,7 +14,7 @@ use rand::{TryRngCore, rngs::OsRng};
 use regex::Regex;
 use subtle::ConstantTimeEq;
 use tokio::{
-    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader},
     process::{ChildStdin, Command},
     sync::{Mutex as AsyncMutex, OwnedMutexGuard, mpsc, oneshot},
     task::JoinHandle,
@@ -23,7 +23,7 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::core::{
-    config::{LauncherConfig, compute_heap_policy},
+    config::{LauncherConfig, host_heap_policy},
     error::{AppError, AppResult},
     guardrails::Guardrails,
     paths::{DataPaths, open_regular_path},
@@ -38,14 +38,7 @@ use super::{
     diag, errors, platform,
 };
 
-const ENVIRONMENT_OVERRIDES: &[&str] = &[
-    "CLASSPATH",
-    "MOD_CLASSES",
-    "JAVA_TOOL_OPTIONS",
-    "JDK_JAVA_OPTIONS",
-    "_JAVA_OPTIONS",
-];
-const MIB: u64 = 1024 * 1024;
+use crate::importer::java::{self, JAVA_ENV_REMOVALS, ProbeHistory};
 
 #[derive(Clone)]
 pub struct Timings {
@@ -87,7 +80,7 @@ pub struct LaunchSpec {
     pub program: PathBuf,
     pub args: Vec<OsString>,
     pub env: Vec<(OsString, OsString)>,
-    pub java_source: Option<diag::JavaSource>,
+    pub java_source: Option<JavaSource>,
 }
 
 impl LaunchSpec {
@@ -111,7 +104,7 @@ impl LaunchSpec {
             .current_dir(server)
             .args(&self.args)
             .envs(self.env.iter().cloned());
-        for name in ENVIRONMENT_OVERRIDES {
+        for name in JAVA_ENV_REMOVALS {
             command.env_remove(name);
         }
         command
@@ -121,6 +114,14 @@ impl LaunchSpec {
 /// Preflight and command preparation run on a blocking worker.
 pub trait LaunchBuilder: Send + Sync + 'static {
     fn build(&self, paths: &DataPaths, config: &LauncherConfig) -> AppResult<LaunchSpec>;
+    fn build_with_probes(
+        &self,
+        paths: &DataPaths,
+        config: &LauncherConfig,
+        _probes: &ProbeHistory,
+    ) -> AppResult<LaunchSpec> {
+        self.build(paths, config)
+    }
 }
 
 impl<F> LaunchBuilder for F
@@ -140,6 +141,15 @@ where
     F: Fn(&Path, u64) -> AppResult<()> + Send + Sync + 'static,
 {
     fn build(&self, paths: &DataPaths, config: &LauncherConfig) -> AppResult<LaunchSpec> {
+        self.build_with_probes(paths, config, &ProbeHistory::default())
+    }
+
+    fn build_with_probes(
+        &self,
+        paths: &DataPaths,
+        config: &LauncherConfig,
+        probes: &ProbeHistory,
+    ) -> AppResult<LaunchSpec> {
         if !read_eula(&paths.server.join("eula.txt"))? {
             return Err(AppError::new("EULA_REQUIRED", "请确认 Minecraft EULA"));
         }
@@ -171,12 +181,16 @@ where
                 error.into()
             }
         })?;
-        let mut system = sysinfo::System::new();
-        system.refresh_memory();
-        let (total, available) = crate::core::effective_system_memory(&system);
-        compute_heap_policy(total / MIB, available / MIB).validate_ram(config.server.ram_mib)?;
+        host_heap_policy(None).validate_ram(config.server.ram_mib)?;
         backup::check_backup_space(&paths.server, 0)?;
-        let (program, source) = find_java(paths, config)?;
+        let (program, source) = tokio::runtime::Handle::current()
+            .block_on(java::discover(
+                config.server.java_path.as_deref(),
+                &paths.java,
+                Some(&paths.server),
+                probes,
+            ))?
+            .ok_or_else(|| AppError::new("JAVA21_REQUIRED", "未找到可用的 64 位 Java 21"))?;
         (self.0)(&paths.server, config.server.ram_mib)?;
         open_regular_path(&paths.server.join("server.args"))?;
         drop(socket);
@@ -190,126 +204,6 @@ fn production_argfile(server: &Path, ram: u64) -> AppResult<()> {
     let runtime = crate::importer::jvm_args::production_runtime(server)?;
     crate::importer::jvm_args::write_argfile(server, &runtime, ram)?;
     Ok(())
-}
-
-fn find_java(paths: &DataPaths, config: &LauncherConfig) -> AppResult<(PathBuf, diag::JavaSource)> {
-    use diag::JavaSource::*;
-    let name = if cfg!(windows) { "java.exe" } else { "java" };
-    let mut candidates = Vec::new();
-    if let Some(path) = &config.server.java_path {
-        if let Ok(path) = std::path::absolute(path) {
-            candidates.push((path, Configured));
-        }
-    } else {
-        candidates.push((paths.java.join("bin").join(name), Portable));
-        if let Some(home) = std::env::var_os("JAVA_HOME") {
-            candidates.push((PathBuf::from(home).join("bin").join(name), JavaHome));
-        }
-        if let Some(path) = std::env::var_os("PATH") {
-            candidates.extend(
-                std::env::split_paths(&path)
-                    .filter(|path| path.is_absolute())
-                    .map(|path| (path.join(name), Path)),
-            );
-        }
-        if cfg!(windows) {
-            if let Some(programs) = std::env::var_os("ProgramFiles") {
-                let programs = PathBuf::from(programs);
-                candidates.push((programs.join("Java/jdk-21/bin").join(name), System));
-                java_directories(&programs.join("Eclipse Adoptium"), name, &mut candidates);
-            }
-        } else {
-            java_directories(std::path::Path::new("/usr/lib/jvm"), name, &mut candidates);
-        }
-    }
-    let mut probed = std::collections::HashSet::new();
-    for (path, source) in candidates {
-        if matches!(source, Portable) && open_regular_path(&path).is_err() {
-            continue;
-        }
-        let Ok(path) = path.canonicalize() else {
-            continue;
-        };
-        if path.is_file()
-            && probed.insert(path.clone())
-            && tokio::runtime::Handle::current().block_on(probe_java(&path, &paths.server))
-        {
-            return Ok((path, source));
-        }
-    }
-    Err(AppError::new(
-        "JAVA21_REQUIRED",
-        "未找到可用的 64 位 Java 21",
-    ))
-}
-
-fn java_directories(root: &Path, name: &str, candidates: &mut Vec<(PathBuf, diag::JavaSource)>) {
-    if let Ok(entries) = std::fs::read_dir(root) {
-        for entry in entries.flatten() {
-            if entry.file_name().to_string_lossy().contains("21") {
-                candidates.push((
-                    entry.path().join("bin").join(name),
-                    diag::JavaSource::System,
-                ));
-            }
-        }
-    }
-}
-
-async fn probe_java(program: &Path, directory: &Path) -> bool {
-    let spec = LaunchSpec::new(program)
-        .arg("-XshowSettings:properties")
-        .arg("-version");
-    let Ok(mut process) = platform::spawn_isolated(
-        &mut spec.command(directory),
-        platform::ProcessKind::Installer,
-    ) else {
-        return false;
-    };
-    process.child.stdin.take();
-    let mut stdout = process
-        .child
-        .stdout
-        .take()
-        .expect("probe stdout")
-        .take(128 * 1024);
-    let mut stderr = process
-        .child
-        .stderr
-        .take()
-        .expect("probe stderr")
-        .take(128 * 1024);
-    let mut output = Vec::new();
-    let mut errors = Vec::new();
-    let probe = async {
-        tokio::try_join!(
-            stdout.read_to_end(&mut output),
-            stderr.read_to_end(&mut errors),
-            process.child.wait()
-        )
-        .map(|(_, _, status)| status.success())
-    };
-    if !matches!(timeout(Duration::from_secs(5), probe).await, Ok(Ok(true))) {
-        let _ = process.terminate_process_tree();
-        return false;
-    }
-    output.push(b'\n');
-    output.extend(errors);
-    let settings = String::from_utf8_lossy(&output);
-    let property = |key| {
-        settings
-            .lines()
-            .filter_map(|line| line.split_once('='))
-            .find_map(|(name, value)| (name.trim() == key).then(|| value.trim()))
-    };
-    property("java.specification.version") == Some("21")
-        && property("sun.arch.data.model") == Some("64")
-        && property("os.arch").is_some_and(|arch| {
-            matches!(
-                arch.to_ascii_lowercase().as_str(),
-                "amd64" | "x86_64" | "x8664"
-            )
-        })
 }
 
 #[derive(Clone)]
@@ -745,7 +639,7 @@ struct Actor {
     backup_label: Option<String>,
     restore_id: Option<Uuid>,
     diagnostics: Option<(Operation, JoinHandle<AppResult<Uuid>>)>,
-    java_source: Option<diag::JavaSource>,
+    staging_swept: bool,
 }
 
 impl Actor {
@@ -780,7 +674,7 @@ impl Actor {
             backup_label: None,
             restore_id: None,
             diagnostics: None,
-            java_source: None,
+            staging_swept: false,
         };
         actor.recover();
         actor
@@ -915,6 +809,10 @@ impl Actor {
                 ));
             }
             recover_journals(&self.paths)?;
+            if !self.staging_swept {
+                self.paths.sweep_orphan_staging()?;
+                self.staging_swept = true;
+            }
             self.config = LauncherConfig::load(&self.paths.config)?;
             self.state.setup_complete = self.config.setup_complete;
             self.state.revision = self.config.revision;
@@ -1038,12 +936,13 @@ impl Actor {
         self.stage(OperationStage::Validating);
         let paths = self.paths.clone();
         let launch = self.options.launch.clone();
+        let probes = self.events.java_probes().clone();
         self.work = Some(Work::Build(tokio::task::spawn_blocking(move || {
             let config = LauncherConfig::load(&paths.config)?;
             if !config.setup_complete {
                 return Err(AppError::new("SETUP_REQUIRED", "请先完成首启配置"));
             }
-            let spec = launch.build(&paths, &config)?;
+            let spec = launch.build_with_probes(&paths, &config, &probes)?;
             Ok((spec, config))
         })));
     }
@@ -1373,17 +1272,11 @@ impl Actor {
         if self.diagnostics.is_some() {
             return Err(self.conflict());
         }
-        if context.java_source.is_none() {
-            context.java_source = self.java_source.or(self
-                .config
-                .server
-                .java_path
-                .as_ref()
-                .map(|_| diag::JavaSource::Configured));
-        }
-        if context.java_major.is_none() && self.java_source.is_some() {
-            context.java_major = Some(21);
-        }
+        let (latest, trace) = self.events.java_probes().snapshot();
+        context.java_major = latest.as_ref().and_then(|probe| probe.major);
+        context.java_source = latest.map(|probe| probe.source);
+        context.java_trace = trace;
+        context.last_failure = self.events.last_failure();
         let operation = new_operation(OperationKind::Diagnostics, OperationStage::Redact);
         let paths = self.paths.clone();
         let task = tokio::task::spawn_blocking(move || diag::export_diagnostics(&paths, &context));
@@ -1674,7 +1567,6 @@ impl Actor {
                 self.state.revision = config.revision;
                 self.config = config;
                 self.state.pid = process.child.id();
-                self.java_source = spec.java_source;
                 self.run = Some(Run::new(
                     process,
                     run_id,
@@ -1821,6 +1713,7 @@ impl Actor {
                     matches!(
                         card.code.as_str(),
                         "JAVA21_REQUIRED"
+                            | "RAM_INSUFFICIENT"
                             | "DISK_FULL"
                             | "PORT_IN_USE"
                             | "OUT_OF_MEMORY"

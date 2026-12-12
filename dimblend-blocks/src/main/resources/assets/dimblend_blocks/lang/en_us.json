@@ -77,5 +77,17 @@
   "dimblend_blocks.train_pressured_tube.link.stale_endpoint": "The first endpoint is no longer valid, select it again",
   "dimblend_blocks.train_pressured_tube.link.linked": "Cross-carriage pipe link established",
   "dimblend_blocks.train_pressured_tube.link.disconnected": "Cross-carriage pipe link removed",
-  "dimblend_blocks.train_pressured_tube.link.wrench_removed": "Wrench no longer held: endpoint selection cleared"
+  "dimblend_blocks.train_pressured_tube.link.wrench_removed": "Wrench no longer held: endpoint selection cleared",
+	"item.dimblend_blocks.recipe_filter": "Recipe Filter",
+	"item.dimblend_blocks.recipe_filter.hint.unbound": "Right-click a workstation to capture its ingredients",
+	"item.dimblend_blocks.recipe_filter.hint.open": "Right-click air to view the captured list",
+	"item.dimblend_blocks.recipe_filter.reject.automated": "Automated crafting stations cannot be captured",
+	"item.dimblend_blocks.recipe_filter.reject.too_many": "Too much content to capture",
+	"item.dimblend_blocks.recipe_filter.reject.empty": "This station has no recipes to capture",
+	"item.dimblend_blocks.recipe_filter.bound": "Captured %2$s ingredients from %1$s",
+	"item.dimblend_blocks.recipe_filter.tooltip.header": "%s · %s entries",
+	"item.dimblend_blocks.recipe_filter.tooltip.more": "%s more",
+	"item.dimblend_blocks.recipe_filter.tooltip.variants": "%s variants",
+	"item.dimblend_blocks.recipe_filter.read_only": "Read only",
+	"dimblend_blocks.recipe_filter.title": "Recipe Filter"
 }

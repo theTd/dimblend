@@ -58,6 +58,8 @@ public final class DimBlendClient {
         NeoForge.EVENT_BUS.addListener(RotatingDimensionEffects::onLevelUnload);
         NeoForge.EVENT_BUS.addListener(ClientSkyTimeTrace::onFrame);
         NeoForge.EVENT_BUS.addListener(VoidscapeMachineTooltips::onItemTooltip);
+        // Voidscape 催熟机的绿色 9x9x9 范围框：自己装包接收器与渲染/清理监听。
+        GerminatorOutlineRenderer.register();
         // Band-boundary frameless membrane + crossing burst (Phase 1) and fog transition (Phase 2).
         // The fog handlers run at LOW so TwilightBandFog's default-priority curve is the value
         // being blended towards instead of being overwritten by it.

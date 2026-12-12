@@ -1,0 +1,24 @@
+{
+  "parent": "dimblend_experience:dbl/root",
+  "display": {
+    "icon": {
+      "id": "minecraft:lava_bucket"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.dbl.dont_touch_my_car.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.dbl.dont_touch_my_car.desc"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "lava_melted_sable_block": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "sends_telemetry_event": true
+}

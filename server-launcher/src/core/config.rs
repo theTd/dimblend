@@ -12,7 +12,9 @@ use super::types::{GcPreset, HeapPolicy, SessionMode};
 
 pub const CONFIG_SCHEMA_VERSION: u32 = 1;
 pub const DEFAULT_WEB_PORT: u16 = 8787;
-pub const HEAP_MIN_MIB: u64 = 8192;
+pub const HEAP_MIN_MIB: u64 = 4096;
+const HEAP_WARNING_MIB: u64 = 6144;
+const MIB: u64 = 1024 * 1024;
 pub const HEAP_STEP_MIB: u64 = 256;
 pub const G1_BALANCED_FLAGS: &[&str] = &[
     "-XX:+UseG1GC",
@@ -79,6 +81,9 @@ impl Default for ServerConfig {
     fn default() -> Self {
         Self {
             java_path: None,
+            // Placeholder floor only, pinned by the decision lock. The setup wizard
+            // seeds its slider from `HeapPolicy::recommended_mib` instead, so a
+            // fresh host never lands on this value.
             ram_mib: HEAP_MIN_MIB,
             auto_restart: false,
         }
@@ -212,17 +217,36 @@ pub fn effective_system_memory(system: &sysinfo::System) -> (u64, u64) {
     (total, available)
 }
 
+pub fn host_heap_policy(server_pid: Option<u32>) -> HeapPolicy {
+    let mut system = sysinfo::System::new();
+    system.refresh_memory();
+    let (total_bytes, mut available_bytes) = effective_system_memory(&system);
+    if let Some(pid) = server_pid {
+        let target = sysinfo::Pid::from_u32(pid);
+        system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target]), true);
+        if let Some(process) = system.process(target) {
+            available_bytes = available_bytes
+                .saturating_add(process.memory())
+                .min(total_bytes);
+        }
+    }
+    compute_heap_policy(total_bytes / MIB, available_bytes / MIB)
+}
+
 pub fn compute_heap_policy(total_mib: u64, available_mib: u64) -> HeapPolicy {
     let reserve_mib = 2048.max(total_mib.div_ceil(4));
-    let allowance = total_mib
-        .saturating_sub(reserve_mib)
-        .min(available_mib.saturating_sub(1024));
-    let max_mib = round_heap_down(allowance);
-    let preferred = round_heap_down(max_mib.min(12_288).min(HEAP_MIN_MIB.max(total_mib / 2)));
+    let max_mib = round_heap_down(total_mib.saturating_sub(reserve_mib));
+    let available_allowance_mib = round_heap_down(available_mib.saturating_sub(1024));
+    let recommended_mib = (max_mib >= HEAP_MIN_MIB)
+        .then(|| max_mib.min(available_allowance_mib.clamp(HEAP_MIN_MIB, 8192)));
     HeapPolicy {
         min_mib: HEAP_MIN_MIB,
         max_mib,
-        recommended_mib: (max_mib >= HEAP_MIN_MIB).then_some(preferred),
+        recommended_mib,
+        low_ram_warning: recommended_mib.is_some_and(|selected| {
+            selected < HEAP_WARNING_MIB || selected > available_allowance_mib
+        }),
+        available_allowance_mib,
         step_mib: HEAP_STEP_MIB,
         preset: GcPreset::G1Balanced,
     }
@@ -236,7 +260,7 @@ impl HeapPolicy {
     pub fn validate_ram(&self, ram_mib: u64) -> AppResult<()> {
         if self.max_mib < self.min_mib {
             return Err(
-                AppError::new("RAM_INSUFFICIENT", "主机可分配给服务器的内存不足 8192 MiB")
+                AppError::new("RAM_INSUFFICIENT", "主机可分配给服务器的内存不足 4096 MiB")
                     .with_field("ram_mib"),
             );
         }

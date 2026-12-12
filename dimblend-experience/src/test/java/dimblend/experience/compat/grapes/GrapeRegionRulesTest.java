@@ -19,12 +19,24 @@ class GrapeRegionRulesTest {
 
     @Test
     void allTrellisesAndCropsUseTheirVarietysRegionRules() {
-        assertGrape("kaleidoscope_tavern:", Set.of("surface", "underground", "end", "nether", "deeperdarker",
+        assertGrape("kaleidoscope_tavern:", Set.of("surface", "underground", "end", "deeperdarker",
                 "aether", "starlight", "twilight"));
         assertGrape("kaleidoscope_tavern:gold_", Set.of("surface", "underground"));
         assertGrape("kaleidoscope_tavern:ice_", Set.of("deeperdarker", "aether", "starlight", "twilight"));
         assertGrape("kaleidoscope_dim_wine:crimson_", Set.of("nether"));
         assertGrape("kaleidoscope_dim_wine:warped_", Set.of("nether"));
+    }
+
+    @Test
+    void netherBlocksOrdinaryGrapesButNotNetherNatives() {
+        // 下界对所有非下界作物全局封禁：主世界葡萄搬进下界也不该长
+        assertTrue(GrapeRegionRules.isUnsuitable(ResourceLocation.parse("kaleidoscope_tavern:grape_crop"), "nether"));
+        assertTrue(GrapeRegionRules.isUnsuitable(
+                ResourceLocation.parse("kaleidoscope_tavern:grapevine_trellis"), "nether"));
+        assertFalse(GrapeRegionRules.isUnsuitable(
+                ResourceLocation.parse("kaleidoscope_dim_wine:crimson_grape_crop"), "nether"));
+        assertFalse(GrapeRegionRules.isUnsuitable(
+                ResourceLocation.parse("kaleidoscope_dim_wine:warped_grape_crop"), "nether"));
     }
 
     private static void assertGrape(String prefix, Set<String> allowedLanes) {

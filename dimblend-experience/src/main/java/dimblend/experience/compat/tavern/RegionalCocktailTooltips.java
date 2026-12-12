@@ -7,19 +7,36 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.PlainTextContents;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
 
 /**
- * 森罗酒馆调酒的「区域特调」效果行：蓝色 {@code 区域特调 (**)}。
+ * 森罗酒馆调酒的「区域特调」统一效果说明格式（对齐白色佳人）。
  *
- * <p>口径与「一口闷掉整瓶药水」的原版提示一致：效果名 + 无限时长，走
- * {@code potion.withDuration} + {@code effect.duration.infinite}，颜色与原版药水效果行
- * 同为 {@link ChatFormatting#BLUE}。行插入在<b>效果块末尾</b>（而不是整个 tooltip 末尾），
- * 因为 {@code CocktailBlockItem#appendHoverText} 先放一条
- * {@code CommonComponents.space()}、再追加所有必定生效的效果行；高级提示（F3+H）下的
- * 耐久 / 注册名 / 组件数三行在 {@code ItemStack#getTooltipLines} 里是<b>最后</b>追加的，
- * 不跳过它们会把效果行压到注册名下面去。</p>
+ * <p>目标版式（白色佳人为例，括号内是来源）：</p>
+ * <pre>
+ * 白色佳人                         ← 物品名
+ * (空格行)                         ← 酒馆 CommonComponents.space()
+ * 高跟鞋（01:00:00）               ← PotionContents 效果行（BLUE）
+ * 区域特调（∞）                    ← 本类插入（BLUE），紧跟最后一条效果行
+ * (空行)                           ← PotionContents 的 CommonComponents.EMPTY
+ * 当生效后：                        ← potion.whenDrank（DARK_PURPLE）
+ * +0.5 最大行走高度                ← 效果自带的属性修饰符行（BLUE）
+ * 本区域 生命上限+10               ← 本类追加（BLUE），属性块末尾
+ * </pre>
+ *
+ * <p><b>为什么不能像旧实现那样插在 {@code size - advancedFooterLines}。</b>那个位置是整个
+ * {@code appendHoverText} 输出的末尾——有属性修饰符的酒（白色佳人的 {@code high_heels}）
+ * 会把「区域特调」压到 {@code 当生效后：} 与属性行下面，顺序正好反了。正确插入点是
+ * <b>{@code whenDrank} 行之前的空行之前</b>：{@code PotionContents#addPotionTooltip} 只会在
+ * 「至少有一条属性修饰符」时补 {@code CommonComponents.EMPTY} + {@code potion.whenDrank}，
+ * 所以这一行同时是「有没有属性块」的判据。</p>
+ *
+ * <p>没有属性块的酒要补出规格要求的那段：{@code EMPTY} + {@code 当生效后：}（DARK_PURPLE）
+ * + 本区域行，再接在效果块之后、高级提示尾巴之前。{@code 本区域 生命上限+10} 用专用键
+ * （{@code tooltip.dimblend_experience.regional_special_health}），不能用
+ * {@code attribute.modifier.plus.0}——那会渲染成 {@code +10 最大生命值} 且颜色/语义都不对。</p>
  *
  * <p>判定复用 {@link RegionalCocktailRules#isEligibleCocktail}（与
  * {@code RegionalCocktailEvents#onDrinkFinished} 同一张表：{@code mystery_cocktail} 与
@@ -39,14 +56,18 @@ public final class RegionalCocktailTooltips {
     public static final String INFINITE_DURATION_KEY = "effect.duration.infinite";
     /** 原版药水效果行格式：{@code %s (%s)}。 */
     public static final String POTION_WITH_DURATION_KEY = "potion.withDuration";
+    /** 原版「当生效后：」头（属性修饰符块的标题）。 */
+    public static final String WHEN_DRANK_KEY = "potion.whenDrank";
+    /** 「本区域 生命上限+10」专用键（不能复用属性修饰符格式）。 */
+    public static final String REGIONAL_HEALTH_KEY = "tooltip.dimblend_experience.regional_special_health";
 
     public static void onItemTooltip(ItemTooltipEvent event) {
         ItemStack stack = event.getItemStack();
         if (stack.isEmpty() || !TavernItems.isEligibleCocktail(stack)) {
             return;
         }
-        insertRegionalSpecialLine(event.getToolTip(), advancedFooterLines(stack, event.getFlags().isAdvanced()),
-                specialLine());
+        decorateTooltip(event.getToolTip(), advancedFooterLines(stack, event.getFlags().isAdvanced()),
+                specialLine(), regionalHealthLine());
     }
 
     /** 蓝色「区域特调 (**)」：与 {@code PotionContents#addPotionTooltip} 的效果行同构。 */
@@ -57,32 +78,82 @@ public final class RegionalCocktailTooltips {
                 .withStyle(ChatFormatting.BLUE);
     }
 
+    /** 蓝色「本区域 生命上限+10」：属性行的颜色，但文案不走 {@code attribute.modifier.*}。 */
+    public static Component regionalHealthLine() {
+        return Component.translatable(REGIONAL_HEALTH_KEY).withStyle(ChatFormatting.BLUE);
+    }
+
     /**
-     * 把效果行插到效果块末尾；纯函数，便于单测覆盖「有 / 无效果行」「有 / 无 Lore」「有 / 无高级提示尾巴」。
+     * 把两条区域特调行按目标版式插进 tooltip；纯函数，便于单测覆盖
+     * 「有 / 无属性块」「有 / 无 Lore」「有 / 无高级提示尾巴」。
      *
-     * <p>插入下标 = {@code size - advancedFooterLines}。效果块是否存在不靠行号猜：{@code
-     * CocktailBlockItem#appendHoverText} 只要有必定生效的效果，就<b>恒</b>在效果行前补一条
-     * {@link CommonComponents#space()}，而 Lore / 高级提示尾巴都不带这种独立空白行。所以在
-     * {@code [1, insertAt)} 区间里找那条空白行即可——找不到才补一条，与酒馆自己开效果块的方式一致，
-     * 避免蓝色行贴着物品名；找到就说明效果块已经在，直接接在块尾（有 Lore 时 {@code insertAt > 1}
-     * 也不再误判成「没有效果块」）。</p>
+     * <ol>
+     *   <li><b>有属性块</b>（tooltip 里存在 {@code potion.whenDrank} 行）：区域特调行插在
+     *       {@code whenDrank} 前的空行之前（跳过连续空行），本区域行追加在属性块末尾。</li>
+     *   <li><b>无属性块</b>：区域特调行接在效果块末尾，然后补 {@code EMPTY} +
+     *       {@code 当生效后：} + 本区域行。</li>
+     * </ol>
      *
-     * @param advancedFooterLines 高级提示尾巴的行数（未开高级提示时传 0）；
-     *                            只给 {@code boolean advanced} 不够，因为尾巴是 1~3 行（注册名恒有、
-     *                            耐久与组件数按需），把 1 写死会把伤害过的调酒排到注册名之后。
+     * <p>两处插入都避开 {@code advancedFooterLines} 条高级提示尾巴（耐久 / 注册名 / 组件数），
+     * 它们由 {@code ItemStack#getTooltipLines} 在最后追加。</p>
+     *
+     * @param advancedFooterLines 高级提示尾巴的行数（未开高级提示时传 0）
      */
-    public static void insertRegionalSpecialLine(List<Component> tooltip, int advancedFooterLines, Component line) {
-        if (tooltip == null || line == null) {
+    public static void decorateTooltip(List<Component> tooltip, int advancedFooterLines,
+            Component specialLine, Component healthLine) {
+        if (tooltip == null || specialLine == null || healthLine == null) {
             return;
         }
-        int size = tooltip.size();
-        int footer = Math.max(0, Math.min(advancedFooterLines, Math.max(0, size - 1)));
-        int insertAt = Math.max(1, size - footer);
-        if (!hasEffectBlockSpacer(tooltip, insertAt)) {
-            tooltip.add(insertAt, CommonComponents.space());
-            insertAt++;
+        int footer = Math.max(0, Math.min(advancedFooterLines, Math.max(0, tooltip.size() - 1)));
+        int contentEnd = Math.max(1, tooltip.size() - footer);
+        int whenDrank = indexOfWhenDrank(tooltip, contentEnd);
+        if (whenDrank >= 0) {
+            int insertAt = whenDrank;
+            while (insertAt > 1 && isEmptyLine(tooltip.get(insertAt - 1))) {
+                insertAt--;
+            }
+            insertAt = ensureEffectBlock(tooltip, insertAt);
+            tooltip.add(insertAt, specialLine);
+            // 属性块末尾 = 全部内容之后、高级提示尾巴之前；插入后重新按当前长度算下标。
+            tooltip.add(tooltip.size() - footer, healthLine);
+            return;
         }
-        tooltip.add(Math.min(insertAt, tooltip.size()), line);
+        int insertAt = ensureEffectBlock(tooltip, contentEnd);
+        tooltip.add(insertAt, specialLine);
+        int blockStart = tooltip.size() - footer;
+        tooltip.add(blockStart, CommonComponents.EMPTY);
+        tooltip.add(blockStart + 1, whenDrankLine());
+        tooltip.add(blockStart + 2, healthLine);
+    }
+
+    /** 补出来的「当生效后：」标题行（与 {@code PotionContents} 同色）。 */
+    private static Component whenDrankLine() {
+        return Component.translatable(WHEN_DRANK_KEY).withStyle(ChatFormatting.DARK_PURPLE);
+    }
+
+    /** 找不到 {@code whenDrank} 行时补一条效果块分隔行，返回真正可用的插入下标。 */
+    private static int ensureEffectBlock(List<Component> tooltip, int insertAt) {
+        if (hasEffectBlockSpacer(tooltip, insertAt)) {
+            return insertAt;
+        }
+        tooltip.add(insertAt, CommonComponents.space());
+        return insertAt + 1;
+    }
+
+    /** {@code [1, endExclusive)} 里第一条 {@code potion.whenDrank} 行的下标；没有则 -1。 */
+    private static int indexOfWhenDrank(List<Component> tooltip, int endExclusive) {
+        for (int i = 1; i < endExclusive && i < tooltip.size(); i++) {
+            if (tooltip.get(i).getContents() instanceof TranslatableContents translatable
+                    && WHEN_DRANK_KEY.equals(translatable.getKey())) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** 空行判据：{@code CommonComponents.EMPTY} 与 {@code Component.literal("")} 都是空文本。 */
+    private static boolean isEmptyLine(Component component) {
+        return component.getContents() instanceof PlainTextContents literal && literal.text().isEmpty();
     }
 
     /** 效果块的存在性判据：{@code [1, endExclusive)} 区间里是否有酒馆补的那条独立空格行。 */

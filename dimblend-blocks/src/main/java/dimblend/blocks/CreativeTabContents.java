@@ -47,6 +47,8 @@ public final class CreativeTabContents {
             // 卸料漏斗：Create 漏斗的卸料变体（双形态共用一个物品）
             event.accept(dimblend.blocks.compat.create.funnel.DumpFunnels.DUMP_FUNNEL_ITEM);
             event.accept(PullRingSwitches.ITEM);
+            // 配方过滤器：Create ListFilterItem 的子类，放在同板块里一起找
+            event.accept(dimblend.blocks.compat.create.filter.RecipeFilterItems.RECIPE_FILTER);
         }
         if (ModList.get().isLoaded("create") && ModList.get().isLoaded("deployer")) {
             // 卸料仪表：面板物品，走 Deployer 的自定义 PanelType

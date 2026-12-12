@@ -57,6 +57,21 @@ public final class VoidGrowthRules {
         return rotatingVoid || (INCLUDE_NATIVE_VOID_DIMENSION && dimension.equals(NATIVE_VOID_DIMENSION));
     }
 
+    /**
+     * 维度级预筛（不算具体带位）：该维度是否<b>可能</b>含虚空区。
+     *
+     * <p>供逐区块的成熟作物补扫先短路（见 {@code VoidCropRegression#tickMatureCrops}）：
+     * 主世界等无关维度只付两次字符串比较，不进区块与群系查询。</p>
+     */
+    public static boolean isVoidDimension(ServerLevel level) {
+        return isVoidDimension(level.dimension().location());
+    }
+
+    static boolean isVoidDimension(ResourceLocation dimension) {
+        return dimension.equals(ROTATING_DIMENSION)
+                || (INCLUDE_NATIVE_VOID_DIMENSION && dimension.equals(NATIVE_VOID_DIMENSION));
+    }
+
     static boolean blocksBonemeal(boolean voidRegion, boolean hasPlayer, boolean fakePlayer) {
         return BLOCK_FAKE_PLAYER_BONEMEAL_IN_VOID && voidRegion && (!hasPlayer || fakePlayer);
     }

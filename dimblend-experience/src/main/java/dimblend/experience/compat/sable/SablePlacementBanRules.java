@@ -16,6 +16,10 @@ import net.neoforged.fml.ModList;
  * 一旦随载具移动，其流体/作物判定会读到 plot 局部坐标并产生伪产能或伪生长。
  * 因此它们只允许放在真实世界地面上：只要目标位置落在任一 Sable 子层级内就拒绝放置。
  *
+ * <p><b>虚空催熟机（{@code voidscape:machine_germinator}）同一口径</b>：它的 9x9x9
+ * 强制随机刻按自身方块坐标算（见 {@code dimblend.compat.VoidscapeGerminator}），
+ * 跟着载具跑就等于在 plot 局部坐标系里刷世界随机刻；载具一动，绿框与实际施加位置也会脱节。
+ *
  * <p>判定只按 <b>方块 id</b> 做，不解析任何第三方类型：星辉缺席时该 id 永远匹配不上，
  * 所以规则类可以无条件加载；对 Sable 的引用放在惰性内部持有类里，Sable 缺席
  * （理论上不会发生，载具本就来自 Sable）也不会在类初始化阶段炸掉。</p>
@@ -27,7 +31,8 @@ public final class SablePlacementBanRules {
             ResourceLocation.fromNamespaceAndPath("eternal_starlight", "crystalborn_catalyst"),
             ResourceLocation.fromNamespaceAndPath("create", "windmill_bearing"),
             ResourceLocation.fromNamespaceAndPath("create", "water_wheel"),
-            ResourceLocation.fromNamespaceAndPath("create", "large_water_wheel"));
+            ResourceLocation.fromNamespaceAndPath("create", "large_water_wheel"),
+            ResourceLocation.fromNamespaceAndPath("voidscape", "machine_germinator"));
 
     /** 纯判定：该方块是否属于禁令名单（供单测钉死名单本身）。 */
     public static boolean isBannedBlock(ResourceLocation blockId) {

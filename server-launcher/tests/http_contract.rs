@@ -118,6 +118,17 @@ impl WebBackend for MockBackend {
     fn status(&self) -> BackendFuture<'_, ServerState> {
         success(server_state())
     }
+    fn get_java(&self) -> BackendFuture<'_, JavaStatus> {
+        success(JavaStatus {
+            path: Some("java".into()),
+            major: Some(21),
+            source: Some(JavaSource::Path),
+            usable: Some(true),
+        })
+    }
+    fn redetect_java(&self) -> BackendFuture<'_, JavaStatus> {
+        self.get_java()
+    }
     fn get_config(&self) -> BackendFuture<'_, ConfigView> {
         success(config(0, settings()))
     }
@@ -605,7 +616,14 @@ async fn web_remote_setup_argon2_login_local_only_and_reset() {
         Some(json!({"mode":"setup","source":{"kind":"local_path","path":"C:\\local"}})),
         Some(&login),
     );
-    for req in [pick, local] {
+    let java = h.request(Method::GET, "/api/config/java", None, Some(&login));
+    let redetect = h.request(
+        Method::POST,
+        "/api/config/java",
+        Some(json!({})),
+        Some(&login),
+    );
+    for req in [pick, local, java, redetect] {
         expect_error(h.send(req).await, StatusCode::FORBIDDEN, "LOCAL_ONLY").await;
     }
 
@@ -800,6 +818,13 @@ async fn web_rest_routes_and_strict_json() {
     let cases = [
         (Method::GET, "/api/status".into(), None, 200),
         (Method::GET, "/api/config".into(), None, 200),
+        (Method::GET, "/api/config/java".into(), None, 200),
+        (
+            Method::POST,
+            "/api/config/java".into(),
+            Some(json!({})),
+            200,
+        ),
         (
             Method::PATCH,
             "/api/config".into(),

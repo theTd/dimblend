@@ -576,7 +576,10 @@ export function mountSetup(container, ctx) {
     runtimePrev = el('button', { class: 'btn btn-ghost', type: 'button', text: '上一步', on: { click: () => goStep(2) } });
     runtimeNext = el('button', {
       class: 'btn btn-primary btn-lg', type: 'button', text: '下一步：确认设置',
-      on: { click: () => goStep(4) },
+      on: { click: async () => {
+        await ctx.refreshConfig?.();
+        if (!disposed && S.step === 3) goStep(4);
+      } },
     });
     mount(card, [
       el('div', {}, [
@@ -726,13 +729,21 @@ export function mountSetup(container, ctx) {
   /* ─── 第 4 步：确认并开服 ─── */
   function stepSettings(card) {
     const g = Object.assign({}, (ctx.config && ctx.config.settings.game) || {});
-    const heap = (ctx.config && ctx.config.heap) || { min_mib: 8192, max_mib: 12288, recommended_mib: 8192, step_mib: 256 };
+    const heap = (ctx.config && ctx.config.heap) || {
+      min_mib: 4096, max_mib: 8192, recommended_mib: 4096, available_allowance_mib: 8192, step_mib: 256,
+    };
+    const ramBlocked = heap.recommended_mib == null || heap.max_mib < heap.min_mib;
+    // 首启向导还没有用户选过的内存：从这台电脑的推荐值起步，别落到 4096 MiB 占位值。
+    const savedRam = ctx.config && ctx.config.settings ? ctx.config.settings.ram_mib : null;
+    const setupComplete = !!(ctx.config && ctx.config.setup_complete);
 
     const motdInput = el('input', { class: 'input', type: 'text', maxlength: '100', value: g.motd || 'TrainTripWorld' });
     const portInput = el('input', { class: 'input', type: 'number', min: '1', max: '65535', value: String(g.server_port || 25565) });
     const ram = createRamSlider({
       heap,
-      value: (ctx.config && ctx.config.settings.ram_mib) || heap.recommended_mib,
+      value: !setupComplete && heap.recommended_mib != null
+        ? heap.recommended_mib
+        : (savedRam != null ? savedRam : heap.recommended_mib),
       onChange: () => {},
     });
 
@@ -767,10 +778,11 @@ export function mountSetup(container, ctx) {
     setOnline(g.online_mode !== false);
 
     const err = el('div', { class: 'field-error', hidden: true }, [icon('alert-triangle', 'i-sm'), el('span', {})]);
-    const startBtn = el('button', { class: 'btn btn-go btn-xl btn-block', type: 'button' }, [icon('play', 'i-lg'), '一键开服']);
-    const saveBtn = el('button', { class: 'btn btn-ghost', type: 'button', text: '仅保存配置' });
+    const startBtn = el('button', { class: 'btn btn-go btn-xl btn-block', type: 'button', disabled: ramBlocked }, [icon('play', 'i-lg'), '一键开服']);
+    const saveBtn = el('button', { class: 'btn btn-ghost', type: 'button', text: '仅保存配置', disabled: ramBlocked });
 
     async function submit(startAfter) {
+      if (ramBlocked) return;
       const port = Number(portInput.value);
       const motdBytes = new TextEncoder().encode(motdInput.value || '').length;
       if (!port || port < 1 || port > 65535) {

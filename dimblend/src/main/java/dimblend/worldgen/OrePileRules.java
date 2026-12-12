@@ -19,12 +19,15 @@ import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.feature.configurations.FeatureConfiguration;
 import net.minecraft.world.level.levelgen.feature.configurations.OreConfiguration;
+import net.minecraft.world.level.levelgen.structure.templatesystem.BlockMatchTest;
 import net.neoforged.neoforge.common.Tags;
 
 /**
  * Rotating-dimension ore-blob policy, applied at {@code ConfiguredFeature#place}
  * so every vanilla and modded {@link OreConfiguration} pile is gated the same way.
- * Dirt / granite / tuff blobs are ignored because they are not mineral ores.
+ * Natural andesite / diorite / granite blobs are not mineral ores and stay out of
+ * the gate; dirt / gravel / tuff blobs are not ores either but must keep generating
+ * in the surface lane's panshi.
  *
  * <p>Global: keep half the piles (independent of blob {@code size}); of the
  * survivors, replace the whole pile with andesite half the time. Surface lane:
@@ -33,6 +36,19 @@ import net.neoforged.neoforge.common.Tags;
  * gets {@code deepslate_emerald_ore}), so every ore type takes part in the roll.
  * Gate rolls use a seed derived from world seed + origin + targets so the
  * worldgen {@link RandomSource} that shapes the blob is not consumed.
+ *
+ * <p>Panshi widening (surface lane, y&lt;32): {@code SlicedOverworldChunkGenerator}
+ * turns stone/deepslate below Y32 into {@code dimblend:panshi} <em>before</em>
+ * decoration, so every pile that must survive down there carries one extra
+ * {@code BlockMatchTest(PANSHI)} target per original target. Vanilla
+ * {@code OreFeature} walks the target list in order and stops at the first match,
+ * so the appended target never changes above-Y32 placement; it only gives the
+ * blob something to write into below Y32. Minerals get the widened config in all
+ * three branches (original / emerald / andesite), which is what keeps
+ * mineral-replacement andesite and emerald below Y32 while natural igneous rock
+ * disappears into panshi. Dirt / gravel / tuff blobs are widened too but placed
+ * without the mineral gate. Ancient debris is never a mineral pile, so it is never
+ * turned into andesite and never widened.
  */
 public final class OrePileRules {
     private static final long GATE_SALT = 0x4F524550494C45L;
@@ -57,7 +73,7 @@ public final class OrePileRules {
             RandomSource random,
             BlockPos pos
     ) {
-        if (!(config instanceof OreConfiguration ore) || !isMineralPile(ore)) {
+        if (!(config instanceof OreConfiguration ore)) {
             return null;
         }
         if (level.getLevel().dimension() != DimBlendRegistries.ROTATING_LEVEL) {
@@ -66,13 +82,21 @@ public final class OrePileRules {
         if (!(level.getLevel().getChunkSource().getGenerator() instanceof RotatingChunkGenerator rotating)) {
             return null;
         }
+        if (!isMineralPile(ore)) {
+            // 泥土/沙砾/凝灰岩团块不是矿：不掷门控、不换安山岩，只要在磐石里照常生成。
+            return isPreservedSoftPile(ore)
+                    ? place(feature, widenForPanshi(ore, DimBlendRegistries.PANSHI.get()), level, generator, random, pos)
+                    : null;
+        }
         boolean surface = BandLayout.isSurfaceOverworld(rotating.delegateForBlockX(pos.getX()));
+        // 门控掷骰必须吃**原始** config：gateRandom 会把 target 列表混进种子，宽化后抽签结果全变。
         RandomSource gate = gateRandom(level.getSeed(), pos, ore);
+        OreConfiguration widened = widenForPanshi(ore, DimBlendRegistries.PANSHI.get());
         return switch (decide(surface, ore, gate)) {
             case CANCEL -> Boolean.FALSE;
-            case ORIGINAL -> null;
-            case EMERALD -> placeEmerald(feature, ore, level, generator, random, pos);
-            case ANDESITE -> placeAndesite(feature, ore, level, generator, random, pos);
+            case ORIGINAL -> place(feature, widened, level, generator, random, pos);
+            case EMERALD -> place(feature, toEmerald(widened), level, generator, random, pos);
+            case ANDESITE -> place(feature, toAndesite(widened), level, generator, random, pos);
         };
     }
 
@@ -111,6 +135,24 @@ public final class OrePileRules {
         return false;
     }
 
+    /**
+     * True when every target of the blob is dirt / gravel / tuff. Those blobs are not mineral
+     * piles (no gate, no andesite swap) but must keep generating in the surface lane's panshi,
+     * so they get the same panshi widening without going through {@link #decide}.
+     */
+    static boolean isPreservedSoftPile(OreConfiguration ore) {
+        if (ore.targetStates.isEmpty()) {
+            return false;
+        }
+        for (OreConfiguration.TargetBlockState target : ore.targetStates) {
+            BlockState state = target.state;
+            if (!state.is(Blocks.DIRT) && !state.is(Blocks.GRAVEL) && !state.is(Blocks.TUFF)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     static boolean isSurfaceAllowed(OreConfiguration ore) {
         boolean sawMineral = false;
         for (OreConfiguration.TargetBlockState target : ore.targetStates) {
@@ -126,11 +168,16 @@ public final class OrePileRules {
     }
 
     private static boolean isMineral(BlockState state) {
+        // 远古残骸进过 minecraft:ores tag，也带 debris 字面；必须在 tag 判断之前挡掉，
+        // 否则下界矿堆会被整堆换成安山岩。其它 mod 的 *_debris 同样不该当矿物。
+        if (state.is(Blocks.ANCIENT_DEBRIS)) {
+            return false;
+        }
         if (state.is(Tags.Blocks.ORES)) {
             return true;
         }
         String path = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
-        return path.contains("_ore") || path.endsWith("ore") || path.contains("debris");
+        return path.contains("_ore") || path.endsWith("ore");
     }
 
     private static boolean isSurfaceMineral(BlockState state) {
@@ -185,20 +232,28 @@ public final class OrePileRules {
         return id != null && id.getPath().startsWith("deepslate_");
     }
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    private static boolean placeAndesite(
-            Feature<?> feature,
-            OreConfiguration ore,
-            WorldGenLevel level,
-            ChunkGenerator generator,
-            RandomSource random,
-            BlockPos pos
-    ) {
-        return ((Feature) feature).place(toAndesite(ore), level, generator, random, pos);
+    /**
+     * Appends one {@code BlockMatchTest(panshi)} target per original target, keeping the original
+     * entries first. {@code OreFeature} tests the list in order and stops at the first match, so
+     * the appended entries are only reachable where the original rule cannot match — i.e. in the
+     * surface lane's y&lt;32 panshi plug.
+     *
+     * @param panshi the registered panshi block (passed in so the pure rule stays unit-testable
+     *               without a filled block registry)
+     */
+    static OreConfiguration widenForPanshi(OreConfiguration ore, Block panshi) {
+        List<OreConfiguration.TargetBlockState> targets =
+                new ArrayList<>(ore.targetStates.size() * 2);
+        targets.addAll(ore.targetStates);
+        BlockMatchTest panshiTest = new BlockMatchTest(panshi);
+        for (OreConfiguration.TargetBlockState target : ore.targetStates) {
+            targets.add(OreConfiguration.target(panshiTest, target.state));
+        }
+        return new OreConfiguration(targets, ore.size, ore.discardChanceOnAirExposure);
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private static boolean placeEmerald(
+    private static boolean place(
             Feature<?> feature,
             OreConfiguration ore,
             WorldGenLevel level,
@@ -206,6 +261,6 @@ public final class OrePileRules {
             RandomSource random,
             BlockPos pos
     ) {
-        return ((Feature) feature).place(toEmerald(ore), level, generator, random, pos);
+        return ((Feature) feature).place(ore, level, generator, random, pos);
     }
 }

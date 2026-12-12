@@ -68,8 +68,14 @@ public final class ChassisWorldAnchorGameTests {
     public static void holdProbeSamplesAndRemovesItsWorldAnchor(GameTestHelper helper) {
         ServerLevel level = rotating(helper);
         BlockPos body = new BlockPos(512, 65, 0);
+        // GameTestServer has 0 players in dimblend:rotating, so hold chunk force-tickets around the
+        // test car (cleaned up before succeed) or getChunk tickets expire mid-test and Sable's
+        // SubLevelHoldingChunkMap#moveToUnloaded unloads the car into holding.
         for (int x = (body.getX() - 8) >> 4; x <= (body.getX() + 8) >> 4; x++) {
-            level.getChunk(x, 0);
+            for (int cz = -1; cz <= 1; cz++) {
+                level.setChunkForced(x, cz, true);
+                level.getChunk(x, cz);
+            }
         }
         level.setBlockAndUpdate(body, Blocks.STONE.defaultBlockState());
         ServerSubLevel car = SubLevelAssemblyHelper.assembleBlocks(level, body, List.of(body),
@@ -97,6 +103,11 @@ public final class ChassisWorldAnchorGameTests {
                         "at least one sample saw a valid rigid body handle");
                 container.removeForceLoadTicket(car, SubLevelLoadingTicketType.COMMAND_FORCED, Unit.INSTANCE);
                 car.markRemoved();
+                for (int x = (body.getX() - 8) >> 4; x <= (body.getX() + 8) >> 4; x++) {
+                    for (int cz = -1; cz <= 1; cz++) {
+                        level.setChunkForced(x, cz, false);
+                    }
+                }
                 helper.runAfterDelay(5, helper::succeed);
             });
         });
@@ -309,8 +320,12 @@ public final class ChassisWorldAnchorGameTests {
         helper.assertTrue(ChassisRailLockRules.horizontalAndYawFree(),
                 "Option B rule set must leave LINEAR_X, LINEAR_Z, and ANGULAR_Y free");
         ServerLevel level = rotating(helper);
+        // GameTestServer has 0 players in dimblend:rotating, so hold chunk force-tickets across
+        // the free-plane corridor (cleaned up before succeed); plain getChunk tickets expire
+        // mid-test and Sable unloads the body into holding (target_removed).
         for (int cx = 45; cx <= 49; cx++) {
             for (int cz = 1; cz <= 4; cz++) {
+                level.setChunkForced(cx, cz, true);
                 level.getChunk(cx, cz);
             }
         }
@@ -434,6 +449,11 @@ public final class ChassisWorldAnchorGameTests {
                     container.removeForceLoadTicket(
                             car, SubLevelLoadingTicketType.COMMAND_FORCED, Unit.INSTANCE);
                     car.markRemoved();
+                    for (int cx = 45; cx <= 49; cx++) {
+                        for (int cz = 1; cz <= 4; cz++) {
+                            level.setChunkForced(cx, cz, false);
+                        }
+                    }
                     helper.runAfterDelay(5, helper::succeed);
                 });
             });

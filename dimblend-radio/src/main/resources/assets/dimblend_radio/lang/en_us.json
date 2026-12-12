@@ -12,5 +12,9 @@
   "screen.dimblend_radio.tune.not_a_radio": "This jukebox is not playing a station",
   "screen.dimblend_radio.tune.invalid": "That value is not accepted",
   "screen.dimblend_radio.tune.save_failed": "Could not save; see the log",
-  "screen.dimblend_radio.tune.saved": "Saved"
+  "screen.dimblend_radio.tune.saved": "Saved",
+  "tooltip.dimblend_radio.jukebox.vanilla": "Acts as a normal jukebox without redstone signal",
+  "tooltip.dimblend_radio.jukebox.station": "Top redstone signal turns it into a radio (strength picks station)",
+  "tooltip.dimblend_radio.jukebox.volume": "Side redstone signal strength adjusts volume",
+  "tooltip.dimblend_radio.jukebox.settings": "Right-click with empty hand to open settings"
 }

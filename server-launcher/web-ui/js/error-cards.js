@@ -14,6 +14,11 @@ const C = {
     steps: ['到设置里把内存调高一些', '人多时可以把视距调低一些'],
     action: { label: '调高内存', kind: 'settings-ram' },
   },
+  RAM_INSUFFICIENT: {
+    level: 'fatal', title: '主机无法分配 4096 MiB 内存',
+    reason: '为操作系统预留内存后，这台电脑可分给服务器的内存低于最低要求。',
+    steps: ['增加这台电脑的可用物理内存，或换一台能分给服务器至少 4096 MiB 的电脑', '换机后重新打开开服器，再准备运行环境'],
+  },
   XMX_EXCEEDS_PHYSICAL: {
     level: 'fatal', title: '分给服务器的内存比电脑实际的还多',
     reason: '设置的内存超过了这台电脑能拿出来的内存。',
@@ -23,13 +28,13 @@ const C = {
   JAVA21_REQUIRED: {
     level: 'fatal', title: 'Java 版本不对',
     reason: '服务器需要 64 位 Java 21，但找到的不是。',
-    steps: ['到"更新与排障"导出诊断包发给整合包作者', '或者重新运行一次首次设置里的"准备运行环境"'],
+    steps: ['首装时重试「准备运行环境」', '首装完成后请停服，再到本机设置点「重新检测 Java」'],
     action: { label: '导出诊断包', kind: 'diagnostics' },
   },
   JAVA_WRONG_VERSION: {
     level: 'fatal', title: 'Java 版本不对',
     reason: '服务器需要 64 位 Java 21，但找到的不是。',
-    steps: ['到"更新与排障"导出诊断包发给整合包作者', '或者重新运行一次首次设置里的"准备运行环境"'],
+    steps: ['首装时重试「准备运行环境」', '首装完成后请停服，再到本机设置点「重新检测 Java」'],
     action: { label: '导出诊断包', kind: 'diagnostics' },
   },
   EULA_REQUIRED: {
@@ -88,9 +93,8 @@ const C = {
   },
   DISK_FULL: {
     level: 'fatal', title: '磁盘满了',
-    reason: '服务器所在的磁盘已经没有空间保存存档。',
-    steps: ['到备份页删掉一些旧备份', '或者清理这个磁盘上的其它文件'],
-    action: { label: '去备份页', kind: 'backups' },
+    reason: '数据目录所在的磁盘留不出本次操作所需的空间。',
+    steps: ['清理数据盘，腾出空间后重试', '也可以停服后从 Windows 托盘更换数据目录'],
   },
   DISK_LOW: {
     level: 'warn', title: '磁盘快满了',

@@ -1,0 +1,13 @@
+{
+  "neoforge:conditions": [
+    { "type": "neoforge:mod_loaded", "modid": "create" }
+  ],
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": ["ASA"],
+  "key": {
+    "A": { "item": "create:sturdy_sheet" },
+    "S": { "tag": "minecraft:wool" }
+  },
+  "result": { "id": "dimblend_blocks:recipe_filter", "count": 1 }
+}

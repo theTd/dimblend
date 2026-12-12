@@ -32,7 +32,7 @@
 	"effect.dimblend_experience.binding_curse": "綁定詛咒",
 	"effect.dimblend_experience.regional_special": "區域特調",
 	"message.dimblend_experience.shaker.potion_blocked": "雪克杯不能放入藥水",
-	"message.dimblend_experience.item_drain.nether_too_hot": "這裡太熱了",
+	"message.dimblend_experience.item_drain.nether_too_hot": "太熱了",
 	"dimblend_experience.display_source.vault_storage_groups": "讀取存量-計位",
 	"dimblend_experience.display_source.velocity_kmh": "相對速度 km/h",
 	"dimblend_experience.display_source.velocity_mph": "相對速度 mph",

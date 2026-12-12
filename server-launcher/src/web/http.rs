@@ -69,6 +69,7 @@ pub fn router(state: WebState) -> Router {
         .route("/api/auth/logout", post(logout))
         .route("/api/status", get(status))
         .route("/api/config", get(get_config).patch(patch_config))
+        .route("/api/config/java", get(get_java).post(redetect_java))
         .route("/api/import/pick", post(pick_import))
         .route("/api/import/plan", post(create_plan))
         .route(
@@ -513,6 +514,15 @@ macro_rules! endpoint {
 
 endpoint!(status OK (state, context) { state.backend.status().await });
 endpoint!(get_config OK (state, context) { state.backend.get_config().await });
+endpoint!(get_java OK (state, context) {
+    context.require_local()?;
+    state.backend.get_java().await
+});
+endpoint!(redetect_java OK (state, context, req: Request) {
+    context.require_local()?;
+    let _: EmptyRequest = json(req).await?;
+    state.backend.redetect_java().await
+});
 endpoint!(patch_config OK (state, context, req: Request) {
     let body: ConfigRequest = json(req).await?;
     check_seq(body.revision, "revision")?;

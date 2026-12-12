@@ -11,7 +11,7 @@
     "priority": 10,
     "pattern": "(?i)UnsupportedClassVersionError|JAVA21_REQUIRED",
     "title_zh": "需要 64 位 Java 21",
-    "action_zh": "重新探测 Java，或在向导中安装便携 Java 21。"
+    "action_zh": "首装时重试准备运行环境。首装完成后请停服，再到本机设置点「重新检测 Java」。"
   },
   {
     "code": "DISK_FULL",
@@ -19,6 +19,13 @@
     "pattern": "(?i)No space left on device|There is not enough space on the disk|ENOSPC|DISK_FULL",
     "title_zh": "磁盘空间不足",
     "action_zh": "检查数据目录所在磁盘的可用空间，腾出空间后重试。"
+  },
+  {
+    "code": "RAM_INSUFFICIENT",
+    "priority": 25,
+    "pattern": "RAM_INSUFFICIENT",
+    "title_zh": "主机无法分配 4096 MiB 内存",
+    "action_zh": "增加主机内存，或换一台能为服务器分配至少 4096 MiB 的电脑。"
   },
   {
     "code": "PORT_IN_USE",

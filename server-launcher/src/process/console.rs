@@ -9,8 +9,11 @@ use uuid::Uuid;
 use crate::core::error::{AppError, AppResult};
 use crate::core::types::{
     ConsolePage, ConsoleQuery, ErrorCard, EventGap, LogLine, LogSource, LogStream, Operation,
-    OperationStatus, Seq, ServerState, WsEvent,
+    OperationStage, OperationStatus, Seq, ServerState, WsEvent,
 };
+
+use super::diag::FailedOperation;
+use crate::importer::java::ProbeHistory;
 
 pub const MAX_LINE_BYTES: usize = 16 * 1024;
 pub const MAX_CONSOLE_LINES: usize = 20_000;
@@ -26,6 +29,7 @@ pub struct EventHub {
     epoch: Uuid,
     inner: Arc<Mutex<History>>,
     live: broadcast::Sender<Arc<WsEvent>>,
+    java_probes: ProbeHistory,
 }
 
 #[derive(Default)]
@@ -36,6 +40,7 @@ struct History {
     state: Option<ServerState>,
     #[cfg(windows)]
     recent_error: Option<ErrorCard>,
+    last_failure: Option<FailedOperation>,
     operations: HashMap<Uuid, (Operation, Option<Instant>)>,
 }
 
@@ -111,7 +116,16 @@ impl EventHub {
             epoch: Uuid::new_v4(),
             inner: Arc::new(Mutex::new(History::default())),
             live,
+            java_probes: ProbeHistory::default(),
         }
+    }
+
+    pub(crate) fn java_probes(&self) -> &ProbeHistory {
+        &self.java_probes
+    }
+
+    pub(crate) fn last_failure(&self) -> Option<FailedOperation> {
+        self.inner.lock().unwrap().last_failure.clone()
     }
 
     pub fn epoch(&self) -> Uuid {
@@ -215,7 +229,25 @@ impl EventHub {
         let event = Arc::new(build(seq, super::now()));
         match event.as_ref() {
             WsEvent::State { data, .. } => history.state = Some(data.clone()),
-            WsEvent::Operation { data, .. } => {
+            WsEvent::Operation { data, at, .. } => {
+                if data.status == OperationStatus::Failed
+                    && let Some(failure) = &data.error
+                {
+                    let phase = if data.stage == OperationStage::Done {
+                        history
+                            .operations
+                            .get(&data.id)
+                            .map_or(data.stage, |(previous, _)| previous.stage)
+                    } else {
+                        data.stage
+                    };
+                    history.last_failure = Some(FailedOperation {
+                        code: failure.error.code.clone(),
+                        message_zh: failure.error.message_zh.clone(),
+                        phase,
+                        timestamp: data.finished_at.clone().unwrap_or_else(|| at.clone()),
+                    });
+                }
                 #[cfg(windows)]
                 if let Some(failure) = &data.error {
                     let error = &failure.error;
@@ -374,5 +406,44 @@ fn gap_event(data: EventGap) -> WsEvent {
         seq: data.latest_seq,
         at: super::now(),
         data,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::{OperationKind, OperationResult};
+
+    #[test]
+    fn diagnostics_keep_failure_phase_across_later_success() {
+        let events = EventHub::new();
+        let mut operation = Operation {
+            id: Uuid::new_v4(),
+            kind: OperationKind::PrepareRuntime,
+            status: OperationStatus::Running,
+            stage: OperationStage::JavaProbe,
+            completed_bytes: 0,
+            total_bytes: None,
+            started_at: Some(super::super::now()),
+            finished_at: None,
+            error: None,
+            result: OperationResult::default(),
+        };
+        events.publish_operation(operation.clone());
+        operation.status = OperationStatus::Failed;
+        operation.stage = OperationStage::Done;
+        operation.finished_at = Some(super::super::now());
+        operation.error =
+            Some(AppError::new("JAVA21_REQUIRED", "没有找到 Java 21").into_response(operation.id));
+        events.publish_operation(operation.clone());
+
+        operation.id = Uuid::new_v4();
+        operation.status = OperationStatus::Succeeded;
+        operation.error = None;
+        events.publish_operation(operation);
+        let failure = events.last_failure().unwrap();
+        assert_eq!(failure.code, "JAVA21_REQUIRED");
+        assert_eq!(failure.phase, OperationStage::JavaProbe);
+        assert_eq!(failure.message_zh, "没有找到 Java 21");
     }
 }

@@ -1,6 +1,5 @@
 package dimblend.compat;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -15,10 +14,13 @@ class VoidscapeUndeadInfusionTest {
         assertFalse(VoidscapeUndeadInfusion.shouldDropBonusEssence(0.5F));
     }
 
+    /**
+     * 远程亡灵只打标记、不再灌注：已标记的必须判为“这一轮没活干”，否则灌注器会为了空转
+     * 每 40 tick 烧掉 1 mB 虚空流体。
+     */
     @Test
-    void remoteInfusionStaysStrictlyBelowLethalCap() {
-        assertEquals(500.0F, VoidscapeUndeadInfusion.clampRemoteInfusion(500.0F));
-        assertEquals(590.0F, VoidscapeUndeadInfusion.clampRemoteInfusion(600.0F));
-        assertTrue(VoidscapeUndeadInfusion.MAX_SAFE_REMOTE_INFUSION < 600.0F);
+    void onlyFreshlyMarkedUndeadCountAsWork() {
+        assertTrue(VoidscapeUndeadInfusion.shouldMark(false));
+        assertFalse(VoidscapeUndeadInfusion.shouldMark(true));
     }
 }

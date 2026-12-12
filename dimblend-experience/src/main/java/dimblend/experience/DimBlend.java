@@ -71,6 +71,10 @@ public class DimBlend {
         // Register the commonSetup method for modloading
         modEventBus.addListener(this::commonSetup);
         modEventBus.addListener(DimBlend::onRegisterGameTests);
+        // Batch 1212：虚空桶挂进原版工具页签，让 JEI 的物品集合包含它（Create 的
+        // ItemDrain/Spout 两类按物品栈现算液体配方）。Voidscape 缺席时整类空转。
+        modEventBus.addListener(
+                dimblend.experience.compat.voidscape.VoidscapeBucketCreativeTab::onBuildContents);
         // Datagen（runData）：工厂切石机配方等服务端数据
         modEventBus.addListener(DataGenerators::gatherData);
 
@@ -87,6 +91,10 @@ public class DimBlend {
         CurseEffects.EFFECTS.register(modEventBus);
         RegionalCocktailEvents.register(modEventBus);
         DblInventoryAdvancements.register();
+        // Batch 1212：SOL 满饥饿度食物策略（服务端算 + 位图同步 + 3 个使用入口 mixin）
+        dimblend.experience.food.SolFoodPolicyNetwork.register();
+        // Batch 1212：「我怎么到这儿的？」地表基岩成就（每 20 tick；Sable/核心模组都在内部守卫）
+        dimblend.experience.advancement.DblSurfaceBedrockAdvancement.register();
         if (ModList.get().isLoaded("dimblend_blocks")) {
             DblBlockEventListeners.register();
         }
@@ -157,6 +165,10 @@ public class DimBlend {
             net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
                     (net.neoforged.neoforge.event.server.ServerStartedEvent event) ->
                             dimblend.experience.compat.tavern.WineComponentDefaults.auditAgainstLoadedTag());
+            dimblend.experience.compat.tavern.SlightlyTipsyEvents.register();
+            if (ModList.get().isLoaded("sable")) {
+                dimblend.experience.compat.sable.TipsyMotionSickness.register();
+            }
         }
 
         // E8 横向力的 sable 力分组（Simulated 力示意图按分组绘制），条件与 E8 mixin 一致：仅 simurail 在场
@@ -412,6 +424,9 @@ public class DimBlend {
         if (ModList.get().isLoaded("kaleidoscope_tavern")) {
             event.register(dimblend.experience.gametest.WineDurabilityGameTests.class);
             event.register(dimblend.experience.gametest.RegionalCocktailGameTests.class);
+            if (ModList.get().isLoaded("sable")) {
+                event.register(dimblend.experience.gametest.TipsyMotionSicknessGameTests.class);
+            }
             // 葡萄区域适宜性在移动载具上的行为：引用 Sable 刚体位姿与 dimblend 核心的区域车道，
             // tavern / dimblend / sable / create 齐备才注册（缺一都不加载本类）。
             if (ModList.get().isLoaded("dimblend") && ModList.get().isLoaded("sable")

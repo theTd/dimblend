@@ -1,6 +1,7 @@
 package dimblend.experience.compat.sable;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -14,6 +15,7 @@ import dev.ryanhcode.sable.companion.math.BoundingBox3d;
 import dev.ryanhcode.sable.companion.math.BoundingBox3ic;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dimblend.experience.Config;
+import dimblend.experience.advancement.DblAdvancementTriggers;
 import dimblend.experience.DimBlend;
 import dimblend.experience.exploration.RotatingDimension;
 import it.unimi.dsi.fastutil.longs.Long2FloatOpenHashMap;
@@ -42,6 +44,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
 import org.joml.Matrix4d;
 
 /**
@@ -110,6 +113,13 @@ import org.joml.Matrix4d;
  * 播在 plot 存储格玩家听不见（{@code PhysicsBogeyBrakeSoundMixin} 的事故口径），
  * 投影中心与破坏粒子/掉落同锚。</p>
  *
+ * <p>熔毁外框（Batch 1212）：扫描后把每台载具「仍在累计、尚未熔毁」的 plot 格集合
+ * （{@code progress > 0}）经 {@link SableLavaMeltPayload} 下发给同维度玩家，客户端按
+ * 载具当帧 {@code renderPose(partialTick)} 重投影画红色线框。集合变化、非空集合每
+ * {@value #OUTLINE_REFRESH_TICKS} tick 周期重发、清空（熔完/接触中断/特性关闭/载具消失或卸载）
+ * 各发一次；只发 plot 坐标——服务端 {@code Contact} 的世界坐标是 5 tick 采样，列车高速时有一格跳变，
+ * 不能当渲染锚点。</p>
+ *
  * <p>所有世界读取（熔岩探测）都在 tick 上下文执行，且只走非阻塞的
  * {@code ServerChunkCache#getChunkNow}（{@code hasChunkAt} 只查 ticket 等级而不查
  * FULL 完成态，未完成区块上 {@code getBlockState} 会 {@code managedBlock} 阻塞主线程，
@@ -123,6 +133,12 @@ public final class SableLavaMelt {
 
     /** 扫描周期（tick）。 */
     private static final int SCAN_TICKS = 5;
+
+    /** 非空集合的周期重发间隔（tick）：新加入的玩家/后加载的载具也能在 2 秒内拿到外框数据。 */
+    private static final int OUTLINE_REFRESH_TICKS = 40;
+
+    /** 空集合常量：避免每次清空都新建数组。 */
+    private static final long[] NO_POSITIONS = new long[0];
 
     /**
      * 熔毁免疫标签（{@code data/dimblend_experience/tags/block/lava_melt_immune.json}）：
@@ -149,6 +165,9 @@ public final class SableLavaMelt {
     private static final class VehicleMelt {
         private final Long2FloatOpenHashMap progress = new Long2FloatOpenHashMap();
         private long lastScan = -1L;
+        /** 上次下发给客户端的 plot 格（已排序）；空数组 = 客户端没有该载具的条目。 */
+        private long[] broadcast = NO_POSITIONS;
+        private long lastBroadcastTick = Long.MIN_VALUE;
     }
 
     /** 一次接触：plot 格（全局存储坐标）+ 当时的世界侧投影中心（熔毁反馈/掉落锚点）。 */
@@ -182,6 +201,8 @@ public final class SableLavaMelt {
         }
         if (!Config.isLoaded() || !Config.SABLE_LAVA_MELT.get()) {
             RESUME_PENDING.add(level.dimension());
+            // 特性关闭后客户端不应继续显示旧外框：对每个仍登记着非空集合的载具补发一次空包。
+            clearPublishedOutlines(level);
             return;
         }
         if (level.getGameTime() % SCAN_TICKS != 0) {
@@ -206,7 +227,23 @@ public final class SableLavaMelt {
                 alive.add(subLevel.getUniqueId());
             }
         }
-        melts.keySet().removeIf(id -> !alive.contains(id));
+        // 载具消失/卸载：先从进度表里清掉，并且**先补发一次空集合**——客户端只在收到空包时才删
+        // 那条外框（SableLavaMeltOutlineRenderer#accept），不发的话那条红线会一直画到最后一次
+        // 下发的位置（载具早就不在了）。只对仍登记着非空集合的条目发，避免每轮给所有离去载具刷空包。
+        long now = level.getGameTime();
+        melts.entrySet().removeIf(entry -> {
+            if (alive.contains(entry.getKey())) {
+                return false;
+            }
+            VehicleMelt melt = entry.getValue();
+            if (melt.broadcast.length > 0) {
+                melt.broadcast = NO_POSITIONS;
+                melt.lastBroadcastTick = now;
+                PacketDistributor.sendToPlayersInDimension(level,
+                        new SableLavaMeltPayload(entry.getKey(), NO_POSITIONS));
+            }
+            return true;
+        });
         if (current.isEmpty()) {
             return;
         }
@@ -236,6 +273,7 @@ public final class SableLavaMelt {
         LongOpenHashSet lavaSections = lavaSectionsNear(level, subLevel);
         if (lavaSections.isEmpty()) {
             melt.progress.clear();
+            publishMeltState(level, subLevel, melt, now);
             return;
         }
         // 倍率逐次扫描读配置：/dbx 面板或改文件后的新值下一轮即生效；已累进度不清零，
@@ -298,6 +336,61 @@ public final class SableLavaMelt {
         for (Contact contact : melting) {
             meltBlock(level, contact);
             melt.progress.remove(contact.plotPos());
+        }
+        // 本轮进度表已定形：把「仍在累计、尚未熔毁」的 plot 格同步给客户端画红色外框。
+        // 熔毁当轮即从表里移除（方块已消失），不会留在外框集合里。
+        publishMeltState(level, subLevel, melt, now);
+    }
+
+    /**
+     * 熔毁中方块集合有变化（或非空集合到周期重发点、或清空）时下发
+     * {@link SableLavaMeltPayload}。比较用排序后的 {@code long[]}：{@code Long2FloatOpenHashMap}
+     * 的迭代序会随删除漂移，不能当「集合未变」的判据。只发给同维度玩家——plot 坐标就是
+     * 该 {@code ServerLevel} 的真实存储坐标，跨维度客户端无从解释。
+     */
+    private static void publishMeltState(ServerLevel level, ServerSubLevel subLevel, VehicleMelt melt, long now) {
+        if (melt.progress.isEmpty() && melt.broadcast.length == 0) {
+            return;
+        }
+        // 只发进度 > 0 的格：首次接触的那一轮值是 0，此时还没有「正在熔毁」的观感，等到
+        // 下一轮真正累计出进度再画（与 payload 文档的「进度 > 0 但尚未熔毁」一致）。
+        long[] active = new long[melt.progress.size()];
+        int activeCount = 0;
+        for (var entry : melt.progress.long2FloatEntrySet()) {
+            if (entry.getFloatValue() > 0.0F) {
+                active[activeCount++] = entry.getLongKey();
+            }
+        }
+        active = Arrays.copyOf(active, activeCount);
+        Arrays.sort(active);
+        boolean changed = !Arrays.equals(active, melt.broadcast);
+        boolean refresh = active.length > 0 && now - melt.lastBroadcastTick >= OUTLINE_REFRESH_TICKS;
+        boolean cleared = active.length == 0 && melt.broadcast.length > 0;
+        if (!changed && !refresh && !cleared) {
+            return;
+        }
+        melt.broadcast = active;
+        melt.lastBroadcastTick = now;
+        PacketDistributor.sendToPlayersInDimension(level,
+                new SableLavaMeltPayload(subLevel.getUniqueId(), active));
+    }
+
+    /** 特性关闭时为该维度所有仍显示外框的载具补发空集合（只发一次，之后 broadcast 为空即跳过）。 */
+    private static void clearPublishedOutlines(ServerLevel level) {
+        Map<UUID, VehicleMelt> melts = BY_DIMENSION.get(level.dimension());
+        if (melts == null) {
+            return;
+        }
+        long now = level.getGameTime();
+        for (Map.Entry<UUID, VehicleMelt> entry : melts.entrySet()) {
+            VehicleMelt melt = entry.getValue();
+            if (melt.broadcast.length == 0) {
+                continue;
+            }
+            melt.broadcast = NO_POSITIONS;
+            melt.lastBroadcastTick = now;
+            PacketDistributor.sendToPlayersInDimension(level,
+                    new SableLavaMeltPayload(entry.getKey(), NO_POSITIONS));
         }
     }
 
@@ -470,6 +563,7 @@ public final class SableLavaMelt {
             container.clearContent();
         }
         level.removeBlock(plotPos, false);
+        DblAdvancementTriggers.onSableLavaMelted(level, plotPos);
         level.levelEvent(null, LevelEvent.PARTICLES_DESTROY_BLOCK, worldPos, Block.getId(state));
         for (ItemStack drop : drops) {
             Block.popResource(level, worldPos, drop);

@@ -81,8 +81,21 @@ fn run(cli: Cli) -> AppResult<()> {
     // below drop in reverse order before `_rt_guard` and `runtime`.
     let _rt_guard = runtime.enter();
 
+    #[cfg(windows)]
+    let paths = {
+        let location = traintripworld_server_launcher::web::tray_win::resolve_launcher_location(
+            cli.data_dir.as_deref(),
+        )?
+        .ok_or_else(|| {
+            traintripworld_server_launcher::core::AppError::new(
+                "INVALID_PATH",
+                "尚未选择数据目录，请指定 --data-dir 或先打开托盘启动器选择位置",
+            )
+        })?;
+        DataPaths::new(location)?
+    };
+    #[cfg(not(windows))]
     let paths = DataPaths::from_override(cli.data_dir.as_deref())?;
-    paths.create_layout()?;
 
     let lock = match DataDirLock::acquire(&paths) {
         Ok(lock) => lock,
@@ -96,6 +109,7 @@ fn run(cli: Cli) -> AppResult<()> {
         Err(error) => return Err(error),
     };
 
+    paths.create_layout()?;
     let _ = init_launcher_logging(&paths.logs);
 
     let (web_config, endpoint) = load_web_config(&cli, &paths)?;

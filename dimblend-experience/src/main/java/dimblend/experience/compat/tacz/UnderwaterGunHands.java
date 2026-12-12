@@ -9,7 +9,6 @@ import org.jetbrains.annotations.Nullable;
 
 import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponents;
-import net.minecraft.tags.FluidTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
@@ -24,8 +23,10 @@ import net.minecraft.world.item.component.ItemAttributeModifiers;
 /**
  * 水下持枪 = 空手的共享判据与"临时空手视图"。
  *
- * <p>本类是整个特性的唯一判定口径：{@code Player#isEyeInFluid(FluidTags.WATER)}
- * （双端都用同一个方法，浅水/水浸方块按客户端语义处理）。枪的识别不依赖 TaCZ 编译期类型，
+ * <p>本类是整个特性的唯一判定口径：眼睛所在位置泡在任意<b>非空气流体</b>（水、岩浆、蜜、巧克力、
+ * 油、所有 modded 流体）里，用 NeoForge 的 {@code Entity#getEyeInFluidType()} 判定，双端同源。
+ * 原版 {@code isEyeInFluid(TagKey)} 在 NeoForge 上只映射 WATER/LAVA，modded 流体恒为 false，
+ * 不能再当判据（见 NeoForge 的 {@code Entity.java.patch}）。枪的识别不依赖 TaCZ 编译期类型，
  * 用 {@link ClassValue} 按物品类缓存 {@code com.tacz.guns.api.item.IGun} 的接口归属；
  * TaCZ 不在场时全部返回 false，不会触发类初始化失败。</p>
  *
@@ -75,9 +76,14 @@ public final class UnderwaterGunHands {
     // 判定
     // ------------------------------------------------------------------
 
-    /** 唯一的水下判据：眼睛所在方块是水（双端同一个原版方法）。 */
+    /**
+     * 唯一判据：眼睛所在位置泡在任意非空气流体里（水、岩浆、蜜、巧克力、油、所有 modded 流体）。
+     *
+     * <p>眼位级，不是身体级：{@code isInFluidType()} 在脚踝深的浅水坑就会为真，会改变现有浅水行为。
+     * 客户端/服务端都在 {@code Entity#baseTick → updateFluidOnEyes} 本地计算，无需同步。</p>
+     */
     public static boolean isUnderwater(LivingEntity entity) {
-        return entity instanceof Player && entity.isEyeInFluid(FluidTags.WATER);
+        return entity instanceof Player && !entity.getEyeInFluidType().isAir();
     }
 
     /** 该物品是否实现 TaCZ 的 IGun；TaCZ 不在场时恒 false。 */
@@ -95,7 +101,7 @@ public final class UnderwaterGunHands {
         return isGunItem(player.getItemBySlot(equipmentSlot(hand)));
     }
 
-    /** 主手真实拿枪且人在水下（TaCZ 近战/装弹/开火/拉栓等"枪动作"的共享门槛）。 */
+    /** 主手真实拿枪且眼睛泡在任意非空气流体里（TaCZ 近战/装弹/开火/拉栓等"枪动作"的共享门槛）。 */
     public static boolean isUnderwaterWithGun(LivingEntity entity) {
         return entity instanceof Player player
                 && isUnderwater(player)
@@ -118,7 +124,7 @@ public final class UnderwaterGunHands {
         return hiddenMaskFor(player) == 0 ? stack : ItemStack.EMPTY;
     }
 
-    /** 显示侧：该手真实拿枪且人在水下，应当按空手渲染（不看作用域）。 */
+    /** 显示侧：该手真实拿枪且眼睛泡在任意非空气流体里，应当按空手渲染（不看作用域）。 */
     public static boolean isHiddenGunHand(Player player, InteractionHand hand) {
         return isUnderwater(player) && isGunItem(player.getItemBySlot(equipmentSlot(hand)));
     }
@@ -128,14 +134,14 @@ public final class UnderwaterGunHands {
         return (hiddenMaskFor(player) & MAIN_HAND) != 0;
     }
 
-    /** 任一只手真实拿枪且人在水下（显示侧用：两只手各自按空手处理）。 */
+    /** 任一只手真实拿枪且眼睛泡在任意非空气流体里（显示侧用：两只手各自按空手处理）。 */
     public static boolean hasAnyGunUnderwater(Player player) {
         return isUnderwater(player)
                 && (isHoldingGun(player, InteractionHand.MAIN_HAND)
                 || isHoldingGun(player, InteractionHand.OFF_HAND));
     }
 
-    /** 进入作用域时冻结的手位掩码：只有人在水下才隐藏枪手。 */
+    /** 进入作用域时冻结的手位掩码：只有眼睛泡在任意非空气流体里才隐藏枪手。 */
     public static int maskFor(Player player) {
         if (player == null || !isUnderwater(player)) {
             return 0;

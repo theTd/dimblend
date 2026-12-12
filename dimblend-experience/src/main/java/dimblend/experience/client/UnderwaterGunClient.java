@@ -3,6 +3,7 @@ package dimblend.experience.client;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
+import net.minecraft.client.renderer.ItemInHandRenderer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.neoforged.api.distmarker.Dist;
@@ -48,6 +49,13 @@ public final class UnderwaterGunClient {
     private static final Class<?> KEEPING = findClass(KEEPING_CLASS);
     private static final Method GET_RENDERER = method(KEEPING, "getRenderer");
     private static final Class<?> ITEM_IN_HAND_RENDERER = findClass(ITEM_IN_HAND_RENDERER_CLASS);
+    // FP5 F2：原版缓存只在 equip 进度 < 0.1 时回写；出水边沿要主动把它对齐到实时手。
+    private static final Field MAIN_HAND_ITEM = field(ITEM_IN_HAND_RENDERER, "mainHandItem");
+    private static final Field OFF_HAND_ITEM = field(ITEM_IN_HAND_RENDERER, "offHandItem");
+    private static final Field MAIN_HAND_HEIGHT = field(ITEM_IN_HAND_RENDERER, "mainHandHeight");
+    private static final Field O_MAIN_HAND_HEIGHT = field(ITEM_IN_HAND_RENDERER, "oMainHandHeight");
+    private static final Field OFF_HAND_HEIGHT = field(ITEM_IN_HAND_RENDERER, "offHandHeight");
+    private static final Field O_OFF_HAND_HEIGHT = field(ITEM_IN_HAND_RENDERER, "oOffHandHeight");
 
     private static boolean active;
 
@@ -65,6 +73,9 @@ public final class UnderwaterGunClient {
         if (now && !active) {
             release(player);
         } else if (!now && active) {
+            // 出水边沿：先把原版缓存栈对齐到实时手，再清 TaCZ keep 缓存。
+            // 否则这一帧仍是"缓存空手 + 实时枪"（FP5 §4 的 ≤1 tick 错位窗口）。
+            syncItemInHandCache(player);
             clearKeeping();
             TaczReloadInspectClient.resetAll();
         }
@@ -117,6 +128,29 @@ public final class UnderwaterGunClient {
         }
     }
 
+    /**
+     * 出水当帧把原版第一人称缓存对齐到实时手（FP5 F2）。
+     *
+     * <p>浸没期间 {@code UnderwaterFirstPersonMixin} 让 {@code ItemInHandRenderer#tick} 看到空手，
+     * {@code mainHandItem} 被写成 {@code EMPTY}、{@code mainHandHeight} 降到 0。出水后 SBM 立刻按
+     * <b>实时</b>手重画枪，但原版缓存要等下一次 {@code tick()} 才回写：这一帧的手臂/装备进度
+     * 仍按缓存算，就是出水时的手腕甩动。这里在水位边沿直接写回实时栈并清零 equip 进度，
+     * 下次 {@code tick()} 的 {@code mainHandHeight < 0.1} 分支接手，过渡不再从半途插值。</p>
+     */
+    private static void syncItemInHandCache(LocalPlayer player) {
+        ItemInHandRenderer renderer = Minecraft.getInstance().gameRenderer.itemInHandRenderer;
+        try {
+            setObject(MAIN_HAND_ITEM, renderer, player.getMainHandItem());
+            setObject(OFF_HAND_ITEM, renderer, player.getOffhandItem());
+            setFloat(MAIN_HAND_HEIGHT, renderer, 0.0F);
+            setFloat(O_MAIN_HAND_HEIGHT, renderer, 0.0F);
+            setFloat(OFF_HAND_HEIGHT, renderer, 0.0F);
+            setFloat(O_OFF_HAND_HEIGHT, renderer, 0.0F);
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            // 缓存同步是尽力而为；字段不存在时保持原状，绝不能把异常抛进客户端 tick。
+        }
+    }
+
     private static void setLong(String name, Object target, long value) throws ReflectiveOperationException {
         Field field = ITEM_IN_HAND_RENDERER.getDeclaredField(name);
         field.setAccessible(true);
@@ -127,6 +161,31 @@ public final class UnderwaterGunClient {
         Field field = ITEM_IN_HAND_RENDERER.getDeclaredField(name);
         field.setAccessible(true);
         field.set(target, value);
+    }
+
+    private static Field field(Class<?> owner, String name) {
+        if (owner == null) {
+            return null;
+        }
+        try {
+            Field field = owner.getDeclaredField(name);
+            field.setAccessible(true);
+            return field;
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private static void setObject(Field field, Object target, Object value) throws IllegalAccessException {
+        if (field != null) {
+            field.set(target, value);
+        }
+    }
+
+    private static void setFloat(Field field, Object target, float value) throws IllegalAccessException {
+        if (field != null) {
+            field.setFloat(target, value);
+        }
     }
 
     private static Class<?> findClass(String name) {

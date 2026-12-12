@@ -32,6 +32,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
@@ -101,7 +102,7 @@ public final class UnderwaterGunGameTests {
             helper.assertTrue(landDamage >= 2.0F,
                     "land gun fixture must hit harder than empty hand, got " + landDamage);
 
-            moveEyeIntoWater(helper, player);
+            moveEyeIntoFluid(helper, player, Blocks.WATER.defaultBlockState());
             helper.assertTrue(UnderwaterGunHands.isUnderwaterWithGun(player),
                     "fixture must be underwater while holding the real gun");
             UnderwaterGunHands.Scope view = UnderwaterGunHands.enter(player);
@@ -171,7 +172,7 @@ public final class UnderwaterGunGameTests {
             players.add(player);
             player.getInventory().selected = 0;
             player.getInventory().setItem(0, gunFixture(helper));
-            moveEyeIntoWater(helper, player);
+            moveEyeIntoFluid(helper, player, Blocks.WATER.defaultBlockState());
             Object operator = UnderwaterGunHands.operator(player);
             helper.assertTrue(operator != null, "TaCZ operator must be available for the gun fixture");
 
@@ -235,7 +236,7 @@ public final class UnderwaterGunGameTests {
             helper.assertTrue(UnderwaterGunHands.isReloading(player),
                     "fixture must start a reload on land before entering water");
 
-            moveEyeIntoWater(helper, player);
+            moveEyeIntoFluid(helper, player, Blocks.WATER.defaultBlockState());
             Object reload = shooterField(player, "tacz$reload");
             helper.assertTrue(reload != null, "TaCZ LivingEntity reload component must be present");
             ReloadApi.TICK.invoke(reload);
@@ -252,6 +253,44 @@ public final class UnderwaterGunGameTests {
         }
     }
 
+    @GameTest(template = "empty", timeoutTicks = 60)
+    public static void eyeInLavaAlsoHidesTheGunHands(GameTestHelper helper) {
+        if (skipWithoutTacz(helper)) {
+            return;
+        }
+        List<ServerPlayer> players = new ArrayList<>();
+        try {
+            ServerPlayer player = GameTestPlayers.create(helper, GameType.SURVIVAL,
+                    Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 1, 1))));
+            players.add(player);
+            ItemStack gun = gunFixture(helper);
+            player.getInventory().selected = 0;
+            player.getInventory().setItem(0, gun);
+            // baseTick 的岩浆伤害与眼位判据无关；先免疫，避免替身被烧掉影响断言。
+            player.setInvulnerable(true);
+
+            moveEyeIntoFluid(helper, player, Blocks.LAVA.defaultBlockState());
+            helper.assertTrue(!player.getEyeInFluidType().isAir(),
+                    "lava at eye level must be a non-air eye fluid");
+            helper.assertTrue(UnderwaterGunHands.isUnderwaterWithGun(player),
+                    "eye-in-lava must qualify as the any-fluid gun condition");
+            UnderwaterGunHands.Scope view = UnderwaterGunHands.enter(player);
+            try {
+                helper.assertTrue(player.getMainHandItem().isEmpty(),
+                        "lava main-hand read must project to EMPTY inside the action scope");
+            } finally {
+                UnderwaterGunHands.exit(view);
+            }
+            helper.assertTrue(player.getInventory().getItem(0) == gun,
+                    "the lava view must leave the real gun stack untouched");
+            helper.assertTrue(ItemStack.matches(gun, player.getInventory().getItem(0)),
+                    "gun stack and its components must be unchanged by the lava view");
+            helper.succeed();
+        } finally {
+            GameTestPlayers.removeAll(helper, players);
+        }
+    }
+
     private static void assertChestOpensWithEmptyHand(GameTestHelper helper, ItemStack gun) {
         ServerLevel level = helper.getLevel();
         BlockPos chestRel = new BlockPos(2, 1, 2);
@@ -261,7 +300,7 @@ public final class UnderwaterGunGameTests {
         try {
             fake.getInventory().selected = 0;
             fake.getInventory().setItem(0, gun.copy());
-            moveEyeIntoWater(helper, fake);
+            moveEyeIntoFluid(helper, fake, Blocks.WATER.defaultBlockState());
             BlockPos chest = helper.absolutePos(chestRel);
             BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(chest), Direction.UP, chest, false);
             InteractionResult result = fake.gameMode.useItemOn(
@@ -326,14 +365,19 @@ public final class UnderwaterGunGameTests {
         }
     }
 
-    /** 把玩家眼位放进一块真实水；{@code baseTick} 刷新 fluidOnEyes 后才算水下。 */
-    private static void moveEyeIntoWater(GameTestHelper helper, Player player) {
+    /**
+     * 把玩家眼位放进一块真实流体；{@code baseTick} 刷新眼位流体后才算"眼在流体里"。
+     *
+     * <p>判据是眼位级任意非空气流体：{@code getEyeInFluidType()} 必须等于该方块流体的
+     * {@code FluidType}（水/岩浆/… 同一条 NeoForge 路径）。</p>
+     */
+    private static void moveEyeIntoFluid(GameTestHelper helper, Player player, BlockState fluid) {
         ServerLevel level = helper.getLevel();
         BlockPos eye = BlockPos.containing(player.getX(), player.getEyeY(), player.getZ());
-        level.setBlockAndUpdate(eye, Blocks.WATER.defaultBlockState());
+        level.setBlockAndUpdate(eye, fluid);
         player.baseTick();
-        helper.assertTrue(player.isEyeInFluid(net.minecraft.tags.FluidTags.WATER),
-                "fixture failed to put the player's eyes inside water at " + eye);
+        helper.assertTrue(player.getEyeInFluidType() == fluid.getFluidState().getFluidType(),
+                "fixture failed to put the player's eyes inside " + fluid + " at " + eye);
     }
 
     private static void forceReloadState(ServerPlayer player, GameTestHelper helper) {

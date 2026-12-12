@@ -88,6 +88,52 @@ impl DataPaths {
         Ok(())
     }
 
+    /// Run under the data directory lock after journal recovery, before accepting imports.
+    ///
+    /// Cleanup is best effort per entry: a stale handle held by antivirus or the
+    /// indexer must never turn the next start into `recovery_required`.
+    pub(crate) fn sweep_orphan_staging(&self) -> AppResult<()> {
+        check_no_links(&self.imports)?;
+        for entry in fs::read_dir(&self.imports)? {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    tracing::warn!(%error, "跳过无法读取的导入暂存条目，下次启动再试");
+                    continue;
+                }
+            };
+            let metadata = match fs::symlink_metadata(entry.path()) {
+                Ok(metadata) => metadata,
+                Err(error) => {
+                    tracing::warn!(%error, path = %entry.path().display(), "跳过无法检查的导入暂存条目，下次启动再试");
+                    continue;
+                }
+            };
+            if metadata.is_dir() && !is_link_or_reparse(&metadata) {
+                if let Err(error) = fs::remove_dir_all(entry.path()) {
+                    tracing::warn!(%error, path = %entry.path().display(), "遗留导入暂存目录暂时无法删除，下次启动再试");
+                }
+            }
+        }
+        for dir in [&self.staging, &self.imports, &self.downloads] {
+            check_no_links(dir)?;
+            for name in ["temurin.zip", "temurin.tar.gz"] {
+                let path = dir.join(name);
+                match fs::symlink_metadata(&path) {
+                    Ok(meta) if meta.is_file() && !is_link_or_reparse(&meta) => {
+                        if let Err(error) = fs::remove_file(&path) {
+                            tracing::warn!(%error, path = %path.display(), "临时下载归档暂时无法删除，下次启动再试");
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn ensure_import_disjoint(&self, source: &Path) -> AppResult<()> {
         ensure_no_overlap(&self.root, source)
     }
@@ -373,6 +419,35 @@ pub(crate) fn windows_wide_path(path: &Path) -> Vec<u16> {
     path_wide
 }
 
+/// `fs::canonicalize` and `std::path::absolute` answer with a verbatim (`\\?\`)
+/// path. `launcher.toml` and the panel keep the DOS/UNC spelling instead, so the
+/// stored Java executable stays copy-pasteable in Explorer.
+pub fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        use std::path::Prefix;
+
+        let Some(Component::Prefix(prefix)) = path.components().next() else {
+            return path.to_owned();
+        };
+        let mut wide: Vec<_> = path.as_os_str().encode_wide().collect();
+        match prefix.kind() {
+            Prefix::VerbatimDisk(_) => {
+                wide.drain(..4);
+            }
+            Prefix::VerbatimUNC(_, _) => {
+                wide.drain(2..8);
+            }
+            _ => return path.to_owned(),
+        }
+        OsString::from_wide(&wide).into()
+    }
+    #[cfg(not(windows))]
+    path.to_owned()
+}
+
 pub fn ensure_no_overlap(data: &Path, source: &Path) -> AppResult<()> {
     let data = resolve_existing_prefix(data)?;
     let source = resolve_existing_prefix(source)?;
@@ -541,6 +616,18 @@ fn with_owner_dacl(
     }
 }
 
+pub(crate) fn drive_letter(path: &Path) -> Option<String> {
+    #[cfg(windows)]
+    if let Some(Component::Prefix(prefix)) = path.components().next() {
+        use std::path::Prefix;
+        if let Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) = prefix.kind() {
+            return Some(format!("{}:", (letter as char).to_ascii_uppercase()));
+        }
+    }
+    let _ = path;
+    None
+}
+
 pub const MIN_DISK_RESERVE_BYTES: u64 = 1024 * 1024 * 1024;
 pub const MAX_DISK_RESERVE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
@@ -602,6 +689,47 @@ pub fn disk_space(path: &Path) -> AppResult<(u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn orphan_cleanup_removes_import_and_archive_staging_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = DataPaths::new(dir.path()).unwrap();
+        paths.create_layout().unwrap();
+        let orphan = paths.imports.join("orphan/install");
+        fs::create_dir_all(&orphan).unwrap();
+        fs::write(orphan.join("temurin.zip"), b"partial").unwrap();
+        let stray = paths.downloads.join("temurin.zip");
+        fs::write(&stray, b"partial").unwrap();
+        let world = paths.server.join("world");
+        fs::create_dir_all(&world).unwrap();
+        fs::write(world.join("level.dat"), b"world").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&world, paths.imports.join("link")).unwrap();
+
+        paths.sweep_orphan_staging().unwrap();
+        paths.sweep_orphan_staging().unwrap();
+        assert!(!orphan.exists());
+        assert!(!stray.exists());
+        assert_eq!(fs::read(world.join("level.dat")).unwrap(), b"world");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn verbatim_prefixes_are_stripped_for_display_and_config() {
+        for (input, expected) in [
+            (
+                r"\\?\C:\启动器\runtime\jre21\bin\java.exe",
+                r"C:\启动器\runtime\jre21\bin\java.exe",
+            ),
+            (r"\\?\UNC\host\share\java.exe", r"\\host\share\java.exe"),
+            (r"C:\启动器\java.exe", r"C:\启动器\java.exe"),
+        ] {
+            assert_eq!(
+                strip_verbatim_prefix(Path::new(input)).as_os_str(),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn disk_reserve_clamps_between_one_and_four_gib() {

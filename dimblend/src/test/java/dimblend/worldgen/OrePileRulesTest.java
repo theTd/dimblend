@@ -226,6 +226,90 @@ class OrePileRulesTest {
         assertShare(0.25, andesite, "地表非五种矿换安山岩");
     }
 
+    // ---- 磐石宽化（地表 y<32） ----
+
+    /**
+     * 远古残骸进过 {@code minecraft:ores} tag、id 里也带 debris，必须在 tag 判断之前挡掉；
+     * 否则下界矿堆会被整堆换成安山岩（manifest 的「Ancient Debris excluded」）。
+     */
+    @Test
+    void ancientDebrisIsNeverAMineralPile() {
+        OreConfiguration debris = pile(Blocks.ANCIENT_DEBRIS);
+        assertFalse(OrePileRules.isMineralPile(debris), "远古残骸不是矿物矿堆");
+        assertFalse(OrePileRules.isSurfaceAllowed(debris), "远古残骸不该进地表五种矿名单");
+    }
+
+    /**
+     * 宽化必须一个原 target 追加一个磐石 target，且原 target 全部排在前面。
+     * 原版 {@code OreFeature} 顺序试 target、遇到第一个能放的立刻 break，所以追加在尾部等于
+     * 「只在石头/深板岩都匹配不上时（也就是 y<32 的磐石）才生效」，y≥32 的矿量不变。
+     */
+    @Test
+    void panshiWideningAppendsOneTargetPerOriginalTarget() {
+        Block panshiProbe = registerProbe("panshi_probe");
+        OreConfiguration ore = new OreConfiguration(
+                List.of(
+                        OreConfiguration.target(new BlockMatchTest(Blocks.STONE), Blocks.COAL_ORE.defaultBlockState()),
+                        OreConfiguration.target(
+                                new BlockMatchTest(Blocks.DEEPSLATE), Blocks.DEEPSLATE_COAL_ORE.defaultBlockState())),
+                8,
+                0.5F);
+
+        OreConfiguration widened = OrePileRules.widenForPanshi(ore, panshiProbe);
+
+        assertEquals(4, widened.targetStates.size(), "每个原 target 追加一个磐石 target");
+        assertEquals(Blocks.COAL_ORE.defaultBlockState(), widened.targetStates.get(0).state);
+        assertEquals(Blocks.DEEPSLATE_COAL_ORE.defaultBlockState(), widened.targetStates.get(1).state);
+        assertEquals(8, widened.size, "size 应原样保留");
+        assertEquals(0.5F, widened.discardChanceOnAirExposure, 0.0F, "discardChance 应原样保留");
+
+        RandomSource random = RandomSource.create(7L);
+        for (int i = 0; i < 2; i++) {
+            OreConfiguration.TargetBlockState appended = widened.targetStates.get(2 + i);
+            assertEquals(
+                    ore.targetStates.get(i).state,
+                    appended.state,
+                    "磐石 target 的产物应与对应的原 target 一致");
+            assertTrue(
+                    appended.target.test(panshiProbe.defaultBlockState(), random),
+                    "追加的 target 必须能放上磐石");
+            assertFalse(
+                    appended.target.test(Blocks.STONE.defaultBlockState(), random),
+                    "追加的 target 不能抢原 target 的石头");
+        }
+        assertTrue(OrePileRules.isMineralPile(widened), "宽化后仍应是矿物矿堆");
+    }
+
+    /** 泥土/沙砾/凝灰岩团块要跟着磐石一起生成（但不进矿物门控）；天然安山岩/闪长岩/花岗岩不宽化。 */
+    @Test
+    void softPilesArePreservedButIgneousPilesAreNot() {
+        assertTrue(OrePileRules.isPreservedSoftPile(pile(Blocks.DIRT)), "dirt");
+        assertTrue(OrePileRules.isPreservedSoftPile(pile(Blocks.GRAVEL)), "gravel");
+        assertTrue(OrePileRules.isPreservedSoftPile(pile(Blocks.TUFF)), "tuff");
+
+        OreConfiguration dirtAndGravel = new OreConfiguration(
+                List.of(
+                        OreConfiguration.target(new BlockMatchTest(Blocks.STONE), Blocks.DIRT.defaultBlockState()),
+                        OreConfiguration.target(new BlockMatchTest(Blocks.STONE), Blocks.GRAVEL.defaultBlockState())),
+                16,
+                0.0F);
+        assertTrue(OrePileRules.isPreservedSoftPile(dirtAndGravel), "全泥土+沙砾也算");
+        assertFalse(
+                OrePileRules.isPreservedSoftPile(new OreConfiguration(
+                        List.of(
+                                OreConfiguration.target(new BlockMatchTest(Blocks.STONE), Blocks.DIRT.defaultBlockState()),
+                                OreConfiguration.target(new BlockMatchTest(Blocks.STONE), Blocks.COAL_ORE.defaultBlockState())),
+                        16,
+                        0.0F)),
+                "混了矿石就不算纯软团块");
+
+        for (Block igneous : List.of(Blocks.ANDESITE, Blocks.DIORITE, Blocks.GRANITE)) {
+            OreConfiguration rockPile = pile(igneous);
+            assertFalse(OrePileRules.isPreservedSoftPile(rockPile), idOf(igneous) + " 不是软团块");
+            assertFalse(OrePileRules.isMineralPile(rockPile), idOf(igneous) + " 不是矿物");
+        }
+    }
+
     // ---- helpers ----
 
     private static OreConfiguration pile(Block ore) {

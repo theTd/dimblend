@@ -10,11 +10,14 @@ import java.util.Map;
  * <p>Fixed distances (0–20, 32, 33) are pinned to the north-star script. Random
  * distances draw from the remaining pools. Non-surface delegates stay different
  * from the previous region. A random surface region is never isolated: runs are
- * at least two long (longer runs allowed), may attach to the fixed surface at
- * |20|, and may cross a far-window boundary. Every eligible delegate appears at
- * least once per coverage window: 21–31, then repeating 16-wide windows from 34.
- * Surface keeps weight 2 on the roll that opens or extends a run; the cell that
- * closes a newly opened run repeats the opener's delegate without rolling.
+ * at least two long and <b>at most two</b> long — once the previous two regions are
+ * already surface, surface is not eligible at all, so no random triple can open
+ * (the fixed spawn run {@code -1, 0, 1} predates the cap and stays). Runs may
+ * attach to the fixed surface at |20| and may cross a far-window boundary. Every
+ * eligible delegate appears at least once per coverage window: 21–31, then
+ * repeating 16-wide windows from 34. Surface keeps weight 2 on the roll that opens
+ * or extends a run; the cell that closes a newly opened run repeats the opener's
+ * delegate without rolling.
  */
 public final class BandLaneAssigner {
     public static final int SURFACE_WEIGHT = 2;
@@ -192,6 +195,12 @@ public final class BandLaneAssigner {
         int otherMissing = missingNonSurface(wanted, seen);
         boolean surfaceSeen = surfaceSeen(seen);
         boolean previousSurface = this.kinds[previous] == SURFACE;
+        // Hard cap at two: the previous two regions are both surface means a third would make a
+        // triple, so surface is dropped from the roll entirely. Safe for every non-fixed region:
+        // the smallest random distance is 21 / -21, whose two inward neighbours (19 / -19, 20 / -20)
+        // are always already cached. Fixed script cells return above and never reach this line.
+        boolean surfaceCapped = previousSurface
+                && this.kinds[this.cachedIndex(region - 2 * Integer.signum(region))] == SURFACE;
         boolean outwardRandom = fixedKind(distance + 1) < 0;
         int remaining = windowEnd(distance) - distance + 1;
         // Cost, not count: an unseen surface needs 2 slots unless it can attach to the
@@ -199,11 +208,15 @@ public final class BandLaneAssigner {
         // cost (mid 11 >= 8, far 16 >= 10, far+MOD 16 >= 11), so force never starts at a
         // window head and never asks the last in-window slot to begin a pair whose closer
         // would land on a fixed non-surface (region 31 / -31).
-        int surfaceCost = surfaceCost(surfaceSeen, previousSurface, remaining, outwardRandom);
+        // A capped cell cannot take surface at all, so reserving budget for it would only
+        // push the unseen non-surface delegates out of the window.
+        int surfaceCost = surfaceCapped
+                ? 0
+                : surfaceCost(surfaceSeen, previousSurface, remaining, outwardRandom);
         boolean forceUnseen = remaining <= otherMissing + surfaceCost;
-        boolean canAttach = previousSurface;
+        boolean canAttach = previousSurface && !surfaceCapped;
         boolean canOpen = !previousSurface && outwardRandom && openBudget(remaining, otherMissing);
-        int picked = roll(region, previous, wanted, forceUnseen ? seen : null, canAttach, canOpen);
+        int picked = roll(region, previous, wanted, forceUnseen ? seen : null, canAttach, canOpen, surfaceCapped);
         if (picked < 0) {
             throw new IllegalStateException("no legal delegate for region " + region);
         }
@@ -257,10 +270,18 @@ public final class BandLaneAssigner {
         return index;
     }
 
-    private int roll(int region, int previous, byte[] wanted, boolean[] seen, boolean canAttach, boolean canOpen) {
+    private int roll(
+            int region,
+            int previous,
+            byte[] wanted,
+            boolean[] seen,
+            boolean canAttach,
+            boolean canOpen,
+            boolean surfaceForbidden
+    ) {
         int total = 0;
         for (int i = 0; i < this.kinds.length; i++) {
-            if (!eligible(i, previous, wanted, seen, canAttach, canOpen)) {
+            if (!eligible(i, previous, wanted, seen, canAttach, canOpen, surfaceForbidden)) {
                 continue;
             }
             total += weight(this.kinds[i]);
@@ -274,7 +295,7 @@ public final class BandLaneAssigner {
         }
         roll %= total;
         for (int i = 0; i < this.kinds.length; i++) {
-            if (!eligible(i, previous, wanted, seen, canAttach, canOpen)) {
+            if (!eligible(i, previous, wanted, seen, canAttach, canOpen, surfaceForbidden)) {
                 continue;
             }
             int w = weight(this.kinds[i]);
@@ -286,7 +307,15 @@ public final class BandLaneAssigner {
         return -1;
     }
 
-    private boolean eligible(int index, int previous, byte[] wanted, boolean[] seen, boolean canAttach, boolean canOpen) {
+    private boolean eligible(
+            int index,
+            int previous,
+            byte[] wanted,
+            boolean[] seen,
+            boolean canAttach,
+            boolean canOpen,
+            boolean surfaceForbidden
+    ) {
         if (!contains(wanted, this.kinds[index])) {
             return false;
         }
@@ -296,6 +325,10 @@ public final class BandLaneAssigner {
         if (this.kinds[index] == SURFACE) {
             // Attach/extend keeps the run on one delegate. A new run may roll any surface
             // delegate; the closer then repeats whichever index this roll picked.
+            // surfaceForbidden = the previous two regions are already surface, so no third.
+            if (surfaceForbidden) {
+                return false;
+            }
             if (canAttach) {
                 return index == previous;
             }

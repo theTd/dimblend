@@ -5,6 +5,7 @@ import javax.annotation.Nullable;
 
 import dimblend.blocks.DimBlendBlocks;
 import dimblend.blocks.api.FragileStoneFormedEvent;
+import dimblend.blocks.api.LavaSourceQuenchedEvent;
 import dimblend.blocks.fragile.WaterBucketLavaQuenchMath.FlowTraceResult;
 import dimblend.blocks.fragile.WaterBucketLavaQuenchMath.LavaCellSample;
 import net.minecraft.core.BlockPos;
@@ -157,7 +158,7 @@ public final class WaterBucketLavaQuench {
             return false;
         }
         if (level instanceof ServerLevel serverLevel) {
-            QuenchOutcome outcome = executeLavaQuench(serverLevel, pos);
+            QuenchOutcome outcome = executeLavaQuench(serverLevel, pos, asServerPlayer(player), false);
             if (outcome == QuenchOutcome.SOLIDIFIED) {
                 playBucketQuenchEffects(serverLevel, player, pos);
             } else if (outcome == QuenchOutcome.SMOKE_OVER_16) {
@@ -179,7 +180,7 @@ public final class WaterBucketLavaQuench {
         if (!isPureLavaCell(level, hitPos)) {
             return false;
         }
-        if (executeLavaQuench(level, hitPos) != QuenchOutcome.SOLIDIFIED) {
+        if (executeLavaQuench(level, hitPos, null, true) != QuenchOutcome.SOLIDIFIED) {
             return false;
         }
         playBlueIceQuenchEffects(level, null, hitPos);
@@ -210,7 +211,7 @@ public final class WaterBucketLavaQuench {
         if (level instanceof ServerLevel serverLevel) {
             boolean usedWaterBucket = isWaterBucket(stack);
             Item usedItem = stack.getItem();
-            QuenchOutcome outcome = executeLavaQuench(serverLevel, lavaPos);
+            QuenchOutcome outcome = executeLavaQuench(serverLevel, lavaPos, asServerPlayer(player), !usedWaterBucket);
             if (outcome == QuenchOutcome.NOT_LAVA) {
                 return null;
             }
@@ -235,6 +236,33 @@ public final class WaterBucketLavaQuench {
         return InteractionResult.sidedSuccess(level.isClientSide());
     }
 
+    /**
+     * 发 {@link LavaSourceQuenchedEvent}：只有「确有玩家归属」且「源头真的被固化」时才发。
+     *
+     * <p>调用点固定两处——源头命中（{@code 3x3x3} 结算后）与岩浆流回溯把上游源头写成黑曜石之后；
+     * 孤立流、16 格以外、喷头水雾都不走这里。</p>
+     */
+    private static void postLavaSourceQuenched(ServerLevel level, BlockPos sourcePos,
+            @Nullable ServerPlayer player, boolean viaBlueIce) {
+        if (player == null) {
+            return;
+        }
+        NeoForge.EVENT_BUS.post(new LavaSourceQuenchedEvent(level, sourcePos, player, viaBlueIce));
+    }
+
+    /**
+     * 只有真实服务端玩家才作为事件归属；端侧替身/假玩家一律 {@code null}。
+     *
+     * <p>NeoForge 的 {@link FakePlayer}（{@code net.neoforged.neoforge.common.util.FakePlayer}）
+     * 也是 {@link ServerPlayer}，但它没有真正的客户端、也不是"谁浇的这一桶"：把它当归属发事件，
+     * 下游（成就/统计/进度）会凭空记一笔假玩家，且假玩家的 UUID 恒定、会在多人间串账。</p>
+     */
+    @Nullable
+    private static ServerPlayer asServerPlayer(@Nullable Player player) {
+        return player instanceof ServerPlayer serverPlayer
+                && !(player instanceof net.neoforged.neoforge.common.util.FakePlayer) ? serverPlayer : null;
+    }
+
     private static void consumeCoolant(Player player, InteractionHand hand, ItemStack stack, boolean usedWaterBucket) {
         if (usedWaterBucket) {
             ItemStack emptied = ItemUtils.createFilledResult(stack, player, emptyBucket(stack));
@@ -249,8 +277,13 @@ public final class WaterBucketLavaQuench {
 
     /**
      * 按源头 / 岩浆流规则执行冷却。
+     *
+     * @param player     归属玩家（水桶 / 蓝冰右键才有；消防喷头与测试替身为 {@code null}）；
+     *                   仅在真正固化了岩浆<b>源</b>时用来发 {@link LavaSourceQuenchedEvent}
+     * @param viaBlueIce 该次冷却是否按蓝冰口径（蓝冰物品 / 喷头水雾）
      */
-    private static QuenchOutcome executeLavaQuench(ServerLevel level, BlockPos clickedPos) {
+    private static QuenchOutcome executeLavaQuench(ServerLevel level, BlockPos clickedPos,
+            @Nullable ServerPlayer player, boolean viaBlueIce) {
         if (!isPureLavaCell(level, clickedPos)) {
             return QuenchOutcome.NOT_LAVA;
         }
@@ -268,6 +301,10 @@ public final class WaterBucketLavaQuench {
                     level.setBlockAndUpdate(cell, obsidian);
                 }
             }
+            // 事件只在"源头那一格真的换成黑曜石"之后发：区块没就位 / 写入被拒时源头并没有固化
+            if (level.getBlockState(clickedPos).is(Blocks.OBSIDIAN)) {
+                postLavaSourceQuenched(level, clickedPos, player, viaBlueIce);
+            }
             return QuenchOutcome.SOLIDIFIED;
         }
 
@@ -277,14 +314,18 @@ public final class WaterBucketLavaQuench {
             case SOURCE_WITHIN_16 -> {
                 BlockState fragileStone = FragileStones.FRAGILE_STONE.get().defaultBlockState();
                 BlockPos sourcePos = path.get(path.size() - 1);
+                boolean sourceSolidified = false;
                 if (chunkReady(level, sourcePos) && isPureLavaCell(level, sourcePos)) {
-                    level.setBlockAndUpdate(sourcePos, obsidian);
+                    sourceSolidified = level.setBlockAndUpdate(sourcePos, obsidian);
                 }
                 for (int i = 0; i < path.size() - 1; i++) {
                     placeFragileStone(level, path.get(i), fragileStone);
                 }
                 if (!sourcePos.equals(clickedPos) && chunkReady(level, sourcePos)) {
                     level.levelEvent(LAVA_EXTINGUISH_EVENT, sourcePos, 0);
+                }
+                if (sourceSolidified) {
+                    postLavaSourceQuenched(level, sourcePos, player, viaBlueIce);
                 }
                 yield QuenchOutcome.SOLIDIFIED;
             }

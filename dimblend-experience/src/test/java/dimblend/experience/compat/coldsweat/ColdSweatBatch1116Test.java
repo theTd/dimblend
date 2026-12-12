@@ -23,7 +23,12 @@ import java.util.Set;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dimblend.experience.compat.bowls.BowlTestBootstrap;
 import net.minecraft.core.Direction;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -43,6 +48,12 @@ import org.junit.jupiter.api.Test;
 class ColdSweatBatch1116Test {
 
     private static final double EPSILON = 1.0E-12;
+
+    @BeforeAll
+    static void bootstrap() {
+        // matchesIce 按 BuiltInRegistries.ITEM 的注册名判定，需要原版注册表就位。
+        BowlTestBootstrap.initialize();
+    }
 
     // ---------------------------------------------------------------- 热源常数
 
@@ -455,6 +466,33 @@ class ColdSweatBatch1116Test {
                 ThermolithModeRules.ACTIVE_POLICY);
         assertFalse(ThermolithModeRules.ACTIVE_POLICY.togglesBackToNormal());
         assertFalse(ThermolithModeRules.ACTIVE_POLICY.acceptsAnyIce());
+    }
+
+    /**
+     * Batch 1212：冰模式触发材料从原版冰换成 {@code dimblend_blocks:fragile_ice}。
+     * 脆冰物品在单测 classpath 上不存在（跨模块 compileOnly），所以这里锁 id 常量与
+     * 「原版冰不再触发、浮冰/蓝冰仍只受 ANY_ICE 口径放行」两条可达路径。
+     */
+    @Test
+    void fragileIceReplacesVanillaIceAsTheThermolithTrigger() {
+        assertEquals(ResourceLocation.fromNamespaceAndPath("dimblend_blocks", "fragile_ice"),
+                ThermolithModeRules.FRAGILE_ICE_ID);
+
+        assertFalse(ThermolithModeRules.matchesIce(new ItemStack(Items.ICE),
+                        ThermolithModeRules.InteractionPolicy.VANILLA_ICE_TOGGLE_RESET),
+                "原版冰不再是冰模式触发材料");
+        assertFalse(ThermolithModeRules.matchesIce(new ItemStack(Items.ICE),
+                        ThermolithModeRules.InteractionPolicy.ANY_ICE_TOGGLE_RESET),
+                "ANY_ICE 只加浮冰/蓝冰，绝不把原版冰加回来");
+
+        assertTrue(ThermolithModeRules.matchesIce(new ItemStack(Items.PACKED_ICE),
+                ThermolithModeRules.InteractionPolicy.ANY_ICE_TOGGLE_RESET));
+        assertTrue(ThermolithModeRules.matchesIce(new ItemStack(Items.BLUE_ICE),
+                ThermolithModeRules.InteractionPolicy.ANY_ICE_TOGGLE_RESET));
+        assertFalse(ThermolithModeRules.matchesIce(new ItemStack(Items.PACKED_ICE),
+                ThermolithModeRules.InteractionPolicy.VANILLA_ICE_TOGGLE_RESET));
+        assertFalse(ThermolithModeRules.matchesIce(new ItemStack(Items.MAGMA_BLOCK),
+                ThermolithModeRules.InteractionPolicy.ANY_ICE_TOGGLE_RESET));
     }
 
     @Test

@@ -19,6 +19,7 @@ import dimblend.experience.mixin.compat.create.PipeConnectionSableSourceMixin.So
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
@@ -50,18 +51,43 @@ import net.neoforged.neoforge.fluids.capability.IFluidHandler;
  * behaviour 的公开 capability，与侧面/底面同一实例，抽取与注水门控完全一致。
  * 已知限制：配置热切换不主动调用 {@code Level.invalidateCapabilities}，用
  * {@code BlockCapabilityCache} 缓存“UP 面接口存在性”的第三方消费者可能滞留至
- * 方块更新/重载；注水门控在 handler 内逐次判标志，滞留缓存下 fill 仍会被拒。
- * 空池会尝试恢复已有向池压力、仍被 Create 记作开放或阻塞的管口。</li>
+ * 方块更新/重载；注水门控在 handler 内逐次判标志，滞留缓存下 fill 仍会被拒。</li>
  * </ol>
  *
- * <p>调用方：mixin 每 tick 调 {@link #openInsertion}/{@link #closeInsertion}；
- * {@link #registerCapabilities} 由 {@code DimBlend} 在 Create 在场时挂到 mod 总线。</p>
+ * <p><b>管口滞留自愈</b>（{@link #recoverStaleEndpoints}）：Create 的管口分类与压力
+ * 分发是“方块变化时一次性结算”的，不随邻居能力出现自动重算。池子还有空位时每 20 tick
+ * 扫一遍它六个面，命中下面两种坏态就各修一次（账本见
+ * {@link DrainEndpointRecovery}）：</p>
+ *
+ * <ul>
+ * <li><b>分类滞留</b>：管口仍记作 {@link OpenEndedPipe}（旧开放端）或
+ * {@link FlowSource.Blocked}（旧实心邻居），而池子这一面已经暴露流体接口。
+ * {@code determineSource} 只在 {@code source} 为空时跑，所以要
+ * {@link FluidPropagator#propagateChangedPipe} 清压力逼它重新分类。</li>
+ * <li><b>零外压</b>：管口已认成分液池（{@code FlowSource.FluidHandler}）、池子有空位，
+ * 但这一面的外向压力是 0——泵分发压力时这条分支还是死方块，之后补上分液池却没有
+ * 触发 {@code updatePipesOnSide}。清压力重分发一次（{@code propagateChangedPipe}）。</li>
+ * </ul>
+ *
+ * <p>两种修复都只在“状态真的变了”时动手：令牌是造成该状态的 Create 对象
+ * （{@code FlowSource} / {@code PipeConnection}）的弱引用，同一状态只修一次；面恢复
+ * 正常（无管道 / 无接口 / 有外压 / 有外向流）时清账。泵断电、压力一直为 0 时连接对象
+ * 不变，因此只触发一次，不会每 20 tick 刷 {@code propagateChangedPipe}。泵的抽吸侧
+ * （{@code comparePressure() < 0}）一律不修：那是“从池子里抽水”的方向。</p>
+ *
+ * <p>第三种坏态（网络焊死旧 {@code FlowSource}）不在本类修：它需要改
+ * {@code PipeConnection} 的私有字段，见 {@code PipeConnectionSourceRebindMixin}。</p>
+ *
+ * <p>调用方：mixin 每 tick 调 {@link #openInsertion}/{@link #closeInsertion}，
+ * 开关开启时顺带调 {@link #recoverStaleEndpoints}；{@link #registerCapabilities} 由
+ * {@code DimBlend} 在 Create 在场时挂到 mod 总线。</p>
  */
 public final class ItemDrainPipeRefill {
 
     private static final int RECOVERY_INTERVAL_TICKS = 20;
+    /** 六面全扫：含 DOWN（池子下方接管）。 */
     private static final Direction[] INTAKE_FACES = {
-            Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST, Direction.UP
+            Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST, Direction.UP, Direction.DOWN
     };
 
     /** 置回“允许注水”（调用方保证：服务端、开关已开；逐 tick 幂等）。 */
@@ -100,42 +126,71 @@ public final class ItemDrainPipeRefill {
                 });
     }
 
-    /** 调用方已开启注水。每秒分批检查空池周围已加载的末端管。 */
+    /**
+     * 调用方已开启注水。每 20 tick 检查一遍池子六个面，按两种坏态各修一次（说明见类注释）。
+     * 池子满了就整轮跳过——满池没有“还能补进来”的概念，健康满池/等压待灌不会产生任何动作。
+     */
     public static RecoveryState recoverStaleEndpoints(ServerLevel level, ItemDrainBlockEntity drain,
             RecoveryState recovery) {
         BlockPos drainPos = drain.getBlockPos();
         if ((level.getGameTime() + drainPos.getX() + drainPos.getY() + drainPos.getZ()) % RECOVERY_INTERVAL_TICKS != 0) {
             return recovery;
         }
-        SmartFluidTankBehaviour tank = tankOf(drain);
-        if (tank == null || !tank.getPrimaryHandler().getFluid().isEmpty()) {
+        IFluidHandler tank = localTank(drain);
+        if (tank == null || tank.getTanks() < 1 || tank.getFluidInTank(0).getAmount() >= tank.getTankCapacity(0)) {
             return recovery;
         }
+        if (recovery == null) {
+            recovery = new RecoveryState();
+        }
+        recovery.prune();
 
         for (Direction face : INTAKE_FACES) {
             BlockPos pipePos = drainPos.relative(face);
-            LevelChunk chunk = level.getChunkSource().getChunkNow(pipePos.getX() >> 4, pipePos.getZ() >> 4);
-            if (chunk == null || !(chunk.getBlockEntities().get(pipePos) instanceof SmartBlockEntity pipeEntity)
-                    || pipeEntity.isRemoved()) {
+            FluidTransportBehaviour pipe = pipeAt(level, pipePos);
+            if (pipe == null || pipe.interfaces == null) {
+                recovery.forget(face);
                 continue;
             }
-            FluidTransportBehaviour pipe = pipeEntity.getBehaviour(FluidTransportBehaviour.TYPE);
-            // A pressurized face already has connection data. Reading it here avoids creating interfaces.
-            PipeConnection connection = pipe == null || pipe.interfaces == null
-                    ? null : pipe.interfaces.get(face.getOpposite());
-            if (connection == null || connection.comparePressure() < 0 || connection.getPressure().getSecond() <= 0) {
+            PipeConnection connection = pipe.interfaces.get(face.getOpposite());
+            if (connection == null) {
+                recovery.forget(face);
+                continue;
+            }
+            // The pump's suction side is "water leaves the drain": never a refill stall. No fluid
+            // capability on this face means the drain is not a target from this side at all.
+            if (connection.comparePressure() < 0
+                    || level.getCapability(Capabilities.FluidHandler.BLOCK, drainPos, face) == null) {
+                recovery.forget(face);
                 continue;
             }
             FlowSource source = ((SourceAccessor) connection).dimblend$getSource().orElse(null);
-            if (!isStaleTerminal(source)
-                    || level.getCapability(Capabilities.FluidHandler.BLOCK, drainPos, face) == null) {
+            if (source == null) {
+                recovery.forget(face);
                 continue;
             }
-            if (recovery == null) {
-                recovery = new RecoveryState();
+
+            if (isStaleTerminal(source)) {
+                // The face still carries an old open-end / solid-neighbour classification.
+                recovery.forget(face, DrainEndpointRecovery.Action.REPRESSURIZE);
+                if (recovery.claim(face, source)) {
+                    FluidPropagator.propagateChangedPipe(level, pipePos, level.getBlockState(pipePos));
+                }
+                continue;
             }
-            if (recovery.claim(face, source)) {
-                FluidPropagator.propagateChangedPipe(level, pipePos, pipeEntity.getBlockState());
+            if (!(source instanceof FlowSource.FluidHandler)) {
+                // OtherPipe / unknown: nothing this drain can repair from.
+                recovery.forget(face);
+                continue;
+            }
+            if (!connection.provideOutboundFlow().isEmpty() || connection.getPressure().getSecond() > 0f) {
+                // A complete outbound flow or outward pressure means Create already routed this face.
+                recovery.forget(face);
+                continue;
+            }
+            // Classified as the drain, room available, yet this face never received outward pressure.
+            if (recovery.claim(face, DrainEndpointRecovery.Action.REPRESSURIZE, connection)) {
+                FluidPropagator.propagateChangedPipe(level, pipePos, level.getBlockState(pipePos));
             }
         }
         return recovery;
@@ -145,15 +200,34 @@ public final class ItemDrainPipeRefill {
         return source instanceof OpenEndedPipe || source instanceof FlowSource.Blocked;
     }
 
+    private static FluidTransportBehaviour pipeAt(ServerLevel level, BlockPos pos) {
+        LevelChunk chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+        if (chunk == null) {
+            return null;
+        }
+        BlockEntity entity = chunk.getBlockEntities().get(pos);
+        if (!(entity instanceof SmartBlockEntity pipeEntity) || pipeEntity.isRemoved()) {
+            return null;
+        }
+        return pipeEntity.getBehaviour(FluidTransportBehaviour.TYPE);
+    }
+
     /** One ledger per drain BE. Weak references retain the history only while Create retains those endpoints. */
     public static final class RecoveryState {
+
+        private static final int MAX_TRACKED_FAULTS = 64;
+
         private final List<Attempt> attempts = new ArrayList<>();
+        private final DrainEndpointRecovery faults = new DrainEndpointRecovery();
 
         boolean claim(Direction face, FlowSource source) {
             if (!isStaleTerminal(source)) {
                 return false;
             }
             attempts.removeIf(attempt -> attempt.source().get() == null);
+            if (attempts.size() >= MAX_TRACKED_FAULTS) {
+                attempts.remove(0);
+            }
             for (Attempt attempt : attempts) {
                 if (attempt.face() == face && attempt.source().get() == source) {
                     return false;
@@ -163,12 +237,30 @@ public final class ItemDrainPipeRefill {
             return true;
         }
 
+        boolean claim(Direction face, DrainEndpointRecovery.Action action, Object token) {
+            return faults.claim(face, action, token);
+        }
+
+        void forget(Direction face, DrainEndpointRecovery.Action action) {
+            faults.forget(face, action);
+        }
+
+        /** 该面完全恢复：分类账与自愈账一起清。 */
+        void forget(Direction face) {
+            attempts.removeIf(attempt -> attempt.face() == face);
+            faults.forget(face);
+        }
+
+        void prune() {
+            attempts.removeIf(attempt -> attempt.source().get() == null);
+            faults.prune();
+        }
+
         private record Attempt(Direction face, WeakReference<FlowSource> source) {
         }
     }
 
-    /** 分液池的水箱 behaviour（Create 公开 API {@code SmartBlockEntity#getBehaviour}）。 */
-    /** Water consumed by the drain’s own farmland or evaporation behaviour. */
+    /** 分液池的水箱（Create 公开 API {@code SmartBlockEntity#getBehaviour}）。 */
     static IFluidHandler localTank(ItemDrainBlockEntity drain) {
         SmartFluidTankBehaviour tank = tankOf(drain);
         return tank == null ? null : tank.getPrimaryHandler();

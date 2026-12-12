@@ -40,6 +40,14 @@ public final class PilotModelScaleTransform {
     /** 线性缩放系数：X/Y/Z 三轴一致，长宽高各 125%（体积约 195%）。 */
     public static final float SCALE = 1.25f;
 
+    /**
+     * 视觉外移距离（格）：用户拍板「仅视觉外移 4px」，4 个标准方块像素 = 4/16 = 0.25 格。
+     * 方向是附着朝向（{@code facing}）在世界/烘焙空间里的单位向量，见
+     * {@link #transformQuads(List, Pivot, float, Direction)}。碰撞盒不动（选定的口径是
+     * 只移视觉，接受 4px 的视觉穿透）。
+     */
+    public static final float OUTWARD_OFFSET = 4.0f / 16.0f;
+
     /** 18 个模型共用的视觉顶面：15.5 px ÷ 16 px = 0.96875 格。 */
     public static final float PIVOT_Y = 15.5f / 16.0f;
 
@@ -102,6 +110,62 @@ public final class PilotModelScaleTransform {
 
     public static BakedQuad scaleQuad(BakedQuad quad, Pivot pivot, float scale) {
         return scaleQuad(quad, pivot.x(), pivot.y(), pivot.z(), scale);
+    }
+
+    /**
+     * 缩放 + 沿附着朝向视觉外移 4px（{@link #OUTWARD_OFFSET}）；渲染侧的唯一入口。
+     *
+     * <p>外移方向在烘焙空间里就是 {@code facing} 的水平单位向量：18 个 blockstate 已按朝向
+     * 预旋转（{@code north} 无旋转，背面在 {@code z = 1.0}、尖端 −Z），所以
+     * {@code facing=north} 的外侧是 −Z = {@code getStepZ() = -1}，{@code east} 是 +X，
+     * {@code south} 是 +Z，{@code west} 是 −X。y 分量恒 0（排障器只挂四面）。</p>
+     */
+    public static List<BakedQuad> transformQuads(List<BakedQuad> quads, Pivot pivot, float scale,
+            Direction facing) {
+        if (quads.isEmpty()) {
+            return List.of();
+        }
+        List<BakedQuad> transformed = new ArrayList<>(quads.size());
+        for (BakedQuad quad : quads) {
+            transformed.add(transformQuad(quad, pivot.x(), pivot.y(), pivot.z(), scale, facing));
+        }
+        return List.copyOf(transformed);
+    }
+
+    /** 单个 quad：先按 pivot 等比缩放，再整体沿 {@code facing} 外移 4px；输入数组不就地改写。 */
+    public static BakedQuad transformQuad(BakedQuad quad, Pivot pivot, float scale, Direction facing) {
+        return transformQuad(quad, pivot.x(), pivot.y(), pivot.z(), scale, facing);
+    }
+
+    public static BakedQuad transformQuad(BakedQuad quad, float pivotX, float pivotY, float pivotZ,
+            float scale, Direction facing) {
+        int[] source = quad.getVertices();
+        int[] transformed = source.clone();
+        scalePositions(transformed, pivotX, pivotY, pivotZ, scale);
+        offsetPositions(transformed, facing);
+        return new BakedQuad(transformed, quad.getTintIndex(), quad.getDirection(), quad.getSprite(),
+                quad.isShade(), quad.hasAmbientOcclusion());
+    }
+
+    /**
+     * 就地把 4 个顶点的 x/z 加上 {@code facing} 方向的 {@link #OUTWARD_OFFSET}；y 不动。
+     * 顶点结构同 {@link #scalePositions}，stride 由长度推、未知格式原样返回。
+     */
+    public static void offsetPositions(int[] vertices, Direction facing) {
+        int stride = vertices.length / 4;
+        if (stride < 3) {
+            return;
+        }
+        float dx = facing.getStepX() * OUTWARD_OFFSET;
+        float dz = facing.getStepZ() * OUTWARD_OFFSET;
+        if (dx == 0.0f && dz == 0.0f) {
+            return;
+        }
+        for (int vertex = 0; vertex < 4; vertex++) {
+            int base = vertex * stride;
+            vertices[base] = Float.floatToRawIntBits(Float.intBitsToFloat(vertices[base]) + dx);
+            vertices[base + 2] = Float.floatToRawIntBits(Float.intBitsToFloat(vertices[base + 2]) + dz);
+        }
     }
 
     /**

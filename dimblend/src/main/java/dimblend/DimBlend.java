@@ -20,6 +20,7 @@ import dimblend.purge.RegionPurgeConfig;
 import dimblend.purge.RegionPurgeController;
 import dimblend.compat.CorridorTrackProtector;
 import dimblend.compat.CreateTrackGraphCompat;
+import dimblend.compat.GerminatorPulsePayload;
 import dimblend.compat.TerraBlenderRotatingCompat;
 import dimblend.compat.VoidscapeBand;
 import dimblend.compat.VoidscapeNetherDezombify;
@@ -41,6 +42,10 @@ import dimblend.worldgen.WarpGatePassageGuard;
 import dimblend.worldgen.WarpGateSableCrossing;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.world.item.CreativeModeTabs;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
@@ -50,6 +55,7 @@ import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
@@ -90,6 +96,7 @@ public final class DimBlend {
         NeoForge.EVENT_BUS.addListener(DimBlend::onRegisterCommands);
         modBus.addListener(DimBlend::onRegisterPayloads);
         modBus.addListener(DimBlend::onRegisterGameTests);
+        modBus.addListener(DimBlend::onBuildCreativeTabContents);
         CorePlayerSync.register(NeoForge.EVENT_BUS);
         CoopPlayerSpawning.register(NeoForge.EVENT_BUS);
         WarpGateReturnHandler.register(NeoForge.EVENT_BUS);
@@ -208,10 +215,11 @@ public final class DimBlend {
     }
 
     private static void onRegisterPayloads(RegisterPayloadHandlersEvent event) {
+        // "5": adds GerminatorPulsePayload (Voidscape germinator's 32-block green range outline).
         // "4": adds ForceLoadedSablePayload (D2 Sable doorway trigger) and widens BandTrainPayload
         // to headX + tailX (A16). "3" added BandSeamInfoPayload + MirageChunkPayload +
         // MirageRequestPayload; "2" added BandTrainPayload alert; "1" was the first band sync.
-        PayloadRegistrar registrar = event.registrar("4");
+        PayloadRegistrar registrar = event.registrar("5");
         TimeLockPayload.register(registrar);
         BandInfoPayload.register(registrar);
         BandLanePayload.register(registrar);
@@ -221,14 +229,37 @@ public final class DimBlend {
         MirageChunkPayload.register(registrar);
         BandSeamInfoPayload.register(registrar);
         dimblend.bandrift.ForceLoadedSablePayload.register(registrar);
+        // Voidscape germinator pulse: a one-shot S2C ping so the client can draw the 9x9x9
+        // interaction volume for 1 s. Mandatory channel; the client never replies.
+        GerminatorPulsePayload.register(registrar);
         // Optional companion channel: the copy keeps the core registration above mandatory and at
-        // version 4, so a client without the starlight weather payload is skipped (hasChannel in
-        // StarlightWeatherController) instead of being disconnected.
+        // the current version, so a client without the starlight weather payload is skipped
+        // (hasChannel in StarlightWeatherController) instead of being disconnected.
         StarlightWeatherPayload.register(registrar.optional());
     }
 
     private static void onRegisterGameTests(RegisterGameTestsEvent event) {
         event.register(dimblend.gametest.CorridorLavaSourceGameTests.class);
         event.register(dimblend.gametest.WildEndGatewayGameTests.class);
+    }
+
+    /**
+     * 磐石进创造物品栏：跟原版基岩一样落在「自然方块」页，插在基岩之后（基岩就是该页最后一项）。
+     * 别的模组若把基岩从该页移除，{@code insertAfter} 会抛 IllegalArgumentException，所以先确认
+     * 锚点还在，缺了退回页尾追加。
+     */
+    private static void onBuildCreativeTabContents(BuildCreativeModeTabContentsEvent event) {
+        if (event.getTabKey() != CreativeModeTabs.NATURAL_BLOCKS) {
+            return;
+        }
+        ItemStack panshi = new ItemStack(DimBlendRegistries.PANSHI_ITEM.get());
+        ItemStack bedrock = new ItemStack(Items.BEDROCK);
+        boolean anchored = event.getParentEntries().stream()
+                .anyMatch(entry -> ItemStack.isSameItemSameComponents(entry, bedrock));
+        if (anchored) {
+            event.insertAfter(bedrock, panshi, CreativeModeTab.TabVisibility.PARENT_AND_SEARCH_TABS);
+        } else {
+            event.accept(panshi, CreativeModeTab.TabVisibility.PARENT_AND_SEARCH_TABS);
+        }
     }
 }

@@ -73,4 +73,53 @@ class ItemDrainNetherHeatTest {
         assertTrue(ItemDrainNetherHeat.growthBoostAllowed(false));
         assertFalse(ItemDrainNetherHeat.growthBoostAllowed(true));
     }
+
+    /**
+     * ② 的全局口径（W7，2026-12-12）：<b>整个下界群系</b>里作物族都不长，与分液池覆盖无关。
+     * 覆盖参数一旦进了这条规则，没池子的下界就又能种地了——那是本次要修回的行为。
+     */
+    @Test
+    void globalNetherGrowthNeedsNoCoverageButExemptsNativeCrops() {
+        assertTrue(ItemDrainNetherHeat.suppressesGrowthEverywhere(true, true, false),
+                "下界 + 作物族 + 非下界原生 → 封（哪怕一个分液池都没有）");
+        assertFalse(ItemDrainNetherHeat.suppressesGrowthEverywhere(true, true, true),
+                "下界疣 / 深红·诡异葡萄是下界原生的，豁免");
+        assertFalse(ItemDrainNetherHeat.suppressesGrowthEverywhere(false, true, false),
+                "主世界/末地/虚空照常生长");
+        assertFalse(ItemDrainNetherHeat.suppressesGrowthEverywhere(true, false, false),
+                "非作物族（仙人掌/甘蔗/紫颂花）不拦");
+    }
+
+    /**
+     * ③ 的全局口径（W7）：下界里「在耕地上种作物」一律拦下并提示太热了；
+     * 灵魂沙种下界疣、泥土种浆果、往池壁放箱子都不在判定内。
+     */
+    @Test
+    void globalNetherPlantingNeedsFarmlandAndAPlantableTarget() {
+        assertTrue(ItemDrainNetherHeat.suppressesPlantingEverywhere(true, true, true),
+                "下界 + 下方是耕地 + 能活 → 拦（哪怕一个分液池都没有）");
+        assertFalse(ItemDrainNetherHeat.suppressesPlantingEverywhere(true, false, true),
+                "下方不是耕地（灵魂沙/泥土/池壁）→ 不拦");
+        assertFalse(ItemDrainNetherHeat.suppressesPlantingEverywhere(true, true, false),
+                "植物自己长不活（如把树苗点在耕地上）→ 原版本来也种不上，不重复拦");
+        assertFalse(ItemDrainNetherHeat.suppressesPlantingEverywhere(false, true, true),
+                "主世界/末地/虚空照常种植");
+    }
+
+    /** 旧覆盖口径在覆盖内必须与全局口径同结论，避免两套规则互相打架。 */
+    @Test
+    void coverageRuleAgreesWithGlobalRuleInsideCoverage() {
+        for (boolean nether : new boolean[]{true, false}) {
+            for (boolean crop : new boolean[]{true, false}) {
+                assertEquals(
+                        ItemDrainNetherHeat.suppressesGrowthEverywhere(nether, crop, false),
+                        ItemDrainNetherHeat.suppressesGrowth(nether, true, crop),
+                        "nether=" + nether + " crop=" + crop);
+                assertEquals(
+                        ItemDrainNetherHeat.suppressesPlantingEverywhere(nether, true, true),
+                        ItemDrainNetherHeat.suppressesPlanting(nether, true, true),
+                        "nether=" + nether);
+            }
+        }
+    }
 }
