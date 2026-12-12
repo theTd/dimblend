@@ -7,6 +7,7 @@ import java.util.Optional;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.content.fluids.FlowSource;
 import com.simibubi.create.content.fluids.FluidNetwork;
+import com.simibubi.create.content.fluids.FluidPropagator;
 import com.simibubi.create.content.fluids.FluidTransportBehaviour;
 import com.simibubi.create.content.fluids.OpenEndedPipe;
 import com.simibubi.create.content.fluids.PipeConnection;
@@ -24,6 +25,8 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.PipeBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -210,13 +213,183 @@ public final class ItemDrainPipeRefillGameTests {
                 });
     }
 
+    /**
+     * 路径 1（漏邻居更新 · OPEN 端 · DOWN 面）：L 形管唯一的开口朝下，先在空气里被分类成
+     * {@code OpenEndedPipe}，再把分液池放到正下方且<b>不发邻居更新</b>——旧实现只扫 UP 面，
+     * 这一面永远停在开放端；断言 80 tick 内重分类并开始补水。
+     */
+    @GameTest(template = "train_conduit", templateNamespace = "dimblend_experience",
+            timeoutTicks = 200, batch = "pipe_refill_network")
+    public static void downFaceRecoversAfterMissedNeighbourUpdate(GameTestHelper helper) {
+        Config.ITEM_DRAIN_PIPE_REFILL.set(true);
+        BlockPos drainBelow = OUTLET_PIPE.below();
+        buildPoweredLine(helper, cornerPipeDown());
+        ServerLevel level = helper.getLevel();
+        BlockPos drainPos = helper.absolutePos(drainBelow);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    PipeConnection down = connection(helper, OUTLET_PIPE, Direction.DOWN);
+                    helper.assertTrue(down != null && sourceOf(down) instanceof OpenEndedPipe,
+                            "the downward open end must classify while the drain is still absent");
+                })
+                .thenExecute(() -> {
+                    PipeConnection down = connection(helper, OUTLET_PIPE, Direction.DOWN);
+                    FlowSource open = sourceOf(down);
+                    helper.assertTrue(level.setBlock(drainPos, AllBlocks.ITEM_DRAIN.get().defaultBlockState(),
+                                    Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE),
+                            "placing the drain below without neighbour updates must succeed");
+                    helper.assertTrue(sourceOf(down) == open,
+                            "the silent placement must leave the stale open end in place");
+                    helper.runAfterDelay(RECOVERY_TICKS, () -> {
+                        helper.assertTrue(sourceOf(connection(helper, OUTLET_PIPE, Direction.DOWN))
+                                        instanceof FlowSource.FluidHandler,
+                                "the DOWN face must reclassify the drain as a capability target");
+                        helper.assertTrue(tankAmount(fluidHandler(helper, drainPos, Direction.DOWN)) > 0,
+                                "the recovered DOWN face must fill the drain within 80 ticks");
+                        helper.succeed();
+                    });
+                });
+    }
+
+    /**
+     * 路径 1（漏邻居更新 · BLOCKED）：管口东侧先是实心方块（分类 {@code FlowSource.Blocked}），
+     * 再被静默换成分液池；断言旧实现只在“空池 + UP 面”才扫的守卫下不会漏掉这一面。
+     */
+    @GameTest(template = "train_conduit", templateNamespace = "dimblend_experience",
+            timeoutTicks = 200, batch = "pipe_refill_network")
+    public static void blockedFaceRecoversAfterDrainReplacesSolidNeighbour(GameTestHelper helper) {
+        Config.ITEM_DRAIN_PIPE_REFILL.set(true);
+        helper.setBlock(DRAIN, Blocks.STONE.defaultBlockState());
+        buildPoweredLine(helper);
+        ServerLevel level = helper.getLevel();
+        BlockPos drainPos = helper.absolutePos(DRAIN);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    PipeConnection outlet = connection(helper, OUTLET_PIPE, Direction.EAST);
+                    helper.assertTrue(outlet != null && sourceOf(outlet) instanceof FlowSource.Blocked,
+                            "a solid neighbour must classify the outlet as blocked");
+                })
+                .thenExecute(() -> {
+                    PipeConnection outlet = connection(helper, OUTLET_PIPE, Direction.EAST);
+                    FlowSource blocked = sourceOf(outlet);
+                    helper.assertTrue(level.setBlock(drainPos, AllBlocks.ITEM_DRAIN.get().defaultBlockState(),
+                                    Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE),
+                            "replacing the solid neighbour silently must succeed");
+                    helper.assertTrue(sourceOf(outlet) == blocked,
+                            "the silent replacement must leave the blocked classification in place");
+                    helper.runAfterDelay(RECOVERY_TICKS, () -> {
+                        helper.assertTrue(sourceOf(connection(helper, OUTLET_PIPE, Direction.EAST))
+                                        instanceof FlowSource.FluidHandler,
+                                "the blocked face must reclassify the drain as a capability target");
+                        helper.assertTrue(tankAmount(fluidHandler(helper, drainPos, Direction.DOWN)) > 0,
+                                "the recovered blocked face must fill the drain within 80 ticks");
+                        helper.succeed();
+                    });
+                });
+    }
+
+    /**
+     * 路径 2（网络焊死旧 FlowSource）：先用 {@code propagateChangedPipe} 清压力→泵重新布压，
+     * 让 connection 下一拍换一个全新的 {@code FlowSource.FluidHandler}，而
+     * {@code manageFlows} 会把旧 {@link FluidNetwork} 原样复用（`retainedNetwork`）——
+     * 旧网络只握着被淘汰的旧端点。此时让旧端点的能力缓存失效（孤儿端点不会再
+     * {@code manageSource}，缓存永不重建），只有把网络重新绑到新端点才能续补。
+     */
+    @GameTest(template = "train_conduit", templateNamespace = "dimblend_experience",
+            timeoutTicks = 300, batch = "pipe_refill_network")
+    public static void staleNetworkRebindsAfterSourceReclassification(GameTestHelper helper) {
+        Config.ITEM_DRAIN_PIPE_REFILL.set(true);
+        helper.setBlock(DRAIN, AllBlocks.ITEM_DRAIN.get().defaultBlockState());
+        buildPoweredLine(helper);
+        ServerLevel level = helper.getLevel();
+        BlockPos drainPos = helper.absolutePos(DRAIN);
+        BlockPos inletPos = helper.absolutePos(INLET_PIPE);
+        BlockPos sourcePos = helper.absolutePos(SOURCE);
+        IFluidHandler drain = fluidHandler(helper, drainPos, Direction.DOWN);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(tankAmount(drain) > 0,
+                        "the intact line must fill the drain first"))
+                .thenExecute(() -> {
+                    drain.drain(Integer.MAX_VALUE, FluidAction.EXECUTE);
+                    FlowSource originalSource = sourceOf(connection(helper, INLET_PIPE, Direction.WEST));
+                    helper.assertTrue(originalSource instanceof FlowSource.FluidHandler,
+                            "precondition: the inlet must be a capability endpoint");
+                    FluidPropagator.propagateChangedPipe(level, inletPos, level.getBlockState(inletPos));
+                    helper.runAfterDelay(3, () -> {
+                        helper.assertTrue(sourceOf(connection(helper, INLET_PIPE, Direction.WEST)) != originalSource,
+                                "re-pressurizing must replace the inlet endpoint instance");
+                        level.invalidateCapabilities(sourcePos);
+                        // 旧网络在这 3 tick 里可能已经补了一点水：再清空，之后的水只能来自活网络
+                        drain.drain(Integer.MAX_VALUE, FluidAction.EXECUTE);
+                        helper.assertTrue(tankAmount(drain) == 0, "the drain must be empty before the wait");
+                        helper.runAfterDelay(RECOVERY_TICKS, () -> {
+                            helper.assertTrue(tankAmount(drain) > 0,
+                                    "the network must be rebound to the live endpoint and resume filling");
+                            helper.succeed();
+                        });
+                    });
+                });
+    }
+
+    /**
+     * 路径 1（零外压）：泵布压时这一面还是死方块，之后补上分液池却没触发
+     * {@code updatePipesOnSide} —— 管口已认成分液池（{@code FlowSource.FluidHandler}）、
+     * 池子有空位，但外向压力恒 0。断言自愈重分发一次压力后开始补水。
+     */
+    @GameTest(template = "train_conduit", templateNamespace = "dimblend_experience",
+            timeoutTicks = 200, batch = "pipe_refill_network")
+    public static void zeroOutletPressureRecovers(GameTestHelper helper) {
+        Config.ITEM_DRAIN_PIPE_REFILL.set(true);
+        helper.setBlock(DRAIN, AllBlocks.ITEM_DRAIN.get().defaultBlockState());
+        buildPoweredLine(helper);
+        ServerLevel level = helper.getLevel();
+        BlockPos drainPos = helper.absolutePos(DRAIN);
+        BlockPos outletPos = helper.absolutePos(OUTLET_PIPE);
+        IFluidHandler drain = fluidHandler(helper, drainPos, Direction.DOWN);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(tankAmount(drain) > 0,
+                        "the intact line must fill the drain first"))
+                .thenExecute(() -> {
+                    drain.drain(Integer.MAX_VALUE, FluidAction.EXECUTE);
+                    PipeConnection outlet = connection(helper, OUTLET_PIPE, Direction.EAST);
+                    // 模拟“分类已更新但泵从未布压”：清压力后立刻重新分类，不再触发泵
+                    outlet.wipePressure();
+                    outlet.determineSource(level, outletPos);
+                    helper.assertTrue(sourceOf(outlet) instanceof FlowSource.FluidHandler,
+                            "the outlet must classify the drain as a capability target");
+                    helper.assertTrue(outlet.getPressure()
+                            .getSecond() == 0f, "precondition: this face must carry no outward pressure");
+                    helper.runAfterDelay(RECOVERY_TICKS, () -> {
+                        helper.assertTrue(tankAmount(drain) > 0,
+                                "the zero-pressure face must be re-pressurized and fill the drain");
+                        helper.succeed();
+                    });
+                });
+    }
+
+    /** WEST+DOWN 的 L 形管：唯一开口朝下（东侧不再有开放端跟分液池抢流量）。 */
+    private static BlockState cornerPipeDown() {
+        return AllBlocks.FLUID_PIPE.get()
+                .defaultBlockState()
+                .setValue(PipeBlock.PROPERTY_BY_DIRECTION.get(Direction.WEST), true)
+                .setValue(PipeBlock.PROPERTY_BY_DIRECTION.get(Direction.DOWN), true);
+    }
+
     private static IFluidHandler buildPoweredLine(GameTestHelper helper) {
+        return buildPoweredLine(helper, AllBlocks.FLUID_PIPE.get().getAxisState(Direction.Axis.X));
+    }
+
+    private static IFluidHandler buildPoweredLine(GameTestHelper helper, BlockState outletState) {
         helper.setBlock(SOURCE, AllBlocks.FLUID_TANK.get().defaultBlockState());
         BlockState pipe = AllBlocks.FLUID_PIPE.get().getAxisState(Direction.Axis.X);
         helper.setBlock(INLET_PIPE, pipe);
         helper.setBlock(PUMP, AllBlocks.MECHANICAL_PUMP.get().defaultBlockState()
                 .setValue(PumpBlock.FACING, Direction.EAST));
-        helper.setBlock(OUTLET_PIPE, pipe);
+        helper.setBlock(OUTLET_PIPE, outletState);
         // The motor drives a cog meshed with the pump's integral cog.
         helper.setBlock(PUMP.above(), AllBlocks.COGWHEEL.get().defaultBlockState()
                 .setValue(RotatedPillarBlock.AXIS, Direction.Axis.X));

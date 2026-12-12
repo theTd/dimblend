@@ -1,7 +1,9 @@
 package dimblend.experience.compat.food;
 
+import dimblend.experience.food.SolFoodPolicy;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.event.EventHooks;
 
@@ -46,10 +48,25 @@ public final class ImmersiveEatingSolBridge {
     }
 
     /**
-     * 两个 mixin 的唯一入口：拍快照 → 结算 → 服务端补发 {@code Finish}（并用事件的
-     * {@code getResultStack()} 覆盖结算结果，与原版一致）。
+     * 两个 mixin 的唯一入口：SOL 满饥饿度闸门 → 拍快照 → 结算 → 服务端补发 {@code Finish}（并用
+     * 事件的 {@code getResultStack()} 覆盖结算结果，与原版一致）。
+     *
+     * <p><b>闸门为什么在这里</b>（Batch 1212 / R1 #7）：该 mod 的两条包处理都直接调
+     * {@code ItemStack#finishUsingItem}，绕开了原版 {@code Item#use}（{@code SolFoodItemUseMixin}）
+     * 与 {@code LivingEntity#startUsingItem}（{@code SolFoodLivingEntityMixin}）上的
+     * {@link SolFoodPolicy} 拦截；满饥饿度时受限食物照吃不误，还会走
+     * {@code usingConvertsTo} 把空碗换出来。两个包（{@code FinishUsePacket} 与
+     * {@code CustomUsingPacket}）的正常结算都从这里过，所以闸门只放一处：命中就原栈返回——
+     * {@code FinishUsePacket} 随后 {@code setItemInHand} 写回同一格（等于没动），
+     * {@code CustomUsingPacket} 的返回值本来就被丢弃（但食物效果与 {@code Finish} 事件同样不能落账）。</p>
+     *
+     * <p>{@code unique-item} 那条「缩量 + 还碗」的支路不经过这里，闸门在
+     * {@code ImmersiveBowlReturnMixin} 里同口径拦下。</p>
      */
     public static ItemStack finishUsing(ItemStack stack, LivingEntity entity, FinishAction action) {
+        if (entity instanceof Player player && SolFoodPolicy.shouldBlockEat(player.level(), player, stack)) {
+            return stack;
+        }
         return finishWithNotifier(stack, action, (before, result) -> entity instanceof ServerPlayer serverPlayer
                 ? EventHooks.onItemUseFinish(serverPlayer, before, 0, result)
                 : result);

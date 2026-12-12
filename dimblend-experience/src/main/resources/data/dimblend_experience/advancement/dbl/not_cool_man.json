@@ -1,0 +1,24 @@
+{
+  "parent": "dimblend_experience:dbl/root",
+  "display": {
+    "icon": {
+      "id": "minecraft:blue_ice"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.dbl.not_cool_man.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.dbl.not_cool_man.desc"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "quenched_lava_source": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "sends_telemetry_event": true
+}

@@ -1,12 +1,10 @@
 package dimblend.compat;
 
-import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.EntityTypeTags;
@@ -16,31 +14,29 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.phys.AABB;
-import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.event.entity.living.LivingDropsEvent;
 
-/** Optional Voidscape integration for the Infuser's world-wide undead effect. */
+/**
+ * Optional Voidscape integration for the Infuser's world-wide undead effect.
+ *
+ * <p>Voidscape's own infuser only reaches the living entities inside its 6-block box. This bridge
+ * extends that reach to every loaded undead on the server, but <b>without</b> infusing them: it only
+ * writes {@link #MARK}, the flag {@link #onLivingDrops(LivingDropsEvent)} reads when rolling the
+ * extra {@code voidscape:ethereal_essence} drop. Remote undead therefore never gain insanity and never
+ * take the infuser's damage — the mod's tooltip ("extra malice toward all undead in the world") stays
+ * true for the drop, and the machine still counts as "having done work" while it marks new undead.
+ *
+ * <p>No Voidscape class is referenced statically (the mod is a runtime-only dependency here): the
+ * private {@code processTick} field is resolved reflectively, and the drop hook looks the essence item
+ * up in the registry instead of touching a Voidscape item constant.
+ */
 public final class VoidscapeUndeadInfusion {
     public static final String MARK = "dimblend:void_infused_undead";
-    /** Keeps remote undead strictly below Insanity.MAX_INFUSION (600) so Voidscape never deals 1024 lethal damage. */
-    public static final float MAX_SAFE_REMOTE_INFUSION = 590.0F;
-    private static final String FX_TICK = "dimblend:last_undead_infuse_fx";
     private static final ResourceLocation ESSENCE =
             ResourceLocation.fromNamespaceAndPath("voidscape", "ethereal_essence");
     private static final ThreadLocal<Boolean> REMOTE_PROCESSED = ThreadLocal.withInitial(() -> false);
-    private static volatile Handles cachedHandles;
-    private static volatile boolean handlesResolved;
-
-    private record Handles(
-            Field processTickField,
-            Field dataAttachmentsField,
-            Field insanityField,
-            Method supplierGet,
-            Method getInfusion,
-            Method addInfusion,
-            Method setInfusion,
-            Constructor<?> spellCloudOptionsCtor) {}
+    private static volatile Field processTickField;
+    private static volatile boolean processTickResolved;
 
     private VoidscapeUndeadInfusion() {}
 
@@ -48,8 +44,14 @@ public final class VoidscapeUndeadInfusion {
         return roll < 0.10F;
     }
 
-    public static float clampRemoteInfusion(float infusion) {
-        return Math.min(infusion, MAX_SAFE_REMOTE_INFUSION);
+    /**
+     * 只有“此前没有标记过的亡灵”才算这一轮灌注器干了活。旧实现按灌注值判断，亡灵一旦饱到 200
+     * 以上机器就自然停摆；现在不灌注了，若把“已标记”也当成功，机器会永远每 40 tick 烧 1 mB
+     * 虚空流体而没有任何新效果。按新标记判定既保留了“扫一遍世界”的节奏，也让没有新亡灵时机器停回
+     * 80 tick 的待机。
+     */
+    static boolean shouldMark(boolean alreadyMarked) {
+        return !alreadyMarked;
     }
 
     public static void onInfuserTickHead(Level level, BlockPos pos, BlockEntity be) {
@@ -57,37 +59,26 @@ public final class VoidscapeUndeadInfusion {
         if (!(level instanceof ServerLevel server) || level.hasNeighborSignal(pos)) {
             return;
         }
-        Handles handles = handles();
-        if (handles == null || readProcessTick(handles, be) != 1) {
+        Field processTick = processTickField();
+        if (processTick == null || readProcessTick(processTick, be) != 1) {
             return;
         }
-        AABB local = new AABB(pos).inflate(6D);
-        level.getEntities(
-                        (Entity) null,
-                        local,
-                        entity -> entity instanceof LivingEntity living
-                                && living.isAlive()
-                                && living.getType().is(EntityTypeTags.UNDEAD))
-                .forEach(entity -> entity.getPersistentData().putBoolean(MARK, true));
-        REMOTE_PROCESSED.set(infuseRemoteUndead(handles, server, local));
+        REMOTE_PROCESSED.set(markEveryLoadedUndead(server));
     }
 
+    /**
+     * Vanilla {@code InfuserBlockEntity#tick} falls back to an 80-tick idle when its 6-block scan found
+     * nothing to infuse. Marking remote undead is work too, so it must feed the same flag — otherwise a
+     * machine that only reaches far-away undead would never finish a cycle.
+     */
     public static boolean mergeProcessResult(AtomicBoolean localProcess) {
         boolean remote = REMOTE_PROCESSED.get();
         REMOTE_PROCESSED.remove();
         return localProcess.get() || remote;
     }
 
-    private static int readProcessTick(Handles handles, BlockEntity be) {
-        try {
-            return handles.processTickField().getInt(be);
-        } catch (ReflectiveOperationException | RuntimeException ignored) {
-            return -1;
-        }
-    }
-
-    private static boolean infuseRemoteUndead(Handles handles, ServerLevel source, AABB local) {
-        boolean processed = false;
+    private static boolean markEveryLoadedUndead(ServerLevel source) {
+        boolean marked = false;
         for (ServerLevel level : source.getServer().getAllLevels()) {
             for (Entity entity : level.getAllEntities()) {
                 if (!(entity instanceof LivingEntity living)
@@ -95,111 +86,43 @@ public final class VoidscapeUndeadInfusion {
                         || !living.getType().is(EntityTypeTags.UNDEAD)) {
                     continue;
                 }
-                if (level == source && local.intersects(living.getBoundingBox())) {
+                CompoundTag data = living.getPersistentData();
+                if (!shouldMark(data.getBoolean(MARK))) {
                     continue;
                 }
-                if (applyInfusion(handles, living)) {
-                    living.getPersistentData().putBoolean(MARK, true);
-                    emitParticles(handles, level, living);
-                    processed = true;
-                }
+                data.putBoolean(MARK, true);
+                marked = true;
             }
         }
-        return processed;
+        return marked;
     }
 
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    private static boolean applyInfusion(Handles handles, LivingEntity living) {
+    private static int readProcessTick(Field processTick, BlockEntity be) {
         try {
-            Object holder = handles.dataAttachmentsField().get(null);
-            if (holder == null) {
-                return false;
-            }
-            Object supplier = handles.insanityField().get(holder);
-            AttachmentType attachment = (AttachmentType) handles.supplierGet().invoke(supplier);
-            Object data = living.getData(attachment);
-            float infusion = ((Number) handles.getInfusion().invoke(data)).floatValue();
-            if (infusion < 200.0F) {
-                handles.addInfusion().invoke(data, 250.0F, living);
-                float updated = ((Number) handles.getInfusion().invoke(data)).floatValue();
-                float safe = clampRemoteInfusion(updated);
-                if (safe < updated) {
-                    handles.setInfusion().invoke(data, safe);
-                }
-            }
-            return true;
+            return processTick.getInt(be);
         } catch (ReflectiveOperationException | RuntimeException ignored) {
-            return false;
+            return -1;
         }
     }
 
-    private static void emitParticles(Handles handles, ServerLevel level, LivingEntity living) {
-        long now = level.getGameTime();
-        long previous = living.getPersistentData().getLong(FX_TICK);
-        if (now - previous < 20L) {
-            return;
-        }
-        living.getPersistentData().putLong(FX_TICK, now);
-        try {
-            ParticleOptions options = (ParticleOptions) handles.spellCloudOptionsCtor().newInstance(0x7700FF);
-            level.sendParticles(
-                    options,
-                    living.getX(),
-                    living.getY() + living.getBbHeight() * 0.5D,
-                    living.getZ(),
-                    8,
-                    living.getBbWidth() * 0.4D,
-                    living.getBbHeight() * 0.4D,
-                    living.getBbWidth() * 0.4D,
-                    0.0D);
-        } catch (ReflectiveOperationException | RuntimeException ignored) {
-            // Optional particle class is unavailable when Voidscape is absent.
-        }
-    }
-
-    private static Handles handles() {
-        if (handlesResolved) {
-            return cachedHandles;
+    private static Field processTickField() {
+        if (processTickResolved) {
+            return processTickField;
         }
         synchronized (VoidscapeUndeadInfusion.class) {
-            if (handlesResolved) {
-                return cachedHandles;
+            if (processTickResolved) {
+                return processTickField;
             }
             try {
-                Class<?> infuserClass = Class.forName("tamaized.voidscape.block.entity.InfuserBlockEntity");
-                Field processTickField = infuserClass.getDeclaredField("processTick");
-                processTickField.setAccessible(true);
-                Field dataAttachmentsField = infuserClass.getDeclaredField("dataAttachments");
-                dataAttachmentsField.setAccessible(true);
-
-                Class<?> attachmentsClass = Class.forName("tamaized.voidscape.registry.ModDataAttachments");
-                Field insanityField = attachmentsClass.getDeclaredField("INSANITY");
-                insanityField.setAccessible(true);
-                Method supplierGet = insanityField.getType().getMethod("get");
-
-                Class<?> insanityClass = Class.forName("tamaized.voidscape.data.Insanity");
-                Method getInfusion = insanityClass.getMethod("getInfusion");
-                Method addInfusion = insanityClass.getMethod("addInfusion", float.class, LivingEntity.class);
-                Method setInfusion = insanityClass.getMethod("setInfusion", float.class);
-
-                Class<?> optionsClass = Class.forName("tamaized.voidscape.particle.ParticleTypeSpellCloud$Options");
-                Constructor<?> spellCloudOptionsCtor = optionsClass.getDeclaredConstructor(int.class);
-                spellCloudOptionsCtor.setAccessible(true);
-
-                cachedHandles = new Handles(
-                        processTickField,
-                        dataAttachmentsField,
-                        insanityField,
-                        supplierGet,
-                        getInfusion,
-                        addInfusion,
-                        setInfusion,
-                        spellCloudOptionsCtor);
+                Field field = Class.forName("tamaized.voidscape.block.entity.InfuserBlockEntity")
+                        .getDeclaredField("processTick");
+                field.setAccessible(true);
+                processTickField = field;
             } catch (ReflectiveOperationException | RuntimeException ignored) {
-                cachedHandles = null;
+                processTickField = null;
             }
-            handlesResolved = true;
-            return cachedHandles;
+            processTickResolved = true;
+            return processTickField;
         }
     }
 

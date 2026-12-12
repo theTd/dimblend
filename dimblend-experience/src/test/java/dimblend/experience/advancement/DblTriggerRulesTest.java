@@ -76,6 +76,26 @@ class DblTriggerRulesTest {
     }
 
     @Test
+    void bottledWineFallbackKeepsGrapesPotionsAndLooseItemsOut() {
+        // 酒馆微醺表不可用时的回落口径：可放置 + 非药水 + 命中某个 cocktail tag。
+        assertTrue(DblInventoryAdvancements.fallbackBottledWine(true, false, true));
+        assertFalse(DblInventoryAdvancements.fallbackBottledWine(true, true, true),
+                "药水不是酒");
+        assertFalse(DblInventoryAdvancements.fallbackBottledWine(false, false, true),
+                "crimson_grape 是普通物品（不可放置），不得点亮「喝车不开酒」");
+        assertFalse(DblInventoryAdvancements.fallbackBottledWine(true, false, false));
+    }
+
+    @Test
+    void vinegarIsExplicitlyExcludedFromTheWinePredicate() {
+        // 酒馆微醺表里也有醋；用户锁定口径是「排醋」。
+        assertTrue(DblInventoryAdvancements.isVinegarId(
+                ResourceLocation.parse("kaleidoscope_tavern:vinegar")));
+        assertFalse(DblInventoryAdvancements.isVinegarId(
+                ResourceLocation.parse("kaleidoscope_tavern:brandy")));
+    }
+
+    @Test
     void cleaningRequiresWaterBucketWetSpongeOrNozzleController() {
         assertTrue(DblCarwashCriteria.isWashTool(ResourceLocation.parse("minecraft:water_bucket")));
         assertTrue(DblCarwashCriteria.isWashTool(ResourceLocation.parse("minecraft:wet_sponge")));

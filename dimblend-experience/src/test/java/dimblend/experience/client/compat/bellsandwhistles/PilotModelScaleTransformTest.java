@@ -157,6 +157,56 @@ class PilotModelScaleTransformTest {
     }
 
     @Test
+    void visualShiftMovesEveryVertexOutwardByFourPixelsForAllFacings() {
+        assertEquals(0.25f, PilotModelScaleTransform.OUTWARD_OFFSET, EPS, "4px = 4/16 = 0.25 格");
+        assertEquals(4.0f, PilotModelScaleTransform.OUTWARD_OFFSET * 16.0f, EPS, "以像素计必须正好 4");
+
+        for (Direction facing : List.of(Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST)) {
+            BakedQuad original = syntheticQuad(facing, 0, true, false);
+            int[] untouched = original.getVertices().clone();
+            PilotModelScaleTransform.Pivot pivot = PilotModelScaleTransform.pivotFor(facing);
+            BakedQuad scaled = PilotModelScaleTransform.scaleQuad(original, pivot, PilotModelScaleTransform.SCALE);
+            BakedQuad shifted = PilotModelScaleTransform.transformQuad(
+                    original, pivot, PilotModelScaleTransform.SCALE, facing);
+
+            for (int vertex = 0; vertex < 4; vertex++) {
+                assertEquals(position(scaled, vertex, 0) + facing.getStepX() * 0.25f,
+                        position(shifted, vertex, 0), EPS,
+                        facing + " 的顶点 " + vertex + " 必须按 stepX 外移 0.25 格");
+                assertEquals(position(scaled, vertex, 1), position(shifted, vertex, 1), EPS,
+                        facing + " 只做水平外移，y 不得变化");
+                assertEquals(position(scaled, vertex, 2) + facing.getStepZ() * 0.25f,
+                        position(shifted, vertex, 2), EPS,
+                        facing + " 的顶点 " + vertex + " 必须按 stepZ 外移 0.25 格");
+                int base = vertex * STRIDE;
+                for (int offset = 3; offset < STRIDE; offset++) {
+                    assertEquals(untouched[base + offset], shifted.getVertices()[base + offset],
+                            "外移不得碰顶点 " + vertex + " 的第 " + offset + " 个 int");
+                }
+            }
+            assertArrayEquals(untouched, original.getVertices(), "输入数组不得被就地改写");
+            assertNotSame(untouched, shifted.getVertices());
+        }
+    }
+
+    @Test
+    void transformQuadsKeepsTheListImmutableAndShiftsEveryQuad() {
+        BakedQuad quad = syntheticQuad(Direction.WEST, 2, false, true);
+        PilotModelScaleTransform.Pivot pivot = PilotModelScaleTransform.pivotFor(Direction.WEST);
+
+        List<BakedQuad> shifted = PilotModelScaleTransform.transformQuads(
+                List.of(quad), pivot, PilotModelScaleTransform.SCALE, Direction.WEST);
+
+        assertEquals(1, shifted.size());
+        assertNotSame(quad, shifted.get(0));
+        assertEquals(position(PilotModelScaleTransform.scaleQuad(quad, pivot, PilotModelScaleTransform.SCALE), 0, 0)
+                        - 0.25f, position(shifted.get(0), 0, 0), EPS);
+        assertThrows(UnsupportedOperationException.class, () -> shifted.add(quad));
+        assertSame(List.of(), PilotModelScaleTransform.transformQuads(
+                List.of(), pivot, PilotModelScaleTransform.SCALE, Direction.WEST));
+    }
+
+    @Test
     void scaledListsAreImmutableAndDegenerateCasesShortCircuit() {
         BakedQuad quad = syntheticQuad(Direction.NORTH, 3, false, true);
         PilotModelScaleTransform.Pivot pivot = PilotModelScaleTransform.pivotFor(Direction.NORTH);
@@ -181,7 +231,7 @@ class PilotModelScaleTransformTest {
         BakedModel delegate = proxyModel(List.of(quad));
         PilotModelScaleTransform.Pivot pivot = PilotModelScaleTransform.pivotFor(Direction.NORTH);
         PilotScaledBakedModel wrapper = new PilotScaledBakedModel(
-                delegate, pivot.x(), pivot.y(), pivot.z(), PilotModelScaleTransform.SCALE);
+                delegate, pivot.x(), pivot.y(), pivot.z(), PilotModelScaleTransform.SCALE, Direction.NORTH);
         RandomSource rand = RandomSource.create(20261209L);
 
         List<BakedQuad> north = wrapper.getQuads(null, Direction.NORTH, rand);
@@ -201,6 +251,7 @@ class PilotModelScaleTransformTest {
         assertSame(modernNorth, wrapper.getQuads(null, Direction.NORTH, rand, ModelData.EMPTY, null));
         assertEquals(SCALED_BOTTOM_Y_PX / 16.0f, position(modernNorth.get(0), 2, 1), EPS);
         assertEquals(PilotModelScaleTransform.SCALE, wrapper.scale(), EPS);
+        assertEquals(Direction.NORTH, wrapper.facing());
     }
 
     @Test
@@ -209,10 +260,11 @@ class PilotModelScaleTransformTest {
         PilotModelScaleTransform.Pivot pivot = PilotModelScaleTransform.pivotFor(Direction.NORTH);
 
         BakedModel wrapped = PilotScaledBakedModel.wrapIfNeeded(
-                plain, pivot, PilotModelScaleTransform.SCALE);
+                plain, pivot, PilotModelScaleTransform.SCALE, Direction.NORTH);
         assertInstanceOf(PilotScaledBakedModel.class, wrapped);
 
-        BakedModel again = PilotScaledBakedModel.wrapIfNeeded(wrapped, pivot, PilotModelScaleTransform.SCALE);
+        BakedModel again = PilotScaledBakedModel.wrapIfNeeded(
+                wrapped, pivot, PilotModelScaleTransform.SCALE, Direction.NORTH);
         assertSame(wrapped, again, "二次烘焙不得再套一层（1.25 会被叠成 1.5625）");
         assertInstanceOf(PilotScaledBakedModel.class, again);
     }

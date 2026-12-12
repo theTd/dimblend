@@ -1,11 +1,10 @@
 package dimblend.experience.client;
 
+import dimblend.experience.exploration.BedItems;
 import java.util.List;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
-import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.block.BedBlock;
 import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
 
 /**
@@ -45,12 +44,13 @@ public final class BedTooltips {
         }
     }
 
-    /** {@link BlockItem} 且其方块是 {@link BedBlock}；空栈与普通物品一律 false。 */
+    /**
+     * 床的物品判定，实现已移到服务端可达的 {@link BedItems}（「获得任意床」成就
+     * 由服务端背包扫描授予，不能 import 客户端类）；这里保留同签名转发，
+     * 客户端 tooltip 与既有单测都走同一口径。
+     */
     public static boolean isBed(ItemStack stack) {
-        return stack != null
-                && !stack.isEmpty()
-                && stack.getItem() instanceof BlockItem blockItem
-                && blockItem.getBlock() instanceof BedBlock;
+        return BedItems.isBed(stack);
     }
 
     /** 两条灰字行，一次一条 {@code Component}（顺序固定：载具用法 → 休息效果）。 */

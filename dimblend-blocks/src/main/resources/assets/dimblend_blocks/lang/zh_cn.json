@@ -77,5 +77,17 @@
 	"dimblend_blocks.train_pressured_tube.link.stale_endpoint": "起点端点已失效，请重新选择",
 	"dimblend_blocks.train_pressured_tube.link.linked": "跨车厢管道已连接",
 	"dimblend_blocks.train_pressured_tube.link.disconnected": "跨车厢管道已断开",
-	"dimblend_blocks.train_pressured_tube.link.wrench_removed": "扳手已切出，端点选择已取消"
+	"dimblend_blocks.train_pressured_tube.link.wrench_removed": "扳手已切出，端点选择已取消",
+	"item.dimblend_blocks.recipe_filter": "配方过滤器",
+	"item.dimblend_blocks.recipe_filter.hint.unbound": "右键工作站：采集它的全部配方素材",
+	"item.dimblend_blocks.recipe_filter.hint.open": "右键空气：查看已采集的清单",
+	"item.dimblend_blocks.recipe_filter.reject.automated": "自动化合成站不可采集",
+	"item.dimblend_blocks.recipe_filter.reject.too_many": "内容过多，无法采集",
+	"item.dimblend_blocks.recipe_filter.reject.empty": "这个站点没有可采集的配方",
+	"item.dimblend_blocks.recipe_filter.bound": "已采集「%s」的 %s 项素材",
+	"item.dimblend_blocks.recipe_filter.tooltip.header": "%s · %s 项",
+	"item.dimblend_blocks.recipe_filter.tooltip.more": "还有 %s 项",
+	"item.dimblend_blocks.recipe_filter.tooltip.variants": "%s 种可替代",
+	"item.dimblend_blocks.recipe_filter.read_only": "只读",
+	"dimblend_blocks.recipe_filter.title": "配方过滤器"
 }

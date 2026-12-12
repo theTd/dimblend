@@ -268,6 +268,18 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                 || mixinClassName.endsWith(".compat.tavern.ShakerBlockEntityDurabilityMixin")) {
             return isLoaded("kaleidoscope_tavern") && classPresent(targetClassName);
         }
+        // 葡萄生长减半（Batch 1212）：目标类是酒馆的作物/棚架方块，老版本没有。
+        // 这条精确门控必须排在下面的 .compat.tavern. 兜底组之前——兜底只查 BarrelBlockEntity，
+        // 那个类在旧版本里一直存在，起不到"目标类缺失就跳过"的作用，会直接
+        // NoClassDefFoundError 崩在 mixin 应用期。
+        if (mixinClassName.endsWith(".compat.tavern.GrapeCropGrowthHalvingMixin")) {
+            return isLoaded("kaleidoscope_tavern")
+                    && classPresent("com.github.ysbbbbbb.kaleidoscopetavern.block.plant.GrapeCropBlock");
+        }
+        if (mixinClassName.endsWith(".compat.tavern.GrapevineTrellisGrowthHalvingMixin")) {
+            return isLoaded("kaleidoscope_tavern")
+                    && classPresent("com.github.ysbbbbbb.kaleidoscopetavern.block.plant.GrapevineTrellisBlock");
+        }
         if (mixinClassName.contains(".compat.tavern.")) {
             return isLoaded("kaleidoscope_tavern")
                     && classPresent("com.github.ysbbbbbb.kaleidoscopetavern.blockentity.brew.BarrelBlockEntity");
@@ -409,6 +421,13 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.contains(".compat.create.stockkeeper.")) {
             return isLoaded("create") && isLoaded("kaleidoscope_doll");
         }
+        // 分液池补水路径 2（网络焊死旧端点）：目标类与嵌套 accessor 都必须按字节码存在性过滤。
+        // 这条精确门控排在下面的 create-only 大组之前——大组只查 isLoaded("create")，Create 版本
+        // 漂移把 PipeConnection 改名/挪包时会直接 NoClassDefFoundError 崩在 mixin 应用期。
+        if (mixinClassName.endsWith(".compat.create.PipeConnectionSourceRebindMixin")
+                || mixinClassName.endsWith(".compat.create.PipeConnectionSourceRebindMixin$SideAccess")) {
+            return isLoaded("create") && classPresent(targetClassName);
+        }
         if (mixinClassName.endsWith(".compat.create.ItemDrainIrrigationMixin")
                 || mixinClassName.endsWith(".compat.create.ItemDrainGrowthBoostMixin")
                 || mixinClassName.endsWith(".compat.create.ItemDrainNetherEvaporationMixin")
@@ -446,9 +465,29 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                 || mixinClassName.endsWith(".compat.fluid.CopperSinkTooltipSummaryMixin")) {
             return isLoaded("fluid");
         }
-        // ---- 2026-11-25 批次新增门控（Slices 4 / 4B / 5 / 5B / 6 / 7C） ----
-        if (mixinClassName.endsWith(".compat.sable.CreateGeneratorPlacementBanMixin")
-                || mixinClassName.endsWith(".compat.create.PipeConnectionSableSourceMixin")
+        // Batch 1212：Create 神秘转化分类的纯液体输出兜底（JEI 分类 setRecipe 只取 getRollableResults().get(0)）
+        if (mixinClassName.endsWith(".client.compat.create.MysteriousItemConversionCategoryMixin")) {
+            return isLoaded("create")
+                    && isLoaded("jei")
+                    && classPresent("com.simibubi.create.compat.jei.category.MysteriousItemConversionCategory")
+                    && classPresent("com.simibubi.create.compat.jei.ConversionRecipe");
+        }
+        // ---- 2026-11-25 / 2026-12-12 批次新增门控（Slices 4 / 4B / 5 / 5B / 6 / 7C / F1 / F3） ----
+        // BlockItem#place 禁令覆盖 Create 发电机、星辉水晶胎胚与 Voidscape 催熟机，只依赖原版 BlockItem + Sable。
+        // Sable 的类本体也要在场：规则里直接调 sable 的子层级判定，缺类时 mixin 应用期就 NoClassDefFoundError。
+        if (mixinClassName.endsWith(".compat.sable.CreateGeneratorPlacementBanMixin")) {
+            return isLoaded("sable") && classPresent("dev.ryanhcode.sable.Sable");
+        }
+        // 分液池补水路径 3：Sable 子层级上的 OpenEndedPipe（外层 + 内层 handler）输出坐标必须按当前位姿投影。
+        // 两条 mixin 同一门控：内层 handler 把判定转交给外层实现的鸭子接口，只应用一条会 ClassCastException。
+        if (mixinClassName.endsWith(".compat.create.OpenEndedPipeSableOutputPosMixin")
+                || mixinClassName.endsWith(".compat.create.OpenEndFluidHandlerSableOutputPosMixin")) {
+            return isLoaded("create")
+                    && isLoaded("sable")
+                    && classPresent("dev.ryanhcode.sable.Sable")
+                    && classPresent(targetClassName);
+        }
+        if (mixinClassName.endsWith(".compat.create.PipeConnectionSableSourceMixin")
                 || mixinClassName.endsWith(".compat.create.CreateWindmillBearingSableGuardMixin")
                 || mixinClassName.endsWith(".compat.create.CreateWaterWheelSableGuardMixin")) {
             return isLoaded("create") && isLoaded("sable");
@@ -513,6 +552,10 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         }
         if (mixinClassName.endsWith(".compat.cookery.FoodBiteAdvancementMixin")) {
             return isLoaded("kaleidoscope_cookery") && classPresent(targetClassName);
+        }
+        if (mixinClassName.endsWith(".compat.cookery.FoodBiteBlockSolMixin")) {
+            return isLoaded("kaleidoscope_cookery")
+                    && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.block.food.FoodBiteBlock");
         }
         if (mixinClassName.contains(".compat.cookery.")) {
             return isLoaded("kaleidoscope_cookery");
@@ -592,6 +635,11 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.contains(".compat.tacz.Underwater")
                 || mixinClassName.contains(".client.compat.tacz.Underwater")) {
             return isLoaded("tacz") && classPresent(targetClassName);
+        }
+        // Batch 1212 / W4b F1：TaCZ 偶发手部错位——手臂姿态改读实时手
+        if (mixinClassName.endsWith(".client.compat.tacz.PlayerModelTaczHandAlignMixin")) {
+            return isLoaded("tacz")
+                    && classPresent("com.tacz.guns.api.client.other.KeepingItemRenderer");
         }
         if (mixinClassName.contains(".compat.tacz.AmmoMod")
                 || mixinClassName.endsWith(".compat.gunsmith.AmmoModGunDurabilityMixin")) {

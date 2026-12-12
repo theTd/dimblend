@@ -1060,7 +1060,7 @@ mod importer {
         }
         let settings = Settings {
             game: GameSettings::default(),
-            ram_mib: 8192,
+            ram_mib: 4096,
             auto_restart: false,
         };
         manager
@@ -1075,7 +1075,15 @@ mod importer {
             )
             .await
             .unwrap();
-        assert!(LauncherConfig::load(&paths.config).unwrap().setup_complete);
+        let config = LauncherConfig::load(&paths.config).unwrap();
+        assert!(config.setup_complete);
+        assert_eq!(config.server.ram_mib, 4096);
+        assert!(
+            config
+                .server
+                .java_path
+                .is_some_and(|path| path.is_absolute() && path.is_file())
+        );
         assert!(
             traintripworld_server_launcher::core::properties::read_eula(
                 &paths.server.join("eula.txt")

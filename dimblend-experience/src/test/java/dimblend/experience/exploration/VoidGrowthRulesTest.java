@@ -2,6 +2,7 @@ package dimblend.experience.exploration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dimblend.experience.compat.create.ItemDrainOcclusion;
 import net.minecraft.core.BlockPos;
@@ -33,6 +34,33 @@ class VoidGrowthRulesTest {
     })
     void detectsBothVoidRegions(String dimension, boolean rotatingVoid, boolean expected) {
         assertEquals(expected, VoidGrowthRules.isVoidRegion(ResourceLocation.parse(dimension), rotatingVoid));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "dimblend:rotating, true",
+            "voidscape:void, true",
+            "minecraft:overworld, false",
+            "minecraft:the_nether, false",
+            "minecraft:the_end, false",
+            "other:void, false"
+    })
+    void dimensionPreScreenCoversExactlyTheTwoVoidDimensions(String dimension, boolean expected) {
+        assertEquals(expected, VoidGrowthRules.isVoidDimension(ResourceLocation.parse(dimension)));
+    }
+
+    /**
+     * 成熟作物补扫的维度预筛是「必过」门：任何可能含虚空区的位置都不许被它筛掉，
+     * 否则 100% 成熟的作物会在虚空里卡住不倒（{@code VoidCropRegression#tickMatureCrops}）。
+     */
+    @ParameterizedTest
+    @CsvSource({"dimblend:rotating", "voidscape:void", "minecraft:overworld", "minecraft:the_nether"})
+    void dimensionPreScreenNeverHidesAVoidRegion(String dimension) {
+        ResourceLocation id = ResourceLocation.parse(dimension);
+        boolean rotatingVoid = id.equals(ResourceLocation.fromNamespaceAndPath("dimblend", "rotating"));
+        if (VoidGrowthRules.isVoidRegion(id, rotatingVoid)) {
+            assertTrue(VoidGrowthRules.isVoidDimension(id), id + " 可能出虚空区，预筛不许返回 false");
+        }
     }
 
     @ParameterizedTest

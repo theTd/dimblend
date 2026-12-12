@@ -41,15 +41,16 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemp
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.ticks.ProtoChunkTicks;
+import dimblend.DimBlendRegistries;
 import dimblend.mixin.ProtoChunkTicksAccessor;
 
 public final class SlicedOverworldChunkGenerator extends ChunkGenerator {
     /**
-     * Surface bedrock plug: stone/deepslate strictly below this target Y
-     * becomes bedrock. Air, fluids, ores and structures are preserved so
-     * caves stay walkable.
+     * Surface-lane panshi plug: stone/deepslate strictly below this target Y
+     * becomes {@code dimblend:panshi}. Air, fluids, bedrock, ores and structures
+     * are preserved so caves stay walkable.
      */
-    static final int SURFACE_BEDROCK_BELOW_Y = 32;
+    static final int SURFACE_PANSHI_BELOW_Y = 32;
     public static final MapCodec<SlicedOverworldChunkGenerator> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
             ChunkGenerator.CODEC.fieldOf("inner").forGetter(generator -> generator.inner),
             OverworldSlice.CODEC.fieldOf("slice").forGetter(generator -> generator.slice)
@@ -134,16 +135,32 @@ public final class SlicedOverworldChunkGenerator extends ChunkGenerator {
             Carving step
     ) {
         this.inner.applyCarvers(level, seed, randomState, biomeManager, structureManager, chunk, step);
+        if (this.slice == OverworldSlice.SURFACE) {
+            // 磐石塞子落在 carvers 末尾（2026-12-12 改）。原来放在 applyBiomeDecoration 的装饰前：
+            // 那只保护了「本区块自己的装饰」，邻居区块的天然安山岩/闪长岩/花岗岩矿脉是在邻居的
+            // FEATURES 阶段写进本区块的，那时本区块的装饰前塞子早已跑完，y<32 的表面格被这些
+            // 天然岩脉占了。
+            //
+            // CARVERS 是「所有邻居都已完成」的最后一个全局阶段：Vanilla 的 ChunkStatus 依赖里
+            // FEATURES 只要求 8 邻域 CARVERS（ChunkStatusTasks#generateCarvers 每区块跑一次），
+            // 所以任何区块进入 FEATURES 之前，本区块（以及它的所有邻居）都已经跑完这里；
+            // 而本区块在 CARVERS 之后再没有任何阶段会写 y<32 的天然岩脉。
+            this.plugSurfaceSlice(chunk);
+        }
     }
 
     @Override
     public void applyBiomeDecoration(WorldGenLevel level, ChunkAccess chunk, StructureManager structures) {
-        this.inner.applyBiomeDecoration(level, chunk, structures);
         if (this.slice == OverworldSlice.SURFACE) {
+            // 磐石已在 applyCarvers 末尾塞好，装饰阶段只保留收尾安全网：结构/其它 feature 在
+            // y<32 留下的生石头照样收成磐石。seal 只认 STONE/DEEPSLATE——矿脉换出来的安山岩
+            // 与天然安山岩都必须留着。
+            this.inner.applyBiomeDecoration(level, chunk, structures);
             this.sealSlice(chunk);
             this.reprimeHeightmaps(chunk);
             return;
         }
+        this.inner.applyBiomeDecoration(level, chunk, structures);
         this.relocateSlice(level, chunk);
     }
 
@@ -395,6 +412,44 @@ public final class SlicedOverworldChunkGenerator extends ChunkGenerator {
         }
     }
 
+    /**
+     * Surface-lane panshi plug. Every {@code STONE}/{@code DEEPSLATE} strictly below
+     * {@link #SURFACE_PANSHI_BELOW_Y} becomes {@code dimblend:panshi} at the end of
+     * {@code applyCarvers}, i.e. before any feature of any chunk can run.
+     *
+     * <p>That is what lets {@link OrePileRules} tell the two kinds of igneous rock apart: mineral
+     * piles (and the dirt / gravel / tuff blobs) get an extra panshi target and still place below
+     * Y32, while natural {@code ore_andesite} / {@code ore_diorite} / {@code ore_granite} piles
+     * never match panshi and simply fail there. Running it after carvers is what makes this
+     * chunk-order independent: a neighbour's natural igneous vein decorates into this chunk during
+     * <em>its</em> FEATURES step, which always comes after <em>this</em> chunk's CARVERS; had the
+     * plug run in {@code applyBiomeDecoration} instead, the neighbour would have found plain stone
+     * here and left its andesite behind. Post-pass {@link #sealSlice(ChunkAccess)} stays as the
+     * late safety net; it must never match andesite or it would delete the ore-pile andesite.
+     *
+     * <p>Only stone and deepslate are touched: air, fluids, the bottom bedrock floor, structure
+     * blocks and anything placed earlier keep their state.
+     */
+    private void plugSurfaceSlice(ChunkAccess chunk) {
+        BlockState panshi = panshiState();
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        int minX = chunk.getPos().getMinBlockX();
+        int minZ = chunk.getPos().getMinBlockZ();
+        int bottomY = Math.max(chunk.getMinBuildHeight(), this.slice.targetMinY());
+        int topY = Math.min(SURFACE_PANSHI_BELOW_Y, this.slice.targetMaxExclusiveY());
+        for (int lx = 0; lx < 16; lx++) {
+            for (int lz = 0; lz < 16; lz++) {
+                for (int y = bottomY; y < topY; y++) {
+                    cursor.set(minX + lx, y, minZ + lz);
+                    BlockState current = chunk.getBlockState(cursor);
+                    if (current.is(Blocks.STONE) || current.is(Blocks.DEEPSLATE)) {
+                        chunk.setBlockState(cursor, panshi, false);
+                    }
+                }
+            }
+        }
+    }
+
     private void sealSlice(ChunkAccess chunk) {
         BlockState air = air();
         BlockState bedrock = Blocks.BEDROCK.defaultBlockState();
@@ -444,15 +499,22 @@ public final class SlicedOverworldChunkGenerator extends ChunkGenerator {
         if (this.slice.isSealY(targetY)) {
             return bedrock;
         }
+        // 地表 lane 的 y<32：残留的石头/深板岩收尾成磐石。只认这两种——安山岩绝不能匹配，
+        // 否则矿石换出来的安山岩和天然安山岩都会被误杀；泥土/沙砾/凝灰岩同理必须留着。
         if (this.slice == OverworldSlice.SURFACE
-                && targetY < SURFACE_BEDROCK_BELOW_Y
+                && targetY < SURFACE_PANSHI_BELOW_Y
                 && (current.is(Blocks.STONE) || current.is(Blocks.DEEPSLATE))) {
-            return bedrock;
+            return panshiState();
         }
         if (targetY < targetMin || targetY >= targetMaxExclusive) {
             return air;
         }
         return current;
+    }
+
+    /** 磐石的默认状态；{@code Blocks.BEDROCK} 的映射替身，注册完成后才可取。 */
+    private static BlockState panshiState() {
+        return DimBlendRegistries.PANSHI.get().defaultBlockState();
     }
 
     private void reprimeHeightmaps(ChunkAccess chunk) {

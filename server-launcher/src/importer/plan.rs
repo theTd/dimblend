@@ -18,7 +18,7 @@ use crate::core::manifest::{
 };
 use crate::core::paths::{
     DataPaths, check_no_links, checked_join, conflict_key, create_private_dirs, normalize_absolute,
-    open_regular_path,
+    open_regular_path, strip_verbatim_prefix,
 };
 use crate::core::txn::{FileChange, FileReplacement, PreparedTransaction, sha256_file};
 use crate::core::{
@@ -50,6 +50,7 @@ type Operations = Arc<tokio::sync::Mutex<()>>;
 /// commit cannot race a JVM start or another writer.
 pub struct ImportManager {
     paths: DataPaths,
+    java_probes: super::java::ProbeHistory,
     baseline: BaselineManifest,
     plans: Mutex<BTreeMap<Uuid, PlanHandle>>,
     operation_lock: Operations,
@@ -138,11 +139,17 @@ impl ImportManager {
         paths.create_layout()?;
         Ok(Self {
             paths,
+            java_probes: super::java::ProbeHistory::default(),
             baseline: BaselineManifest::embedded()?,
             plans: Mutex::default(),
             operation_lock,
             reserved_bytes: Arc::default(),
         })
+    }
+
+    pub(crate) fn with_java_probes(mut self, probes: super::java::ProbeHistory) -> Self {
+        self.java_probes = probes;
+        self
     }
 
     pub fn operation_lock(&self) -> Operations {
@@ -522,6 +529,7 @@ impl ImportManager {
         require_eula(eula_accepted)?;
         let _operation = self.operation_lock.try_lock().map_err(|_| busy())?;
         ensure_unconfigured(&self.paths)?;
+        setup_preflight(&self.paths, crate::core::config::HEAP_MIN_MIB)?;
         let job = self.begin(owner, id, version, ImportMode::Setup)?;
         let prepared = self.prepare(&job.handle, &mut progress, &mut logs).await?;
         Ok(prepared.2)
@@ -541,19 +549,12 @@ impl ImportManager {
         settings.game.validate()?;
         let _operation = self.operation_lock.try_lock().map_err(|_| busy())?;
         ensure_unconfigured(&self.paths)?;
+        setup_preflight(&self.paths, settings.ram_mib)?;
         let mut job = self.begin(owner, id, version, ImportMode::Setup)?;
         self.confirm(&job.handle)?;
         let (java, runtime, metrics) = self.prepare(&job.handle, &mut progress, &mut logs).await?;
         let assessed = self.confirm(&job.handle)?;
         runtime.verify()?;
-        // The selected heap and current host limit are independent from the
-        // runtime preparation operation, and must be validated at commit time.
-        let mut system = sysinfo::System::new();
-        system.refresh_memory();
-        let (total, available) = crate::core::effective_system_memory(&system);
-        crate::core::compute_heap_policy(total / 1_048_576, available / 1_048_576)
-            .validate_ram(settings.ram_mib)?;
-
         let entry = lock(&job.handle);
         let managed_diff: Vec<_> = assessed
             .diff
@@ -572,10 +573,9 @@ impl ImportManager {
         let mut config = LauncherConfig::load(&self.paths.config)?;
         config.setup_complete = true;
         config.revision += 1;
-        // Keep an automatically installed runtime relocatable.
-        if !java.starts_with(&self.paths.java) && config.server.java_path.is_some() {
-            config.server.java_path = Some(java);
-        }
+        // Persist the executable the probe actually resolved so later starts skip
+        // discovery, using the DOS spelling the panel shows and returns.
+        config.server.java_path = Some(strip_verbatim_prefix(&java));
         config.server.ram_mib = settings.ram_mib;
         config.server.auto_restart = settings.auto_restart;
         let mut props = Properties::default();
@@ -701,7 +701,9 @@ impl ImportManager {
     ) -> AppResult<(PathBuf, RuntimeInstall, RuntimeMetrics)> {
         let (root, inputs) = {
             let entry = lock(handle);
-            if let Some(prepared) = &entry.prepared {
+            if let Some(prepared) = &entry.prepared
+                && prepared.0.is_file()
+            {
                 prepared.1.verify()?;
                 return Ok(prepared.clone());
             }
@@ -719,6 +721,7 @@ impl ImportManager {
             &self.paths,
             &root,
             config.server.java_path.as_deref(),
+            &self.java_probes,
             &lockfile,
             &http,
             &mut metrics,
@@ -1534,6 +1537,12 @@ fn require_eula(accepted: bool) -> AppResult<()> {
     } else {
         Err(AppError::new("EULA_REQUIRED", "请先同意 Minecraft EULA"))
     }
+}
+
+fn setup_preflight(paths: &DataPaths, ram_mib: u64) -> AppResult<()> {
+    crate::core::config::host_heap_policy(None).validate_ram(ram_mib)?;
+    // Budget for both Java extraction and NeoForge staging before the first download.
+    disk_preflight(&paths.root, 1024 * 1024 * 1024)
 }
 
 fn ensure_unconfigured(paths: &DataPaths) -> AppResult<()> {

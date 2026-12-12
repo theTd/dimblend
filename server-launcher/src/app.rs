@@ -11,14 +11,14 @@ use uuid::Uuid;
 use crate::core::{
     AppError, AppResult, BackupEntry, BackupKind, BackupList, BackupRequest, CommandReceipt,
     ConfigView, ConfirmToken, ConsolePage, ConsoleQuery, DataDirLock, DataPaths, DiffRow,
-    Difficulty, GameSettings, Guardrails, HeapPolicy, ImportMode, ImportPlan, ImportSource,
-    ImportStatus, LauncherConfig, LogSource, LogStream, ManagedManifest, Operation, OperationKind,
-    OperationResult, OperationStage, OperationStatus, PickKind, PlanPatchRequest, PlanRequest,
-    PlanVersionRequest, Properties, Seq, ServerPhase, ServerState, SessionMode, Settings,
-    SetupRequest, SetupRuntimeRequest, SetupStep, SetupView,
+    Difficulty, GameSettings, Guardrails, ImportMode, ImportPlan, ImportSource,
+    ImportStatus, JavaStatus, LauncherConfig, LogSource, LogStream, ManagedManifest, Operation,
+    OperationKind, OperationResult, OperationStage, OperationStatus, PickKind, PlanPatchRequest,
+    PlanRequest, PlanVersionRequest, Properties, Seq, ServerPhase, ServerState, SessionMode,
+    Settings, SetupRequest, SetupRuntimeRequest, SetupStep, SetupView,
     config::WebConfig,
     manifest::valid_sha256,
-    paths::{check_no_links, normalize_absolute, open_regular_path},
+    paths::{check_no_links, normalize_absolute, open_regular_path, strip_verbatim_prefix},
     txn::{FileChange, FileReplacement, PreparedTransaction, sha256_file},
 };
 use crate::importer::ImportManager;
@@ -33,7 +33,7 @@ use crate::web::{
     headless::{IpcReply, IpcRequest},
 };
 
-const MIB: u64 = 1024 * 1024;
+pub use crate::core::config::host_heap_policy;
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(100);
 
 pub type NativePicker =
@@ -90,10 +90,10 @@ impl AppState {
 
         let events = EventHub::new();
         let operation_lock = Arc::new(AsyncMutex::new(()));
-        let importer = Arc::new(ImportManager::with_operation_lock(
-            paths.clone(),
-            operation_lock.clone(),
-        )?);
+        let importer = Arc::new(
+            ImportManager::with_operation_lock(paths.clone(), operation_lock.clone())?
+                .with_java_probes(events.java_probes().clone()),
+        );
 
         let mut sup_opts = SupervisorOptions {
             operation_lock: operation_lock.clone(),
@@ -123,6 +123,11 @@ impl AppState {
             picker: options.picker,
             browser: options.browser,
         }))
+    }
+
+    pub fn java_status(&self) -> AppResult<JavaStatus> {
+        let configured = LauncherConfig::load(&self.paths.config)?.server.java_path;
+        Ok(self.events.java_probes().status(configured))
     }
 
     pub fn paths(&self) -> &DataPaths {
@@ -466,6 +471,56 @@ impl WebBackend for AppState {
     fn get_config(&self) -> BackendFuture<'_, ConfigView> {
         let result = self.build_config_view();
         Box::pin(async move { result })
+    }
+
+    fn get_java(&self) -> BackendFuture<'_, JavaStatus> {
+        Box::pin(async move { self.java_status() })
+    }
+
+    fn redetect_java(&self) -> BackendFuture<'_, JavaStatus> {
+        Box::pin(async move {
+            self.ensure_recovered()?;
+            let _operation = self
+                .operation_lock
+                .try_lock()
+                .map_err(|_| self.state_conflict("已有服务器或安装作业正在执行"))?;
+            if !matches!(
+                self.supervisor.state().phase,
+                ServerPhase::Stopped | ServerPhase::CrashLocked
+            ) {
+                return Err(self.state_conflict("请先停止服务器，再重新检测 Java"));
+            }
+            let (java, _) = crate::importer::java::discover(
+                None,
+                &self.paths.java,
+                Some(&self.paths.server),
+                self.events.java_probes(),
+            )
+            .await?
+            .ok_or_else(|| {
+                AppError::new(
+                    "JAVA21_REQUIRED",
+                    "未找到可用的 64 位 Java 21，请安装后重试",
+                )
+            })?;
+            // Persist and compare the DOS spelling so a redetect is a no-op when
+            // only the verbatim prefix would change.
+            let java = strip_verbatim_prefix(&java);
+            {
+                let _guard = lock(&self.config_lock);
+                let mut config = LauncherConfig::load(&self.paths.config)?;
+                if config.server.java_path.as_ref() != Some(&java) {
+                    config.revision = config
+                        .revision
+                        .checked_add(1)
+                        .ok_or_else(|| AppError::new("INTERNAL", "配置版本号溢出"))?;
+                    config.server.java_path = Some(java);
+                    config.save(&self.paths.config)?;
+                }
+            }
+            self.supervisor.refresh_config().await?;
+            self.java_status()
+        })
     }
 
     fn patch_config(&self, revision: Seq, settings: Settings) -> BackendFuture<'_, ConfigView> {
@@ -941,6 +996,7 @@ impl WebBackend for AppState {
         req: SetupRuntimeRequest,
     ) -> BackendFuture<'_, Operation> {
         Box::pin(async move {
+            self.ensure_recovered()?;
             if !req.eula_accepted {
                 return Err(AppError::new("EULA_REQUIRED", "请先同意 Minecraft EULA"));
             }
@@ -955,7 +1011,7 @@ impl WebBackend for AppState {
             }
 
             let op =
-                self.begin_exclusive_op(OperationKind::PrepareRuntime, OperationStage::JavaProbe)?;
+                self.begin_exclusive_op(OperationKind::PrepareRuntime, OperationStage::Validating)?;
             self.set_wizard_plan(session_id, Some(req.plan_id));
             self.set_wizard_runtime_op(session_id, Some(op.id));
 
@@ -1012,6 +1068,7 @@ impl WebBackend for AppState {
         req: SetupRequest,
     ) -> BackendFuture<'_, Operation> {
         Box::pin(async move {
+            self.ensure_recovered()?;
             if !req.eula_accepted {
                 return Err(AppError::new("EULA_REQUIRED", "请先同意 Minecraft EULA"));
             }
@@ -1557,22 +1614,6 @@ fn read_game_settings(server_dir: &Path) -> AppResult<GameSettings> {
         difficulty,
         online_mode,
     })
-}
-
-pub fn host_heap_policy(server_pid: Option<u32>) -> HeapPolicy {
-    let mut system = sysinfo::System::new();
-    system.refresh_memory();
-    let (total_bytes, mut available_bytes) = crate::core::effective_system_memory(&system);
-    if let Some(pid) = server_pid {
-        let target = sysinfo::Pid::from_u32(pid);
-        system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target]), true);
-        if let Some(process) = system.process(target) {
-            available_bytes = available_bytes
-                .saturating_add(process.memory())
-                .min(total_bytes);
-        }
-    }
-    crate::core::compute_heap_policy(total_bytes / MIB, available_bytes / MIB)
 }
 
 fn read_all_backups(paths: &DataPaths, kind: Option<BackupKind>) -> AppResult<Vec<BackupEntry>> {

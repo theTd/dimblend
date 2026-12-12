@@ -28,7 +28,7 @@ import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
 
 /**
- * Slice D1 的数据与散点契约：37 份成就 JSON、36 个 id 的三环分区、50 个语言键、
+ * Slice D1 的数据与散点契约：43 份成就 JSON、42 个 id 的三环分区、56 个语言键、
  * 以及 200 个 seed 下的散点布局。
  */
 class DblAdvancementDataAndScatterTest {
@@ -36,19 +36,19 @@ class DblAdvancementDataAndScatterTest {
     private static final String RESOURCE_DIR = "data/dimblend_experience/advancement/dbl";
     private static final String LANG_ZH = "assets/dimblend_experience/lang/zh_cn.json";
     private static final String LANG_EN = "assets/dimblend_experience/lang/en_us.json";
-    private static final int EXPECTED_LANG_KEYS = 50;
+    private static final int EXPECTED_LANG_KEYS = 56;
     private static final int SEED_SAMPLES = 200;
 
     private static final Set<String> OPTIONAL_ICON_MODS = Set.of(
             "dimblend_blocks", "kaleidoscope_tavern", "yet_another_thirst", "create", "camerapture",
-            "createdieselgenerators", "fluid", "simulated", "createaddition");
+            "createdieselgenerators", "fluid", "simulated", "createaddition", "cold_sweat");
 
     /** 图标是原版、但判据/授予方来自可选模组的条件白名单（与 {@link #OPTIONAL_ICON_MODS} 分开）。 */
     private static final Set<String> ALLOWED_CONDITION_MODS = Set.of(
             "kaleidoscope_cookery", "dimblend_carwash");
 
     @Test
-    void thirtySevenAdvancementFilesMatchDeclaredTree() throws IOException {
+    void fortyThreeAdvancementFilesMatchDeclaredTree() throws IOException {
         List<Path> files;
         try (Stream<Path> stream = Files.list(advancementDir())) {
             files = stream
@@ -57,7 +57,7 @@ class DblAdvancementDataAndScatterTest {
                     .sorted()
                     .toList();
         }
-        assertEquals(37, files.size(), "DBL 成就树必须恰好 37 份 JSON（1 root + 36 子项）");
+        assertEquals(43, files.size(), "DBL 成就树必须恰好 43 份 JSON（1 root + 42 子项）");
 
         Set<String> actual = new TreeSet<>();
         for (Path file : files) {
@@ -69,7 +69,7 @@ class DblAdvancementDataAndScatterTest {
         for (ResourceLocation id : DblAdvancements.ALL_CHILDREN) {
             expected.add(fileNameOf(id));
         }
-        assertEquals(expected, actual, "JSON 文件必须与 DblAdvancements 的 36 个 id 一一对应");
+        assertEquals(expected, actual, "JSON 文件必须与 DblAdvancements 的 42 个 id 一一对应");
     }
 
     @Test
@@ -143,19 +143,19 @@ class DblAdvancementDataAndScatterTest {
     }
 
     @Test
-    void tierPartitionCoversAllThirtySixChildrenExactlyOnce() {
+    void tierPartitionCoversAllFortyTwoChildrenExactlyOnce() {
         assertEquals(10, DblAdvancements.INNER.size(), "内环固定 10 项");
-        assertEquals(13, DblAdvancements.MIDDLE.size(), "中环固定 13 项");
-        assertEquals(13, DblAdvancements.OUTER.size(), "外环固定 13 项");
-        assertEquals(36, DblAdvancements.ALL_CHILDREN.size(), "子项总数固定 36");
-        assertEquals(36, DblAdvancements.INNER.size() + DblAdvancements.MIDDLE.size()
+        assertEquals(16, DblAdvancements.MIDDLE.size(), "中环固定 16 项");
+        assertEquals(16, DblAdvancements.OUTER.size(), "外环固定 16 项");
+        assertEquals(42, DblAdvancements.ALL_CHILDREN.size(), "子项总数固定 42");
+        assertEquals(42, DblAdvancements.INNER.size() + DblAdvancements.MIDDLE.size()
                 + DblAdvancements.OUTER.size());
 
         Set<ResourceLocation> union = new LinkedHashSet<>();
         union.addAll(DblAdvancements.INNER);
         union.addAll(DblAdvancements.MIDDLE);
         union.addAll(DblAdvancements.OUTER);
-        assertEquals(36, union.size(), "三个环带之间不允许重复 id");
+        assertEquals(42, union.size(), "三个环带之间不允许重复 id");
         assertEquals(DblAdvancements.ALL_CHILDREN, union);
 
         assertEquals(DblAdvancements.Tier.INNER, DblAdvancements.tierOf(DblAdvancements.PUSH_LOGISTICS_1));
@@ -182,7 +182,7 @@ class DblAdvancementDataAndScatterTest {
 
         JsonObject zh = readJson(LANG_ZH);
         JsonObject en = readJson(LANG_EN);
-        assertEquals(EXPECTED_LANG_KEYS, referenced.size(), "37 份 JSON 引用的语言键数量固定");
+        assertEquals(EXPECTED_LANG_KEYS, referenced.size(), "43 份 JSON 引用的语言键数量固定");
         assertEquals(referenced, dblLanguageKeys(zh), "zh_cn 的 DBL 文案必须与 JSON 引用一一对应");
         assertEquals(referenced, dblLanguageKeys(en), "en_us 的 DBL 文案必须与 JSON 引用一一对应");
 
@@ -227,7 +227,7 @@ class DblAdvancementDataAndScatterTest {
             Map<ResourceLocation, DblScatterLayout.GridPos> layout = DblScatterLayout.computeLayout(children, seed);
             String label = "seed=" + seed;
 
-            assertEquals(36, layout.size(), label + " 必须给 36 个子项都分配到格子");
+            assertEquals(42, layout.size(), label + " 必须给 42 个子项都分配到格子");
             assertEquals(new HashSet<>(children), new HashSet<>(layout.keySet()), label + " 丢 id 或多 id");
 
             Set<DblScatterLayout.GridPos> occupied = new HashSet<>();
@@ -414,7 +414,13 @@ class DblAdvancementDataAndScatterTest {
                 Map.entry("advancement.dimblend_experience.dbl.my_ears.title", "啊 我的耳朵！"),
                 Map.entry("advancement.dimblend_experience.dbl.my_ears.desc", "zzzzzzzzzzzzzzzz"),
                 Map.entry("advancement.dimblend_experience.dbl.lightsaber_collection.title", "你的光剑也将成为我的绝好收藏之一"),
-                Map.entry("advancement.dimblend_experience.dbl.lightsaber_collection.desc", "我已在杜库伯爵之下学习了你们所有的绝地剑术")
+                Map.entry("advancement.dimblend_experience.dbl.lightsaber_collection.desc", "我已在杜库伯爵之下学习了你们所有的绝地剑术"),
+                Map.entry("advancement.dimblend_experience.dbl.dont_touch_my_car.title", "别动我的车！"),
+                Map.entry("advancement.dimblend_experience.dbl.dont_touch_my_car.desc", "不! 不要岩浆!"),
+                Map.entry("advancement.dimblend_experience.dbl.not_cool_man.title", "你该冷静一下了"),
+                Map.entry("advancement.dimblend_experience.dbl.not_cool_man.desc", "Not cool, man"),
+                Map.entry("advancement.dimblend_experience.dbl.how_did_i_get_here.title", "我怎么到这儿的？"),
+                Map.entry("advancement.dimblend_experience.dbl.how_did_i_get_here.desc", "我怎么回去？")
         );
     }
 }

@@ -24,7 +24,7 @@ export function mountSettings(container, ctx) {
   container.appendChild(page);
 
   function snapshot(cfg) {
-    if (!cfg) return { motd: 'TrainTripWorld', max_players: 20, server_port: 25565, online_mode: true, difficulty: 'normal', view_distance: 8, simulation_distance: 6, ram_mib: 8192, auto_restart: false };
+    if (!cfg) return { motd: 'TrainTripWorld', max_players: 20, server_port: 25565, online_mode: true, difficulty: 'normal', view_distance: 8, simulation_distance: 6, ram_mib: 4096, auto_restart: false };
     const g = cfg.settings.game;
     return {
       motd: g.motd, max_players: g.max_players, server_port: g.server_port, online_mode: g.online_mode,
@@ -56,11 +56,69 @@ export function mountSettings(container, ctx) {
   const autoState = el('span', { class: 'toggle-state' });
   const viewRange = rangeField({ min: 2, max: 16, value: form.view_distance, unit: '格区块', bands: [[6, '省资源'], [10, '推荐'], [16, '更远但更卡']], onInput: (v) => { form.view_distance = v; markDirty(); } });
   const simRange = rangeField({ min: 2, max: 12, value: form.simulation_distance, unit: '格区块', bands: [[6, '省资源'], [8, '推荐'], [12, '更远但更卡']], onInput: (v) => { form.simulation_distance = v; markDirty(); } });
-  const heap = (ctx.getConfig() && ctx.getConfig().heap) || { min_mib: 4096, max_mib: 16384, recommended_mib: 8192, step_mib: 256 };
+  const heap = (ctx.getConfig() && ctx.getConfig().heap) || {
+    min_mib: 4096, max_mib: 8192, recommended_mib: 4096, available_allowance_mib: 8192, step_mib: 256,
+  };
   const ram = createRamSlider({
     heap, value: form.ram_mib,
     onChange: (v) => { form.ram_mib = v; markDirty(); },
   });
+  // 主机内存比配置里存的少时滑块会被夹住（甚至不可用），表单值跟着滑块走。
+  form.ram_mib = ram.getValue();
+
+  const javaPath = el('div', { class: 'field-help', text: '正在读取 Java 路径…', vars: { 'overflow-wrap': 'anywhere' } });
+  const javaHint = el('div', { class: 'field-help', text: '停服后才能重新检测 Java。', hidden: true });
+  const javaProbe = el('button', {
+    class: 'btn btn-ghost btn-sm', type: 'button', text: '重新检测 Java', disabled: true,
+    on: { click: () => detectJava() },
+  });
+  let javaLoaded = false;
+  let javaProbing = false;
+
+  function javaDetectAvailable() {
+    const s = ctx.getState ? ctx.getState() : null;
+    return !!s && (s.phase === 'stopped' || s.phase === 'crash_locked');
+  }
+
+  function syncJavaProbe() {
+    if (destroyed) return;
+    const available = javaDetectAvailable();
+    javaProbe.disabled = javaProbing || !javaLoaded || !available;
+    javaHint.hidden = available || !(ctx.getState && ctx.getState());
+  }
+
+  function showJava(java) {
+    if (destroyed) return;
+    const version = java.major == null ? '版本待检测' : 'Java ' + java.major;
+    const probe = java.usable == null ? version : version + (java.usable ? '（检测通过）' : '（检测未通过）');
+    javaPath.textContent = probe + ' · ' + (java.path || '尚未配置路径');
+    javaLoaded = true;
+    syncJavaProbe();
+  }
+
+  async function detectJava() {
+    if (javaProbing || javaProbe.disabled) return;
+    javaProbing = true;
+    javaProbe.textContent = '正在检测 Java…';
+    syncJavaProbe();
+    try {
+      showJava(await api.post('/config/java', {}));
+      const cfg = await api.get('/config');
+      if (destroyed) return;
+      if (JSON.stringify(snapshot(cfg)) === JSON.stringify(initial)) {
+        revision = cfg.revision;
+        ctx.setConfig(cfg);
+      }
+      toast('已检测到 64 位 Java 21', { tone: 'green' });
+    } catch (error) {
+      if (!destroyed) toast(error.message || 'Java 检测失败', { tone: 'red' });
+      await api.get('/config/java').then(showJava).catch(() => {});
+    } finally {
+      javaProbing = false;
+      javaProbe.textContent = '重新检测 Java';
+      syncJavaProbe();
+    }
+  }
 
   function radioCard(name, title, desc) {
     return el('label', { class: 'radio-card', 'aria-checked': 'false' }, [
@@ -144,13 +202,19 @@ export function mountSettings(container, ctx) {
     };
   }
 
+  function ramBlocked() { return ram.getValue() == null; }
+
   function renderSavebar() {
-    const msg = el('span', { class: 'savebar-text', text: errors.size ? `有 ${errors.size} 项需要修改` : `你改了 ${dirtyCount} 项设置` });
-    if (errors.size) msg.classList.add('is-error');
+    const blocked = ramBlocked();
+    let message = `你改了 ${dirtyCount} 项设置`;
+    if (blocked) message = '这台电脑现在分不出 4096 MiB 内存，先关掉占内存的程序或换一台电脑，才能保存。';
+    else if (errors.size) message = `有 ${errors.size} 项需要修改`;
+    const msg = el('span', { class: 'savebar-text', text: message });
+    if (errors.size || blocked) msg.classList.add('is-error');
     mount(savebar, [
       msg,
       el('button', { class: 'btn btn-ghost', type: 'button', text: '撤销修改', on: { click: () => revert() } }),
-      el('button', { class: 'btn btn-primary', type: 'button', text: saving ? '正在保存…' : '保存设置', disabled: saving, on: { click: () => save() } }),
+      el('button', { class: 'btn btn-primary', type: 'button', text: saving ? '正在保存…' : '保存设置', disabled: saving || blocked, on: { click: () => save() } }),
     ]);
   }
 
@@ -168,6 +232,10 @@ export function mountSettings(container, ctx) {
 
   async function save() {
     if (saving) return;
+    if (ramBlocked()) {
+      toast('这台电脑现在分不出 4096 MiB 内存，暂时不能保存设置', { tone: 'amber' });
+      return;
+    }
     if (!validate()) {
       renderSavebar();
       const map = { port: portInput, motd: motdInput, max: maxInput };
@@ -225,6 +293,7 @@ export function mountSettings(container, ctx) {
     motdInput.value = initial.motd; maxInput.value = String(initial.max_players);
     portInput.value = String(initial.server_port); viewRange.set(initial.view_distance);
     simRange.set(initial.simulation_distance); ram.setValue(initial.ram_mib);
+    form.ram_mib = ram.getValue();
     autoToggle.setAttribute('aria-checked', initial.auto_restart ? 'true' : 'false');
     autoState.textContent = initial.auto_restart ? '已开启' : '已关闭';
     form.online_mode = initial.online_mode; syncOnline(); syncDiff(); renderPortHint();
@@ -257,6 +326,7 @@ export function mountSettings(container, ctx) {
         field('模拟距离', [badge('重启后生效'), simRange.node], '离玩家多远的机器、作物、生物还在运转。列车跑远了停下来，多半跟这个有关；调高会更卡。'),
         field('给服务器的内存', [badge('重启后生效'), ram.node], '这是专门留给服务器的内存。不是越大越好——超过推荐值以后，服务器不会更快，反而会挤占电脑自己用的内存。'),
       ]),
+      ...(ctx.mode === 'local' ? [card('Java 运行环境', [javaPath, javaProbe, javaHint])] : []),
       card('稳定性', [
         el('div', { class: 'field' }, [
           el('div', { class: 'row', vars: { 'justify-content': 'space-between' } }, [
@@ -380,12 +450,20 @@ export function mountSettings(container, ctx) {
     }
   }
   document.addEventListener('keydown', onKey);
+  const offState = ctx.onState ? ctx.onState(() => syncJavaProbe()) : null;
   mount(page, [header, ...cards(), lockedCard(), savebar]);
+  if (ctx.mode === 'local') {
+    api.get('/config/java').then(showJava).catch((error) => {
+      if (!destroyed) javaPath.textContent = error.message || 'Java 路径读取失败';
+    });
+    syncJavaProbe();
+  }
   renderPortHint();
 
   return () => {
     destroyed = true;
     document.removeEventListener('keydown', onKey);
+    if (offState) offState();
     if (ctx.setUnsaved) ctx.setUnsaved(false, null);
     container.textContent = '';
   };

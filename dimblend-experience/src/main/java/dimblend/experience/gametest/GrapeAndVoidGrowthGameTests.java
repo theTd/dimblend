@@ -10,6 +10,7 @@ import dimblend.experience.Config;
 import dimblend.experience.compat.create.ItemDrainGrowthBoost;
 import dimblend.experience.compat.create.ItemDrainHud;
 import dimblend.experience.compat.create.ItemDrainPipeRefill;
+import dimblend.experience.exploration.VoidCropRegression;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -36,9 +37,14 @@ import net.minecraft.world.level.block.PitcherCropBlock;
 import net.minecraft.world.level.block.entity.DispenserBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.phys.AABB;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.common.util.FakePlayerFactory;
@@ -101,6 +107,122 @@ public final class GrapeAndVoidGrowthGameTests {
                         && voidLevel.getBlockState(pitcher).getValue(PitcherCropBlock.AGE) == 1,
                 "Player bone meal did not grow the pitcher crop in the void");
         helper.succeed();
+    }
+
+    @GameTest(template = "empty", templateNamespace = NS, batch = BATCH)
+    public static void voidRegressesMatureCropsWithoutBreakingOrDropping(GameTestHelper helper) {
+        if (!Boolean.getBoolean("dimblend.test.grapeVoid")) {
+            helper.succeed();
+            return;
+        }
+        ServerLevel overworld = helper.getLevel();
+        ServerLevel voidLevel = voidLevel(helper);
+        BlockPos pos = openSkyPosition(helper);
+
+        // 对照组：成熟小麦在主世界一次随机刻「不长也不退」（CropBlock 在 maxAge 时直接跳过）
+        placeCrop(overworld, pos, Blocks.WHEAT);
+        overworld.setBlockAndUpdate(pos, Blocks.WHEAT.defaultBlockState().setValue(CropBlock.AGE, 7));
+        overworld.getBlockState(pos).randomTick(overworld, pos, growthRoll());
+        helper.assertTrue(overworld.getBlockState(pos).getValue(CropBlock.AGE) == 7,
+                "Overworld mature wheat must stay at max age, got "
+                        + overworld.getBlockState(pos).getValue(CropBlock.AGE));
+
+        // 虚空：同一个成熟状态一次随机刻退一级（不是「不长」而是「倒着长」）
+        placeCrop(voidLevel, pos, Blocks.WHEAT);
+        voidLevel.setBlockAndUpdate(pos, Blocks.WHEAT.defaultBlockState().setValue(CropBlock.AGE, 7));
+        voidLevel.getBlockState(pos).randomTick(voidLevel, pos, growthRoll());
+        helper.assertTrue(voidLevel.getBlockState(pos).getValue(CropBlock.AGE) == 6,
+                "Void mature wheat must regress exactly one step, got "
+                        + voidLevel.getBlockState(pos).getValue(CropBlock.AGE));
+
+        // 连退到底：0% 就停，方块还在、周围不掉落
+        for (int tick = 0; tick < 10; tick++) {
+            voidLevel.getBlockState(pos).randomTick(voidLevel, pos, growthRoll());
+        }
+        BlockState settled = voidLevel.getBlockState(pos);
+        helper.assertTrue(settled.is(Blocks.WHEAT), "Void regression must never break the crop, got " + settled);
+        helper.assertTrue(settled.getValue(CropBlock.AGE) == 0,
+                "Void wheat must stop at 0%, got " + settled.getValue(CropBlock.AGE));
+        helper.assertTrue(voidLevel.getEntitiesOfClass(ItemEntity.class, new AABB(pos).inflate(1.0D)).isEmpty(),
+                "Void regression must not drop items");
+
+        // 瓶子草仍在双格区间（age 4 → 3）：上下两格必须同步成 age 3，
+        // 只动下半格会让上半格停在 age 4，看起来还是成熟的
+        BlockPos pitcher = pos.east(2);
+        placePitcher(voidLevel, pitcher, 4);
+        voidLevel.getBlockState(pitcher).randomTick(voidLevel, pitcher, growthRoll());
+        BlockState pitcherLower = voidLevel.getBlockState(pitcher);
+        helper.assertTrue(pitcherLower.is(Blocks.PITCHER_CROP) && pitcherLower.getValue(PitcherCropBlock.AGE) == 3,
+                "Pitcher lower half must regress to age 3, got " + pitcherLower);
+        BlockState pitcherUpper = voidLevel.getBlockState(pitcher.above());
+        helper.assertTrue(pitcherUpper.is(Blocks.PITCHER_CROP)
+                        && pitcherUpper.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.UPPER
+                        && pitcherUpper.getValue(PitcherCropBlock.AGE) == 3,
+                "Pitcher upper half must follow the lower half to age 3, got " + pitcherUpper);
+
+        // 再退一级跨过双格阈值（age 3 → 2）：上半格必须被摘掉，下半格不许被连带破坏
+        voidLevel.getBlockState(pitcher).randomTick(voidLevel, pitcher, growthRoll());
+        helper.assertTrue(voidLevel.getBlockState(pitcher).is(Blocks.PITCHER_CROP),
+                "Pitcher lower half must survive the regression");
+        helper.assertTrue(voidLevel.getBlockState(pitcher).getValue(PitcherCropBlock.AGE) == 2,
+                "Pitcher must regress to age 2, got " + voidLevel.getBlockState(pitcher).getValue(PitcherCropBlock.AGE));
+        helper.assertTrue(voidLevel.getBlockState(pitcher.above()).isAir(),
+                "Pitcher upper half must be removed when dropping below the double-tall age");
+
+        assertTickMatureCropsScansFullyMatureSection(helper, voidLevel);
+        helper.succeed();
+    }
+
+    /**
+     * 成熟作物补扫的 section 过滤：一整节 100% 成熟的作物让
+     * {@code LevelChunkSection#isRandomlyTicking()} 为 false（没有任何随机刻方块），
+     * 只有 {@code hasOnlyAir()} 口径才扫得到这一节。
+     *
+     * <p>确定性做法：把目标 16³ 节<b>整节填满</b>成熟小麦（age 7，直接用
+     * {@code UPDATE_CLIENTS} 放，不铺耕地、也不跑 {@code canSurvive}），于是「这一拍有
+     * 没有被抽到」不再是概率问题——抽到哪一格都是它；再只放 1 个样本
+     * （{@code randomTickSpeed = 1}），结果就是恰好退一格。旧口径（按 section
+     * {@code isRandomlyTicking()} 过滤）在这一节上一格都不会扫，断言必然为 0。</p>
+     */
+    private static void assertTickMatureCropsScansFullyMatureSection(GameTestHelper helper, ServerLevel level) {
+        // 放到离本测试其它格子 4 个区块远的地方，避免和它们共用区块
+        BlockPos anchor = openSkyPosition(helper).offset(64, 0, 64);
+        int baseX = (anchor.getX() >> 4) << 4;
+        int baseY = (anchor.getY() >> 4) << 4;
+        int baseZ = (anchor.getZ() >> 4) << 4;
+        BlockState matureWheat = Blocks.WHEAT.defaultBlockState().setValue(CropBlock.AGE, 7);
+        for (int dx = 0; dx < 16; dx++) {
+            for (int dz = 0; dz < 16; dz++) {
+                for (int dy = 0; dy < 16; dy++) {
+                    // 客户端更新 + UPDATE_KNOWN_SHAPE：markAndNotifyBlock 见到 KNOWN_SHAPE 才跳过
+                    // updateNeighbourShapes，省掉 updateShape -> canSurvive（石头位置上没有耕地，
+                    // 走 canSurvive 会把这些小麦立刻弹成空气，整节 hasOnlyAir() 变 true）
+                    level.setBlock(new BlockPos(baseX + dx, baseY + dy, baseZ + dz), matureWheat,
+                            Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+                }
+            }
+        }
+        LevelChunk chunk = level.getChunkAt(new BlockPos(baseX, baseY, baseZ));
+        LevelChunkSection section = chunk.getSections()[chunk.getSectionIndex(baseY)];
+        helper.assertFalse(section.hasOnlyAir(), "Scan section must not be empty");
+        helper.assertFalse(section.isRandomlyTicking(),
+                "Scan section is expected to have zero randomly-ticking blocks (all crops are mature)");
+
+        VoidCropRegression.tickMatureCrops(level, chunk, 1);
+
+        int regressed = 0;
+        for (int dx = 0; dx < 16; dx++) {
+            for (int dz = 0; dz < 16; dz++) {
+                for (int dy = 0; dy < 16; dy++) {
+                    BlockState state = level.getBlockState(new BlockPos(baseX + dx, baseY + dy, baseZ + dz));
+                    if (state.is(Blocks.WHEAT) && state.getValue(CropBlock.AGE) == 6) {
+                        regressed++;
+                    }
+                }
+            }
+        }
+        helper.assertTrue(regressed == 1, "tickMatureCrops must regress one mature crop in a section with no "
+                + "randomly ticking blocks, got " + regressed);
     }
 
     @GameTest(template = "empty", templateNamespace = NS, batch = BATCH)
@@ -208,6 +330,18 @@ public final class GrapeAndVoidGrowthGameTests {
     private static void placeCrop(ServerLevel level, BlockPos pos, Block block) {
         level.setBlockAndUpdate(pos.below(), Blocks.FARMLAND.defaultBlockState());
         level.setBlockAndUpdate(pos, block.defaultBlockState());
+    }
+
+    /** 放一整株两格高瓶子草（上下两格同一个 age）。 */
+    private static void placePitcher(ServerLevel level, BlockPos lower, int age) {
+        level.setBlockAndUpdate(lower.below(), Blocks.FARMLAND.defaultBlockState());
+        // 两格都用 UPDATE_CLIENTS 放：走 updateShape 的话先放的那格会被判「缺另一半」而自己消失
+        level.setBlock(lower, Blocks.PITCHER_CROP.defaultBlockState().setValue(PitcherCropBlock.AGE, age),
+                Block.UPDATE_CLIENTS);
+        level.setBlock(lower.above(), Blocks.PITCHER_CROP.defaultBlockState()
+                        .setValue(PitcherCropBlock.AGE, age)
+                        .setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER),
+                Block.UPDATE_CLIENTS);
     }
 
     private static void assertRandomTick(GameTestHelper helper, ServerLevel level, BlockPos pos, Block block,

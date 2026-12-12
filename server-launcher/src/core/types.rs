@@ -228,10 +228,13 @@ pub struct Settings {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HeapPolicy {
     pub min_mib: u64,
     pub max_mib: u64,
     pub recommended_mib: Option<u64>,
+    pub available_allowance_mib: u64,
+    pub low_ram_warning: bool,
     pub step_mib: u64,
     pub preset: GcPreset,
 }
@@ -243,6 +246,24 @@ pub struct ConfigView {
     pub heap: HeapPolicy,
     pub locked: Guardrails,
     pub restart_required: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JavaSource {
+    Configured,
+    Portable,
+    JavaHome,
+    Path,
+    System,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JavaStatus {
+    pub path: Option<std::path::PathBuf>,
+    pub major: Option<u8>,
+    pub source: Option<JavaSource>,
+    pub usable: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

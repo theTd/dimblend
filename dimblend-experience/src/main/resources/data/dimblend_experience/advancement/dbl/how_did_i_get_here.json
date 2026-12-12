@@ -1,0 +1,24 @@
+{
+  "parent": "dimblend_experience:dbl/root",
+  "display": {
+    "icon": {
+      "id": "minecraft:bedrock"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.dbl.how_did_i_get_here.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.dbl.how_did_i_get_here.desc"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "stood_on_surface_bedrock": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "sends_telemetry_event": true
+}

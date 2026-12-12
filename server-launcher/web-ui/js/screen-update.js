@@ -465,7 +465,7 @@ export function mountUpdate(container, ctx) {
         verRow('NeoForge', platform.neoforge || '21.1.249'),
         verRow('页面协议', 'ttw.v1'),
       ]),
-      el('div', { class: 'field-help', text: '开服器版本、Java 路径和服务器目录本版本不通过网页接口提供，可以在托盘菜单或诊断包里查看。' }),
+      el('div', { class: 'field-help', text: '本机设置可查看 Java 路径。Windows 托盘的「查看状态与异常详情」还会显示数据目录。诊断包记录 Java 探测结果和数据盘容量。' }),
     ]);
   }
 

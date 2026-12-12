@@ -133,7 +133,6 @@ pub fn card_for(code: &str, evidence_line_seq: Option<Seq>) -> ErrorCard {
             "确认上次服务器已正常退出，再查看面板状态。",
         ),
         "GUARDRAIL" => ("服务器保护设置不符", "恢复锁定值后重新启动。"),
-        "RAM_INSUFFICIENT" => ("可分配内存不足", "释放主机内存或调整服务器堆大小。"),
         _ => ("启动器操作失败", "查看控制台和操作详情。"),
     };
     ErrorCard {

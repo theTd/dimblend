@@ -75,6 +75,16 @@ public final class RegionalCocktailEvents {
         }
     }
 
+    /**
+     * 「区域特调」口径的饮品判定，与 {@link #onDrinkFinished} 用的是同一段逻辑（含
+     * {@code mystery_cocktail} / {@code molotov} 排除），供同包的微醺规则复用而不复制一份。
+     *
+     * <p>仅供包内复用：区域特调自己的行为（血量上限加成、指示效果、区域移动清零）不受影响。</p>
+     */
+    static boolean isEligibleCocktail(ItemStack stack) {
+        return TavernItems.isEligibleCocktail(stack);
+    }
+
     private static void syncPlayer(Player player) {
         if (player instanceof ServerPlayer serverPlayer) {
             synchronize(serverPlayer, false);

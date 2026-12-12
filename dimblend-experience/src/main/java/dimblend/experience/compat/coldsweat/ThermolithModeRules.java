@@ -77,6 +77,16 @@ public final class ThermolithModeRules {
     private static final ResourceLocation THERMOLITH_ID =
             ResourceLocation.fromNamespaceAndPath("cold_sweat", "thermolith");
 
+    /**
+     * 冰模式的触发材料（Batch 1212 用户决策：冰 → 脆冰）：{@code dimblend_blocks:fragile_ice}。
+     *
+     * <p>按注册 id 判定、<b>不</b>用 {@code #minecraft:ice} 标签——脆冰就在那个标签里，标签判定
+     * 会把原版冰 / 浮冰 / 蓝冰一起放行，等于两种材料都能切。核心模块 {@code dimblend_blocks}
+     * 缺席时注册表中查不到该 id，原版冰也不再触发（就是「换材料」的语义）。</p>
+     */
+    public static final ResourceLocation FRAGILE_ICE_ID =
+            ResourceLocation.fromNamespaceAndPath("dimblend_blocks", "fragile_ice");
+
     /** 冰模式阈值：30 °C = 1.2 MC（严格高于）。 */
     public static final double ICE_THRESHOLD_MC = celsiusToMc(30.0);
     /** 熔岩模式阈值：10 °C = 0.4 MC（严格低于）。 */
@@ -90,10 +100,10 @@ public final class ThermolithModeRules {
     /**
      * 冰的判定/回退口径（可在运行期通过 {@link #ACTIVE_POLICY} 切换，供整合包按需回退）：
      * <ul>
-     *   <li>{@code VANILLA_ICE_TOGGLE_RESET}：只有原版冰触发；再点一次冰回到 {@code NORMAL}；
+     *   <li>{@code VANILLA_ICE_TOGGLE_RESET}：只有脆冰触发；再点一次脆冰回到 {@code NORMAL}；
      *       潜行空手可复位</li>
-     *   <li>{@code ANY_ICE_TOGGLE_RESET}：原版冰 + 浮冰 + 蓝冰都触发；其余同上</li>
-     *   <li>{@code VANILLA_ICE_BREAK_ONLY_RESET}：只有原版冰触发；<b>只能靠拆方块</b>退出
+     *   <li>{@code ANY_ICE_TOGGLE_RESET}：脆冰 + 浮冰 + 蓝冰都触发；其余同上</li>
+     *   <li>{@code VANILLA_ICE_BREAK_ONLY_RESET}：只有脆冰触发；<b>只能靠拆方块</b>退出
      *       冰/熔岩模式（右键不切换、潜行空手不复位）</li>
      * </ul>
      */
@@ -236,8 +246,14 @@ public final class ThermolithModeRules {
         event.setCanceled(true);
     }
 
-    private static boolean matchesIce(ItemStack stack, InteractionPolicy policy) {
-        if (stack.is(Items.ICE)) {
+    /**
+     * 手持材料是否为冰模式触发材料（包内可见，单测直接调用）。
+     *
+     * <p>主材料固定 {@link #FRAGILE_ICE_ID}；浮冰/蓝冰只在 {@code ANY_ICE_TOGGLE_RESET} 口径下
+     * 等价放行（保留旧回退开关的语义）。原版冰自 2026-12 起不再是触发材料。</p>
+     */
+    static boolean matchesIce(ItemStack stack, InteractionPolicy policy) {
+        if (FRAGILE_ICE_ID.equals(BuiltInRegistries.ITEM.getKey(stack.getItem()))) {
             return true;
         }
         return policy.acceptsAnyIce() && (stack.is(Items.PACKED_ICE) || stack.is(Items.BLUE_ICE));

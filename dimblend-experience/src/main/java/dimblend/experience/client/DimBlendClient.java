@@ -61,6 +61,10 @@ public final class DimBlendClient {
             event.enqueueWork(() -> net.createmod.ponder.foundation.PonderIndex.addPlugin(
                     new dimblend.experience.client.ponder.SupplementPonderPlugin()));
         }
+        if (net.neoforged.fml.ModList.get().isLoaded("sable")) {
+            // Batch 1212：熔毁载具方块红色外框不依赖 Veil/Iris，只要 Sable 在场即注册。
+            event.enqueueWork(dimblend.experience.client.headlight.SableLavaMeltOutlineRenderer::initialize);
+        }
         if (net.neoforged.fml.ModList.get().isLoaded("sable")
                 && net.neoforged.fml.ModList.get().isLoaded("veil")
                 && !net.neoforged.fml.ModList.get().isLoaded("iris")) {
@@ -82,6 +86,11 @@ public final class DimBlendClient {
         }
         // CameraCapture 相机提示（同样只按注册名判定，不解析第三方类型）
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(CameraTooltips::onItemTooltip));
+        // Batch 1212：壁炉位于列车上时的整车调温说明（纯注册名判定，Cold Sweat 缺席时永不命中）
+        event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(HearthTooltips::onItemTooltip));
+        // Batch 1212：SOL 满饥饿度受限集合（S2C 位图）
+        event.enqueueWork(() -> dimblend.experience.food.SolFoodPolicyNetwork.RECEIVER.install(
+                dimblend.experience.food.SolFoodClientState::accept));
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(NvgTooltips::onItemTooltip));
         if (net.neoforged.fml.ModList.get().isLoaded("createdieselgenerators")) {
             if (net.neoforged.fml.ModList.get().isLoaded("sodiumdynamiclights")) {
@@ -136,6 +145,7 @@ public final class DimBlendClient {
                         dimblend.experience.client.MultimeterHud.reset();
                     }
                     dimblend.experience.compat.connected.LinkedTransmitterDiagnostics.reset();
+                    dimblend.experience.food.SolFoodClientState.clear();
                 }));
     }
 

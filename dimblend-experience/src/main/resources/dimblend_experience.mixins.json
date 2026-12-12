@@ -96,11 +96,17 @@
 		"compat.create.ItemDrainIrrigationMixin",
 		"compat.create.ItemDrainGrowthBoostMixin",
 		"exploration.PitcherCropVoidGrowthMixin",
+		"exploration.VoidCropRandomTickMixin",
+		"exploration.VoidCropMatureTickMixin",
 		"compat.create.ItemDrainNetherEvaporationMixin",
 		"compat.create.ItemDrainPipeRefillMixin",
 		"compat.create.FluidNetworkSourceRefreshMixin",
 		"compat.create.PipeConnectionSableSourceMixin",
 		"compat.create.PipeConnectionSableSourceMixin$SourceAccessor",
+		"compat.create.PipeConnectionSourceRebindMixin",
+		"compat.create.PipeConnectionSourceRebindMixin$SideAccess",
+		"compat.create.OpenEndedPipeSableOutputPosMixin",
+		"compat.create.OpenEndFluidHandlerSableOutputPosMixin",
 		"compat.create.ItemDrainHudSyncMixin",
 		"compat.create.PortableEngineAttachMixin",
 		"compat.create.RotationPropagatorInvoker",
@@ -376,7 +382,13 @@
 		"compat.cdg.CdgBurnerNoRedstoneSuperheatMixin",
 		"compat.creatorsword.SturdyContainerOpenMixin",
 		"compat.creatorsword.SturdyDisenchantingMixin",
-		"compat.creatorsword.SturdyManualDisenchantingMixin"
+		"compat.creatorsword.SturdyManualDisenchantingMixin",
+		"compat.tavern.GrapeCropGrowthHalvingMixin",
+		"compat.tavern.GrapevineTrellisGrowthHalvingMixin",
+		"worldgen.EnvironmentScanGrapevineMixin",
+		"SolFoodItemUseMixin",
+		"SolFoodLivingEntityMixin",
+		"compat.cookery.FoodBiteBlockSolMixin"
 	],
 	"client": [
 		"advancement.client.AdvancementTabDblMixin",
@@ -482,7 +494,12 @@
 		"client.compat.tacz.UnderwaterThirdPersonHandMixin",
 		"client.compat.create.TrainConduitGoggleMixin",
 		"compat.water.GoggleWaterOverlayMixin",
-		"compat.bowls.JeiStewBowlMixin"
+		"compat.bowls.JeiStewBowlMixin",
+		"compat.food.RightClickItemSolMixin",
+		"client.AdvancementTreeOrderMixin",
+		"client.AdvancementsScreenDefaultTabMixin",
+		"client.compat.create.MysteriousItemConversionCategoryMixin",
+		"client.compat.tacz.PlayerModelTaczHandAlignMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

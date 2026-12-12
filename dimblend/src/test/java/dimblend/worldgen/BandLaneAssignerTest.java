@@ -2,6 +2,7 @@ package dimblend.worldgen;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -49,7 +50,6 @@ class BandLaneAssignerTest {
     void coverageAndAdjacencyHoldAcrossSeeds() {
         boolean sawSurfaceAt21 = false;
         boolean sawNonSurfaceAt21 = false;
-        boolean sawLongSurfaceRun = false;
         for (long seed = 0; seed < 256; seed++) {
             BandLaneAssigner assigner = new BandLaneAssigner(PRODUCTION_KINDS, seed);
             assertSurfaceRunsAndDistinctOthers(assigner, PRODUCTION_KINDS, 21, 81, seed);
@@ -69,14 +69,39 @@ class BandLaneAssignerTest {
             } else {
                 sawNonSurfaceAt21 = true;
             }
-            if (hasSurfaceRunAtLeast(assigner, PRODUCTION_KINDS, 19, 81, 3)
-                    || hasSurfaceRunAtLeast(assigner, PRODUCTION_KINDS, -81, -19, 3)) {
-                sawLongSurfaceRun = true;
-            }
         }
         assertTrue(sawSurfaceAt21, "expected some seed to attach region 21 to fixed surface 20");
         assertTrue(sawNonSurfaceAt21, "expected some seed to leave region 21 non-surface");
-        assertTrue(sawLongSurfaceRun, "expected a surface run of length >= 3");
+    }
+
+    /**
+     * 地表连段硬上限两格。旧的 {@code sawLongSurfaceRun} 断言方向是反的（要求样本里出现 ≥3 连），
+     * 现在逐 seed 逐格压死：出生点固定剧本 {@code -1, 0, 1} 之外，任何三连都不许出现。
+     * 1000 个种子 × [-200, 200] 覆盖 mid 窗口、七个 far 窗口、固定 32/33 和两侧对称面，
+     * 20-21-22（固定 20 + 随机 21、22）这种旧实现必炸的位置自然也在里面。
+     */
+    @Test
+    void surfaceRunsNeverExceedTwoOutsideTheFixedSpawn() {
+        for (long seed = 0; seed < 1000; seed++) {
+            BandLaneAssigner assigner = new BandLaneAssigner(PRODUCTION_KINDS, seed);
+            assertMaxSurfaceRun(assigner, PRODUCTION_KINDS, -200, 200, 2, seed);
+        }
+    }
+
+    /** 固定 20 是地表，21 可以附着成对，22 必须被 cap 掉——旧实现 74/1000 个种子会在这里三连。 */
+    @Test
+    void fixedSurfaceAt20NeverGrowsATriple() {
+        for (long seed = 0; seed < 1000; seed++) {
+            BandLaneAssigner assigner = new BandLaneAssigner(PRODUCTION_KINDS, seed);
+            boolean triple = PRODUCTION_KINDS[assigner.delegateIndex(20)] == BandLaneAssigner.SURFACE
+                    && PRODUCTION_KINDS[assigner.delegateIndex(21)] == BandLaneAssigner.SURFACE
+                    && PRODUCTION_KINDS[assigner.delegateIndex(22)] == BandLaneAssigner.SURFACE;
+            assertFalse(triple, "20-21-22 must not all be surface, seed " + seed);
+            boolean negTriple = PRODUCTION_KINDS[assigner.delegateIndex(-20)] == BandLaneAssigner.SURFACE
+                    && PRODUCTION_KINDS[assigner.delegateIndex(-21)] == BandLaneAssigner.SURFACE
+                    && PRODUCTION_KINDS[assigner.delegateIndex(-22)] == BandLaneAssigner.SURFACE;
+            assertFalse(negTriple, "-20--21--22 must not all be surface, seed " + seed);
+        }
     }
 
     @Test
@@ -256,20 +281,27 @@ class BandLaneAssignerTest {
         }
     }
 
-    private static boolean hasSurfaceRunAtLeast(
-            BandLaneAssigner assigner, byte[] kinds, int from, int to, int length) {
+    /**
+     * 逐格数地表连段，出生点固定三连 {@code -1, 0, 1} 处清零跳过——那是北星剧本写死的，cap 不管它。
+     * 其余每一格都不许把连段推过 {@code max}。
+     */
+    private static void assertMaxSurfaceRun(
+            BandLaneAssigner assigner, byte[] kinds, int from, int to, int max, long seed) {
         int run = 0;
         for (int region = from; region <= to; region++) {
+            if (region >= -1 && region <= 1) {
+                run = 0;
+                continue;
+            }
             if (kinds[assigner.delegateIndex(region)] == BandLaneAssigner.SURFACE) {
                 run++;
-                if (run >= length) {
-                    return true;
-                }
+                assertTrue(
+                        run <= max,
+                        "surface run longer than " + max + " at seed " + seed + " region " + region);
             } else {
                 run = 0;
             }
         }
-        return false;
     }
 
     private static void assertWindowCoverage(BandLaneAssigner assigner, byte[] kinds, int from, int to, long seed) {

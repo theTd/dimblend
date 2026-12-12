@@ -23,7 +23,8 @@ public final class GrapeRegionRules {
 
         boolean growsIn(String lane) {
             return switch (this) {
-                case ORDINARY -> !lane.equals("voidscape");
+                // 下界对非下界作物是全局封禁：只有绯红/诡异葡萄（NETHER）在下界带生长
+                case ORDINARY -> !lane.equals("voidscape") && !lane.equals("nether");
                 case GOLD -> lane.equals("surface") || lane.equals("underground");
                 case ICE -> ICE_GRAPE_LANES.contains(lane);
                 case NETHER -> lane.equals("nether");
@@ -55,6 +56,22 @@ public final class GrapeRegionRules {
 
     public static boolean isUnsuitable(ResourceLocation blockId, String lane) {
         return isUnsuitable(GRAPES.get(blockId), lane);
+    }
+
+    /**
+     * 是否本规则管辖的葡萄方块（10 种作物/棚架，见 {@link #GRAPES}）。
+     *
+     * <p>供虚空区倒退与下界全局规则识别「葡萄这一族」：葡萄作物/棚架不是原版
+     * {@code CropBlock}（{@code GrapeCropBlock}/{@code GrapevineTrellisBlock} 只 extends
+     * {@code Block} 并实现 {@code BonemealableBlock}），按类名认不出来，只能按注册 id 认。</p>
+     */
+    public static boolean isTrackedGrape(BlockState state) {
+        return state != null && GRAPES.containsKey(BuiltInRegistries.BLOCK.getKey(state.getBlock()));
+    }
+
+    /** 是否下界原生葡萄（绯红/诡异，仅在下界带生长）。 */
+    public static boolean isNetherNativeGrape(BlockState state) {
+        return state != null && GRAPES.get(BuiltInRegistries.BLOCK.getKey(state.getBlock())) == Grape.NETHER;
     }
 
     public static boolean isUnsuitable(ServerLevel level, BlockPos pos, BlockState state) {

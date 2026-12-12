@@ -65,6 +65,8 @@ pub struct WsSubscription {
 
 pub trait WebBackend: Send + Sync + 'static {
     fn status(&self) -> BackendFuture<'_, ServerState>;
+    fn get_java(&self) -> BackendFuture<'_, JavaStatus>;
+    fn redetect_java(&self) -> BackendFuture<'_, JavaStatus>;
     fn get_config(&self) -> BackendFuture<'_, ConfigView>;
     fn patch_config(&self, revision: Seq, settings: Settings) -> BackendFuture<'_, ConfigView>;
     fn get_setup(&self, session_id: SessionId) -> BackendFuture<'_, SetupView>;

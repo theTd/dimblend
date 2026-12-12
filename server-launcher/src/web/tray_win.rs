@@ -1,11 +1,12 @@
 use std::{
-    io,
+    fs,
+    io::{self, Read},
     net::Ipv4Addr,
     os::windows::{
         ffi::OsStrExt,
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
-    path::Path,
+    path::{Component, Path, PathBuf, Prefix},
     ptr::{null, null_mut},
     time::Duration,
 };
@@ -17,8 +18,8 @@ use tokio::{
 };
 use windows_sys::Win32::{
     Foundation::{
-        ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER, ERROR_NO_DATA, ERROR_PIPE_BUSY,
-        ERROR_PIPE_NOT_CONNECTED, HANDLE, LocalFree,
+        ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER,
+        ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_NOT_CONNECTED, GetLastError, HANDLE, LocalFree,
     },
     Security::{
         Authorization::{
@@ -28,32 +29,285 @@ use windows_sys::Win32::{
         TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TOKEN_USER, TokenAppContainerSid, TokenIntegrityLevel,
         TokenUser,
     },
-    Storage::FileSystem::SECURITY_IDENTIFICATION,
+    Storage::FileSystem::{
+        GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW, SECURITY_IDENTIFICATION,
+    },
     System::{
         Pipes::GetNamedPipeServerProcessId,
         Threading::{
-            GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+            CreateMutexW, GetCurrentProcess, OpenProcess, OpenProcessToken,
+            PROCESS_QUERY_LIMITED_INFORMATION,
         },
     },
     UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
 };
 
-use crate::core::{AppError, AppResult, DataDirLock, DataPaths};
+use serde::{Deserialize, Serialize};
+
+use crate::core::{
+    AppError, AppResult, DataDirLock, DataPaths,
+    paths::{check_no_links, default_data_dir, disk_space, open_regular_path},
+    txn::atomic_write,
+};
 
 use super::{
     headless::{IpcCall, IpcReply, IpcRequest, receive_ipc, send_ipc},
     ws::wait_for_shutdown,
 };
 
+const INSTANCE_NAME: &str = r"Local\TrainTripWorldServerLauncherSingleInstance";
+const DRIVE_FIXED: u32 = 3;
+const FILE_PERSISTENT_ACLS: u32 = 8;
+pub const GIB: u64 = 1024 * 1024 * 1024;
+pub const PICKER_WARN_BYTES: u64 = 8 * GIB;
+const PICKER_MIN_BYTES: u64 = 5 * GIB;
+
+pub fn acquire_launcher_instance() -> AppResult<Option<OwnedHandle>> {
+    let name = wide(INSTANCE_NAME);
+    // The object remains alive for as long as the first launcher keeps its handle.
+    let handle = unsafe { CreateMutexW(null(), 0, name.as_ptr()) };
+    let error = unsafe { GetLastError() };
+    if handle.is_null() {
+        // An already running launcher can have a higher integrity level.
+        if error == ERROR_ACCESS_DENIED {
+            return Ok(None);
+        }
+        return Err(io::Error::from_raw_os_error(error as i32).into());
+    }
+    let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+    Ok((error != ERROR_ALREADY_EXISTS).then_some(handle))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LauncherLocation {
+    schema_version: u32,
+    data_dir: PathBuf,
+}
+
+fn location_file() -> AppResult<PathBuf> {
+    Ok(default_data_dir()?.with_file_name("launcher-location.toml"))
+}
+
+fn pointer_error(path: &Path) -> AppError {
+    AppError::new(
+        "INVALID_PATH",
+        format!("无法读取或写入启动器位置文件 {}", path.display()),
+    )
+}
+
+fn read_location(path: &Path) -> AppResult<Option<PathBuf>> {
+    check_no_links(path).map_err(|_| pointer_error(path))?;
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(pointer_error(path)),
+        Ok(_) => {}
+    }
+    let mut text = String::new();
+    open_regular_path(path)
+        .map_err(|_| pointer_error(path))?
+        .take(64 * 1024 + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| pointer_error(path))?;
+    let location: LauncherLocation = toml::from_str(&text).map_err(|_| pointer_error(path))?;
+    if text.len() > 64 * 1024 || location.schema_version != 1 {
+        return Err(pointer_error(path));
+    }
+    let drive = dos_drive_root(&location.data_dir)
+        .filter(|drive| fixed_drive(drive))
+        .ok_or_else(|| pointer_error(path))?;
+    let paths = DataPaths::new(&location.data_dir).map_err(|_| pointer_error(path))?;
+    if windows_ui_path(&paths.root) == drive
+        || (paths.root.try_exists().map_err(|_| pointer_error(path))? && !paths.root.is_dir())
+    {
+        return Err(pointer_error(path));
+    }
+    Ok(Some(location.data_dir))
+}
+
+pub fn resolve_launcher_location(cli: Option<&Path>) -> AppResult<Option<PathBuf>> {
+    if let Some(path) = cli {
+        return Ok(Some(path.to_owned()));
+    }
+    if let Some(path) = std::env::var_os("TTW_SERVER_DATA_DIR").filter(|path| !path.is_empty()) {
+        return Ok(Some(path.into()));
+    }
+    read_location(&location_file()?)
+}
+
+pub fn save_launcher_location(data_dir: &Path) -> AppResult<()> {
+    write_location(&location_file()?, data_dir)
+}
+
+fn write_location(path: &Path, data_dir: &Path) -> AppResult<()> {
+    let location = LauncherLocation {
+        schema_version: 1,
+        data_dir: windows_ui_path(data_dir),
+    };
+    let text = toml::to_string(&location).map_err(|_| pointer_error(path))?;
+    atomic_write(path, text.as_bytes()).map_err(|_| pointer_error(path))
+}
+
+fn dos_drive_root(path: &Path) -> Option<PathBuf> {
+    if !path.is_absolute() {
+        return None;
+    }
+    match path.components().next()? {
+        Component::Prefix(prefix) => match prefix.kind() {
+            Prefix::Disk(letter) => {
+                Some(format!("{}:\\", (letter as char).to_ascii_uppercase()).into())
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn fixed_drive(root: &Path) -> bool {
+    let root = wide(&root.to_string_lossy());
+    unsafe { GetDriveTypeW(root.as_ptr()) == DRIVE_FIXED }
+}
+
+pub struct FixedDrive {
+    pub root: PathBuf,
+    pub available: Option<u64>,
+    pub total: Option<u64>,
+}
+
+pub fn fixed_drives() -> AppResult<Vec<FixedDrive>> {
+    let mask = unsafe { GetLogicalDrives() };
+    if mask == 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+    Ok((0..26)
+        .filter(|index| mask & (1 << index) != 0)
+        .filter_map(|index| {
+            let root = PathBuf::from(format!("{}:\\", char::from(b'A' + index as u8)));
+            fixed_drive(&root).then(|| {
+                let space = disk_space(&root).ok();
+                FixedDrive {
+                    root,
+                    available: space.map(|(free, _)| free),
+                    total: space.map(|(_, total)| total),
+                }
+            })
+        })
+        .collect())
+}
+
+pub fn validate_selected_location(
+    path: &Path,
+    import_source: Option<&Path>,
+) -> AppResult<(DataPaths, u64)> {
+    let root = dos_drive_root(path)
+        .filter(|root| fixed_drive(root))
+        .ok_or_else(|| AppError::new("INVALID_PATH", "请选择本机固定磁盘上的普通文件夹路径"))?;
+    let paths = DataPaths::new(path)?;
+    let candidate = windows_ui_path(&paths.root);
+    if candidate == root {
+        return Err(AppError::new(
+            "INVALID_PATH",
+            "请在磁盘下选择或新建一个专用文件夹",
+        ));
+    }
+    if let Some(source) = import_source {
+        paths.ensure_import_disjoint(source)?;
+    }
+    let contains_client = fs::read_dir(&candidate)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .any(|child| {
+            fs::symlink_metadata(child.path()).is_ok_and(|meta| {
+                meta.is_dir()
+                    && !crate::core::paths::is_link_or_reparse(&meta)
+                    && resembles_client(&child.path())
+            })
+        });
+    if contains_client {
+        return Err(AppError::new(
+            "INVALID_PATH",
+            "数据目录内已有客户端整合包，请另选专用文件夹",
+        ));
+    }
+    for ancestor in candidate
+        .ancestors()
+        .take_while(|ancestor| ancestor.parent().is_some())
+    {
+        if resembles_client(ancestor) {
+            return Err(AppError::new(
+                "INVALID_PATH",
+                "数据目录不能位于客户端整合包内，也不能选中客户端整合包目录",
+            ));
+        }
+    }
+    let existing = paths
+        .root
+        .ancestors()
+        .find(|dir| dir.is_dir())
+        .ok_or_else(|| AppError::new("INVALID_PATH", "无法定位数据目录所在的磁盘"))?;
+    if paths.root.try_exists()? && !paths.root.is_dir() {
+        return Err(AppError::new("INVALID_PATH", "请选择文件夹"));
+    }
+    let volume = wide(&root.to_string_lossy());
+    let mut flags = 0;
+    let has_acl = unsafe {
+        GetVolumeInformationW(
+            volume.as_ptr(),
+            null_mut(),
+            0,
+            null_mut(),
+            null_mut(),
+            &mut flags,
+            null_mut(),
+            0,
+        )
+    } != 0
+        && flags & FILE_PERSISTENT_ACLS != 0;
+    if !has_acl {
+        return Err(AppError::new(
+            "INVALID_PATH",
+            "请选择支持文件权限的本机固定磁盘（例如 NTFS）",
+        ));
+    }
+    let (free, _) = disk_space(existing)?;
+    if free < PICKER_MIN_BYTES {
+        return Err(AppError::new(
+            "DISK_FULL",
+            format!(
+                "所选磁盘剩余 {:.1} GiB，至少需要 5 GiB",
+                free as f64 / GIB as f64
+            ),
+        ));
+    }
+    Ok((paths, free))
+}
+
+fn resembles_client(dir: &Path) -> bool {
+    dir.join(".minecraft").is_dir()
+        || dir.join("mmc-pack.json").is_file()
+        || dir.join("PCL").is_dir()
+        || (dir.join("mods").is_dir()
+            && !dir.join("server.properties").is_file()
+            && (dir.join("versions").is_dir()
+                || dir.join("options.txt").is_file()
+                || dir.join("resourcepacks").is_dir()
+                || dir.join("config").is_dir()))
+}
+
 pub fn launch_browser_url(url: &str) -> AppResult<()> {
     shell_open(&wide(url), "无法打开默认浏览器")
 }
 
 pub fn open_log_dir(path: &Path) -> AppResult<()> {
+    open_folder(path)
+}
+
+pub fn open_folder(path: &Path) -> AppResult<()> {
     let directory = windows_ui_path(path);
     let mut directory: Vec<_> = directory.as_os_str().encode_wide().collect();
     directory.push(0);
-    shell_open(&directory, "无法打开日志目录")
+    shell_open(&directory, "无法在资源管理器中打开文件夹")
 }
 
 pub fn windows_ui_path(path: &Path) -> std::path::PathBuf {
@@ -545,6 +799,25 @@ mod tests {
         quit.send(true).unwrap();
         rpc_server.await.unwrap().unwrap();
         ipc_server.await.unwrap().unwrap();
+    }
+
+    #[test]
+    fn launcher_location_round_trips_and_rejects_corrupt_pointers() {
+        let dir = tempfile::tempdir().unwrap();
+        let pointer = dir.path().join("launcher-location.toml");
+        let data = dir.path().join("服务器 数据");
+        assert!(read_location(&pointer).unwrap().is_none());
+        write_location(&pointer, &data).unwrap();
+        assert_eq!(
+            read_location(&pointer).unwrap(),
+            Some(windows_ui_path(&data))
+        );
+        fs::write(&pointer, "schema_version = 2\n").unwrap();
+        let error = read_location(&pointer).unwrap_err();
+        assert_eq!(error.code, "INVALID_PATH");
+        assert!(error.message_zh.contains("launcher-location.toml"));
+        assert!(dos_drive_root(Path::new(r"\\?\C:\data")).is_none());
+        assert!(dos_drive_root(Path::new(r"\\node\share\data")).is_none());
     }
 
     #[test]

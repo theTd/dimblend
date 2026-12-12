@@ -24,6 +24,7 @@ import dimblend.blocks.oil.OilPipes;
 import dimblend.blocks.gametest.AsphaltFloorGameTest;
 import dimblend.blocks.gametest.CableBracketGameTest;
 import dimblend.blocks.gametest.CreativeCopycatHidingGameTest;
+import dimblend.blocks.gametest.LavaSourceQuenchedEventGameTest;
 import dimblend.blocks.gametest.PullRingSwitchGameTest;
 import dimblend.blocks.gametest.TrainEnderChestGameTest;
 import dimblend.blocks.gametest.TrainPressuredTubeGameTest;
@@ -90,6 +91,13 @@ public class DimBlendBlocks {
             // 卸料漏斗双形态（Create 漏斗子类 + 装置内卸料行为）
             dimblend.blocks.compat.create.funnel.DumpFunnels.register(modEventBus);
             PullRingSwitches.register(modEventBus);
+
+            // 配方过滤器：继承 Create 的 ListFilterItem，硬引用其类型，必须在 create 守卫后触达
+            dimblend.blocks.compat.create.filter.RecipeFilterItems.register(modEventBus);
+            if (FMLEnvironment.dist.isClient()) {
+                dimblend.blocks.compat.create.filter.client.RecipeFilterClient.register(modEventBus);
+            }
+
             if (FMLEnvironment.dist.isClient()) {
                 dimblend.blocks.compat.create.funnel.DumpFunnelClient.register(modEventBus);
                 dimblend.blocks.compat.create.pullswitch.client.PullRingSwitchRenderer.register(modEventBus);
@@ -145,6 +153,8 @@ public class DimBlendBlocks {
     private static void onRegisterGameTests(RegisterGameTestsEvent event) {
         // 水桶浇岩浆：只依赖原版与自有方块，常驻注册
         event.register(WaterBucketLavaQuenchGameTest.class);
+        // 岩浆源头被固化的对外事件：正例（源头命中 / 回溯上游）与反例（孤立流 / 喷头）都只依赖原版
+        event.register(LavaSourceQuenchedEventGameTest.class);
         // 沥青地板：只依赖原版与自有方块，常驻注册
         event.register(AsphaltFloorGameTest.class);
         if (ModList.get().isLoaded("create")) {

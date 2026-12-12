@@ -12,5 +12,9 @@
   "screen.dimblend_radio.tune.not_a_radio": "这台唱片机当前没有在播放电台",
   "screen.dimblend_radio.tune.invalid": "这个数值不被接受",
   "screen.dimblend_radio.tune.save_failed": "保存失败，请查看日志",
-  "screen.dimblend_radio.tune.saved": "已保存"
+  "screen.dimblend_radio.tune.saved": "已保存",
+  "tooltip.dimblend_radio.jukebox.vanilla": "无信号时 为常规唱片机",
+  "tooltip.dimblend_radio.jukebox.station": "顶部通入红石信号变为电台 信号强度选台",
+  "tooltip.dimblend_radio.jukebox.volume": "侧面信号强度调节音量",
+  "tooltip.dimblend_radio.jukebox.settings": "空手右键打开配置"
 }

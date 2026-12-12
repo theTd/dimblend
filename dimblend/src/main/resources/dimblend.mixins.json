@@ -1,6 +1,7 @@
 {
   "required": true,
   "package": "dimblend.mixin",
+  "plugin": "dimblend.mixin.DimBlendMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "minVersion": "0.8",
   "mixins": [
@@ -93,6 +94,7 @@
     "twilight.TravellersGearLogicMixin",
     "twilight.YetiCaveStructureMixin",
     "voidscape.BlockTransformerItemMixin",
+    "voidscape.DefuserBlockEntityMixin",
     "voidscape.EtherealPlantGeneratorMixin",
     "voidscape.GerminatorBlockEntityMixin",
     "voidscape.InfuserBlockEntityMixin",

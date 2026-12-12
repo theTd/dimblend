@@ -20,7 +20,7 @@ use traintripworld_server_launcher::core::{
 };
 
 #[test]
-fn seven_decisions_match_the_approved_table() {
+fn nine_decisions_match_the_approved_table() {
     let expected = BTreeMap::from([
         (
             "form_factor",
@@ -38,10 +38,19 @@ fn seven_decisions_match_the_approved_table() {
         ("remote_access", ("local_opt_in", "是")),
         ("ops_scope", ("lean_mvp", "否，改选")),
         ("repo_location", ("in_dimblend_subproject", "是")),
+        (
+            "launcher_ram_floor",
+            ("降至 4096 MiB + 低于 6 GB 黄字警告", "1212 确认"),
+        ),
+        (
+            "launcher_data_dir",
+            ("首次必选目录（推非 C 盘）+ 手动搬迁", "1212 确认"),
+        ),
     ]);
     let mut actual = BTreeMap::new();
     let decisions = include_str!("../DECISIONS.md");
     assert!(decisions.contains("2026-12-09"));
+    assert!(decisions.contains("2026-12-12"));
     for line in decisions
         .lines()
         .filter(|line| line.as_bytes().starts_with(&[b'|', b' ', 96]))
@@ -205,6 +214,7 @@ fn regex_rules_cover_smoke_failures_and_filter_benign_first() {
             ],
         ),
         ("JAVA21_REQUIRED", &["UnsupportedClassVersionError"]),
+        ("RAM_INSUFFICIENT", &["RAM_INSUFFICIENT"]),
         (
             "DISK_FULL",
             &[
@@ -520,29 +530,49 @@ fn config_defaults_heap_bounds_and_exclusive_lock_are_enforced() {
     drop(lock);
     DataDirLock::acquire(&paths).unwrap();
 
-    for (total, available, max, recommended) in [
-        (0, 0, 0, None),
-        (8192, 8192, 6144, None),
-        (10_923, 10_000, 8192, Some(8192)),
-        (16_384, 9_215, 7936, None),
-        (16_384, 9_216, 8192, Some(8192)),
-        (20_001, 20_001, 14_848, Some(9984)),
-        (32_768, 30_000, 24_576, Some(12_288)),
+    for (total, available, max, allowance, recommended) in [
+        (0, 0, 0, 0, None),
+        (6143, 6143, 3840, 4864, None),
+        (6144, 5120, 4096, 4096, Some(4096)),
+        (8191, 4737, 5888, 3584, Some(4096)),
+        (8192, 8192, 6144, 7168, Some(6144)),
+        (10_923, 10_000, 8192, 8960, Some(8192)),
+        (16_384, 9_215, 12_288, 7936, Some(7936)),
+        (16_384, 9_216, 12_288, 8192, Some(8192)),
+        (20_001, 20_001, 14_848, 18_944, Some(8192)),
+        (32_768, 30_000, 24_576, 28_928, Some(8192)),
     ] {
         let policy = compute_heap_policy(total, available);
-        assert_eq!((policy.min_mib, policy.step_mib), (8192, 256));
+        assert_eq!((policy.min_mib, policy.step_mib), (4096, 256));
+        assert_eq!(policy.available_allowance_mib, allowance);
         assert_eq!((policy.max_mib, policy.recommended_mib), (max, recommended));
     }
+    assert_eq!(initial_heap_mib(4096), 2048);
     assert_eq!(initial_heap_mib(8192), 4096);
     assert_eq!(initial_heap_mib(17), 1024);
     assert_eq!(G1_BALANCED_FLAGS.len(), 5);
+    let eight_gib_host = compute_heap_policy(8191, 4737);
+    assert!(eight_gib_host.low_ram_warning);
+    assert!(!compute_heap_policy(8192, 8192).low_ram_warning);
+    assert!(!compute_heap_policy(6143, 6143).low_ram_warning);
+    eight_gib_host.validate_ram(4096).unwrap();
+    eight_gib_host.validate_ram(5888).unwrap();
     assert_eq!(
-        compute_heap_policy(8192, 8192)
-            .validate_ram(8192)
+        eight_gib_host.validate_ram(4097).unwrap_err().code,
+        "INVALID_SETTINGS"
+    );
+    assert_eq!(
+        eight_gib_host.validate_ram(6144).unwrap_err().code,
+        "INVALID_SETTINGS"
+    );
+    assert_eq!(
+        compute_heap_policy(6143, 6143)
+            .validate_ram(4096)
             .unwrap_err()
             .code,
         "RAM_INSUFFICIENT"
     );
+    assert_eq!(config.server.ram_mib, 4096);
 }
 
 fn managed(path: &str, digest: char) -> ManagedFile {

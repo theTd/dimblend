@@ -12,12 +12,12 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.advancements.AdvancementNode;
 
 /**
- * DBL 专属成就树的静态定义：root、36 个子成就的注册名、三环分区与服务器侧授予入口。
+ * DBL 专属成就树的静态定义：root、42 个子成就的注册名、三环分区与服务器侧授予入口。
  *
  * <p>本类只碰数据与 {@link ServerPlayer}，不含任何客户端 UI 依赖。散点格子见
  * {@link DblScatterLayout}，客户端落点见 {@link DblClientScatter}。</p>
  *
- * <p>36 个 JSON 全部位于 {@code data/dimblend_experience/advancement/dbl/}，父节点统一是
+ * <p>42 个 JSON 全部位于 {@code data/dimblend_experience/advancement/dbl/}，父节点统一是
  * {@link #ROOT_ID}。{@link Tier} 与 JSON 的 {@code frame} 一一对应：{@code INNER}/{@code MIDDLE}
  * 是 {@code task}，{@code OUTER} 是 {@code challenge}；环带半径只在客户端散点布局里使用。</p>
  */
@@ -46,6 +46,10 @@ public final class DblAdvancements {
     public static final String CRITERION_DIESEL_ENGINE_OVERLOAD = "diesel_engine_overload";
     public static final String CRITERION_ELECTRIC_MOTOR_OVERLOAD = "electric_motor_overload";
     public static final String CRITERION_COLLECTED_FIVE_LIGHTSABERS = "collected_five_lightsabers";
+    public static final String CRITERION_OBTAINED_BED = "obtained_bed";
+    public static final String CRITERION_LAVA_MELTED_SABLE_BLOCK = "lava_melted_sable_block";
+    public static final String CRITERION_QUENCHED_LAVA_SOURCE = "quenched_lava_source";
+    public static final String CRITERION_STOOD_ON_SURFACE_BEDROCK = "stood_on_surface_bedrock";
 
     // 内环 10：本模组方块 / 特殊饮品 / 滤芯。
     public static final ResourceLocation PUSH_LOGISTICS_1 = child("push_logistics_1");
@@ -59,7 +63,7 @@ public final class DblAdvancements {
     public static final ResourceLocation REGIONAL_SPECIAL = child("regional_special");
     public static final ResourceLocation FILTER_IT = child("filter_it");
 
-    // 中环 13：「不太一样了」系列，拿在手上即可点亮。
+    // 中环 16：「不太一样了」系列，拿在手上即可点亮。
     public static final ResourceLocation DIFFERENT_SPYGLASS = child("different_spyglass");
     public static final ResourceLocation DIFFERENT_FLINT_AND_STEEL = child("different_flint_and_steel");
     public static final ResourceLocation DIFFERENT_HOPPER = child("different_hopper");
@@ -73,8 +77,11 @@ public final class DblAdvancements {
     public static final ResourceLocation DIFFERENT_COPPER_TAP = child("different_copper_tap");
     public static final ResourceLocation DIFFERENT_FILTER_FRAME = child("different_filter_frame");
     public static final ResourceLocation DIFFERENT_BOWL = child("different_bowl");
+    public static final ResourceLocation DIFFERENT_BED = child("different_bed");
+    public static final ResourceLocation DIFFERENT_JUKEBOX = child("different_jukebox");
+    public static final ResourceLocation DIFFERENT_HEARTH = child("different_hearth");
 
-    // 外环 13：挑战项，几乎全部靠代码里的 impossible 判据授予。
+    // 外环 16：挑战项，几乎全部靠代码里的 impossible 判据授予。
     public static final ResourceLocation BACK_TO_THE_FUTURE = child("back_to_the_future");
     public static final ResourceLocation NOPE_WATER = child("nope_water");
     public static final ResourceLocation NOPE_COBBLE = child("nope_cobble");
@@ -88,6 +95,9 @@ public final class DblAdvancements {
     public static final ResourceLocation BOOM_BOOM_BOOM = child("boom_boom_boom");
     public static final ResourceLocation MY_EARS = child("my_ears");
     public static final ResourceLocation LIGHTSABER_COLLECTION = child("lightsaber_collection");
+    public static final ResourceLocation DONT_TOUCH_MY_CAR = child("dont_touch_my_car");
+    public static final ResourceLocation NOT_COOL_MAN = child("not_cool_man");
+    public static final ResourceLocation HOW_DID_I_GET_HERE = child("how_did_i_get_here");
 
     /** 树的环带层级；半径区间在 {@link DblScatterLayout} 里定义。 */
     public enum Tier {
@@ -103,13 +113,13 @@ public final class DblAdvancements {
             DIFFERENT_SPYGLASS, DIFFERENT_FLINT_AND_STEEL, DIFFERENT_HOPPER, DIFFERENT_ITEM_DRAIN,
             DIFFERENT_CAMERA, DIFFERENT_WATER_BUCKET, DIFFERENT_BLUE_ICE, DIFFERENT_SAFE_TOTEM,
             DIFFERENT_BLAZE_BURNER, DIFFERENT_CANISTER, DIFFERENT_COPPER_TAP, DIFFERENT_FILTER_FRAME,
-            DIFFERENT_BOWL);
+            DIFFERENT_BOWL, DIFFERENT_BED, DIFFERENT_JUKEBOX, DIFFERENT_HEARTH);
     public static final Set<ResourceLocation> OUTER = setOf(
             BACK_TO_THE_FUTURE, NOPE_WATER, NOPE_COBBLE, CHOOOOOOOO, BAZOOOOKA, TASTY_AND_FLAMMABLE,
             SHES_GORGEOUS, DRINK_DRIVING, PORTABLE, OVERPRESSURE, BOOM_BOOM_BOOM, MY_EARS,
-            LIGHTSABER_COLLECTION);
+            LIGHTSABER_COLLECTION, DONT_TOUCH_MY_CAR, NOT_COOL_MAN, HOW_DID_I_GET_HERE);
 
-    /** 36 个子成就（不含 root），顺序 = 内环 → 中环 → 外环。 */
+    /** 42 个子成就（不含 root），顺序 = 内环 → 中环 → 外环。 */
     public static final Set<ResourceLocation> ALL_CHILDREN = allChildren();
     private static final Map<ResourceLocation, Tier> TIERS = tiers();
 
@@ -161,6 +171,15 @@ public final class DblAdvancements {
             return false;
         }
         return player.getAdvancements().award(holder, criterionKey);
+    }
+
+    /** 玩家的该成就还没有点亮（成就未加载时为 false，调用方据此省掉扫描）。 */
+    public static boolean isPending(ServerPlayer player, @Nullable ResourceLocation advancementId) {
+        if (player == null || advancementId == null) {
+            return false;
+        }
+        AdvancementHolder holder = player.server.getAdvancements().get(advancementId);
+        return holder != null && !player.getAdvancements().getOrStartProgress(holder).isDone();
     }
 
     private static Set<ResourceLocation> setOf(ResourceLocation... ids) {

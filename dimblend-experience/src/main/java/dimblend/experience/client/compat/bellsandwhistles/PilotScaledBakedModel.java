@@ -44,6 +44,8 @@ public final class PilotScaledBakedModel extends BakedModelWrapper<BakedModel> {
 
     private final PilotModelScaleTransform.Pivot pivot;
     private final float scale;
+    /** 排障器的附着朝向：决定 4px 视觉外移的方向（见 {@link PilotModelScaleTransform#OUTWARD_OFFSET}）。 */
+    private final Direction facing;
 
     /** 3 参重载（无 ModelData / RenderType）的结果表；首次用到时整体构建。 */
     private volatile List<List<BakedQuad>> legacySlots;
@@ -51,10 +53,12 @@ public final class PilotScaledBakedModel extends BakedModelWrapper<BakedModel> {
     /** 6 参重载按 RenderType 分表；排障器只有 cutout 一层，实际只会建一张。 */
     private final Map<Object, List<List<BakedQuad>>> slotsByRenderType = new ConcurrentHashMap<>();
 
-    public PilotScaledBakedModel(BakedModel originalModel, float pivotX, float pivotY, float pivotZ, float scale) {
+    public PilotScaledBakedModel(BakedModel originalModel, float pivotX, float pivotY, float pivotZ, float scale,
+            Direction facing) {
         super(originalModel);
         this.pivot = new PilotModelScaleTransform.Pivot(pivotX, pivotY, pivotZ);
         this.scale = scale;
+        this.facing = facing;
     }
 
     /**
@@ -62,10 +66,11 @@ public final class PilotScaledBakedModel extends BakedModelWrapper<BakedModel> {
      * {@code ModelEvent.ModifyBakingResult}）防重复包装：已经是本类实例就原样返回，
      * 否则套一层。重复套会把 1.25 叠成 1.5625，模型直接炸出方块范围。
      */
-    public static BakedModel wrapIfNeeded(BakedModel existing, PilotModelScaleTransform.Pivot pivot, float scale) {
+    public static BakedModel wrapIfNeeded(BakedModel existing, PilotModelScaleTransform.Pivot pivot, float scale,
+            Direction facing) {
         return existing instanceof PilotScaledBakedModel
                 ? existing
-                : new PilotScaledBakedModel(existing, pivot.x(), pivot.y(), pivot.z(), scale);
+                : new PilotScaledBakedModel(existing, pivot.x(), pivot.y(), pivot.z(), scale, facing);
     }
 
     /** 缩放系数（1.25）；留着给诊断输出用，渲染路径不读。 */
@@ -76,6 +81,11 @@ public final class PilotScaledBakedModel extends BakedModelWrapper<BakedModel> {
     /** 缩放基准点（烘焙空间，单位格）。 */
     public PilotModelScaleTransform.Pivot pivot() {
         return this.pivot;
+    }
+
+    /** 附着朝向（4px 视觉外移的方向）。 */
+    public Direction facing() {
+        return this.facing;
     }
 
     /**
@@ -95,8 +105,9 @@ public final class PilotScaledBakedModel extends BakedModelWrapper<BakedModel> {
     public List<BakedQuad> getQuads(@Nullable BlockState state, @Nullable Direction side, RandomSource rand,
             ModelData data, @Nullable RenderType renderType) {
         if (data != null && !data.getProperties().isEmpty()) {
-            return PilotModelScaleTransform.scaleQuads(
-                    this.originalModel.getQuads(state, side, rand, data, renderType), this.pivot, this.scale);
+            return PilotModelScaleTransform.transformQuads(
+                    this.originalModel.getQuads(state, side, rand, data, renderType), this.pivot, this.scale,
+                    this.facing);
         }
         return slotsForRenderType(state, rand, renderType).get(slotIndex(side));
     }
@@ -135,12 +146,13 @@ public final class PilotScaledBakedModel extends BakedModelWrapper<BakedModel> {
                     ? this.originalModel.getQuads(state, side, rand)
                     : this.originalModel.getQuads(state, side, rand, data, renderType);
             slots.set(side.get3DDataValue(),
-                    PilotModelScaleTransform.scaleQuads(quads, this.pivot, this.scale));
+                    PilotModelScaleTransform.transformQuads(quads, this.pivot, this.scale, this.facing));
         }
         List<BakedQuad> unculled = legacy
                 ? this.originalModel.getQuads(state, null, rand)
                 : this.originalModel.getQuads(state, null, rand, data, renderType);
-        slots.set(NULL_SIDE_SLOT, PilotModelScaleTransform.scaleQuads(unculled, this.pivot, this.scale));
+        slots.set(NULL_SIDE_SLOT,
+                PilotModelScaleTransform.transformQuads(unculled, this.pivot, this.scale, this.facing));
         return slots;
     }
 

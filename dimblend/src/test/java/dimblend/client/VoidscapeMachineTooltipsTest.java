@@ -45,7 +45,7 @@ class VoidscapeMachineTooltipsTest {
         JsonObject lang = lang("zh_cn");
         assertEquals("反向结晶", lang.get(EXPECTED.get(machine("liquifier"))).getAsString());
         assertEquals("防护虚空侵蚀", lang.get(EXPECTED.get(machine("defuser"))).getAsString());
-        assertEquals("高效作物催熟", lang.get(EXPECTED.get(machine("germinator"))).getAsString());
+        assertEquals("对世界施与代码层面的\"催熟\"", lang.get(EXPECTED.get(machine("germinator"))).getAsString());
         assertEquals("\"很好的\"虚空水井", lang.get(EXPECTED.get(machine("well"))).getAsString());
         assertEquals("像鸡蛋就行 不要细想", lang.get(EXPECTED.get(machine("coop"))).getAsString());
         assertEquals("…………", lang.get(EXPECTED.get(machine("hatchery"))).getAsString());
@@ -60,7 +60,8 @@ class VoidscapeMachineTooltipsTest {
         JsonObject lang = lang("en_us");
         assertEquals("Reverse crystallization", lang.get(EXPECTED.get(machine("liquifier"))).getAsString());
         assertEquals("Shields against Void corrosion", lang.get(EXPECTED.get(machine("defuser"))).getAsString());
-        assertEquals("High-efficiency crop ripening", lang.get(EXPECTED.get(machine("germinator"))).getAsString());
+        assertEquals("Applies code-level \"ripening\" to the world",
+                lang.get(EXPECTED.get(machine("germinator"))).getAsString());
         assertEquals("A \"perfectly fine\" Void water well", lang.get(EXPECTED.get(machine("well"))).getAsString());
         assertEquals("Looks enough like an egg — don't overthink it",
                 lang.get(EXPECTED.get(machine("coop"))).getAsString());

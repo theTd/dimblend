@@ -1,17 +1,14 @@
 // 内存滑块（UI_SPEC §6.3.4）：MiB 为单位、256 步长，红/琥珀/绿分区与推荐标记
 import { el, icon, fmtMib } from './ui-kit.js';
 
-const GB4 = 4096;
 const GB6 = 6144;
 const GB12 = 12288;
 
 function zones(min, max, rec) {
   const greenStart = Math.max(min, Math.min(GB6, max));
   const greenEnd = Math.max(greenStart, Math.min(max, Math.max(greenStart, Math.min(GB12, rec || GB12))));
-  const redEnd = Math.min(max, Math.max(min, Math.min(GB4, greenStart)));
   const out = [];
-  if (redEnd > min) out.push(['red', min, redEnd]);
-  if (greenStart > redEnd) out.push(['amber', redEnd, greenStart]);
+  if (greenStart > min) out.push(['amber', min, greenStart]);
   if (greenEnd > greenStart) out.push(['green', greenStart, greenEnd]);
   if (max > greenEnd) out.push(['amber', greenEnd, max]);
   return out;
@@ -24,20 +21,21 @@ export function createRamSlider(cfg) {
   const step = Number(heap.step_mib) || 256;
   const rec = heap.recommended_mib;
   const blocked = max < min || rec == null;
-  let value = Math.min(max, Math.max(min, Number(cfg.value != null ? cfg.value : rec || min)));
+  const clamp = (value) => Math.min(Math.max(min, max), Math.max(min, value));
+  let value = clamp(Number(cfg.value ?? rec ?? min));
   let disabled = !!cfg.disabled || blocked;
 
   const readBig = el('span', { class: 'big' });
   const readNote = el('div', { class: 'field-help' });
   const fillBar = el('div', { class: 'slider-fill-bar' });
   const input = el('input', {
-    type: 'range', class: 'slider', min: String(min), max: String(max), step: String(step),
+    type: 'range', class: 'slider', min: String(min), max: String(Math.max(min, max)), step: String(step),
     'aria-label': '给服务器的内存',
   });
   const track = el('div', { class: 'slider-fill-track' });
   const bandRow = el('div', { class: 'slider-bands', 'aria-hidden': 'true' });
   const marker = el('div', { class: 'slider-marker' });
-  const status = el('div', { class: 'slider-status' });
+  const status = el('div', { class: 'slider-status', 'aria-live': 'polite' });
   const useRec = el('button', {
     class: 'btn btn-ghost btn-sm', type: 'button',
     on: { click: () => setValue(rec) },
@@ -56,20 +54,12 @@ export function createRamSlider(cfg) {
     marker,
     status,
     el('div', { class: 'field-help', text: '这是专门留给服务器的内存。不是越大越好——超过推荐值以后，服务器不会更快，反而会挤占电脑自己用的内存。' }),
-    blocked ? renderWarning() : null,
   ]);
-
-  function renderWarning() {
-    return el('div', { class: 'note note-warn' }, [
-      icon('alert-triangle', 'i-sm'),
-      el('span', { text: '这台电脑现在没有足够的内存分给服务器。先关掉一些别的程序，再重新打开这个页面试试。' }),
-    ]);
-  }
 
   function paint() {
     const gb = value / 1024;
-    readBig.textContent = gb.toFixed(1).replace(/\.0$/, '');
-    readBig.nextSibling.textContent = ' GB';
+    readBig.textContent = blocked ? '不可分配' : gb.toFixed(1).replace(/\.0$/, '');
+    readBig.nextSibling.textContent = blocked ? '' : ' GB';
     readNote.textContent = rec != null ? `推荐 ${fmtMib(rec)}` : '';
     const span = Math.max(1, max - min);
     const pct = ((value - min) / span) * 100;
@@ -93,19 +83,34 @@ export function createRamSlider(cfg) {
       marker.appendChild(el('span', { text: `推荐 ${fmtMib(rec)}`, vars: { left: ((rec - min) / span) * 100 + '%' } }));
     }
 
-    let dot; let msg;
-    if (value < GB4) { dot = 'sig-red'; msg = '太少了，整合包可能根本启动不了。'; }
-    else if (value < Math.max(min, Math.min(GB6, max))) { dot = 'sig-amber'; msg = '能跑，但人多或跑远路时可能会卡。'; }
-    else if (value <= (rec || GB12)) { dot = 'sig-green'; msg = '刚刚好。'; }
-    else { dot = 'sig-amber'; msg = '给太多了，电脑本身会变卡，服务器也不会更快。'; }
     status.textContent = '';
-    status.appendChild(el('span', { class: 'sig ' + dot }));
-    status.appendChild(el('span', { text: msg }));
+    if (blocked) {
+      status.appendChild(el('div', { class: 'note note-warn' }, [
+        icon('alert-triangle', 'i-sm'),
+        el('span', { text: '这台电脑最多可分配 ' + fmtMib(max) + '。开服至少需要 4096 MiB，请增加主机内存或换一台电脑。' }),
+      ]));
+      return;
+    }
+    const warnings = [];
+    if (value < GB6) warnings.push('分给服务器的内存低于 6 GB，整合包可能较吃紧。建议关闭多余程序，或换一台可分配 6–8 GB 内存的电脑。');
+    if (value > heap.available_allowance_mib) warnings.push('当前可用内存偏低，请在启动服务器前关闭多余程序。');
+    if (warnings.length) {
+      status.appendChild(el('div', { class: 'note note-warn' }, [
+        icon('alert-triangle', 'i-sm'),
+        el('span', { text: warnings.join(' ') }),
+      ]));
+    } else if (value <= rec) {
+      status.appendChild(el('span', { class: 'sig sig-green' }));
+      status.appendChild(el('span', { text: '内存分配在推荐范围内。' }));
+    } else {
+      status.appendChild(el('span', { class: 'sig sig-amber' }));
+      status.appendChild(el('span', { text: '当前分配高于推荐值，会减少电脑可用内存。' }));
+    }
   }
 
   function setValue(next) {
     if (disabled) return;
-    value = Math.min(max, Math.max(min, Math.round(next / step) * step));
+    value = clamp(Math.round(next / step) * step);
     paint();
     if (cfg.onChange) cfg.onChange(value);
   }
@@ -125,8 +130,8 @@ export function createRamSlider(cfg) {
 
   return {
     node: root,
-    getValue: () => value,
-    setValue: (v) => { value = Math.min(max, Math.max(min, v)); paint(); },
+    getValue: () => blocked ? null : value,
+    setValue: (v) => { value = clamp(v); paint(); },
     setDisabled: (v) => {
       disabled = !!v || blocked;
       input.disabled = disabled;

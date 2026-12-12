@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use rfd::{FileDialog, MessageDialog, MessageLevel};
+use rfd::{FileDialog, MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 use serde::Serialize;
 use tauri::{
     AppHandle, DragDropEvent, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder,
@@ -15,21 +15,25 @@ use tauri::{
     webview::NewWindowResponse,
 };
 use tokio::{
-    sync::{mpsc, oneshot, watch},
+    sync::{OwnedMutexGuard, mpsc, oneshot, watch},
     task::JoinSet,
 };
 use traintripworld_server_launcher::{
     app::{AppOptions, AppState, NativePicker},
     core::{
         AppError, AppResult, DataDirLock, DataPaths, ImportMode, ImportSource, LauncherConfig,
-        PickKind, PlanRequest, Seq, config::WebConfig,
+        PickKind, PlanRequest, Seq, ServerPhase, config::WebConfig, paths::default_data_dir,
     },
     web::{
         Auth, SessionId, WebBackend, WebEndpoint, WebState,
         headless::{Cli, IpcListener, IpcReply, IpcRequest, ShutdownSignal, forward_ipc},
         socket_transport::{RpcRequest, RpcResponse, SocketClient, SocketTransport},
         tray_state::{RunningStatus, TrayState},
-        tray_win::{launch_browser_url, open_log_dir, windows_ui_path},
+        tray_win::{
+            GIB, PICKER_WARN_BYTES, acquire_launcher_instance, fixed_drives, launch_browser_url,
+            open_folder, open_log_dir, resolve_launcher_location, save_launcher_location,
+            validate_selected_location, windows_ui_path,
+        },
     },
 };
 use uuid::Uuid;
@@ -77,6 +81,7 @@ struct Desktop {
     live: Mutex<Option<Live>>,
     imports: Mutex<Vec<ForwardedImport>>,
     subscription: Mutex<Option<(u32, oneshot::Sender<()>)>>,
+    relocation: Mutex<Option<(OwnedMutexGuard<()>, DataDirLock)>>,
 }
 
 impl Desktop {
@@ -95,6 +100,7 @@ struct Tray {
     retry: MenuItem<tauri::Wry>,
     open: MenuItem<tauri::Wry>,
     logs: MenuItem<tauri::Wry>,
+    relocate: MenuItem<tauri::Wry>,
     quit: MenuItem<tauri::Wry>,
 }
 
@@ -119,15 +125,35 @@ impl Tray {
         let _ = self.retry.set_enabled(retry);
         let _ = self.open.set_enabled(available);
         let _ = self.logs.set_enabled(has_logs);
+        let _ = self.relocate.set_enabled(available && !quitting);
         let _ = self.quit.set_enabled(!quitting);
     }
 }
 
 pub fn run(cli: Result<Cli, String>) -> AppResult<()> {
+    let Some(instance) = acquire_launcher_instance()? else {
+        let forwarded = cli.as_ref().ok().is_some_and(|cli| {
+            resolve_launcher_location(cli.data_dir.as_deref())
+                .ok()
+                .flatten()
+                .and_then(|path| DataPaths::new(path).ok())
+                .is_some_and(|paths| contact_existing(cli, &paths).is_ok())
+        });
+        if !forwarded {
+            desktop_notice(
+                "已有 TrainTripWorld 开服器正在运行，请从系统托盘打开。".into(),
+                MessageLevel::Info,
+            );
+        }
+        return Ok(());
+    };
     let first = match cli.as_ref().map(preflight) {
         Ok(Ok(None)) => return Ok(()),
-        Ok(Ok(Some(locked))) => Some(Ok(locked)),
-        Ok(Err(error)) => Some(Err(error)),
+        Ok(Ok(Some(locked))) => Some(locked),
+        Ok(Err(error)) => {
+            desktop_notice(error.message_zh.clone(), MessageLevel::Error);
+            return Err(error);
+        }
         Err(_) => None,
     };
 
@@ -162,10 +188,8 @@ pub fn run(cli: Result<Cli, String>) -> AppResult<()> {
             _ => {}
         })
         .setup(move |app| {
-            if let Ok(cli) = &cli
-                && let Ok(paths) = DataPaths::from_override(cli.data_dir.as_deref())
-            {
-                *lock(&app.state::<Desktop>().logs) = Some(paths.logs);
+            if let Some((paths, _)) = &first {
+                *lock(&app.state::<Desktop>().logs) = Some(paths.logs.clone());
             }
             let (retries, retry_rx) = mpsc::channel(1);
             let (quit, quit_rx) = watch::channel(false);
@@ -215,6 +239,18 @@ pub fn run(cli: Result<Cli, String>) -> AppResult<()> {
     });
     finish_backend(&desktop);
     drop(session_end);
+    let relaunch = lock(&desktop.relocation).take().is_some();
+    drop(instance);
+    if relaunch {
+        std::process::Command::new(std::env::current_exe()?)
+            .env_remove("TTW_SERVER_DATA_DIR")
+            .spawn()
+            .map_err(|error| {
+                let error = desktop_error("位置已保存，但无法重新打开开服器", error);
+                desktop_notice(error.message_zh.clone(), MessageLevel::Error);
+                error
+            })?;
+    }
     Ok(())
 }
 
@@ -303,7 +339,17 @@ fn finish_backend(desktop: &Desktop) {
 }
 
 fn preflight(cli: &Cli) -> AppResult<Option<LockedPaths>> {
-    let paths = DataPaths::from_override(cli.data_dir.as_deref())?;
+    let paths = match resolve_launcher_location(cli.data_dir.as_deref())? {
+        Some(path) => DataPaths::new(path)?,
+        None => {
+            let import = initial_import_path(cli)?;
+            let Some((paths, data_lock)) = choose_first_location(import.as_deref())? else {
+                return Ok(None);
+            };
+            save_launcher_location(&paths.root)?;
+            return Ok(Some((paths, data_lock)));
+        }
+    };
     match DataDirLock::acquire(&paths) {
         Ok(data_lock) => Ok(Some((paths, data_lock))),
         Err(error) if error.code == "STATE_CONFLICT" => {
@@ -314,6 +360,169 @@ fn preflight(cli: &Cli) -> AppResult<Option<LockedPaths>> {
         }
         Err(error) => Err(error),
     }
+}
+
+fn choose_first_location(import_source: Option<&Path>) -> AppResult<Option<LockedPaths>> {
+    let drives = fixed_drives()?;
+    let recommended = match drives
+        .iter()
+        .filter(|drive| drive.root != Path::new("C:\\"))
+        .filter(|drive| drive.available.is_some())
+        .max_by_key(|drive| drive.available)
+    {
+        Some(drive) => drive.root.join("TrainTripWorldServer"),
+        None => default_data_dir()?,
+    };
+    let drives_text = drives
+        .iter()
+        .map(|drive| match (drive.available, drive.total) {
+            (Some(free), Some(total)) => format!(
+                "{} 可用 {:.1} / {:.1} GiB",
+                drive.root.display(),
+                free as f64 / GIB as f64,
+                total as f64 / GIB as f64
+            ),
+            _ => format!("{} 无法读取容量", drive.root.display()),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let legacy = default_data_dir()?;
+    let legacy_hint = if legacy.join("launcher.toml").is_file() && legacy != recommended {
+        format!("\n\n如果要继续旧安装，请选择原目录：{}", legacy.display())
+    } else {
+        String::new()
+    };
+    loop {
+        const USE: &str = "使用推荐位置";
+        const PICK: &str = "选择其他文件夹";
+        let answer = MessageDialog::new().set_title("选择开服器数据目录")
+            .set_description(format!(
+                "请选择专用文件夹。建议使用非 C 盘，至少预留 5 GiB 可用空间。\n\n{}\n\n推荐位置：{}{legacy_hint}",
+                drives_text, recommended.display(),
+            ))
+            .set_buttons(MessageButtons::YesNoCancelCustom(USE.into(), PICK.into(), "退出".into()))
+            .show();
+        let selected = match answer {
+            MessageDialogResult::Yes => accept_location(&recommended, import_source, None),
+            MessageDialogResult::No => pick_location(import_source, None),
+            MessageDialogResult::Custom(choice) if choice == USE => {
+                accept_location(&recommended, import_source, None)
+            }
+            MessageDialogResult::Custom(choice) if choice == PICK => {
+                pick_location(import_source, None)
+            }
+            _ => return Ok(None),
+        };
+        if selected.is_some() {
+            return Ok(selected);
+        }
+    }
+}
+
+fn pick_location(import_source: Option<&Path>, old: Option<&DataPaths>) -> Option<LockedPaths> {
+    loop {
+        let mut dialog = FileDialog::new().set_title("选择开服器数据目录");
+        if let Some(old) = old {
+            dialog = dialog.set_directory(windows_ui_path(&old.root));
+        }
+        let picked = dialog.pick_folder()?;
+        if let Some(paths) = accept_location(&picked, import_source, old) {
+            return Some(paths);
+        }
+    }
+}
+
+fn accept_location(
+    path: &Path,
+    import_source: Option<&Path>,
+    old: Option<&DataPaths>,
+) -> Option<LockedPaths> {
+    let result = validate_selected_location(path, import_source).and_then(|(paths, free)| {
+        if let Some(old) = old {
+            old.ensure_import_disjoint(path)
+                .map_err(|_| AppError::new("INVALID_PATH", "新数据目录须与当前目录完全分开"))?;
+        }
+        Ok((paths, free))
+    });
+    match result {
+        Ok((paths, free)) => {
+            if free < PICKER_WARN_BYTES && MessageDialog::new()
+                .set_title(TITLE).set_level(MessageLevel::Warning)
+                .set_description(format!("所选磁盘只剩 {:.1} GiB，建议至少保留 8 GiB 给运行环境、存档和备份。仍使用此位置？", free as f64 / GIB as f64))
+                .set_buttons(MessageButtons::YesNo).show() != MessageDialogResult::Yes
+            {
+                return None;
+            }
+            match DataDirLock::acquire(&paths) {
+                Ok(data_lock) => Some((paths, data_lock)),
+                Err(error) => {
+                    desktop_notice(
+                        format!("无法使用所选文件夹。{}", error.message_zh),
+                        MessageLevel::Error,
+                    );
+                    None
+                }
+            }
+        }
+        Err(error) => {
+            desktop_notice(error.message_zh, MessageLevel::Error);
+            None
+        }
+    }
+}
+
+fn relocate_data_dir(handle: &AppHandle, quit: &watch::Sender<bool>) -> AppResult<()> {
+    let desktop = handle.state::<Desktop>();
+    let live = desktop.live()?;
+    let operation = live.app.supervisor().operation_lock();
+    let guard = operation.try_lock_owned().map_err(|_| {
+        AppError::new(
+            "STATE_CONFLICT",
+            "请先停服，并等待正在进行的作业完成，再更换数据目录",
+        )
+    })?;
+    let state = live.app.supervisor().state();
+    if !matches!(
+        state.phase,
+        ServerPhase::Unconfigured | ServerPhase::Stopped | ServerPhase::CrashLocked
+    ) {
+        return Err(AppError::new(
+            "STATE_CONFLICT",
+            "请先停止服务器，再更换数据目录",
+        ));
+    }
+    let old = &live.paths;
+    let has_world = old.server.join("world").try_exists()?;
+    if LauncherConfig::load(&old.config)?.setup_complete || has_world {
+        const OPEN: &str = "打开旧目录";
+        const SWITCH: &str = "选择新目录并重启";
+        let old_path = windows_ui_path(&old.root);
+        let answer = MessageDialog::new().set_title("手动搬迁服务器")
+            .set_description(format!(
+                "原目录：{}\n\n开服器会保留旧目录。若要继续原来的服务器，请先打开旧目录，把 server（含 world）、runtime/jre21、backups、launcher.toml 和 managed-manifest.json 复制到新目录，再回来选择新目录。切换后可在设置中重新检测 Java。也可以直接选空目录开始新的服务器。",
+                old_path.display(),
+            ))
+            .set_buttons(MessageButtons::YesNoCancelCustom(OPEN.into(), SWITCH.into(), "取消".into()))
+            .show();
+        match answer {
+            MessageDialogResult::Yes => return open_folder(&old_path),
+            MessageDialogResult::Custom(choice) if choice == OPEN => return open_folder(&old_path),
+            MessageDialogResult::No => {}
+            MessageDialogResult::Custom(choice) if choice == SWITCH => {}
+            _ => return Ok(()),
+        }
+    }
+    let Some((new, new_lock)) = pick_location(None, Some(old)) else {
+        return Ok(());
+    };
+    if *quit.borrow() {
+        return Ok(());
+    }
+    let mut relocation = lock(&desktop.relocation);
+    save_launcher_location(&new.root)?;
+    *relocation = Some((guard, new_lock));
+    let _ = quit.send(true);
+    Ok(())
 }
 
 fn contact_existing(cli: &Cli, paths: &DataPaths) -> AppResult<()> {
@@ -366,12 +575,13 @@ fn create_tray(
     let details = MenuItem::with_id(app, "details", "查看状态与异常详情", true, None::<&str>)?;
     let retry = MenuItem::with_id(app, "retry", "重试启动", false, None::<&str>)?;
     let logs = MenuItem::with_id(app, "logs", "打开日志目录", false, None::<&str>)?;
+    let relocate = MenuItem::with_id(app, "relocate", "更换数据目录…", false, None::<&str>)?;
     let exit = MenuItem::with_id(app, "exit", "退出启动器", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(
         app,
         &[
-            &status, &detail, &separator, &open, &details, &retry, &logs, &exit,
+            &status, &detail, &separator, &open, &details, &retry, &logs, &relocate, &exit,
         ],
     )?;
     let icon = match app.default_window_icon() {
@@ -396,6 +606,15 @@ fn create_tray(
                 {
                     show_message(error.message_zh, MessageLevel::Error);
                 }
+            }
+            "relocate" => {
+                let handle = handle.clone();
+                let quit = quit.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    if let Err(error) = relocate_data_dir(&handle, &quit) {
+                        desktop_notice(error.message_zh, MessageLevel::Error);
+                    }
+                });
             }
             "exit" => {
                 let _ = quit.send(true);
@@ -424,6 +643,7 @@ fn create_tray(
         retry,
         open,
         logs,
+        relocate,
         quit: exit,
     })
 }
@@ -443,14 +663,42 @@ fn desktop_notice(text: String, level: MessageLevel) {
 fn show_details(handle: &AppHandle) {
     let desktop = handle.state::<Desktop>();
     let logs = lock(&desktop.logs).clone();
-    let state = lock(&desktop.tray);
-    let mut detail = state.details(logs.as_deref());
+    let (mut detail, failed) = {
+        let state = lock(&desktop.tray);
+        (
+            state.details(logs.as_deref()),
+            matches!(*state, TrayState::Error(_)),
+        )
+    };
+    if let Some(root) = logs.as_deref().and_then(Path::parent) {
+        detail.push_str(&format!("\n数据目录：{}", windows_ui_path(root).display()));
+    }
+    if let Ok(live) = desktop.live() {
+        match live.app.java_status() {
+            Ok(java) => {
+                let version = java
+                    .major
+                    .map_or_else(|| "尚未检测到版本".into(), |major| format!("版本 {major}"));
+                let path = java.path.as_deref().map(windows_ui_path);
+                let status = match java.usable {
+                    Some(true) => "（检测通过）",
+                    Some(false) => "（检测未通过）",
+                    None => "",
+                };
+                detail.push_str(&format!("\nJava：{version}{status}"));
+                if let Some(path) = path {
+                    detail.push_str(&format!("\nJava 路径：{}", path.display()));
+                }
+            }
+            Err(_) => detail.push_str("\nJava：配置无法读取"),
+        }
+    }
     if let Some(warning) = lock(&desktop.log_warning).as_deref() {
         detail.push_str(&format!("\n日志警告：{warning}"));
     }
     show_message(
         detail,
-        if matches!(*state, TrayState::Error(_)) {
+        if failed {
             MessageLevel::Error
         } else {
             MessageLevel::Info
@@ -510,7 +758,7 @@ fn create_window(handle: &AppHandle, data_dir: PathBuf) -> AppResult<()> {
 async fn run_worker(
     handle: AppHandle,
     cli: Result<Cli, String>,
-    mut first: Option<AppResult<LockedPaths>>,
+    mut first: Option<LockedPaths>,
     mut retry: mpsc::Receiver<()>,
     mut quit: watch::Receiver<bool>,
 ) {
@@ -529,7 +777,7 @@ async fn run_worker(
                 .map_err(|detail| AppError::new("INVALID_SETTINGS", detail.clone()))?;
             if live.is_none() {
                 let locked = match first.take() {
-                    Some(result) => result?,
+                    Some(locked) => locked,
                     None => tokio::task::block_in_place(|| preflight(cli))?.ok_or_else(|| {
                         AppError::new("STATE_CONFLICT", "已有启动器接收了请求，请使用已有窗口")
                     })?,

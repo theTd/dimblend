@@ -70,7 +70,8 @@ public final class BellsAndWhistlesPilotModelInstaller {
                     continue;
                 }
                 BakedModel scaled = PilotScaledBakedModel.wrapIfNeeded(
-                        existing, PilotModelScaleTransform.pivotFor(facing), PilotModelScaleTransform.SCALE);
+                        existing, PilotModelScaleTransform.pivotFor(facing), PilotModelScaleTransform.SCALE,
+                        facing);
                 if (scaled != existing) {
                     models.put(key, scaled);
                     wrapped++;
