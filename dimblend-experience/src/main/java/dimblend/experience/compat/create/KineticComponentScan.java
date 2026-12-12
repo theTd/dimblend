@@ -35,6 +35,12 @@ import java.util.function.Predicate;
  * 静置时语义取决于源方向/转速，保守视为隔断——一旦转起来有了源，就按 Create 实际倍率判，
  * 起转本身会经 {@code handleAdded} 触发复扫，不会漏成永久绕过。</p>
  *
+ * <p>{@link #scanComponent} 是同一次广搜同时收两类节点的版本（F2 物理转向架互斥）：
+ * 一次 BFS 既收集所有 {@code match}（要拆的引擎），也记录分量内是否出现 {@code forbidden}
+ * （物理转向架）。<b>不许在碰到 forbidden 时提前结束 BFS</b>——同一分量里可能还有别的老引擎，
+ * 整网都要拆。{@code forbidden} 只按节点自身状态判，不因它是隔断点（通电离合器）而跳过，
+ * 但隔断点后面的节点本来就不在这个分量里（见上段）。</p>
+ *
  * <p>签名只用原版类型：调用方 {@code PortableEngineExclusivity} 是常驻事件订阅者，
  * Create 缺席时不得在其反射扫描中碰到 Create 类型；本类只在 Create 在场时被调用。</p>
  */
@@ -44,26 +50,53 @@ public final class KineticComponentScan {
     }
 
     /**
+     * 一次广搜的结果：分量内所有命中 {@code match} 的方块位置，以及分量内是否出现过
+     * {@code forbidden}。{@code matched} 是本次扫描的稳定快照（不可变副本）。
+     */
+    public record ScanResult(List<BlockPos> matched, boolean hasForbidden) {
+    }
+
+    /**
      * 从 {@code start} 出发广搜其所在动力连通分量，返回分量内满足 {@code match} 的方块位置
      * （含起点自身）。{@code visited} 由调用方跨多次调用共享以避免同一分量重复扫描；
      * 起点已在 {@code visited} 中、未加载或不是动力 BE 时返回空表。
+     *
+     * <p>等价于 {@code scanComponent(level, start, visited, match, state -> false).matched()}，
+     * 保留给只关心引擎位置的老调用方。</p>
      */
     public static List<BlockPos> collectMatching(ServerLevel level, BlockPos start, Set<BlockPos> visited,
                                                  Predicate<BlockState> match) {
+        return scanComponent(level, start, visited, match, state -> false).matched();
+    }
+
+    /**
+     * 同 {@link #collectMatching}，但同时标记分量内是否出现 {@code forbidden}（F2：物理转向架）。
+     * 一次 BFS 走完整个分量：不因碰到 {@code forbidden} 提前收工，{@code matched} 始终是
+     * 分量内全部命中项。
+     */
+    public static ScanResult scanComponent(ServerLevel level, BlockPos start, Set<BlockPos> visited,
+                                           Predicate<BlockState> match, Predicate<BlockState> forbidden) {
         List<BlockPos> matched = new ArrayList<>();
         if (visited.contains(start) || !level.isLoaded(start)) {
-            return matched;
+            return new ScanResult(List.of(), false);
         }
         if (!(level.getBlockEntity(start) instanceof KineticBlockEntity origin)) {
-            return matched;
+            return new ScanResult(List.of(), false);
         }
         visited.add(origin.getBlockPos());
+        boolean hasForbidden = false;
         ArrayDeque<KineticBlockEntity> queue = new ArrayDeque<>();
         queue.add(origin);
         while (!queue.isEmpty()) {
             KineticBlockEntity current = queue.poll();
-            if (match.test(current.getBlockState())) {
-                matched.add(current.getBlockPos());
+            BlockState state = current.getBlockState();
+            if (match.test(state)) {
+                // BE 的 worldPosition 理论上已是不可变实例，这里仍钉成 immutable 副本：
+                // 调用方会把结果留着跨 tick 用（victims 列表直接进拆除循环）
+                matched.add(current.getBlockPos().immutable());
+            }
+            if (forbidden.test(state)) {
+                hasForbidden = true;
             }
             if (isIdleSeparator(current)) {
                 continue; // 可从任一侧到达，但不经它把两侧连成一片
@@ -78,7 +111,7 @@ public final class KineticComponentScan {
                 }
             }
         }
-        return matched;
+        return new ScanResult(List.copyOf(matched), hasForbidden);
     }
 
     /** 同 Create 私有 {@code findConnectedNeighbour}，多一道已加载守卫。 */

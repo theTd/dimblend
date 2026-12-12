@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 import com.simibubi.create.content.equipment.goggles.GogglesItem;
+import dimblend.experience.compat.curios.CreativeNvgIds;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -17,6 +18,10 @@ import net.neoforged.neoforge.items.IItemHandler;
  * 让 Create 的「工程师护目镜」视窗（{@code GogglesItem#isWearingGoggles}）把玩家戴着
  * hardcore_nvg 的夜视仪也算进去：无论夜视开关是否开启、电量是否耗尽，只要夜视仪在头盔槽或
  * Curios 任意饰品槽中，即可全天候启用工程师护目镜全部佩戴功能。
+ *
+ * <p>本模组的 {@code dimblend_experience:creative_white_nvg} 与真品同权：它落在自己的命名空间，
+ * 光靠 {@code hardcore_nvg} 命名空间判定认不出来，因此在 {@code isNvg} 里按注册名补一条
+ * （{@code CreativeNvgIds.isCreativeWhiteNvgId}，零第三方类型引用）。</p>
  *
  * <p>注册方式是 Create 官方的 {@code GogglesItem.addIsWearingPredicate(Predicate)}，
  * 与护目镜本身的判定并列，不做任何替换或覆盖。</p>
@@ -66,7 +71,8 @@ public final class NvgGogglesCompat {
             return false;
         }
         ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
-        return NVG_NAMESPACE.equals(id.getNamespace());
+        // hardcore_nvg 的 8 色按命名空间收；本模组的创造模式白色夜视仪在别的命名空间，按 ID 补一条。
+        return NVG_NAMESPACE.equals(id.getNamespace()) || CreativeNvgIds.isCreativeWhiteNvgId(id);
     }
 
     private static boolean isNvgInCurios(Player player) {

@@ -940,19 +940,142 @@ public final class BatchWaterCompatGameTests {
         return WaterPurity.addPurity(new ItemStack(Items.WATER_BUCKET), 0);
     }
 
+    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 60)
+    public static void creativeFluidVesselSetsAndClearsFromBuckets(GameTestHelper helper) {
+        helper.setBlock(MID, block("create_connected:creative_fluid_vessel"));
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(MID);
+        var player = helper.makeMockPlayer(GameType.SURVIVAL);
+        helper.runAfterDelay(2, () -> {
+            var vessel = level.getCapability(Capabilities.FluidHandler.BLOCK, pos, null);
+            helper.assertTrue(vessel != null && vessel.getFluidInTank(0).isEmpty(),
+                    "the creative fluid vessel must start empty");
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.LAVA_BUCKET));
+            helper.useBlock(MID, player);
+            vessel = level.getCapability(Capabilities.FluidHandler.BLOCK, pos, null);
+            helper.assertTrue(vessel != null && vessel.getFluidInTank(0).is(Fluids.LAVA),
+                    "a full bucket must configure the creative fluid vessel, got "
+                            + (vessel == null ? "no capability" : vessel.getFluidInTank(0)));
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.BUCKET));
+            helper.useBlock(MID, player);
+            vessel = level.getCapability(Capabilities.FluidHandler.BLOCK, pos, null);
+            helper.assertTrue(vessel != null && vessel.getFluidInTank(0).isEmpty(),
+                    "an empty bucket must clear the creative fluid vessel, got "
+                            + (vessel == null ? "no capability" : vessel.getFluidInTank(0)));
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 60)
+    public static void vesselHatchAcceptsDirtyWater(GameTestHelper helper) {
+        if (!ModList.get().isLoaded("create_dragons_plus")) {
+            helper.succeed();
+            return;
+        }
+        var level = helper.getLevel();
+        var player = helper.makeMockPlayer(GameType.SURVIVAL);
+        var pos = helper.absolutePos(MID);
+        var target = MID.relative(Direction.EAST);
+        var tankPos = helper.absolutePos(target);
+        var hatch = block(WaterRules.FLUID_HATCH.toString()).defaultBlockState()
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST);
+        helper.setBlock(target, block("create_connected:fluid_vessel"));
+        helper.setBlock(MID, hatch);
+        helper.runAfterDelay(2, () -> {
+            player.setItemInHand(InteractionHand.MAIN_HAND, dirtyWaterBucket());
+            var event = waterClick(player, pos);
+            WaterInteractionEvents.useBlock(event);
+            helper.assertTrue(!event.isCanceled(), "a fluid vessel is a valid hatch destination");
+            helper.useBlock(MID, player, event.getHitVec());
+            var vessel = level.getCapability(Capabilities.FluidHandler.BLOCK, tankPos, Direction.WEST);
+            helper.assertTrue(vessel != null && vessel.getFluidInTank(0).getAmount() == 1000
+                            && WaterFluids.dirty(vessel.getFluidInTank(0))
+                            && player.getMainHandItem().is(Items.BUCKET),
+                    "the hatch must deposit dirty water into the vessel with purity intact: held="
+                            + player.getMainHandItem() + ", vessel="
+                            + (vessel == null ? "no capability" : vessel.getFluidInTank(0)));
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 60)
+    public static void vesselHatchPreservesCleanWater(GameTestHelper helper) {
+        if (!ModList.get().isLoaded("create_dragons_plus")) {
+            helper.succeed();
+            return;
+        }
+        var level = helper.getLevel();
+        var player = helper.makeMockPlayer(GameType.SURVIVAL);
+        var pos = helper.absolutePos(MID);
+        var target = MID.relative(Direction.EAST);
+        var tankPos = helper.absolutePos(target);
+        var hatch = block(WaterRules.FLUID_HATCH.toString()).defaultBlockState()
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST);
+        helper.setBlock(target, block("create_connected:fluid_vessel"));
+        helper.setBlock(MID, hatch);
+        helper.runAfterDelay(2, () -> {
+            var vessel = level.getCapability(Capabilities.FluidHandler.BLOCK, tankPos, Direction.WEST);
+            helper.assertTrue(vessel != null && vessel.fill(water(2, 1000), FluidAction.EXECUTE) == 1000,
+                    "the fixture must put clean water in the vessel");
+            helper.assertTrue(WaterFluids.purity(vessel.getFluidInTank(0)) == 2,
+                    "the fixture's clean water must have purity 2 before opening the hatch");
+            player.setItemInHand(InteractionHand.MAIN_HAND, dirtyWaterBucket());
+            var event = waterClick(player, pos);
+            helper.useBlock(MID, player, event.getHitVec());
+            helper.assertTrue(player.getMainHandItem().is(Items.WATER_BUCKET)
+                            && vessel.getFluidInTank(0).getAmount() == 1000
+                            && WaterFluids.purity(vessel.getFluidInTank(0)) == 2,
+                    "the hatch must preserve the clean vessel and the dirty bucket when the fluids do not match: held="
+                            + player.getMainHandItem() + ", vessel=" + vessel.getFluidInTank(0)
+                            + ", purity=" + WaterFluids.purity(vessel.getFluidInTank(0)));
+            helper.succeed();
+        });
+    }
+
     @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
-    public static void dirtyTankCannotDrainThroughEitherCapabilityOverload(GameTestHelper helper) {
+    public static void dirtyTankDrainsThroughBothCapabilityOverloads(GameTestHelper helper) {
         helper.setBlock(MID, AllBlocks.FLUID_TANK.get());
+        assertDirtyDrainWorks(helper, "the copper tank");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 60)
+    public static void dirtyVesselDrainsThroughBothCapabilityOverloads(GameTestHelper helper) {
+        helper.setBlock(MID, block("create_connected:fluid_vessel"));
+        helper.runAfterDelay(2, () -> {
+            assertDirtyDrainWorks(helper, "the fluid vessel");
+            helper.succeed();
+        });
+    }
+
+    private static void assertDirtyDrainWorks(GameTestHelper helper, String label) {
         IFluidHandler tank = helper.getLevel().getCapability(Capabilities.FluidHandler.BLOCK, helper.absolutePos(MID), Direction.DOWN);
-        helper.assertTrue(tank != null, "the copper tank must expose its fluid capability");
-        FluidStack dirty = new FluidStack(Fluids.WATER, 200);
-        helper.assertTrue(tank.fill(dirty, FluidAction.EXECUTE) == 200, "the copper tank accepts raw water");
+        helper.assertTrue(tank != null && tank.getTanks() > 0, label + " must expose its fluid capability");
+        FluidStack dirty = water(0, 200);
+        helper.assertTrue(tank.fill(dirty, FluidAction.EXECUTE) == 200, label + " must accept dirty water");
         for (FluidAction action : FluidAction.values()) {
-            helper.assertTrue(tank.drain(50, action).isEmpty(), "raw water must fail amount-based drain under " + action);
-            helper.assertTrue(tank.drain(dirty.copyWithAmount(50), action).isEmpty(),
+            helper.assertTrue(tank.drain(50, action).getAmount() == 50,
+                    label + " must hand dirty water to pipes under " + action);
+            helper.assertTrue(tank.drain(dirty.copyWithAmount(50), action).getAmount() == 50,
+                    label + " must hand dirty water to pipes by resource under " + action);
+        }
+        helper.assertTrue(tank.getFluidInTank(0).getAmount() == 100,
+                label + " must keep exactly the water the drains did not take, got " + tank.getFluidInTank(0));
+    }
+
+    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
+    public static void forbiddenStorageStillBlocksBothCapabilityOverloads(GameTestHelper helper) {
+        helper.setBlock(MID, block("fluid:copper_sink"));
+        IFluidHandler sink = helper.getLevel().getCapability(Capabilities.FluidHandler.BLOCK, helper.absolutePos(MID), Direction.DOWN);
+        helper.assertTrue(sink != null, "the copper sink must expose its fluid capability");
+        FluidStack dirty = water(0, 200);
+        helper.assertTrue(sink.fill(dirty, FluidAction.EXECUTE) == 200, "the fixture must get raw water into the sink");
+        for (FluidAction action : FluidAction.values()) {
+            helper.assertTrue(sink.drain(50, action).isEmpty(), "raw water must fail amount-based drain under " + action);
+            helper.assertTrue(sink.drain(dirty.copyWithAmount(50), action).isEmpty(),
                     "raw water must fail resource-based drain under " + action);
         }
-        helper.assertTrue(tank.getFluidInTank(0).getAmount() == 200, "failed drains must preserve all stored water");
+        helper.assertTrue(sink.getFluidInTank(0).getAmount() == 200, "failed drains must preserve all stored water");
         helper.succeed();
     }
 

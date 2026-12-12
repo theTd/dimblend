@@ -30,7 +30,20 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(RotationPropagator.class)
 public abstract class PortableEngineAttachMixin {
 
-    @Inject(method = "handleAdded", at = @At("HEAD"), remap = false)
+    /**
+     * 描述符钉死成 JVM 全签名（Create 6.0.10 jar {@code javap} 核实：
+     * {@code handleAdded(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;
+     * Lcom/simibubi/create/content/kinetics/base/KineticBlockEntity;)V}，该目标类里只此一个
+     * {@code handleAdded}）。只写方法名同样能命中，但 Create 换版加重载时会静默错配；
+     * 配合 {@code require = 1, allow = 1} 让“一个都没挂上”和“挂了不止一个”都在启动期炸出来。
+     */
+    @Inject(
+            method = "handleAdded(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;"
+                    + "Lcom/simibubi/create/content/kinetics/base/KineticBlockEntity;)V",
+            at = @At("HEAD"),
+            require = 1,
+            allow = 1,
+            remap = false)
     private static void dimblend$onKineticAttached(Level world, BlockPos pos, KineticBlockEntity addedTE,
                                                    CallbackInfo ci) {
         PortableEngineExclusivity.onKineticAttached(world, pos, addedTE.getBlockState());

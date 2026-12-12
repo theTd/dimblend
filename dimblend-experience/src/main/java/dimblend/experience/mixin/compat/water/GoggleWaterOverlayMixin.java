@@ -10,6 +10,7 @@ import com.simibubi.create.content.fluids.FluidTransportBehaviour;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import dev.minhnh.yetanotherthirst.core.purity.WaterPurity;
 import dimblend.experience.compat.water.FilterWaterStatus;
+import dimblend.experience.compat.water.FireHoseWaterStatus;
 import dimblend.experience.compat.water.PipeWaterStatus;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
@@ -30,6 +31,10 @@ public abstract class GoggleWaterOverlayMixin {
         if (provider instanceof FilterWaterStatus filter && filter.dimblend$isSaturated()) {
             tooltip.add(Component.literal("    ").append(Component.translatable("tooltip.dimblend_experience.filter_saturated")));
             return true;
+        }
+        // 消防水带用 FireHoseGogglesWaterMixin 的专用文案，通用管线状态不要再叠一行。
+        if (provider instanceof FireHoseWaterStatus) {
+            return shown;
         }
         if (provider instanceof SmartBlockEntity block
                 && block.getBehaviour(FluidTransportBehaviour.TYPE) instanceof PipeWaterStatus pipe) {

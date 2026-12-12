@@ -56,7 +56,7 @@ public abstract class FluidHatchWaterMixin {
             Operation<Integer> original, @Local(argsOnly = true) Player player, @Local(argsOnly = true) BlockEntity target) {
         // YAT blends water across purities. Stop the hatch's initial simulation before it can consume the bucket.
         if (WaterFluids.dirty(incoming) && !player.hasInfiniteMaterials()
-                && WaterRules.COPPER_TANK.equals(WaterFluids.blockId(target.getBlockState()))) {
+                && WaterRules.preservesCleanTankAtHatch(WaterFluids.blockId(target.getBlockState()))) {
             FluidStack stored = tank.getFluidInTank(0);
             if (stored.is(Fluids.WATER) && !WaterFluids.dirty(stored)) {
                 return 0;

@@ -478,6 +478,10 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".compat.sable.CreateGeneratorPlacementBanMixin")) {
             return isLoaded("sable") && classPresent("dev.ryanhcode.sable.Sable");
         }
+        // Sable 载具水源 + 含水方块清除：Level#setBlock 写入口径（priority 900，先于 LimitedWaterMixin）
+        if (mixinClassName.endsWith(".compat.sable.SableWaterClearMixin")) {
+            return isLoaded("sable") && classPresent("dev.ryanhcode.sable.Sable");
+        }
         // 分液池补水路径 3：Sable 子层级上的 OpenEndedPipe（外层 + 内层 handler）输出坐标必须按当前位姿投影。
         // 两条 mixin 同一门控：内层 handler 把判定转交给外层实现的鸭子接口，只应用一条会 ClassCastException。
         if (mixinClassName.endsWith(".compat.create.OpenEndedPipeSableOutputPosMixin")
@@ -624,6 +628,17 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".compat.curios.CuriosContainerSurvivalMixin")) {
             return isLoaded("curios");
         }
+        if (mixinClassName.endsWith(".compat.curios.CuriosHelperCreativeNvgMixin")) {
+            return isLoaded("curios")
+                    && isLoaded("hardcore_nvg")
+                    && classPresent("top.theillusivec4.curios.common.CuriosHelper");
+        }
+        // P2：创造版 + 真品同戴时共享电池的优先级。目标类与 Curios API 都只在前置在场时存在。
+        if (mixinClassName.endsWith(".compat.curios.NvgEquippedTickCreativePrecedenceMixin")) {
+            return isLoaded("curios")
+                    && isLoaded("hardcore_nvg")
+                    && classPresent("net.mcreator.hardcorenvg.procedures.NvgEquippedTickProcedure");
+        }
         if (mixinClassName.endsWith(".client.compat.curios.CuriosScreenSurvivalMixin")) {
             return isLoaded("curios")
                     && classPresent("top.theillusivec4.curios.client.gui.CuriosScreen");
@@ -683,6 +698,14 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                 return classPresent("com.tacz.guns.client.tooltip.ClientGunTooltip");
             }
             return true;
+        }
+        // 消防水带的脏水直推闸门/护目镜文案（Slice 1）：目标为 Create: Fire Fighting Add 的水带方块实体，
+        // 除 YAT 与 Create 外还必须有 addon 本身；addon 改名或版本不带该类时按字节码存在性跳过。
+        // 这条精确分支必须排在下面的 .compat.water. 兜底组之前（兜底只查 YAT + 目标类存在）。
+        if (mixinClassName.endsWith(".compat.water.FireHosePushWaterMixin")
+                || mixinClassName.endsWith(".compat.water.FireHoseGogglesWaterMixin")) {
+            return isLoaded("create") && isLoaded("yet_another_thirst") && isLoaded("createfirefightingadd")
+                    && classPresent(targetClassName);
         }
         if (mixinClassName.contains(".compat.water.")) {
             if (!isLoaded("yet_another_thirst") || !classPresent(targetClassName)) {
