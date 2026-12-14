@@ -48,6 +48,13 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             return isLoaded("cold_sweat")
                     && classPresent("com.momosoftworks.coldsweat.common.event.IceBreakingEvents");
         }
+        // 光剑招架音（q5_block_sfx = ARC）：目标是原版 LivingEntity#hurt，但改的只是
+        // create_sabers 光剑格挡那一条分支。模组缺席 → mixin 不应用（原版盾牌音不变）；
+        // 模组在场但版本把 SaberBlockState 挪包/改名 → 按字节码存在性跳过，不启动即崩。
+        if (mixinClassName.endsWith(".compat.createsabers.SaberMeleeBlockSoundMixin")) {
+            return isLoaded("create_sabers")
+                    && classPresent("leroidesafk.createsabers.item.SaberBlockState");
+        }
         if (mixinClassName.endsWith(".compat.create.CreateIceMovementMixin")) {
             return isLoaded("create")
                     && classPresent("com.simibubi.create.impl.contraption.BlockMovementChecksImpl");
@@ -432,6 +439,13 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                 || mixinClassName.endsWith(".compat.create.PipeConnectionSourceRebindMixin$SideAccess")) {
             return isLoaded("create") && classPresent(targetClassName);
         }
+        // 虚空超频要把父类字段 lastStressApplied 也写 0（handler 转成该 accessor 才能碰父类字段）。
+        // 目标 KineticBlockEntity 只在 Create 在场时存在：无 Create 的安装里无条件应用会在
+        // 启动期 NoClassDefFoundError（R2 P1-1）。先按模组在场、再按目标字节码存在性放行。
+        if (mixinClassName.endsWith(".compat.create.KineticBlockEntityStressAccessor")) {
+            return isLoaded("create")
+                    && classPresent("com.simibubi.create.content.kinetics.base.KineticBlockEntity");
+        }
         if (mixinClassName.endsWith(".compat.create.ItemDrainIrrigationMixin")
                 || mixinClassName.endsWith(".compat.create.ItemDrainGrowthBoostMixin")
                 || mixinClassName.endsWith(".compat.create.ItemDrainNetherEvaporationMixin")
@@ -594,6 +608,17 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         }
         if (mixinClassName.endsWith(".compat.firefighting.WaterIntakePurityMixin")) {
             return isLoaded("createfirefightingadd") && isLoaded("yet_another_thirst");
+        }
+        if (mixinClassName.endsWith(".compat.firefighting.WaterIntakeVoidMixin")) {
+            // 不要求 yet_another_thirst：虚空超频只管产量与应力，不盖章水质；
+            // 盖章那一层（WaterIntakePurityMixin）自己会按 YAT 缺席跳过。
+            return isLoaded("createfirefightingadd")
+                    && classPresent("com.mikoalopex.createfirefightingadd.content.fluids.water_intake.WaterIntakeBlockEntity");
+        }
+        if (mixinClassName.endsWith(".client.compat.aether.AetherInvisibilityKeyMixin")) {
+            // 目标类在 aether 的 client 包里，专用服务端不存在；classPresent 双保险，
+            // 免得某个整合包把 Aether 的客户端类裁掉后 @Pseudo 解析失败。
+            return isLoaded("aether") && classPresent("com.aetherteam.aether.client.AetherKeys");
         }
         if (mixinClassName.contains(".compat.sophisticatedcore.")) {
             return isLoaded("sophisticatedcore") && isLoaded("yet_another_thirst");

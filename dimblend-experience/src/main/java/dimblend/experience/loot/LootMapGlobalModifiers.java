@@ -30,6 +30,11 @@ public final class LootMapGlobalModifiers {
             MapCodec<FragileIceInsteadOfIceLootModifier>> FRAGILE_ICE_INSTEAD_OF_ICE =
             SERIALIZERS.register("fragile_ice_instead_of_ice", () -> FragileIceInsteadOfIceLootModifier.CODEC);
 
+    /** R6：JSON 类型 id {@code dimblend_experience:aether_invisibility_cloak}。 */
+    public static final DeferredHolder<MapCodec<? extends IGlobalLootModifier>,
+            MapCodec<AetherInvisibilityCloakLootModifier>> AETHER_INVISIBILITY_CLOAK =
+            SERIALIZERS.register("aether_invisibility_cloak", () -> AetherInvisibilityCloakLootModifier.CODEC);
+
     private LootMapGlobalModifiers() {
     }
 }

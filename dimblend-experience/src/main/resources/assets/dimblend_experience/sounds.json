@@ -98,5 +98,64 @@
   "train_horn_elec": {
     "category": "blocks",
     "sounds": ["dimblend_experience:train_horn_elec"]
+  },
+  "saber_hum": {
+    "category": "players",
+    "sounds": [
+      {
+        "name": "dimblend_experience:saber_hum",
+        "stream": false,
+        "preload": true,
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "saber_swing_1": {
+    "category": "players",
+    "subtitle": "subtitles.dimblend_experience.saber_swing",
+    "sounds": [
+      {
+        "name": "dimblend_experience:saber_swing_1",
+        "stream": false,
+        "preload": true,
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "saber_swing_2": {
+    "category": "players",
+    "subtitle": "subtitles.dimblend_experience.saber_swing",
+    "sounds": [
+      {
+        "name": "dimblend_experience:saber_swing_2",
+        "stream": false,
+        "preload": true,
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "saber_swing_3": {
+    "category": "players",
+    "subtitle": "subtitles.dimblend_experience.saber_swing",
+    "sounds": [
+      {
+        "name": "dimblend_experience:saber_swing_3",
+        "stream": false,
+        "preload": true,
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "saber_block": {
+    "category": "players",
+    "subtitle": "subtitles.dimblend_experience.saber_block",
+    "sounds": [
+      {
+        "name": "dimblend_experience:saber_block",
+        "stream": false,
+        "preload": true,
+        "attenuation_distance": 16
+      }
+    ]
   }
 }

@@ -1,0 +1,36 @@
+{
+  "attributes": {
+    "range_bonus": 0,
+    "pose": "bettercombat:pose_two_handed_katana",
+    "two_handed": true,
+    "category": "twin_blade",
+    "attacks": [
+      {
+        "hitbox": "HORIZONTAL_PLANE",
+        "damage_multiplier": 1,
+        "angle": 150,
+        "upswing": 0.5,
+        "animation": "bettercombat:one_handed_slash_switch_blade_right",
+        "swing_sound": {
+          "id": "dimblend_experience:saber_swing_1",
+          "volume": 0.38,
+          "pitch": 1.0,
+          "randomness": 0.06
+        }
+      },
+      {
+        "hitbox": "HORIZONTAL_PLANE",
+        "damage_multiplier": 1,
+        "angle": 150,
+        "upswing": 0.5,
+        "animation": "bettercombat:one_handed_slash_switch_blade_left",
+        "swing_sound": {
+          "id": "dimblend_experience:saber_swing_2",
+          "volume": 0.38,
+          "pitch": 1.0,
+          "randomness": 0.06
+        }
+      }
+    ]
+  }
+}

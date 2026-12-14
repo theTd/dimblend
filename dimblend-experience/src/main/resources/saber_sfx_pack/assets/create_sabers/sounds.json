@@ -1,0 +1,41 @@
+{
+  "swing1": {
+    "replace": true,
+    "sounds": [
+      {
+        "name": "create_sabers:swing1",
+        "stream": false,
+        "preload": true,
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "swing2": {
+    "replace": true,
+    "sounds": [
+      {
+        "name": "create_sabers:swing2",
+        "stream": false,
+        "preload": true,
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "swing3": {
+    "replace": true,
+    "sounds": [
+      {
+        "name": "create_sabers:swing1",
+        "stream": false,
+        "preload": true,
+        "attenuation_distance": 16
+      },
+      {
+        "name": "create_sabers:swing2",
+        "stream": false,
+        "preload": true,
+        "attenuation_distance": 16
+      }
+    ]
+  }
+}

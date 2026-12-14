@@ -73,7 +73,7 @@ public final class RewardWagonBuilder {
         BlockPos center = center(wagon.centerX());
         Map<BlockPos, BlockState> placed = new HashMap<>();
         try {
-            writeDeck(level, center, placed);
+            writeDeck(level, center, wagon.content(), placed);
             writeContent(level, center, wagon, placed);
             dev.ryanhcode.sable.sublevel.ServerSubLevel car = assemble(level, center, placed);
             if (car == null) {
@@ -88,8 +88,15 @@ public final class RewardWagonBuilder {
         }
     }
 
-    /** Writes the 23 structural blocks and dresses the copycat slabs. */
-    private static void writeDeck(ServerLevel level, BlockPos center, Map<BlockPos, BlockState> placed) {
+    /**
+     * Writes the 23 structural blocks and dresses the copycat slabs.
+     *
+     * <p>The bogey's stress comes from the wagon's content, not from a constant: the aether
+     * wagon drives itself at 48, every other wagon sits at the requirement's 32.
+     */
+    private static void writeDeck(ServerLevel level, BlockPos center, RewardWagonContent content,
+            Map<BlockPos, BlockState> placed) {
+        float stress = RewardWagonBlocks.bogeyStressFor(content);
         for (RewardWagonLayout.Cell cell : RewardWagonLayout.structure()) {
             BlockState state = RewardWagonBlocks.deckState(cell);
             if (state == null) {
@@ -99,7 +106,7 @@ public final class RewardWagonBuilder {
             place(level, pos, state, placed);
             switch (cell.kind()) {
                 case SLAB, DOUBLE_SLAB -> RewardWagonBlocks.dressAsIndustrialIron(level, pos, state);
-                case BOGEY -> RewardWagonBlocks.prepareBogey(level, pos);
+                case BOGEY -> RewardWagonBlocks.prepareBogey(level, pos, stress);
                 case COUPLER -> RewardWagonBlocks.prepareCoupler(level, pos);
                 default -> {
                 }
@@ -164,12 +171,22 @@ public final class RewardWagonBuilder {
      * shaft faces the bogey along X. The cell's slab is removed first — the requirement
      * says the wagon is empty apart from the motor, and a slab and a motor cannot share one
      * cell.
+     *
+     * <p><b>No lever here (2026-12-14).</b> The requirement locks "拉杆在车厢刚生成时不出现
+     * 挂钩成功后才出现": a freshly assembled wagon has the motor, the inverted clutch and nothing
+     * above the clutch. The lever is written later, by {@code RewardWagonTicker} the first time
+     * one of the two couplers reports a partner — see {@code RewardWagonLeverRules}. So the cell
+     * above the clutch is deliberately left as the corridor carved it: air.
+     *
+     * <p>This is also why the lever cannot simply be pre-placed and hidden: the inverted clutch
+     * passes no rotation until powered, and the lever is the only thing that powers it. Placing it
+     * early would make the wagon start on assembly, which is the behaviour the requirement rules
+     * out.
      */
     private static void writeMotor(ServerLevel level, BlockPos center, Map<BlockPos, BlockState> placed) {
         RewardWagonLayout.MotorParts parts = RewardWagonLayout.motorParts();
         BlockPos motorPos = offset(center, parts.motor().dx(), 0, parts.motor().dz());
         BlockPos clutchPos = offset(center, parts.clutch().dx(), 0, parts.clutch().dz());
-        BlockPos leverPos = offset(center, parts.lever().dx(), RewardWagonLayout.LEVER_DY, parts.lever().dz());
 
         // The motor faces east so its shaft points at the clutch, which points at the bogey.
         place(level, motorPos, RewardWagonBlocks.state(RewardWagonBlocks.CREATIVE_MOTOR)
@@ -180,12 +197,8 @@ public final class RewardWagonBuilder {
         place(level, clutchPos, RewardWagonBlocks.state(RewardWagonBlocks.CLUTCH)
                 .setValue(BlockStateProperties.AXIS, Direction.Axis.X), placed);
 
-        // Lever on the clutch's upper face, pointing west, not pulled.
-        place(level, leverPos, RewardWagonBlocks.state(RewardWagonBlocks.LEVER)
-                .setValue(BlockStateProperties.ATTACH_FACE,
-                        net.minecraft.world.level.block.state.properties.AttachFace.FLOOR)
-                .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.WEST)
-                .setValue(BlockStateProperties.POWERED, false), placed);
+        // The cell above the clutch stays air. RewardWagonTicker places
+        // RewardWagonBlocks.motorLeverState() there once the wagon is coupled.
     }
 
     /** Pins the creative motor's stored speed at the requirement's 256 rpm. */
@@ -348,6 +361,8 @@ public final class RewardWagonBuilder {
         site.dissolveDeadline = 0;
         site.effectsPlayed = false;
         site.subLevelId = car.getUniqueId();
+        // A fresh car has no lever yet, exactly like a planned one.
+        site.leverPlaced = false;
         data.setDirty();
     }
 

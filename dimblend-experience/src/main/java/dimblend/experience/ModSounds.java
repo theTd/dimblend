@@ -66,6 +66,29 @@ public final class ModSounds {
     public static final DeferredHolder<SoundEvent, SoundEvent> TRAIN_HORN_ELEC =
             register("train_horn_elec");
 
+    /*
+     * Create Sabers 光剑音效组（q1_preset=A TeensySF / q4_hit_sfx=NEW / q5_block_sfx=ARC）。
+     * 素材为 44.1 kHz 单声道 Vorbis，母带电平见 settings：hum −18.0 LUFS、swing −16.0/−15.9/−16.0、
+     * block −15.0。全部无条件注册（`SoundEvent` 对缺失的模组无副作用），播放侧由
+     * `SaberHumClient`（客户端常驻循环）与 `SaberMeleeBlockSoundMixin`（条件门控）负责。
+     */
+
+    /** 光剑常亮嗡鸣（4.000 s 无缝循环；客户端按持械手数与距离开关）。 */
+    public static final DeferredHolder<SoundEvent, SoundEvent> SABER_HUM =
+            register("saber_hum");
+    /** Better Combat 第一段挥砍（HORIZONTAL_PLANE / 0.75 倍伤害）。 */
+    public static final DeferredHolder<SoundEvent, SoundEvent> SABER_SWING_1 =
+            register("saber_swing_1");
+    /** Better Combat 第二段挥砍（FORWARD_BOX 突刺 / 1.0 倍伤害）。 */
+    public static final DeferredHolder<SoundEvent, SoundEvent> SABER_SWING_2 =
+            register("saber_swing_2");
+    /** Better Combat 第三段挥砍（VERTICAL_PLANE 劈砸 / 1.25 倍伤害）。 */
+    public static final DeferredHolder<SoundEvent, SoundEvent> SABER_SWING_3 =
+            register("saber_swing_3");
+    /** 光剑格挡招架（替换原版盾牌 `byte 29` 的盾牌格挡音，仅限光剑格挡）。 */
+    public static final DeferredHolder<SoundEvent, SoundEvent> SABER_BLOCK =
+            register("saber_block");
+
     private static DeferredHolder<SoundEvent, SoundEvent> register(String name) {
         return SOUNDS.register(name, () ->
                 SoundEvent.createVariableRangeEvent(ResourceLocation.fromNamespaceAndPath(DimBlend.MODID, name)));

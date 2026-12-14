@@ -507,5 +507,22 @@
   "tooltip.dimblend_experience.hearth.temperature": "将以整车为单位调节温度",
   "tooltip.dimblend_experience.hearth.player": "仅有玩家位于相应车厢上时才会工作",
   "gui.dimblend_experience.stock_keeper.draft_loaded": "已加载缓存",
-  "gui.dimblend_experience.stock_keeper.hold_to_edit": "长按编辑"
+  "gui.dimblend_experience.stock_keeper.hold_to_edit": "长按编辑",
+  "pack.dimblend_experience.saber_sfx": "DimBlend 光剑命中音效",
+  "pack.dimblend_experience.saber_weapon_attributes": "DimBlend 光剑攻击动作数据",
+  "subtitles.dimblend_experience.saber_swing": "光剑挥砍",
+  "subtitles.dimblend_experience.saber_block": "光剑招架",
+  "dimblend_experience.configuration.title": "DimBlend 体验设置",
+  "screen.dimblend_experience.config.title": "DimBlend 体验设置",
+  "screen.dimblend_experience.config.toggle": "光剑常亮嗡鸣",
+  "screen.dimblend_experience.config.toggle.tooltip": "你（或周围玩家）手持点亮的光剑时，持续播放低音嗡鸣。",
+  "screen.dimblend_experience.config.volume": "光剑嗡鸣音量：%s%%",
+  "screen.dimblend_experience.config.volume.tooltip": "拖动即可在手持光剑时实时试听；松手与关闭界面时写入 TOML。",
+  "screen.dimblend_experience.config.reset": "恢复默认（30%）",
+  "screen.dimblend_experience.config.reset.tooltip": "把嗡鸣开关恢复为开启，音量恢复为 30%。",
+  "screen.dimblend_experience.config.all_settings": "全部客户端设置（TOML）...",
+  "screen.dimblend_experience.config.all_settings.tooltip": "打开 NeoForge 通用配置界面，联动传导器排障开关也在那里。",
+  "tooltip.dimblend_experience.water_intake.line1": "可以从任意附近水体处汲取无限的脏水",
+  "tooltip.dimblend_experience.water_intake.line2": "位于列车上时也可汲取列车周围的水体",
+  "tooltip.dimblend_experience.water_intake.line3": "至少在大多数维度是这样…"
 }

@@ -26,6 +26,9 @@ import net.neoforged.neoforge.common.NeoForge;
 
 /**
  * 客户端入口：z256 进度条挂到原版盔甲层；断线复位同步下来的诅咒层级（游戏总线）。
+ *
+ * <p>本类挂在 <b>MOD 总线</b>（{@code @EventBusSubscriber(bus = MOD)}）：模型烘焙、
+ * {@code FMLClientSetupEvent}、{@code SoundEngineLoadEvent} 都是 mod 事件。</p>
  */
 @EventBusSubscriber(modid = DimBlend.MODID, value = Dist.CLIENT, bus = EventBusSubscriber.Bus.MOD)
 public final class DimBlendClient {
@@ -73,6 +76,21 @@ public final class DimBlendClient {
             event.enqueueWork(dimblend.experience.client.headlight.HeadlightRenderer::initialize);
         }
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(LinkedTransmitterDebugClient::tick));
+        // 光剑常亮嗡鸣（q2_hum = R16_SLIDER）：只在 create_sabers 在场时挂监听，
+        // 缺席的安装里连 SaberHumClient 都不会被类加载（方法引用在这个 lambda 里才链接）。
+        if (net.neoforged.fml.ModList.get().isLoaded("create_sabers")) {
+            event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(
+                    dimblend.experience.client.compat.createsabers.SaberHumClient::tick));
+        }
+        // 光剑嗡鸣的 config 界面（Mods -> Config）：滑块/开关都写 dimblend_experience-client.toml，
+        // 只有注册了 IConfigScreenFactory，ModListScreen 才会把 Config 按钮点亮。
+        // NeoForge 默认的 ConfigurationScreen 把 DoubleValue 画成输入框，不是滑条，
+        // 所以这里挂自己的界面，界面里再开一个口子进通用 TOML 面板。
+        net.neoforged.fml.ModList.get().getModContainerById(DimBlend.MODID).ifPresent(container -> {
+            net.neoforged.neoforge.client.gui.IConfigScreenFactory factory =
+                    DimBlendExperienceConfigScreen::new;
+            container.registerExtensionPoint(net.neoforged.neoforge.client.gui.IConfigScreenFactory.class, factory);
+        });
         // G8/G11 探照灯与观察者烈焰人的物品提示（纯客户端，按注册名判定，不解析第三方类型）
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(SearchlightTooltips::onItemTooltip));
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(SupplementTooltips::onItemTooltip));
@@ -90,6 +108,17 @@ public final class DimBlendClient {
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(CameraTooltips::onItemTooltip));
         // Batch 1212：壁炉位于列车上时的整车调温说明（纯注册名判定，Cold Sweat 缺席时永不命中）
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(HearthTooltips::onItemTooltip));
+        // R5：消防抽水机的虚空超频三行说明（纯注册名判定，Fire Fighting Add 缺席时永不命中）
+        event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(
+                dimblend.experience.client.compat.firefighting.WaterIntakeTooltips::onItemTooltip));
+        // R2 P2-4：抽水机嗡鸣的死键清扫。机器的 tick 只在自己被 tick 时维护两张表，
+        // 拆掉/区块卸载/换关卡之后就再也不来了——那条循环声道会永远挂在引擎里。
+        // 只在 addon 在场时挂监听：缺席的安装里连 WaterIntakeVoidClient 都不会被类加载。
+        if (net.neoforged.fml.ModList.get().isLoaded("createfirefightingadd")) {
+            event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(
+                    (net.neoforged.neoforge.client.event.ClientTickEvent.Post tick) ->
+                            dimblend.experience.client.compat.firefighting.WaterIntakeVoidClient.pruneInactive()));
+        }
         // Batch 1212：SOL 满饥饿度受限集合（S2C 位图）
         event.enqueueWork(() -> dimblend.experience.food.SolFoodPolicyNetwork.RECEIVER.install(
                 dimblend.experience.food.SolFoodClientState::accept));
@@ -151,6 +180,12 @@ public final class DimBlendClient {
                     if (net.neoforged.fml.ModList.get().isLoaded("create")) {
                         TrainHornClient.reset();
                     }
+                    if (net.neoforged.fml.ModList.get().isLoaded("create_sabers")) {
+                        dimblend.experience.client.compat.createsabers.SaberHumClient.reset();
+                    }
+                    if (net.neoforged.fml.ModList.get().isLoaded("createfirefightingadd")) {
+                        dimblend.experience.client.compat.firefighting.WaterIntakeVoidClient.reset();
+                    }
                     if (net.neoforged.fml.ModList.get().isLoaded("cold_sweat")) {
                         dimblend.experience.client.MultimeterHud.reset();
                     }
@@ -159,9 +194,40 @@ public final class DimBlendClient {
                 }));
     }
 
+    /**
+     * 音频引擎（重新）构造完成：{@code F3+T} 重载资源、切换音频输出设备都会走到这里。
+     *
+     * <p>{@code SoundEngineLoadEvent} 是 <b>MOD 总线</b>事件
+     * （{@code net.neoforged.neoforge.client.event.sound.SoundEngineLoadEvent extends SoundEvent
+     * implements IModBusEvent}，由 {@code SoundEngine} 构造器与 {@code SoundEngine#reload}
+     * 各自 {@code ModLoader.postEvent(...)} 一次），所以挂在本类的 {@code bus = MOD} 订阅上。</p>
+     *
+     * <p>{@code SoundEngine#reload} 先 {@code destroy()} → {@code stopAll()} 清空
+     * {@code tickingSounds}/{@code instanceToChannel}：我们的循环声从此不再被 tick，音量也不会
+     * 再被推进，但 {@code SaberHumClient} 的 {@code ACTIVE} 仍会把它当成「在播」，
+     * 于是重建后永远不会有新的嗡鸣。这里把缓存整批作废，下一客户端 tick 重新起播。</p>
+     *
+     * <p>第一次触发发生在 {@code Minecraft} 构造期（{@code ACTIVE} 必然是空的），
+     * 因此整条路径都不碰 {@code Minecraft} 状态；{@code create_sabers} 缺席时也不加载该类。</p>
+     */
+    @SubscribeEvent
+    public static void onSoundEngineLoad(
+            net.neoforged.neoforge.client.event.sound.SoundEngineLoadEvent event) {
+        if (net.neoforged.fml.ModList.get().isLoaded("create_sabers")) {
+            dimblend.experience.client.compat.createsabers.SaberHumClient.onSoundEngineLoad();
+        }
+        if (net.neoforged.fml.ModList.get().isLoaded("createfirefightingadd")) {
+            // 抽水机的嗡鸣是同一类"挂在 BE 上的循环声"：引擎重建后同样会变成不响的僵尸。
+            dimblend.experience.client.compat.firefighting.WaterIntakeVoidClient.onSoundEngineLoad();
+        }
+    }
+
     @SubscribeEvent
     public static void onAddPackFinders(net.neoforged.neoforge.event.AddPackFindersEvent event) {
         ThermolithResourcePack.onAddPackFinders(event);
+        // Create Sabers 命中挥砍声（q4_hit_sfx = NEW）：独立内置包钉在 TOP，
+        // 只重写 swing1/2/3，点火/收刀（saber_on/saber_off）保持 create_sabers 原样。
+        dimblend.experience.client.compat.createsabers.SaberSfxResourcePack.onAddPackFinders(event);
     }
 
     @SubscribeEvent

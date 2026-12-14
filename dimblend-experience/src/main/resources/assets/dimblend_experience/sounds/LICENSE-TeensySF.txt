@@ -1,0 +1,41 @@
+TeensySF sound font — attribution and license
+=============================================
+
+This file covers the light saber audio shipped in this mod under:
+
+  assets/dimblend_experience/sounds/saber_hum.ogg
+  assets/dimblend_experience/sounds/saber_swing_1.ogg
+  assets/dimblend_experience/sounds/saber_swing_2.ogg
+  assets/dimblend_experience/sounds/saber_swing_3.ogg
+  assets/dimblend_experience/sounds/saber_block.ogg
+
+and, in master form, under:
+
+  saber_sfx_pack/assets/create_sabers/sounds/swing1.ogg
+  saber_sfx_pack/assets/create_sabers/sounds/swing2.ogg
+
+Original work
+-------------
+  TeensySF — "Teensy - SmoothSwing V2" sound font
+  Author:  Lord Blako (KRSABERS.COM, 2017-2018)
+  Updated: Brian Conner, 2022
+  Distribution: profezzorn/SoundFonts
+
+  The hum, swing and blade-impact samples above are derived from that font:
+  trimmed, de-clicked, mono-summed, loudness-normalised and (for the hum)
+  loop-crossfaded into a seamless 4.000 s cycle for Minecraft playback.
+
+License
+-------
+The TeensySF material is distributed under the Creative Commons
+Attribution-ShareAlike 4.0 International license (CC BY-SA 4.0).
+
+  https://creativecommons.org/licenses/by-sa/4.0/
+
+You are free to share and adapt the material for any purpose, including
+commercially, provided you give appropriate credit, provide a link to the
+license, indicate whether changes were made, and license your own
+contributions under the same terms.
+
+No endorsement by Lord Blako, Brian Conner or the profezzorn/SoundFonts
+project is implied by this use.

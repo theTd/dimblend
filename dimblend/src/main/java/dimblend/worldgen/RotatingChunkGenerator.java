@@ -681,6 +681,12 @@ public final class RotatingChunkGenerator extends ChunkGenerator implements Stru
         this.delegates.get(index).applyBiomeDecoration(level, chunk, structures);
         OakTrackCorridor.place(level, chunk);
         OakTrackCorridor.placeLoadedVaultNeighbors(level, chunk.getPos());
+        // The nether roof seal (y=128 water / y=127 bedrock / y=126..120 fragile ice) and the
+        // ceiling icicle are NOT written here: a neighbour decorated after this chunk can still
+        // punch its BasaltPillarFeature through a fresh seal, and re-sealing neighbours is unreliable
+        // (a neighbour already promoted to LevelChunk has no postprocess pass left). The whole pass
+        // moved to INITIALIZE_LIGHT, after the radius-2 FEATURES barrier:
+        // NetherCeilingChunkStatusTasksMixin -> NetherCeiling.place.
         // After the corridor: the wall/gate overwrites boundary columns (track, roadbed).
         RegionBoundaryWall.place(level, chunk);
         if (starterDepot) StarterDepot.place(chunk);

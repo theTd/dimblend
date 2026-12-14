@@ -113,6 +113,7 @@
 		"compat.create.PortableEngineAttachMixin",
 		"compat.create.RotationPropagatorInvoker",
 		"compat.create.KineticNetworkUnloadedAccessor",
+		"compat.create.KineticBlockEntityStressAccessor",
 		"compat.create.KineticUnloadedShareMixin",
 		"compat.create.KineticNetworkLedgerTraceMixin",
 		"compat.fluid.GutterOutletPrecipitationMixin",
@@ -181,6 +182,7 @@
 		"compat.coldsweat.ColdSweatIceDropsMixin",
 		"compat.coldsweat.ThermolithBlockEntityModeMixin",
 		"compat.coldsweat.ThermolithBlockEntityAccessor",
+		"compat.createsabers.SaberMeleeBlockSoundMixin",
 		"compat.dirtywater.GenericItemEmptyingDirtyWaterMixin",
 		"compat.toolbelt.ToolBeltConfigBackpackGuardMixin",
 		"compat.sophisticated.StorageContainerMenuSyncMixin",
@@ -249,6 +251,7 @@
 		"compat.coldsweat.SoulspringLampItemMixin",
 		"compat.coldsweat.SoulLampTempModifierMixin",
 		"compat.firefighting.WaterIntakePurityMixin",
+		"compat.firefighting.WaterIntakeVoidMixin",
 		"compat.sophisticatedcore.PumpUpgradeWrapperPurityMixin",
 		"compat.tavern.BarrelBlockMixin",
 		"compat.tavern.FluidUtilsPurityMixin",
@@ -509,7 +512,8 @@
 		"client.compat.create.MysteriousItemConversionCategoryMixin",
 		"client.compat.tacz.PlayerModelTaczHandAlignMixin",
 		"compat.sable.SableCropClientPredictMixin",
-		"compat.sodiumdynamiclights.CuriosCharmDynamicLightMixin"
+		"compat.sodiumdynamiclights.CuriosCharmDynamicLightMixin",
+		"client.compat.aether.AetherInvisibilityKeyMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

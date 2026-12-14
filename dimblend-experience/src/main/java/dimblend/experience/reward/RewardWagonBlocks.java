@@ -15,6 +15,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.storage.loot.LootParams;
@@ -54,8 +55,21 @@ public final class RewardWagonBlocks {
     public static final String TNT = "minecraft:tnt";
     /** The rotating dimension's gate block; a wagon reaching one dissolves. */
     public static final String WARP_GATE = "dimblend:warp_gate";
-    /** The stress the requirement asks for on the bogey. */
-    public static final float BOGEY_STRESS = 32.0F;
+    /**
+     * The stress the requirement asks for on the bogey: 32 for every wagon.
+     *
+     * @see RewardWagonBogeyRules#BOGEY_STRESS
+     */
+    public static final float BOGEY_STRESS = RewardWagonBogeyRules.BOGEY_STRESS;
+    /**
+     * The stress the requirement asks for on the <b>aether</b> wagon's bogey: 48, not 32.
+     *
+     * <p>天域（{@code lane = "aether"}）的专属奖励车厢要求"物理转向架 驱动强度增加到 48"，
+     * 也就是这一辆不是被推着走、而是自己推车。数值与理由都放在纯规则类里，见
+     * {@link RewardWagonBogeyRules#MOTOR_BOGEY_STRESS}：那里还记着 48 必须靠两个 mixin 从
+     * SimuRail 的 0..32 夹取里救出来，否则车厢随区块重载就掉回 32。
+     */
+    public static final float MOTOR_BOGEY_STRESS = RewardWagonBogeyRules.MOTOR_BOGEY_STRESS;
 
     private RewardWagonBlocks() {
     }
@@ -117,14 +131,49 @@ public final class RewardWagonBlocks {
     }
 
     /**
-     * Applies the requirement's bogey options: enabled, no rotation, no offset, no vertical
-     * movement, braking control, stress 32, connector visible.
+     * The bogey stress one wagon's content calls for.
      *
-     * <p>The stress is already at the top of simurail's clamp (0..32), which is exactly what
-     * the requirement's {@code 32.0} means — this wagon is meant to be shoved around by
-     * whatever is coupled to it, not to drive itself.
+     * <p>Delegates to {@link RewardWagonBogeyRules#stressFor} so the table itself can be asserted
+     * without a level; this wrapper exists because the builder already talks to this class for
+     * every other block decision.
+     */
+    public static float bogeyStressFor(RewardWagonContent content) {
+        return RewardWagonBogeyRules.stressFor(content);
+    }
+
+    /**
+     * The lever that appears on the clutch once the wagon is coupled, in one place.
+     *
+     * <p>Facing west and unpowered: the inverted clutch passes no rotation until powered, so the
+     * wagon stands still until a player pulls this, and then the motor's 256 rpm reaches the
+     * bogey through the clutch. {@code RewardWagonTicker} writes it, never the builder.
+     */
+    public static BlockState motorLeverState() {
+        return state(LEVER)
+                .setValue(BlockStateProperties.ATTACH_FACE, AttachFace.FLOOR)
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.WEST)
+                .setValue(BlockStateProperties.POWERED, false);
+    }
+
+    /**
+     * Applies the requirement's bogey options at the non-motor wagons' stress.
+     *
+     * @see #prepareBogey(ServerLevel, BlockPos, float)
      */
     public static void prepareBogey(ServerLevel level, BlockPos pos) {
+        prepareBogey(level, pos, BOGEY_STRESS);
+    }
+
+    /**
+     * Applies the requirement's bogey options: enabled, no rotation, no offset, no vertical
+     * movement, braking control, the given stress, connector visible.
+     *
+     * <p>The stress is the one thing that differs per wagon: 32 keeps a wagon that is meant to be
+     * pushed, 48 is the aether wagon's own drive. 48 only survives because the two clamps in
+     * SimuRail's {@code PhysicsBogeyOptions} are raised by the compat mixins; with them, a
+     * reloaded sub-level keeps reading 48 instead of snapping back to 32.
+     */
+    public static void prepareBogey(ServerLevel level, BlockPos pos, float stress) {
         if (!(level.getBlockEntity(pos) instanceof PhysicsBogeyBlockEntity bogey)) {
             throw new IllegalStateException("Reward wagon bogey missing at " + pos);
         }
@@ -135,7 +184,7 @@ public final class RewardWagonBlocks {
         options.setLinearType(0);
         options.allowVerticalMovement = false;
         options.controlMode = PhysicsBogeyControlMode.BRAKING;
-        options.setStress(BOGEY_STRESS);
+        options.setStress(stress);
         options.renderFrontConnector = true;
         options.renderBackConnector = true;
         bogey.setOptions(options);
