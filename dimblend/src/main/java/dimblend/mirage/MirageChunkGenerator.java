@@ -2,6 +2,7 @@ package dimblend.mirage;
 
 import com.mojang.logging.LogUtils;
 import dimblend.worldgen.BandLayout;
+import dimblend.worldgen.NetherCeiling;
 import dimblend.worldgen.OakTrackCorridor;
 import dimblend.worldgen.RotatingChunkGenerator;
 import io.netty.buffer.Unpooled;
@@ -211,6 +212,26 @@ public final class MirageChunkGenerator {
                         LOGGER.warn("mirage corridor carve failed at {} in {}: {}",
                                 chunk.getPos(), laneName, failure.toString());
                     }
+                }
+            }
+            // Dedicated ceiling pass, strictly after every target chunk finished
+            // delegate.applyBiomeDecoration: a mirage target's basalt pillar reaching into its
+            // neighbour can no longer overwrite a neighbour's finished icicle.
+            for (MirageChunkKey key : targetByKey.values()) {
+                if (stopped(cancelled)) {
+                    return List.of();
+                }
+                ProtoChunk chunk = chunks.get(ChunkPos.asLong(key.chunkX(), key.chunkZ()));
+                if (chunk == null) {
+                    continue;
+                }
+                try {
+                    // No postprocess marks: a mirage ProtoChunk is encoded straight into a
+                    // payload, never loaded, so a fluid tick would never run.
+                    NetherCeiling.placeForMirage(chunk, laneName, level.getSeed());
+                } catch (RuntimeException failure) {
+                    LOGGER.warn("mirage ceiling failed at {} in {}: {}",
+                            chunk.getPos(), laneName, failure.toString());
                 }
             }
             List<MirageChunkPayload> out = new ArrayList<>(targetByKey.size());

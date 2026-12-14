@@ -47,6 +47,37 @@ public final class RewardWagonSites extends SavedData {
         public long dissolveDeadline;
         /** Whether the dissolve's particles and sound have already played. */
         public boolean effectsPlayed;
+        /**
+         * Whether the aether wagon's lever has been put on its clutch.
+         *
+         * <p>2026-12-14: the lever must not exist on a freshly assembled wagon and must appear
+         * once the wagon is coupled, but it must <b>not</b> come back after a player breaks it.
+         * That "once" is this flag, and it is persisted: without it a reload would hand the
+         * player a new lever, which is a free redstone lever from a wagon they already took
+         * apart. A save written before this field reads as {@code false}, which is the honest
+         * answer — such a wagon never had one placed by the ticker.
+         */
+        public boolean leverPlaced;
+
+        /**
+         * Whether this site's wagon is the aether motor wagon.
+         *
+         * <p>2026-12-14 audit: the ticker needs this for two decisions that no longer read the
+         * plan — where the lever socket is (so a standing lever can be classified structure or
+         * content) and whether a lever may be placed at all. It is persisted so a loaded site never
+         * depends on the planner still answering for its band; {@code planFor} can legitimately
+         * return {@code null} for a band whose layout has moved on.
+         */
+        public boolean motorWagon;
+
+        /**
+         * A record written before {@code motor_wagon} existed.
+         *
+         * <p>Transient, never persisted: set on read, cleared the first time the ticker derives the
+         * value from the plan. Without this a legacy save would read every wagon as "not a motor
+         * wagon" and silently stop placing levers on aether wagons.
+         */
+        public boolean motorWagonUnknown;
 
         Site(int centerX) {
             this.centerX = centerX;
@@ -132,37 +163,69 @@ public final class RewardWagonSites extends SavedData {
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         ListTag list = new ListTag();
         for (Site site : sites.values()) {
-            CompoundTag entry = new CompoundTag();
-            entry.putInt("center_x", site.centerX);
-            entry.putBoolean("built", site.built);
-            if (site.subLevelId != null) {
-                entry.putUUID("sub_level_id", site.subLevelId);
-            }
-            entry.putBoolean("dissolved", site.dissolved);
-            entry.putInt("attempts", site.attempts);
-            entry.putLong("dissolve_deadline", site.dissolveDeadline);
-            entry.putBoolean("effects_played", site.effectsPlayed);
-            list.add(entry);
+            list.add(writeSite(site));
         }
         tag.put("wagons", list);
         return tag;
+    }
+
+    /**
+     * One record as NBT.
+     *
+     * <p>Package-private rather than private so the round-trip test can exercise it without a
+     * level: the flags are the contract that outlives a server restart, and a test that needs a
+     * {@code ServerLevel} to check them would not run.
+     */
+    static CompoundTag writeSite(Site site) {
+        CompoundTag entry = new CompoundTag();
+        entry.putInt("center_x", site.centerX);
+        entry.putBoolean("built", site.built);
+        if (site.subLevelId != null) {
+            entry.putUUID("sub_level_id", site.subLevelId);
+        }
+        entry.putBoolean("dissolved", site.dissolved);
+        entry.putInt("attempts", site.attempts);
+        entry.putLong("dissolve_deadline", site.dissolveDeadline);
+        entry.putBoolean("effects_played", site.effectsPlayed);
+        // A missing key reads as false, which is what every save written before the lever
+        // existed means: no lever was ever placed by the ticker.
+        entry.putBoolean("lever_placed", site.leverPlaced);
+        // 2026-12-14 R2 audit: a site that has not derived its motor flag yet must not gain the
+        // key. Writing "false" here would freeze the transient "unknown" into a hard no, and the
+        // reload would then see the key present and skip the one derivation that repairs a legacy
+        // wagon — a silent regression, because the wagon simply never gets its lever. Missing in,
+        // missing out.
+        if (!site.motorWagonUnknown) {
+            entry.putBoolean("motor_wagon", site.motorWagon);
+        }
+        return entry;
+    }
+
+    /** The inverse of {@link #writeSite}, including the repair described below. */
+    static Site readSite(CompoundTag entry) {
+        Site site = new Site(entry.getInt("center_x"));
+        site.built = entry.getBoolean("built");
+        if (entry.hasUUID("sub_level_id")) {
+            site.subLevelId = entry.getUUID("sub_level_id");
+        }
+        boolean dissolved = entry.getBoolean("dissolved");
+        site.attempts = entry.getInt("attempts");
+        site.dissolveDeadline = entry.getLong("dissolve_deadline");
+        site.effectsPlayed = entry.getBoolean("effects_played");
+        site.leverPlaced = entry.getBoolean("lever_placed");
+        // Missing key = a save written before the motor wagon had a persisted flag. Deriving it
+        // from the plan once (see RewardWagonTicker#advance) keeps upgraded worlds working.
+        site.motorWagonUnknown = !entry.contains("motor_wagon");
+        site.motorWagon = entry.getBoolean("motor_wagon");
+        site.dissolved = dissolved && !wasRetiredWithoutDissolving(dissolved, site.effectsPlayed);
+        return site;
     }
 
     private static RewardWagonSites load(CompoundTag tag) {
         RewardWagonSites data = new RewardWagonSites();
         ListTag list = tag.getList("wagons", Tag.TAG_COMPOUND);
         for (int i = 0; i < list.size(); i++) {
-            CompoundTag entry = list.getCompound(i);
-            Site site = new Site(entry.getInt("center_x"));
-            site.built = entry.getBoolean("built");
-            if (entry.hasUUID("sub_level_id")) {
-                site.subLevelId = entry.getUUID("sub_level_id");
-            }
-            boolean dissolved = entry.getBoolean("dissolved");
-            site.attempts = entry.getInt("attempts");
-            site.dissolveDeadline = entry.getLong("dissolve_deadline");
-            site.effectsPlayed = entry.getBoolean("effects_played");
-            site.dissolved = dissolved && !wasRetiredWithoutDissolving(dissolved, site.effectsPlayed);
+            Site site = readSite(list.getCompound(i));
             data.sites.put(site.centerX, site);
         }
         return data;

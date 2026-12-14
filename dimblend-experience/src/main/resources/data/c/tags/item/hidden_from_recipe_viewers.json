@@ -1,0 +1,9 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "aether:invisibility_cloak",
+      "required": false
+    }
+  ]
+}

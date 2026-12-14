@@ -1,0 +1,77 @@
+{
+  "replace": true,
+  "values": [
+    {
+      "id": "aether:lightning_sword",
+      "required": false
+    },
+    {
+      "id": "aether:holy_sword",
+      "required": false
+    },
+    {
+      "id": "aether:valkyrie_helmet",
+      "required": false
+    },
+    {
+      "id": "aether:valkyrie_chestplate",
+      "required": false
+    },
+    {
+      "id": "aether:valkyrie_leggings",
+      "required": false
+    },
+    {
+      "id": "aether:valkyrie_boots",
+      "required": false
+    },
+    {
+      "id": "aether:valkyrie_gloves",
+      "required": false
+    },
+    {
+      "id": "aether:valkyrie_cape",
+      "required": false
+    },
+    {
+      "id": "aether:golden_feather",
+      "required": false
+    },
+    {
+      "id": "aether:regeneration_stone",
+      "required": false
+    },
+    {
+      "id": "aether:music_disc_aether_tune",
+      "required": false
+    },
+    {
+      "id": "aether:music_disc_ascending_dawn",
+      "required": false
+    },
+    {
+      "id": "aether:blue_gummy_swet",
+      "required": false
+    },
+    {
+      "id": "aether:golden_gummy_swet",
+      "required": false
+    },
+    {
+      "id": "aether:valkyrie_pickaxe",
+      "required": false
+    },
+    {
+      "id": "aether:valkyrie_axe",
+      "required": false
+    },
+    {
+      "id": "aether:valkyrie_shovel",
+      "required": false
+    },
+    {
+      "id": "aether:valkyrie_hoe",
+      "required": false
+    }
+  ]
+}

@@ -1,10 +1,12 @@
 package dimblend.experience.reward;
 
 import com.crystaelix.simurail.content.automatic_coupler.AutomaticCouplerBlockEntity;
+import dev.ryanhcode.sable.api.physics.constraint.GenericConstraintHandle;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import dimblend.experience.DimBlend;
+import dimblend.experience.mixin.compat.simurail.AutomaticCouplerPartnerAccessor;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -155,6 +157,18 @@ public final class RewardWagonTicker {
         }
         REPORTED_MISSING.remove(site.centerX);
         boolean changed = false;
+        if (site.motorWagonUnknown) {
+            // A record written before motor_wagon existed (2026-12-14 audit): ask the planner once,
+            // remember the answer, persist it. planFor can legitimately answer null for a band whose
+            // layout has moved on — that reads as "not a motor wagon", which is also what the old
+            // code assumed for every save.
+            int bandSize = bandSize(level);
+            String lane = bandSize > 0 ? laneName(level, Math.floorDiv(site.centerX, bandSize)) : null;
+            RewardWagonPlan.Wagon wagon = planFor(level, site.centerX, lane);
+            site.motorWagon = wagon != null && wagon.content() == RewardWagonContent.MOTOR_WAGON;
+            site.motorWagonUnknown = false;
+            changed = true;
+        }
         if (site.subLevelId == null) {
             // A record written before the identity was stored, found by its world box. Remember
             // the identity now, so a wagon that gets pushed never depends on geometry again.
@@ -170,7 +184,7 @@ public final class RewardWagonTicker {
             site.dissolveDeadline = 0;
             return true;
         }
-        RewardWagonPlotScan.Result scan = scan(level, car);
+        RewardWagonPlotScan.Result scan = scan(level, car, site);
         if (scan == null) {
             // The plot reports no usable box, so "nothing is left" cannot be told apart from
             // "nothing was read". Never dissolve on an unread wagon.
@@ -179,6 +193,12 @@ public final class RewardWagonTicker {
         if (touchesGate(level, car) || RewardWagonDissolve.isEmpty(scan.occupants())) {
             beginDissolve(level, site, car, scan);
             return true;
+        }
+        // Only a wagon that survives this visit needs to be made drivable, and only after the
+        // emptiness decision: a wagon the player has already taken apart must not receive one
+        // last lever on its way out.
+        if (placeLever(level, site, scan)) {
+            changed = true;
         }
         return changed;
     }
@@ -199,6 +219,12 @@ public final class RewardWagonTicker {
         site.built = true;
         site.attempts = 0;
         site.subLevelId = car.getUniqueId();
+        // Persisted so the lever socket (and the lever gate) never depends on the planner still
+        // answering for this band on a later visit.
+        site.motorWagon = wagon.content() == RewardWagonContent.MOTOR_WAGON;
+        site.motorWagonUnknown = false;
+        // A freshly assembled aether wagon has no lever; see RewardWagonLeverRules.
+        site.leverPlaced = false;
         DimBlend.LOGGER.info("Reward wagon ({}) built at X={}", wagon.content(), site.centerX);
         return true;
     }
@@ -238,8 +264,13 @@ public final class RewardWagonTicker {
             if (level.getBlockEntity(plotPos) instanceof AutomaticCouplerBlockEntity coupler) {
                 coupler.removePartner();
             }
-            level.setBlock(plotPos, Blocks.AIR.defaultBlockState(),
-                    net.minecraft.world.level.block.Block.UPDATE_ALL);
+            if (!level.setBlock(plotPos, Blocks.AIR.defaultBlockState(),
+                    net.minecraft.world.level.block.Block.UPDATE_ALL)) {
+                // A coupler that could not be cleared now travels away with the sub-level anyway;
+                // logging keeps the "why is there still a coupler in the plot" question answerable.
+                DimBlend.LOGGER.debug("Reward wagon at X={}: coupler at {} was not cleared",
+                        site.centerX, plotPos);
+            }
         }
         if (!site.effectsPlayed) {
             BlockPos worldBogey = scan.bogey() == null ? null : worldOf(car, scan.bogey());
@@ -293,7 +324,8 @@ public final class RewardWagonTicker {
      * <p>Reading the plot box needs neither transform nor ownership test: that box already holds
      * this sub-level's blocks and nothing else.
      */
-    private static RewardWagonPlotScan.Result scan(ServerLevel level, ServerSubLevel car) {
+    private static RewardWagonPlotScan.Result scan(ServerLevel level, ServerSubLevel car,
+            RewardWagonSites.Site site) {
         var box = car.getPlot().getBoundingBox();
         // The plot's chunks travel with the sub-level, so this only bites if the plot itself is
         // mid-load — and reading blocks there would make the level generate them, which is far
@@ -302,8 +334,10 @@ public final class RewardWagonTicker {
                 || !level.isLoaded(new BlockPos(box.maxX(), box.maxY(), box.maxZ()))) {
             return null;
         }
+        // The socket exists only on the motor wagon: a lever on any other wagon is the player's.
+        RewardWagonLeverRules.Offset socket = site.motorWagon ? RewardWagonLeverRules.offsetFromBogey() : null;
         return RewardWagonPlotScan.scan(box.minX(), box.minY(), box.minZ(),
-                box.maxX(), box.maxY(), box.maxZ(), (x, y, z) -> fillAt(level, x, y, z));
+                box.maxX(), box.maxY(), box.maxZ(), (x, y, z) -> fillAt(level, x, y, z), socket);
     }
 
     /** What one plot block is, as the dissolve rules see it. */
@@ -313,15 +347,11 @@ public final class RewardWagonTicker {
         if (state.isAir()) {
             return RewardWagonPlotScan.Fill.AIR;
         }
-        String id = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
-        if (id.equals(RewardWagonBlocks.COUPLER)) {
-            return RewardWagonPlotScan.Fill.COUPLER;
-        }
-        if (id.equals(RewardWagonBlocks.BOGEY)) {
-            return RewardWagonPlotScan.Fill.BOGEY;
-        }
-        if (id.equals(RewardWagonBlocks.COPYCAT_SLAB)) {
-            return RewardWagonPlotScan.Fill.SLAB;
+        // The id table lives in the pure scan class so the lever's "structure, not content"
+        // classification can be asserted without a level (RewardWagonMotorRulesTest).
+        RewardWagonPlotScan.Fill fill = RewardWagonPlotScan.fillOfId(idOf(state));
+        if (fill != RewardWagonPlotScan.Fill.CONTENT) {
+            return fill;
         }
         if (level.getBlockEntity(pos) instanceof RandomizableContainerBlockEntity container) {
             return container.isEmpty()
@@ -329,6 +359,114 @@ public final class RewardWagonTicker {
                     : RewardWagonPlotScan.Fill.FILLED_CONTAINER;
         }
         return RewardWagonPlotScan.Fill.CONTENT;
+    }
+
+    private static String idOf(BlockState state) {
+        return BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+    }
+
+    /**
+     * Puts the aether wagon's lever on its clutch the first time the wagon is coupled.
+     *
+     * <p><b>Motor wagons only (2026-12-14 audit).</b> {@code site.motorWagon} gates the whole
+     * method: a lever is the motor wagon's drive control, and writing one onto an ore wagon would
+     * invent a redstone lever the player never had. The gate is also why the site record persists
+     * the flag at all — the planner may not answer for a band by the time the wagon is hooked up.</p>
+     *
+     * <p>{@link RewardWagonLeverRules} decides; this method only reads the three facts out of the
+     * wagon's own plot and writes the block. Reading the plot is what makes the rule work for a
+     * wagon that has been towed a thousand blocks from the X it spawned at: the clutch and the
+     * lever cell travel with the sub-level, and the plot never rotates, so the bogey-relative
+     * offset stays true in every direction the wagon has been driven.</p>
+     *
+     * @return whether the site record changed and therefore needs persisting
+     */
+    private static boolean placeLever(ServerLevel level, RewardWagonSites.Site site,
+            RewardWagonPlotScan.Result scan) {
+        if (site.leverPlaced || scan.bogey() == null || !site.motorWagon) {
+            return false;
+        }
+        RewardWagonLeverRules.Offset offset = RewardWagonLeverRules.offsetFromBogey();
+        BlockPos leverPlot = new BlockPos(scan.bogey().x() + offset.dx(),
+                scan.bogey().y() + offset.dy(), scan.bogey().z() + offset.dz());
+        BlockState atLever = level.getBlockState(leverPlot);
+        RewardWagonLeverRules.Decision decision = RewardWagonLeverRules.decide(
+                new RewardWagonLeverRules.Situation(
+                        site.leverPlaced,
+                        RewardWagonBlocks.LEVER.equals(idOf(atLever)),
+                        atLever.isAir(),
+                        RewardWagonBlocks.CLUTCH.equals(idOf(level.getBlockState(leverPlot.below()))),
+                        anyCouplerCoupled(level, scan)));
+        if (decision == RewardWagonLeverRules.Decision.PLACE) {
+            // A failed write (chunk mid-unload, region protected, another mod refusing the state)
+            // must not be recorded as placed: the site is then never revisited for a lever, and the
+            // wagon silently loses the one block the requirement asks for.
+            if (!level.setBlock(leverPlot, RewardWagonBlocks.motorLeverState(),
+                    net.minecraft.world.level.block.Block.UPDATE_ALL)) {
+                DimBlend.LOGGER.debug("Reward wagon at X={}: lever write at {} was refused; will retry",
+                        site.centerX, leverPlot);
+                return false;
+            }
+            site.leverPlaced = true;
+            DimBlend.LOGGER.info("Reward wagon at X={} is coupled; its lever is now on the clutch",
+                    site.centerX);
+            return true;
+        }
+        if (decision == RewardWagonLeverRules.Decision.ALREADY_PLACED) {
+            // A legacy save, or a lever the player put there. Remember it rather than resetting
+            // its facing and power state under them.
+            site.leverPlaced = true;
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * True when some coupler of this wagon is <b>physically</b> coupled right now — the
+     * requirement's 挂钩成功.
+     *
+     * <p><b>Not {@code partnerPos != null} (2026-12-14 audit).</b> The old test read that field as
+     * the couple fact. It is not: {@code partnerPos} is written by {@code setPartner} and cleared by
+     * {@code removePartner}, both of which run only inside SimuRail's {@code sable$physicsTick} — so
+     * a wagon that was uncoupled while its chunk was unloaded, or whose partner vanished, keeps a
+     * non-null {@code partnerPos} in NBT and reads as coupled on every visit. The lever then
+     * appeared on a wagon that was never hooked up, which is exactly what the requirement forbids.</p>
+     *
+     * <p>The live fact is the Sable constraint: {@code AutomaticCouplerBlockEntity#joint}, created
+     * by {@code sable$physicsTick} only when both ends are loaded and their axes agree, and removed
+     * by {@code removeJoint}. <b>Exactly one of the two ends owns it</b> — the creating end checks
+     * {@code partner.joint == null} first and skips creating a second one — so a coupler whose own
+     * {@code joint} is null can still be coupled if its <i>partner</i> owns the constraint. Hence
+     * the two-step test below: own joint, else the partner's joint at {@code partnerPos}, but only
+     * when that position is loaded (asking an unloaded chunk would generate it).</p>
+     */
+    private static boolean anyCouplerCoupled(ServerLevel level, RewardWagonPlotScan.Result scan) {
+        for (RewardWagonPlotScan.Pos cell : scan.couplers()) {
+            if (level.getBlockEntity(new BlockPos(cell.x(), cell.y(), cell.z()))
+                    instanceof AutomaticCouplerBlockEntity coupler
+                    && hasLiveCoupling(level, coupler)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** This coupler's own constraint, or its partner's when the partner is the one that owns it. */
+    private static boolean hasLiveCoupling(ServerLevel level, AutomaticCouplerBlockEntity coupler) {
+        AutomaticCouplerPartnerAccessor access = (AutomaticCouplerPartnerAccessor) coupler;
+        if (isLiveJoint(access.dimblend$getJoint())) {
+            return true;
+        }
+        BlockPos partnerPos = access.dimblend$getPartnerPos();
+        if (partnerPos == null || !level.isLoaded(partnerPos)) {
+            return false;
+        }
+        return level.getBlockEntity(partnerPos) instanceof AutomaticCouplerBlockEntity partner
+                && isLiveJoint(((AutomaticCouplerPartnerAccessor) partner).dimblend$getJoint());
+    }
+
+    private static boolean isLiveJoint(GenericConstraintHandle joint) {
+        return joint != null && joint.isValid();
     }
 
     /**

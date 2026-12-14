@@ -2,6 +2,7 @@
   "replace": false,
   "entries": [
     "dimblend_experience:paper_instead_of_maps",
-    "dimblend_experience:fragile_ice_instead_of_ice"
+    "dimblend_experience:fragile_ice_instead_of_ice",
+    "dimblend_experience:aether_invisibility_cloak"
   ]
 }

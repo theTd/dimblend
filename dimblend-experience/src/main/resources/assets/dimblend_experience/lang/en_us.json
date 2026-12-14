@@ -507,5 +507,22 @@
   "tooltip.dimblend_experience.hearth.temperature": "Regulates temperature across the entire train",
   "tooltip.dimblend_experience.hearth.player": "Only operates while a player is on that carriage",
   "gui.dimblend_experience.stock_keeper.draft_loaded": "Cache Loaded",
-  "gui.dimblend_experience.stock_keeper.hold_to_edit": "Hold to Edit"
+  "gui.dimblend_experience.stock_keeper.hold_to_edit": "Hold to Edit",
+  "pack.dimblend_experience.saber_sfx": "DimBlend Create Sabers Hit Sound",
+  "pack.dimblend_experience.saber_weapon_attributes": "DimBlend Create Sabers Weapon Attributes",
+  "subtitles.dimblend_experience.saber_swing": "Saber swings",
+  "subtitles.dimblend_experience.saber_block": "Saber parries",
+  "dimblend_experience.configuration.title": "DimBlend Experience Settings",
+  "screen.dimblend_experience.config.title": "DimBlend Experience Settings",
+  "screen.dimblend_experience.config.toggle": "Lightsaber Idle Hum",
+  "screen.dimblend_experience.config.toggle.tooltip": "Plays a continuous hum while you (or a nearby player) hold a lit Create Sabers lightsaber.",
+  "screen.dimblend_experience.config.volume": "Lightsaber Idle Hum Volume: %s%%",
+  "screen.dimblend_experience.config.volume.tooltip": "Drag to preview the exact volume while holding a lit saber; released and closed screens write it to the TOML.",
+  "screen.dimblend_experience.config.reset": "Reset Defaults (30%)",
+  "screen.dimblend_experience.config.reset.tooltip": "Turns the hum back on and sets the volume to 30%.",
+  "screen.dimblend_experience.config.all_settings": "All Client Settings (TOML)...",
+  "screen.dimblend_experience.config.all_settings.tooltip": "Opens the generic NeoForge configuration screen, including the linked transmitter diagnostics switch.",
+  "tooltip.dimblend_experience.water_intake.line1": "Draws infinite dirty water from any nearby body of water",
+  "tooltip.dimblend_experience.water_intake.line2": "Also draws water around the train when mounted on a train",
+  "tooltip.dimblend_experience.water_intake.line3": "At least in most dimensions..."
 }

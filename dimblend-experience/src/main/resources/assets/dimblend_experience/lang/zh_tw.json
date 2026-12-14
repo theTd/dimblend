@@ -136,5 +136,22 @@
   "tooltip.dimblend_experience.bed.train": "只能在列車上互動",
   "tooltip.dimblend_experience.bed.rest": "不跳過夜晚 躺下回血",
   "gui.dimblend_experience.stock_keeper.draft_loaded": "已載入快取",
-  "gui.dimblend_experience.stock_keeper.hold_to_edit": "長按編輯"
+  "gui.dimblend_experience.stock_keeper.hold_to_edit": "長按編輯",
+  "pack.dimblend_experience.saber_sfx": "DimBlend 光劍命中音效",
+  "pack.dimblend_experience.saber_weapon_attributes": "DimBlend 光劍攻擊動作資料",
+  "subtitles.dimblend_experience.saber_swing": "光劍揮砍",
+  "subtitles.dimblend_experience.saber_block": "光劍格擋",
+  "dimblend_experience.configuration.title": "DimBlend 體驗設定",
+  "screen.dimblend_experience.config.title": "DimBlend 體驗設定",
+  "screen.dimblend_experience.config.toggle": "光劍常亮嗡鳴",
+  "screen.dimblend_experience.config.toggle.tooltip": "你（或周圍玩家）手持點亮的光劍時，持續播放低頻嗡鳴。",
+  "screen.dimblend_experience.config.volume": "光劍嗡鳴音量：%s%%",
+  "screen.dimblend_experience.config.volume.tooltip": "拖曳即可在手持光劍時即時試聽；放開與關閉介面時寫入 TOML。",
+  "screen.dimblend_experience.config.reset": "恢復預設（30%）",
+  "screen.dimblend_experience.config.reset.tooltip": "把嗡鳴開關恢復為開啟，音量恢復為 30%。",
+  "screen.dimblend_experience.config.all_settings": "全部用戶端設定（TOML）...",
+  "screen.dimblend_experience.config.all_settings.tooltip": "開啟 NeoForge 通用設定介面，聯動傳導器除錯開關也在那裡。",
+  "tooltip.dimblend_experience.water_intake.line1": "可以從任意附近水體處汲取無限的髒水",
+  "tooltip.dimblend_experience.water_intake.line2": "位於列車上時也可汲取列車周圍的水體",
+  "tooltip.dimblend_experience.water_intake.line3": "至少在大多數維度是這樣…"
 }

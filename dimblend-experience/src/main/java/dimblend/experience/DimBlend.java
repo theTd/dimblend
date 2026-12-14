@@ -90,6 +90,12 @@ public class DimBlend {
         // 音效事件注册（无条件，播放侧由条件 mixin + Config 门控）
         ModSounds.SOUNDS.register(modEventBus);
 
+        // Create Sabers 光剑挥砍声：内置服务端数据包钉在 TOP，把 bettercombat 的 claymore/twin_blade
+        // 挥砍声换成 TeensySF 母带素材。必须挂在公共入口（专用服务器也要发 SERVER_DATA 包）；
+        // 门控在包内自己判 create_sabers + bettercombat 在场，缺席时整条空转。
+        modEventBus.addListener(
+                dimblend.experience.compat.createsabers.SaberWeaponAttributesPack::onAddPackFinders);
+
         // R19 诅咒中毒效果注册；R19/R20 的事件订阅在 curse 包（@EventBusSubscriber，不需要 mixin）
         CurseEffects.EFFECTS.register(modEventBus);
         RegionalCocktailEvents.register(modEventBus);
