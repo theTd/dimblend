@@ -4,21 +4,21 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dimblend.experience.compat.dirtywater.DirtyWaterRules;
 import dimblend.experience.water.SurvivalWaterlogRules.Actor;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
-import net.minecraft.world.InteractionHand;
 import org.junit.jupiter.api.Test;
 
 /**
- * 生存禁含水的纯判定层（不碰注册表、不起服务端）。
+ * 生存禁含水的纯判定层（不碰注册表、不起服务端、不构造任何 {@code BucketItem}）。
  *
- * <p>锁死三件事：</p>
+ * <p>锁死四件事：</p>
  * <ol>
  *   <li>{@code shouldBlockWaterlog(boolean, boolean, boolean)} 的签名与语义不能再动
  *       （{@code Batch1115FluidAndPumpRulesTest} 直接调它）；</li>
  *   <li>豁免只有创造一种：没有玩家（发射器 / 机械手这类自动化）、旁观、生存、冒险全部照拦；</li>
- *   <li>非水桶（岩浆桶 / 空桶 / 细雪桶）在任何主人手里都原样放行。</li>
+ *   <li>非水桶（岩浆桶 / 空桶 / 细雪桶）在任何主人手里都原样放行；</li>
+ *   <li>2026-12-14 新口径的「压水标记」与脏水水位：标记是线程内的、可清、默认 false；
+ *       脏水桶打的水位必须被 {@link DirtyWaterRules#isDirtyPurity(int)} 认成脏。</li>
  * </ol>
  */
 class SurvivalWaterlogRulesTest {
@@ -80,46 +80,48 @@ class SurvivalWaterlogRulesTest {
         }
     }
 
+    /**
+     * 「这一次压掉了写水」的标记是线程内单值：开始时必为 false，置位后读到 true，
+     * 清掉后回到 false——{@code nope_water} 的跳过完全依赖这套状态机。
+     */
     @Test
-    void landingPositionMirrorsVanillaBucketUse() {
-        BlockPos clicked = new BlockPos(4, 70, -7);
-        BlockPos above = clicked.relative(Direction.UP);
-        BlockPos north = clicked.relative(Direction.NORTH);
-        assertEquals(clicked, SurvivalWaterlogRules.landingPos(true, clicked, above),
-                "命中的方块自己装得下液体时，水落在它身上（原版 blockpos2 = blockpos）");
-        assertEquals(above, SurvivalWaterlogRules.landingPos(false, clicked, above),
-                "装不下时落到相邻那一格（双台阶/实心石头：原版 blockpos2 = blockpos1）");
-        assertEquals(north, SurvivalWaterlogRules.landingPos(false, clicked, north));
+    void suppressionFlagIsScopedToOneBucketUse() {
+        SurvivalWaterlogRules.beginBucketUse();
+        assertFalse(SurvivalWaterlogRules.wasSuppressed(), "一次新的 use 开始时必须是干净的");
+
+        SurvivalWaterlogRules.markSuppressed();
+        assertTrue(SurvivalWaterlogRules.wasSuppressed(), "压掉 placeLiquid 之后必须读得到");
+
+        SurvivalWaterlogRules.endBucketUse();
+        assertFalse(SurvivalWaterlogRules.wasSuppressed(), "use 成功返回前必须清掉，不能留给下一次交互");
+
+        SurvivalWaterlogRules.beginBucketUse();
+        SurvivalWaterlogRules.markSuppressed();
+        SurvivalWaterlogRules.beginBucketUse();
+        assertFalse(SurvivalWaterlogRules.wasSuppressed(), "use HEAD 的清零足以覆盖上一次遗留的标记");
+        SurvivalWaterlogRules.endBucketUse();
+    }
+
+    /** 标记不能跨线程串：另一个线程看到的永远是它自己的初始值。 */
+    @Test
+    void suppressionFlagDoesNotLeakAcrossThreads() throws InterruptedException {
+        SurvivalWaterlogRules.beginBucketUse();
+        SurvivalWaterlogRules.markSuppressed();
+        boolean[] other = {true};
+        Thread thread = new Thread(() -> other[0] = SurvivalWaterlogRules.wasSuppressed(),
+                "swb-flag-probe");
+        thread.start();
+        thread.join();
+        assertFalse(other[0], "另一个线程不该看到主线程压水的标记");
+        SurvivalWaterlogRules.endBucketUse();
     }
 
     @Test
-    void messageKeyIsStable() {
-        assertEquals("message.dimblend_experience.cannot_waterlog", SurvivalWaterlogRules.MESSAGE_KEY);
-    }
-
-    @Test
-    void sameTickNoticeIsSuppressedAndNextTickIsAllowed() {
-        long tick = 1_000L;
-        assertTrue(SurvivalWaterlogRules.shouldSendNotice(null, tick), "第一次拦下必须发提示");
-        assertFalse(SurvivalWaterlogRules.shouldSendNotice(tick, tick),
-                "同一个 tick 里的第二次拦截必须被吞掉");
-        assertTrue(SurvivalWaterlogRules.shouldSendNotice(tick, tick + 1), "下一个 tick 必须重新放行");
-        assertTrue(SurvivalWaterlogRules.shouldSendNotice(tick, tick - 1),
-                "gameTime 被读档/指令往回拨时值不相等，照常放行（宁可多发一条，不要整段哑掉）");
-    }
-
-    @Test
-    void dualWieldSameTickKeepsOnlyOneNotice() {
-        // 复刻 notifyBlocked 的去重口径：MAIN_HAND 与 OFF_HAND 在同一 tick 各拦一次
-        long gameTime = 42L;
-        Long lastSentTick = null;
-        int notices = 0;
-        for (InteractionHand hand : InteractionHand.values()) {
-            if (SurvivalWaterlogRules.shouldSendNotice(lastSentTick, gameTime)) {
-                lastSentTick = gameTime;
-                notices++;
-            }
-        }
-        assertEquals(1, notices, "双手各一桶水、同 tick 两次拦截只该发一条 actionbar");
+    void dirtyPurityMatchesDirtyWaterRules() {
+        assertEquals(0, SurvivalWaterlogRules.DIRTY_PURITY, "脏水桶打的水位按 DirtyWaterRules 的口径就是 0");
+        assertTrue(DirtyWaterRules.isDirtyPurity(SurvivalWaterlogRules.DIRTY_PURITY),
+                "打上去的水位必须被脏水判定认成脏，否则倒鱼拿回来的桶会被当成干净水");
+        assertFalse(DirtyWaterRules.isDirtyPurity(SurvivalWaterlogRules.DIRTY_PURITY + 1),
+                "干净水位不能被误判成脏");
     }
 }

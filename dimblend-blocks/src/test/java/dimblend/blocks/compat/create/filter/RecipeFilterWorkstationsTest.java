@@ -2,6 +2,7 @@ package dimblend.blocks.compat.create.filter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashSet;
@@ -13,10 +14,22 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import net.minecraft.SharedConstants;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.NonNullList;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.crafting.CookingBookCategory;
+import net.minecraft.world.item.crafting.Ingredient;
+import net.minecraft.world.item.crafting.Recipe;
+import net.minecraft.world.item.crafting.RecipeInput;
+import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.minecraft.world.item.crafting.RecipeType;
+import net.minecraft.world.item.crafting.SmeltingRecipe;
+import net.minecraft.world.item.crafting.SmithingTransformRecipe;
+import net.minecraft.world.level.Level;
 import net.neoforged.fml.loading.LoadingModList;
 
 /**
@@ -84,9 +97,9 @@ class RecipeFilterWorkstationsTest {
     void kaleidoscopeStationsCarryTheirOwnRecipeTypes() {
         assertEquals(RecipeFilterWorkstations.Kind.MANUAL,
                 RecipeFilterWorkstations.classify(id("kaleidoscope_cookery:pot")));
-        assertEquals(List.of(id("kaleidoscope_cookery:pot")),
+        assertEquals(List.of(id("kaleidoscope_cookery:pot"), id("kaleidoscope_cookery:flex_pot")),
                 RecipeFilterWorkstations.recipeTypesFor(id("kaleidoscope_cookery:pot")),
-                "厨房的类型 id 与方块 path 同名");
+                "厨房的 pot / flex_pot 是两套 JSON 结构，两条都要扫（详见 kaleidoscopeStationsMapToTheirSerializers）");
         assertEquals(Set.of(id("kaleidoscope_chinesefood:freezing"), id("kaleidoscope_chinesefood:refrigerating")),
                 new HashSet<>(RecipeFilterWorkstations.recipeTypesFor(id("kaleidoscope_chinesefood:freezer"))),
                 "国味的冷藏/冷冻是两条类型，缺一条就少一半素材");
@@ -173,5 +186,147 @@ class RecipeFilterWorkstationsTest {
         assertFalse(automated.contains(id("minecraft:crafting")));
         assertFalse(automated.contains(id("minecraft:smithing")));
         assertFalse(automated.contains(id("minecraft:stonecutting")));
+    }
+
+    /**
+     * 森罗全系的站点 → 序列化器映射（2026-12-14 按 jar 字节码与配方 JSON 逐个核对）。
+     *
+     * <p>炒锅/汤锅各挂两条序列化器：普通版与 flex 版是两套 JSON 结构，缺一条就漏掉半个菜谱表；
+     * 暮色的炎锅/炎汤锅没有自己的配方类型，直接吃厨房的；沙威玛烤叉吃原版营火。</p>
+     */
+    @Test
+    void kaleidoscopeStationsMapToTheirSerializers() {
+        assertEquals(List.of(id("kaleidoscope_cookery:pot"), id("kaleidoscope_cookery:flex_pot")),
+                RecipeFilterWorkstations.recipeTypesFor(id("kaleidoscope_cookery:pot")),
+                "炒锅要同时扫 pot 与 flex_pot");
+        assertEquals(List.of(id("kaleidoscope_cookery:stockpot"), id("kaleidoscope_cookery:flex_stockpot")),
+                RecipeFilterWorkstations.recipeTypesFor(id("kaleidoscope_cookery:stockpot")),
+                "汤锅要同时扫 stockpot 与 flex_stockpot");
+        assertEquals(List.of(id("kaleidoscope_cookery:pot"), id("kaleidoscope_cookery:flex_pot")),
+                RecipeFilterWorkstations.recipeTypesFor(id("kaleidoscope_twilight:fiery_pot")),
+                "炎锅沿用厨房的 pot/flex_pot（暮色自己的配方 JSON 里 type 就写 kaleidoscope_cookery:pot）");
+        assertEquals(List.of(id("kaleidoscope_cookery:stockpot"), id("kaleidoscope_cookery:flex_stockpot")),
+                RecipeFilterWorkstations.recipeTypesFor(id("kaleidoscope_twilight:fiery_stockpot")));
+        for (String block : List.of("chopping_board", "millstone", "steamer", "teapot")) {
+            assertEquals(List.of(id("kaleidoscope_cookery:" + block)),
+                    RecipeFilterWorkstations.recipeTypesFor(id("kaleidoscope_cookery:" + block)),
+                    block + " 的序列化器 id 与方块 path 同名");
+        }
+        assertEquals(Set.of(id("minecraft:campfire_cooking")),
+                new HashSet<>(RecipeFilterWorkstations.recipeTypesFor(id("kaleidoscope_cookery:shawarma_spit"))),
+                "沙威玛烤叉走原版营火配方（ShawarmaSpitBlockEntity 内部 RecipeType.CAMPFIRE_COOKING）");
+        for (String block : List.of("barrel", "pressing_tub", "shaker")) {
+            assertEquals(RecipeFilterWorkstations.Kind.MANUAL,
+                    RecipeFilterWorkstations.classify(id("kaleidoscope_tavern:" + block)));
+            assertEquals(List.of(id("kaleidoscope_tavern:" + block)),
+                    RecipeFilterWorkstations.recipeTypesFor(id("kaleidoscope_tavern:" + block)));
+        }
+        assertEquals(RecipeFilterWorkstations.Kind.MANUAL,
+                RecipeFilterWorkstations.classify(id("kaleidoscope_world_liquor:freezer")),
+                "世界名酒的冰箱同时注册了 RECIPE_TYPE 与序列化器");
+        // 1.1.8 里没有 bamboo_barrel 方块、也没有 bamboo_ferment 序列化器（只有一个 type 写成它的
+        // 非法示例 JSON），所以不许给它建映射；将来真加了方块，这条会红，提醒重新取证。
+        assertEquals(RecipeFilterWorkstations.Kind.UNSUPPORTED,
+                RecipeFilterWorkstations.classify(id("kaleidoscope_world_liquor:bamboo_barrel")));
+    }
+
+    /**
+     * 根因回归：<b>类型没注册、序列化器注册了</b>的配方必须能被救回来。
+     *
+     * <p>森罗全系的 {@code RecipeType} 只是 {@code RecipeType.simple(id)} 静态字段，从未进
+     * {@code Registries.RECIPE_TYPE}，旧实现只反查类型 → 整站 0 条配方。这里用"未注册类型 +
+     * 已注册序列化器"的伪配方复刻同一条路径。</p>
+     */
+    @Test
+    void recipesWithUnregisteredTypeAreMatchedThroughTheirSerializer() {
+        ResourceLocation fakeTypeId = id("dimblend_blocks:test_unregistered_type");
+        RecipeType<FakeRecipe> unregistered = RecipeType.simple(fakeTypeId);
+        assertNull(BuiltInRegistries.RECIPE_TYPE.getKey(unregistered),
+                "前置条件：这个类型没进 RECIPE_TYPE 注册表（森罗全系的真实处境）");
+
+        Recipe<?> recipe = new FakeRecipe(unregistered, RecipeSerializer.SMELTING_RECIPE, NonNullList.create());
+        assertTrue(RecipeFilterWorkstations.matchesRecipe(recipe, Set.of(id("minecraft:smelting"))),
+                "类型查不到时必须回退按序列化器 id 匹配");
+        assertFalse(RecipeFilterWorkstations.matchesRecipe(recipe, Set.of(id("minecraft:blasting"))),
+                "序列化器不在清单里就不算命中");
+        assertFalse(RecipeFilterWorkstations.matchesRecipe(recipe, Set.of()),
+                "空清单恒不命中");
+    }
+
+    /**
+     * 回退不许弄坏已注册类型：熔炉仍按 {@code minecraft:smelting} 命中、锻造台仍按
+     * {@code minecraft:smithing} 命中，且别的站点的清单不会把它们的配方拉进来。
+     */
+    @Test
+    void registeredVanillaTypesStillMatchByType() {
+        SmeltingRecipe smelting = new SmeltingRecipe("", CookingBookCategory.MISC,
+                Ingredient.of(Items.RAW_IRON), new ItemStack(Items.IRON_INGOT), 0.7F, 200);
+        assertTrue(RecipeFilterWorkstations.matchesRecipe(smelting, Set.of(id("minecraft:smelting"))));
+        assertFalse(RecipeFilterWorkstations.matchesRecipe(smelting, Set.of(id("minecraft:blasting"))),
+                "熔炉不该把高炉配方算进来");
+
+        SmithingTransformRecipe smithing = new SmithingTransformRecipe(
+                Ingredient.of(Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE),
+                Ingredient.of(Items.DIAMOND_SWORD),
+                Ingredient.of(Items.NETHERITE_INGOT),
+                new ItemStack(Items.NETHERITE_SWORD));
+        assertTrue(RecipeFilterWorkstations.matchesRecipe(smithing, Set.of(id("minecraft:smithing"))),
+                "锻造台的清单写的是配方类型 minecraft:smithing");
+        assertFalse(RecipeFilterWorkstations.matchesRecipe(smithing, Set.of(id("minecraft:smelting"))),
+                "别的站点的清单不许把锻造配方拉进来");
+        // 说明：清单里的 id 既可以是类型 id 也可以是序列化器 id，所以显式写
+        // minecraft:smithing_transform 也会命中——这不是 bug，是"两条路都认"的必然结果；
+        // 现在的站点表里没有任何站点写它，故锻造台实际仍只按类型命中。
+        assertTrue(RecipeFilterWorkstations.matchesRecipe(smithing, Set.of(id("minecraft:smithing_transform"))));
+    }
+
+    /** 缝纫台：手工档，但没有配方类型（配方由 ColdSweat 的 INSULATION_ITEMS 动态生成）。 */
+    @Test
+    void sewingTableIsManualWithoutRecipeTypes() {
+        assertEquals(RecipeFilterWorkstations.Kind.MANUAL,
+                RecipeFilterWorkstations.classify(id("cold_sweat:sewing_table")));
+        assertTrue(RecipeFilterWorkstations.manualWorkstations().contains(id("cold_sweat:sewing_table")));
+        assertTrue(RecipeFilterWorkstations.recipeTypesFor(id("cold_sweat:sewing_table")).isEmpty(),
+                "缝纫台没有 RecipeType/RecipeSerializer，采集走专用提取器，不能退回扫配方表");
+    }
+
+    /** 只有 id + 类型 + 序列化器的伪配方：只用来问 {@link RecipeFilterWorkstations#matchesRecipe}。 */
+    private record FakeRecipe(RecipeType<?> type, RecipeSerializer<?> serializer, NonNullList<Ingredient> ingredients)
+            implements Recipe<RecipeInput> {
+
+        @Override
+        public boolean matches(RecipeInput input, Level level) {
+            return false;
+        }
+
+        @Override
+        public ItemStack assemble(RecipeInput input, HolderLookup.Provider registries) {
+            return ItemStack.EMPTY;
+        }
+
+        @Override
+        public boolean canCraftInDimensions(int width, int height) {
+            return false;
+        }
+
+        @Override
+        public ItemStack getResultItem(HolderLookup.Provider registries) {
+            return ItemStack.EMPTY;
+        }
+
+        @Override
+        public NonNullList<Ingredient> getIngredients() {
+            return this.ingredients;
+        }
+
+        @Override
+        public RecipeSerializer<?> getSerializer() {
+            return this.serializer;
+        }
+
+        @Override
+        public RecipeType<?> getType() {
+            return this.type;
+        }
     }
 }

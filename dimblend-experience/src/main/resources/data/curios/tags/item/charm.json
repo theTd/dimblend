@@ -2,6 +2,7 @@
   "replace": false,
   "values": [
     "dimblend_experience:mechanics_multimeter",
-    "minecraft:totem_of_undying"
+    "minecraft:totem_of_undying",
+    "minecraft:lantern"
   ]
 }

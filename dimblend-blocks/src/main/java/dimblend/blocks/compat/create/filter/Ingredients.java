@@ -27,6 +27,19 @@ import net.minecraft.world.item.crafting.Ingredient;
  *       {@code ResourceLocation} 流体 id，不是物品）。</li>
  * </ul>
  *
+ * <p>访问器返回值在 {@code kaleidoscopecookery-1.4.1} / {@code kaleidoscopetavern-1.2.0} 上逐个
+ * {@code javap} 核对过（都是 record 的公开访问器，方法名就是 {@code carrier} / {@code soupBase}）：</p>
+ * <ul>
+ *   <li>{@code PotRecipe#carrier()} / {@code FlexPotRecipe#carrier()} → {@code Ingredient}；</li>
+ *   <li>{@code StockpotRecipe#carrier()} / {@code FlexStockpotRecipe#carrier()} → {@code Ingredient}；</li>
+ *   <li>{@code StockpotRecipe#soupBase()} / {@code FlexStockpotRecipe#soupBase()} → {@code ResourceLocation}
+ *       （汤底流体 id，被 {@link #findAccessor} 的类型判据挡掉，绝不进白名单）；</li>
+ *   <li>{@code BarrelRecipe#carrier()} → {@code Ingredient}（酒桶的空瓶）；{@code BarrelRecipe#fluid()}
+ *       是 {@code Fluid}，同样不是访问器、不采集；</li>
+ *   <li>{@code TeapotRecipe#ingredient()} → {@code Ingredient}（茶壶唯一的素材，且它<b>没有</b>覆写
+ *       {@code getIngredients()}）。</li>
+ * </ul>
+ *
  * <p>全部按名字反射、失败一律返回 {@code null}（调用方跳过这一条），绝不让"读不到"变成
  * 采集崩溃。Minecraft 与模组类都在未命名模块里，{@code setAccessible} 不受 JPMS 限制。</p>
  */

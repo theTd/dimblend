@@ -72,7 +72,6 @@
 	"tooltip.dimblend_experience.thermolith.mode": "使用 冰/岩漿塊 右鍵設定工作模式",
 	"tooltip.dimblend_experience.thermolith.redstone_stop": "通入訊號停止工作",
 	"message.dimblend_experience.dirty_water_rejected": "太髒了 至少先過濾一下",
-	"message.dimblend_experience.cannot_waterlog": "無法製作含水方塊",
 	"pack.dimblend_experience.thermolith_override": "DimBlend 溫石模式貼圖",
 	"dimblend_experience.bogey.survival_styles": "生存可用樣式",
 	"hud.dimblend_experience.item_drain.evaporating": "蒸發中（%1$s×%2$s）",
@@ -135,5 +134,7 @@
   "tooltip.dimblend_experience.canister_ignition": "點燃後會爆炸 威力取決於油量和燃燒等級",
   "tooltip.dimblend_experience.canister_mining": "不失為新穎的暴力採礦法",
   "tooltip.dimblend_experience.bed.train": "只能在列車上互動",
-  "tooltip.dimblend_experience.bed.rest": "不跳過夜晚 躺下回血"
+  "tooltip.dimblend_experience.bed.rest": "不跳過夜晚 躺下回血",
+  "gui.dimblend_experience.stock_keeper.draft_loaded": "已載入快取",
+  "gui.dimblend_experience.stock_keeper.hold_to_edit": "長按編輯"
 }

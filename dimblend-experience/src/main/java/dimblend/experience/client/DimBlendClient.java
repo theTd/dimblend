@@ -56,6 +56,8 @@ public final class DimBlendClient {
         }
         if (net.neoforged.fml.ModList.get().isLoaded("create")) {
             TrainHornNetwork.HORN_RECEIVER.install(TrainHornClient::apply);
+            dimblend.experience.compat.create.stockkeeperrequest.StockKeeperDraftNetwork.DRAFT_SYNC_RECEIVER
+                    .install(dimblend.experience.compat.create.stockkeeperrequest.client.StockKeeperDraftClient::accept);
             // 思索条目按各自 mod 在场性逐条判断（simurail/create_connected/dndecor），
             // 所以这里只需要 Create 在场即可注册插件。
             event.enqueueWork(() -> net.createmod.ponder.foundation.PonderIndex.addPlugin(

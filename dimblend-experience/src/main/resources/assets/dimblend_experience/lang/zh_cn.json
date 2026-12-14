@@ -429,7 +429,6 @@
 	"tooltip.dimblend_experience.pumpjack_hole.anchored": "已锚定",
 	"tooltip.dimblend_experience.diesel_stress_actual": "实际应力量：",
   "message.dimblend_experience.dirty_water_rejected": "太脏了 至少过滤一下",
-  "message.dimblend_experience.cannot_waterlog": "无法制作含水方块",
   "tooltip.dimblend_experience.dirty_water_clogged": "太脏了 堵住了",
   "tooltip.dimblend_experience.filter_saturated": "已饱和",
 	"tooltip.dimblend_experience.bowls.ceramic_food": "陶碗",
@@ -506,5 +505,7 @@
   "tooltip.dimblend_experience.regional_special_health": "本区域 生命上限+10",
   "tooltip.dimblend_experience.hearth.train": "位于列车上时",
   "tooltip.dimblend_experience.hearth.temperature": "将以整车为单位调节温度",
-  "tooltip.dimblend_experience.hearth.player": "仅有玩家位于相应车厢上时才会工作"
+  "tooltip.dimblend_experience.hearth.player": "仅有玩家位于相应车厢上时才会工作",
+  "gui.dimblend_experience.stock_keeper.draft_loaded": "已加载缓存",
+  "gui.dimblend_experience.stock_keeper.hold_to_edit": "长按编辑"
 }

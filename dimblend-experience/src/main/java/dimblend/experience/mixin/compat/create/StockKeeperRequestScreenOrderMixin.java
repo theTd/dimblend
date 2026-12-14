@@ -5,6 +5,7 @@ import com.simibubi.create.content.logistics.packager.InventorySummary;
 import com.simibubi.create.content.logistics.stockTicker.StockKeeperRequestScreen;
 import com.simibubi.create.content.logistics.stockTicker.StockTickerBlockEntity;
 import dimblend.experience.compat.create.StockKeeperOrderMatcher;
+import dimblend.experience.compat.create.stockkeeperrequest.StockKeeperRevalidateAware;
 import java.util.List;
 import java.util.Optional;
 import org.spongepowered.asm.mixin.Mixin;
@@ -48,6 +49,10 @@ public abstract class StockKeeperRequestScreenOrderMixin {
         if (currentItemSource == null || summary == null || summary.isEmpty()) {
             return;
         }
+        StockKeeperRevalidateAware aware = (Object) this instanceof StockKeeperRevalidateAware a ? a : null;
+        if (aware != null) {
+            aware.dimblend$beforeOrdersRevalidated();
+        }
         List<BigItemStack> snapshotStacks = summary.getStacks();
         for (BigItemStack entry : itemsToOrder) {
             int available = summary.getCountOf(entry.stack);
@@ -62,5 +67,8 @@ public abstract class StockKeeperRequestScreenOrderMixin {
             entry.count = available <= 0 ? 0 : Math.min(available, entry.count);
         }
         itemsToOrder.removeIf(entry -> entry.count <= 0);
+        if (aware != null) {
+            aware.dimblend$onOrdersRevalidated();
+        }
     }
 }

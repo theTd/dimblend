@@ -59,6 +59,8 @@
 		"TreasureMapTradeMixin",
 		"LimitedWaterMixin",
 		"SurvivalWaterlogBlockMixin",
+		"DispenserMobBucketRemainderMixin",
+		"ServerUseItemOnResyncMixin",
 		"IcePlacementBanMixin",
 		"NaturalIceBreakMixin",
 		"NaturalIceDropGuardMixin",
@@ -449,6 +451,7 @@
 		"compat.cdg.CdgEngineStressBreakdownMixin",
 		"compat.cdg.CdgHugeEngineStressBreakdownMixin",
 		"compat.create.stockkeeper.DollStockKeeperRequestScreenMixin",
+		"compat.create.stockkeeperrequest.StockKeeperRequestScreenDraftAndAddressMixin",
 		"compat.simurail.PhysicsBogeyTrackSoundMixin",
 		"compat.simurail.PhysicsBogeyWideGaugeParticleMixin",
 		"compat.simurail.PhysicsBogeyDeadmanParticleMixin",
@@ -504,7 +507,9 @@
 		"client.AdvancementTreeOrderMixin",
 		"client.AdvancementsScreenDefaultTabMixin",
 		"client.compat.create.MysteriousItemConversionCategoryMixin",
-		"client.compat.tacz.PlayerModelTaczHandAlignMixin"
+		"client.compat.tacz.PlayerModelTaczHandAlignMixin",
+		"compat.sable.SableCropClientPredictMixin",
+		"compat.sodiumdynamiclights.CuriosCharmDynamicLightMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
