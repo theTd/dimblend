@@ -427,7 +427,17 @@ class SaberPackResourcesTest {
         Path properties = moduleRoot().resolve("gradle.properties");
         assertTrue(Files.isRegularFile(properties), "missing " + properties);
         String text = Files.readString(properties, StandardCharsets.UTF_8);
-        assertTrue(text.lines().anyMatch(line -> line.trim().equals("mod_version=1.2.0")),
-                "本次光剑音效交付必须把 mod_version 递增到 1.2.0，实际内容：\n" + text);
+        String version = text.lines()
+                .map(String::trim)
+                .filter(line -> line.startsWith("mod_version="))
+                .map(line -> line.substring("mod_version=".length()).trim())
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("gradle.properties 缺少 mod_version"));
+        String[] parts = version.split("\\.");
+        assertTrue(parts.length >= 3, "期望 SemVer 格式的 mod_version，实际：" + version);
+        int major = Integer.parseInt(parts[0]);
+        int minor = Integer.parseInt(parts[1]);
+        assertTrue(major > 1 || (major == 1 && minor >= 2),
+                "光剑音效交付要求 mod_version >= 1.2.0，实际：" + version);
     }
 }

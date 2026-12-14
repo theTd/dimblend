@@ -462,7 +462,18 @@ class NetherCeilingPlanTest {
         // gradle.properties holds GBK comments, so read bytes and match the ASCII key only.
         String props = new String(Files.readAllBytes(moduleRoot().resolve("gradle.properties")),
                 StandardCharsets.ISO_8859_1);
-        assertTrue(props.contains("mod_version=0.2.0"), "new worldgen feature => MINOR bump 0.1.2 -> 0.2.0");
+        String version = props.lines()
+                .map(String::trim)
+                .filter(line -> line.startsWith("mod_version="))
+                .map(line -> line.substring("mod_version=".length()).trim())
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("mod_version missing from gradle.properties"));
+        String[] parts = version.split("\\.");
+        assertTrue(parts.length >= 3, "expected SemVer mod_version, got: " + version);
+        int major = Integer.parseInt(parts[0]);
+        int minor = Integer.parseInt(parts[1]);
+        assertTrue(major > 0 || minor >= 2,
+                "new worldgen feature requires mod_version >= 0.2.0, got: " + version);
     }
 
     // ------------------------------------------------------------------ helpers

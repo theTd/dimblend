@@ -156,6 +156,9 @@ public class DimBlend {
                 dimblend.experience.compat.coldsweat.HotIceColdSweatFuel.register(modEventBus);
                 dimblend.experience.compat.coldsweat.FragileIceColdSweatCompat.register(modEventBus);
             }
+            // M5：点燃的打火机按 1 个篝火的体温发热。自带 cold_sweat + createdieselgenerators 双门禁，
+            // 与 dimblend_blocks 无关，所以放在内层守卫外、仍在本 cold_sweat 守卫内。
+            dimblend.experience.compat.coldsweat.LighterColdSweatCompat.register(modEventBus);
         }
         if (ModList.get().isLoaded("curios")) {
             dimblend.experience.compat.curios.LanternCurioEvents.register();

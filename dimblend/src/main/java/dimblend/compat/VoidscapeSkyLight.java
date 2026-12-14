@@ -1,11 +1,13 @@
 package dimblend.compat;
 
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import java.lang.ref.WeakReference;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
+import net.neoforged.fml.ModList;
 
 /**
  * Sky-light policy for the Voidscape lane inside {@code dimblend:rotating}.
@@ -48,6 +50,11 @@ public final class VoidscapeSkyLight {
         }
         int blockX = BlockPos.getX(packedBlockPos);
         int chunkX = SectionPos.blockToSectionCoord(blockX);
+        // The plot yard depends on Z too. Never read or populate the X-only lane cache there.
+        int chunkZ = SectionPos.blockToSectionCoord(BlockPos.getZ(packedBlockPos));
+        if (SablePresence.LOADED && SablePlotBoundsCheck.contains(world, chunkX, chunkZ)) {
+            return false;
+        }
         Probe probe = PROBE.get();
         int slot = chunkX & CACHE_MASK;
         WeakReference<Level> owner = probe.levels[slot];
@@ -59,6 +66,30 @@ public final class VoidscapeSkyLight {
         probe.chunkXs[slot] = chunkX;
         probe.masked[slot] = masked;
         return masked;
+    }
+
+    private static final class SablePresence {
+        static final boolean LOADED = ModList.get().isLoaded("sable");
+    }
+
+    private static final class SablePlotBoundsCheck {
+        /**
+         * Whether the chunk column sits inside Sable's plot yard.
+         *
+         * <p>{@code inBounds} answers for the whole 128×128-plot yard, not only the allocated
+         * plots: with Sable's defaults ({@code DEFAULT_ORIGIN = 10000} plots,
+         * {@code DEFAULT_LOG_PLOT_SIZE = 7}, {@code DEFAULT_LOG_SIZE_LENGTH = 7}) the plot grid
+         * starts at chunk {@code 10000 << 7 = 1_280_000} and is {@code 128 × 128} plots of
+         * {@code 128 × 128} chunks, so every chunk in {@code 1,280,000..1,296,383} on both axes —
+         * blocks {@code 20,480,000..20,742,143} — is "in bounds". Most of those chunks belong to
+         * no allocated plot, and Sable answers an in-bounds chunk without a plot with its shared
+         * {@code EmptyLevelChunk} ({@code ServerChunkCacheMixin#getChunkFutureMainThread}), which
+         * carries no worldgen terrain, so a band decision must never read one.
+         */
+        static boolean contains(Level world, int chunkX, int chunkZ) {
+            SubLevelContainer container = SubLevelContainer.getContainer(world);
+            return container != null && container.inBounds(chunkX, chunkZ);
+        }
     }
 
     /** {@link #isMasked} for a packed <em>section</em> position, probed at its centre. */

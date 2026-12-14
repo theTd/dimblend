@@ -74,9 +74,10 @@ import java.util.Map;
  * （普通/巨型/组合式，block instanceof 三类）→ 柴油音；CCA 电动马达/模块化电池
  * → 电动音（CCA 1.5.10 旧 {@code accumulator} 已从注册表移除，仅剩
  * {@code modular_accumulator}，字节码核实）。不考虑 Create: Sound of Steam。</li>
- * <li>音高（2026-10-26 改版，取代原「音效 × 尺寸 9 键配置」）：每支汽笛自带整数刻度
+ * <li>音高（2026-10-26 改版，取代原「音效 × 尺寸 9 键配置」；2026-12-14 用户拍板把扳手
+ * 循环方向反过来）：每支汽笛自带整数刻度
  * {@code tenths ∈ [0, 20]}（v = tenths / 10，整数存储避免浮点漂移），非潜行扳手右键
- * 逐格 +0.1、2.0 后回 0.0（{@link #cycleTenths}）。尺寸随档位：0.0–0.6 小 / 0.7–1.3 中 /
+ * 逐格 −0.1、0.0 后回 2.0（{@link #cycleTenths}）。尺寸随档位：0.0–0.6 小 / 0.7–1.3 中 /
  * 1.4–2.0 大（{@link #sizeForTenths}）。播放音高 = 2^(v−1)（{@link #heardPitch}）：
  * 1.0 为原声，0.0 低一个八度（0.5），2.0 高一个八度（2.0）——恰好落在引擎
  * {@code SoundEngine.calculatePitch} 的 [0.5, 2.0] 钳制区间内。</li>
@@ -371,8 +372,9 @@ public final class TrainHorn {
 
     /**
      * 特殊模式下的扳手右键（2026-10-26 新增，note block 式）：非潜行 + Create 扳手
-     * → 音高刻度 +1（2.0 后回 0.0）、尺寸随档位刷新、动作栏回显新值；<b>不发声</b>
-     * （鸣笛只认红石上升沿）。潜行拆除与普通模式的扳手行为完全不接管。
+     * → 音高刻度 −1（0.0 后回 2.0，2026-12-14 用户拍板把方向反过来：默认 1.0 起
+     * 1.0→0.9→…→0.0→2.0→1.9→…→1.1→1.0）、尺寸随档位刷新、动作栏回显新值；
+     * <b>不发声</b>（鸣笛只认红石上升沿）。潜行拆除与普通模式的扳手行为完全不接管。
      *
      * @return true = 本次右键已被接管，调用方须返回 SUCCESS 挡掉 Create 原生扳手动作
      *         （WhistleBlock 的 IWrenchable 默认 onWrenched 会循环 SIZE，必须拦下）
@@ -416,10 +418,16 @@ public final class TrainHorn {
         return Math.max(PITCH_TENTHS_MIN, Math.min(PITCH_TENTHS_MAX, tenths));
     }
 
-    /** 扳手循环：+0.1，2.0 之后回 0.0（19 → 20 → 0）。 */
+    /**
+     * 扳手循环（2026-12-14 用户拍板反向）：−0.1，0.0 之后回 2.0（1 → 0 → 20）。
+     *
+     * <p>反向的理由是实机手感：默认 1.0 起往下拧先听到降调，一路到 0.0（低八度）再回
+     * 2.0（高八度）继续降至 1.1，一个 21 格的完整周期正好回到 1.0——与用户描述的
+     * 「1 减到 0 然后回到 2 减到 1」逐格一致。</p>
+     */
     public static int cycleTenths(int tenths) {
         int clamped = clampTenths(tenths);
-        return clamped >= PITCH_TENTHS_MAX ? PITCH_TENTHS_MIN : clamped + 1;
+        return clamped <= PITCH_TENTHS_MIN ? PITCH_TENTHS_MAX : clamped - 1;
     }
 
     /** 刻度 → 音高值 v（0.0..2.0）。 */

@@ -71,4 +71,18 @@ class VoidscapeSkyLightContractTest {
                 "client side falls back to the voidscape biome namespace");
         assertFalse(source.contains("isClientSide"), "the policy must stay shared between both sides");
     }
+
+    @Test
+    void plotYardBypassesBothReadsAndWritesOfTheXOnlyCache() throws Exception {
+        String source = Files.readString(POLICY);
+        assertTrue(source.contains("ModList.get().isLoaded(\"sable\")"));
+        assertTrue(source.contains("chunkZ = SectionPos.blockToSectionCoord(BlockPos.getZ(packedBlockPos))"));
+        assertTrue(source.contains("container != null && container.inBounds(chunkX, chunkZ)"));
+        int guard = source.indexOf("SablePresence.LOADED && SablePlotBoundsCheck.contains(world, chunkX, chunkZ)");
+        int bypass = source.indexOf("return false;", guard);
+        int cache = source.indexOf("PROBE.get()");
+        assertTrue(guard >= 0 && guard < bypass && bypass < cache);
+        assertTrue(cache < source.indexOf("return probe.masked[slot]"));
+        assertTrue(cache < source.indexOf("probe.masked[slot] = masked"));
+    }
 }

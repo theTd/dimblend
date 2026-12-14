@@ -54,7 +54,8 @@ import java.util.UUID;
  * 一 tick 抖动切一次再起一次。</p>
  *
  * <p>2026-10-26 音高改版新增：特殊模式进入重置（音高 1.0 + 尺寸 MEDIUM）、放置邻接的首次
- * tick 对账、非潜行扳手循环（刻度/尺寸/动作栏/静音）、离开与再进入、普通模式扳手保持
+ * tick 对账、非潜行扳手循环（2026-12-14 起为递减方向：刻度 −0.1、0.0 回 2.0；尺寸/动作栏/
+ * 静音）、离开与再进入、普通模式扳手保持
  * Create 默认（循环 SIZE）、NBT 落盘与客户端更新包同步、触发包音高 = 2^(v−1)。
  * 扳手点击用真实 {@link ServerPlayer} 走 {@code ServerPlayerGameMode.useItemOn}，
  * 与实机服务端路径一致（含「SUCCESS 后不再调物品 useOn」这层分派）。</p>
@@ -299,7 +300,14 @@ public final class TrainHornGameTests {
         });
     }
 
-    /** 非潜行扳手：每次 +0.1、尺寸随档位、2.0 后回 0.0，且全程不发声（不锁鸣笛）。 */
+    /**
+     * 非潜行扳手（2026-12-14 用户拍板反向：递减）：每次 −0.1、尺寸随档位、0.0 后回 2.0，
+     * 且全程不发声（不锁鸣笛）。
+     *
+     * <p>点击次数全部走真实扳手点击（{@code ServerPlayerGameMode.useItemOn}），刻意让递减
+     * 方向穿过两个尺寸边界与一次回绕：9 → 7 仍 MEDIUM、6 起 SMALL、0 → 20 回绕成 LARGE、
+     * 14 → 13 落回 MEDIUM。</p>
+     */
     @GameTest(template = "item_drain_refill", templateNamespace = "dimblend_experience", timeoutTicks = 40)
     public static void wrenchClickCyclesPitchAndSize(GameTestHelper helper) {
         placeWhistleRig(helper);
@@ -308,27 +316,52 @@ public final class TrainHornGameTests {
             helper.assertTrue(pitchTenths(helper) == TrainHorn.PITCH_TENTHS_DEFAULT,
                     "precondition: entering special mode resets the pitch, tenths=" + pitchTenths(helper));
             List<Packet<?>> packets = wrenchClick(helper, false);
-            helper.assertTrue(pitchTenths(helper) == 11,
-                    "one wrench click must add one tenth, tenths=" + pitchTenths(helper));
+            helper.assertTrue(pitchTenths(helper) == 9,
+                    "one wrench click must subtract one tenth, tenths=" + pitchTenths(helper));
             helper.assertTrue(whistleSize(helper) == WhistleSize.MEDIUM,
                     "0.7-1.3 must keep the whistle MEDIUM, size=" + whistleSize(helper));
-            helper.assertTrue(hasPitchActionBar(packets, "1.1"),
-                    "the click must show the new pitch (1.1) on the action bar");
+            helper.assertTrue(hasPitchActionBar(packets, "0.9"),
+                    "the click must show the new pitch (0.9) on the action bar");
             helper.assertTrue(hornUntil(helper) == 0L, "wrenching must not play the horn");
+            // 递减穿过 0.7 下边界：9 → 7 仍是 MEDIUM，再一格到 0.6 变 SMALL
             wrenchClick(helper, false);
             wrenchClick(helper, false);
+            helper.assertTrue(pitchTenths(helper) == 7,
+                    "three clicks must reach 0.7, tenths=" + pitchTenths(helper));
+            helper.assertTrue(whistleSize(helper) == WhistleSize.MEDIUM,
+                    "0.7 must still be MEDIUM, size=" + whistleSize(helper));
             wrenchClick(helper, false);
-            helper.assertTrue(pitchTenths(helper) == 14,
-                    "four clicks must reach 1.4, tenths=" + pitchTenths(helper));
-            helper.assertTrue(whistleSize(helper) == WhistleSize.LARGE,
-                    "1.4 and above must be LARGE, size=" + whistleSize(helper));
-            setPitchTenths(helper, TrainHorn.PITCH_TENTHS_MAX);
-            wrenchClick(helper, false);
+            helper.assertTrue(pitchTenths(helper) == 6,
+                    "four clicks must reach 0.6, tenths=" + pitchTenths(helper));
+            helper.assertTrue(whistleSize(helper) == WhistleSize.SMALL,
+                    "0.6 and below must be SMALL, size=" + whistleSize(helper));
+            // 继续递减到 0.0，再一格回绕到 2.0：尺寸必须跨回绕同步成 LARGE
+            for (int i = 0; i < 6; i++) {
+                wrenchClick(helper, false);
+            }
             helper.assertTrue(pitchTenths(helper) == TrainHorn.PITCH_TENTHS_MIN,
-                    "2.0 must wrap to 0.0, tenths=" + pitchTenths(helper));
+                    "ten clicks must reach 0.0, tenths=" + pitchTenths(helper));
             helper.assertTrue(whistleSize(helper) == WhistleSize.SMALL,
                     "0.0-0.6 must be SMALL, size=" + whistleSize(helper));
+            wrenchClick(helper, false);
+            helper.assertTrue(pitchTenths(helper) == TrainHorn.PITCH_TENTHS_MAX,
+                    "0.0 must wrap up to 2.0, tenths=" + pitchTenths(helper));
+            helper.assertTrue(whistleSize(helper) == WhistleSize.LARGE,
+                    "the wrap to 2.0 must sync the whistle to LARGE, size=" + whistleSize(helper));
             helper.assertTrue(hornUntil(helper) == 0L, "the wrap must not play the horn either");
+            // 从 2.0 递减穿过 1.4 上边界：20 → 14 仍是 LARGE，再一格到 1.3 落回 MEDIUM
+            for (int i = 0; i < 6; i++) {
+                wrenchClick(helper, false);
+            }
+            helper.assertTrue(pitchTenths(helper) == 14,
+                    "seventeen clicks must reach 1.4, tenths=" + pitchTenths(helper));
+            helper.assertTrue(whistleSize(helper) == WhistleSize.LARGE,
+                    "1.4 and above must be LARGE, size=" + whistleSize(helper));
+            wrenchClick(helper, false);
+            helper.assertTrue(pitchTenths(helper) == 13,
+                    "eighteen clicks must reach 1.3, tenths=" + pitchTenths(helper));
+            helper.assertTrue(whistleSize(helper) == WhistleSize.MEDIUM,
+                    "1.3 and below must be MEDIUM, size=" + whistleSize(helper));
             helper.succeed();
         });
     }
@@ -341,11 +374,11 @@ public final class TrainHornGameTests {
         helper.runAfterDelay(1, () -> {
             wrenchClick(helper, false);
             wrenchClick(helper, false);
-            helper.assertTrue(pitchTenths(helper) == 12, "precondition: two clicks reach 1.2, tenths=" + pitchTenths(helper));
+            helper.assertTrue(pitchTenths(helper) == 8, "precondition: two clicks reach 0.8, tenths=" + pitchTenths(helper));
             helper.setBlock(ENGINE, Blocks.AIR);
             helper.runAfterDelay(1, () -> {
                 helper.assertTrue(!specialMode(helper), "removing the engine must leave special mode");
-                helper.assertTrue(pitchTenths(helper) == 12,
+                helper.assertTrue(pitchTenths(helper) == 8,
                         "leaving must not rewrite the stored pitch, tenths=" + pitchTenths(helper));
                 helper.setBlock(ENGINE, AllBlocks.STEAM_ENGINE.get().defaultBlockState());
                 helper.runAfterDelay(1, () -> {
@@ -372,14 +405,14 @@ public final class TrainHornGameTests {
                     "entering special mode must reset the whistle to MEDIUM, size=" + whistleSize(helper));
             helper.assertTrue(extenderSize(helper) == WhistleSize.MEDIUM,
                     "entering special mode must mirror MEDIUM onto the whistle extender, size=" + extenderSize(helper));
-            setPitchTenths(helper, TrainHorn.PITCH_TENTHS_MAX);
+            setPitchTenths(helper, TrainHorn.PITCH_TENTHS_MIN);
             wrenchClick(helper, false);
-            helper.assertTrue(pitchTenths(helper) == TrainHorn.PITCH_TENTHS_MIN,
-                    "precondition: the wrench must wrap 2.0 to 0.0, tenths=" + pitchTenths(helper));
-            helper.assertTrue(whistleSize(helper) == WhistleSize.SMALL,
-                    "0.0-0.6 must be SMALL, size=" + whistleSize(helper));
-            helper.assertTrue(extenderSize(helper) == WhistleSize.SMALL,
-                    "the wrap to 0.0 must mirror SMALL onto the whistle extender, size=" + extenderSize(helper));
+            helper.assertTrue(pitchTenths(helper) == TrainHorn.PITCH_TENTHS_MAX,
+                    "precondition: the wrench must wrap 0.0 up to 2.0, tenths=" + pitchTenths(helper));
+            helper.assertTrue(whistleSize(helper) == WhistleSize.LARGE,
+                    "1.4-2.0 must be LARGE, size=" + whistleSize(helper));
+            helper.assertTrue(extenderSize(helper) == WhistleSize.LARGE,
+                    "the wrap to 2.0 must mirror LARGE onto the whistle extender, size=" + extenderSize(helper));
             helper.succeed();
         });
     }
@@ -409,24 +442,24 @@ public final class TrainHornGameTests {
             for (int i = 0; i < 5; i++) {
                 wrenchClick(helper, false);
             }
-            helper.assertTrue(pitchTenths(helper) == 15, "precondition: five clicks reach 1.5, tenths=" + pitchTenths(helper));
+            helper.assertTrue(pitchTenths(helper) == 5, "precondition: five clicks reach 0.5, tenths=" + pitchTenths(helper));
             TrainHornStateAccess access = access(helper);
             BlockEntity be = helper.getBlockEntity(WHISTLE);
             var registries = helper.getLevel().registryAccess();
             CompoundTag disk = be.saveWithFullMetadata(registries);
             CompoundTag sync = be.getUpdateTag(registries);
-            helper.assertTrue(disk.getInt(TrainHorn.TAG_PITCH_TENTHS) == 15,
+            helper.assertTrue(disk.getInt(TrainHorn.TAG_PITCH_TENTHS) == 5,
                     "saved NBT must carry the pitch, got " + disk.getInt(TrainHorn.TAG_PITCH_TENTHS));
             helper.assertTrue(disk.getBoolean(TrainHorn.TAG_SPECIAL_MODE),
                     "saved NBT must carry the special mode flag");
-            helper.assertTrue(sync.getInt(TrainHorn.TAG_PITCH_TENTHS) == 15,
+            helper.assertTrue(sync.getInt(TrainHorn.TAG_PITCH_TENTHS) == 5,
                     "the client update tag must carry the pitch, got " + sync.getInt(TrainHorn.TAG_PITCH_TENTHS));
             helper.assertTrue(sync.getBoolean(TrainHorn.TAG_SPECIAL_MODE),
                     "the client update tag must carry the special mode flag");
             access.dimblend$setPitchTenths(3);
             access.dimblend$setSpecialMode(false);
             be.loadWithComponents(disk, registries);
-            helper.assertTrue(access.dimblend$pitchTenths() == 15,
+            helper.assertTrue(access.dimblend$pitchTenths() == 5,
                     "the stored pitch must survive a reload, tenths=" + access.dimblend$pitchTenths());
             helper.assertTrue(access.dimblend$specialMode(), "the stored special mode flag must survive a reload");
             helper.succeed();
