@@ -67,11 +67,11 @@ class MultimeterDataTest {
     }
 
     @Test
-    void charmSlotTagCarriesMultimeterAndTotem() throws IOException {
+    void charmSlotTagCarriesMultimeterTotemAndLantern() throws IOException {
         JsonObject tag = json("data/curios/tags/item/charm.json");
         assertFalse(tag.get("replace").getAsBoolean(), "charm tag must be additive");
         JsonArray values = tag.getAsJsonArray("values");
-        assertEquals(2, values.size(), "charm tag should carry the multimeter and the totem only");
+        assertEquals(3, values.size(), "charm tag should carry the multimeter, totem, and regular lantern");
         List<String> shipped = new java.util.ArrayList<>();
         for (var element : values) {
             shipped.add(element.getAsString());
@@ -79,10 +79,14 @@ class MultimeterDataTest {
         assertTrue(shipped.contains(ITEM_ID), "charm tag must keep " + ITEM_ID);
         assertTrue(shipped.contains("minecraft:totem_of_undying"),
                 "charm tag must allow the totem in the curios charm slot");
+        assertTrue(shipped.contains("minecraft:lantern"),
+                "charm tag must allow the regular lantern in the curios charm slot");
+        assertFalse(shipped.contains("minecraft:soul_lantern"),
+                "charm tag must not include soul_lantern");
     }
 
     @Test
-    void recipeIsGatedShapelessWithFourIngredients() throws IOException {
+    void recipeIsGatedShapelessWithSixIngredientsIncludingTwoLanterns() throws IOException {
         JsonObject recipe = json("data/dimblend_experience/recipe/mechanics_multimeter.json");
         assertEquals("minecraft:crafting_shapeless", recipe.get("type").getAsString());
 
@@ -100,15 +104,17 @@ class MultimeterDataTest {
         }
 
         JsonArray ingredients = recipe.getAsJsonArray("ingredients");
-        assertEquals(4, ingredients.size());
-        List<String> items = List.of("minecraft:clock", "sereneseasons:calendar",
-                "cold_sweat:thermometer", "create:precision_mechanism");
+        assertEquals(6, ingredients.size());
         List<String> found = new java.util.ArrayList<>();
         for (var element : ingredients) {
             found.add(element.getAsJsonObject().get("item").getAsString());
         }
-        assertTrue(found.containsAll(items) && items.containsAll(found),
-                "ingredients drifted: " + found);
+        List<String> expected = List.of("minecraft:clock", "sereneseasons:calendar",
+                "cold_sweat:thermometer", "create:precision_mechanism",
+                "minecraft:lantern", "minecraft:lantern");
+        List<String> sortedExpected = expected.stream().sorted().toList();
+        List<String> sortedFound = found.stream().sorted().toList();
+        assertEquals(sortedExpected, sortedFound, "ingredients drifted: " + found);
 
         JsonObject result = recipe.getAsJsonObject("result");
         assertEquals(ITEM_ID, result.get("id").getAsString());

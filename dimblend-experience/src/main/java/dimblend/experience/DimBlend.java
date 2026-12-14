@@ -143,10 +143,16 @@ public class DimBlend {
         if (ModList.get().isLoaded("cold_sweat")) {
             dimblend.experience.compat.coldsweat.ColdSweatHeatSources.register();
             dimblend.experience.compat.coldsweat.ThermolithModeRules.register();
+            if (ModList.get().isLoaded("create")) {
+                dimblend.experience.compat.coldsweat.SeatGraceHandler.register();
+            }
             if (ModList.get().isLoaded("dimblend_blocks")) {
                 dimblend.experience.compat.coldsweat.HotIceColdSweatFuel.register(modEventBus);
                 dimblend.experience.compat.coldsweat.FragileIceColdSweatCompat.register(modEventBus);
             }
+        }
+        if (ModList.get().isLoaded("curios")) {
+            dimblend.experience.compat.curios.LanternCurioEvents.register();
         }
 
         // CameraCapture 相纸/耐久：默认组件改 MAX_DAMAGE/DAMAGE，背包内纸张右键装填。
@@ -222,6 +228,7 @@ public class DimBlend {
         if (ModList.get().isLoaded("create")) {
             modEventBus.addListener(ItemDrainPipeRefill::registerCapabilities);
             dimblend.experience.compat.dolls.DollKeeperSeats.register(modEventBus);
+            dimblend.experience.compat.create.stockkeeperrequest.StockKeeperDraftNetwork.register(modEventBus);
             // Create sliding-door pairing is registered only after the optional mod is present;
             // the compat classes therefore never load in a Create-free installation.
             dimblend.experience.compat.create.SlidingDoorPairingInteraction.register();

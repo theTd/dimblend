@@ -23,6 +23,7 @@ import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeManager;
+import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.minecraft.world.item.crafting.SmithingRecipe;
 
 /**
@@ -31,7 +32,8 @@ import net.minecraft.world.item.crafting.SmithingRecipe;
  * <p>三档口径（1207 与用户锁定）：</p>
  * <ul>
  *   <li>{@link Kind#MANUAL}：能列出素材的手工工作站——原版工作台系的配方类型 /
- *       森罗物语的锅碗瓢盆 / TaCZ 配件台。右键采集，记录去重后的素材清单；</li>
+ *       森罗物语全系（厨房 / 酒馆 / 国味 / 世界名酒 / 暮色的炎锅炎汤锅）/
+ *       ColdSweat 缝纫台 / TaCZ 配件台。右键采集，记录去重后的素材清单；</li>
  *   <li>{@link Kind#AUTOMATED_CREATE}：Create 机械就能自动完成，过滤器对玩家没有意义，
  *       右键只提示"自动化合成站不可采集"；</li>
  *   <li>{@link Kind#TOO_MANY_RECIPES}：配方表大到列不完（工作台、拆解台、TaCZ 枪械台等），
@@ -64,6 +66,13 @@ public final class RecipeFilterWorkstations {
     private static final ResourceLocation BREWING_STAND = ResourceLocation.withDefaultNamespace("brewing_stand");
     private static final ResourceLocation TACZ_ATTACHMENT_TABLE = ResourceLocation.parse("tacz:workbench_c");
     private static final ResourceLocation TACZ_GUN_SMITH_TABLE = ResourceLocation.parse("tacz:gun_smith_table");
+
+    /**
+     * ColdSweat 的缝纫台：<b>既不注册 {@code RecipeType} 也不注册 {@code RecipeSerializer}</b>
+     * （{@code RecipeManager} 里 0 条配方），配方由 {@code ConfigSettings.INSULATION_ITEMS}
+     * 动态生成，走 {@link SewingTableInsulation} 的专用提取器。
+     */
+    private static final ResourceLocation SEWING_TABLE = ResourceLocation.parse("cold_sweat:sewing_table");
 
     /** 手工站点 → 要扫的配方类型（按此顺序取配方，顺序即界面里的槽位顺序）。 */
     private static final Map<ResourceLocation, List<ResourceLocation>> MANUAL_RECIPE_TYPES = new HashMap<>();
@@ -142,11 +151,30 @@ public final class RecipeFilterWorkstations {
         manual(ResourceLocation.withDefaultNamespace("soul_campfire"), "minecraft:campfire_cooking");
         manual(ResourceLocation.withDefaultNamespace("stonecutter"), "minecraft:stonecutting");
 
-        // 森罗物语：厨房 / 酒馆 / 国味 / 世界名酒
-        for (String block : List.of("pot", "stockpot", "chopping_board", "millstone", "steamer", "teapot")) {
+        // 森罗物语：厨房。炒锅/汤锅各吃两条序列化器 —— 普通版与 flex 版是两套 JSON 结构
+        // （flex_pot / flex_stockpot 只写"材料清单"，不写份数），少一条就漏掉半个菜谱表。
+        // 注意这里写的是序列化器 id：厨房的 RecipeType 全部是 RecipeType.simple() 静态字段，
+        // 从未注册进 Registries.RECIPE_TYPE，只靠 RECIPE_TYPE.getKey 反查会恒返回 null（见 matchesRecipe）。
+        manual(ResourceLocation.parse("kaleidoscope_cookery:pot"),
+                "kaleidoscope_cookery:pot", "kaleidoscope_cookery:flex_pot");
+        manual(ResourceLocation.parse("kaleidoscope_cookery:stockpot"),
+                "kaleidoscope_cookery:stockpot", "kaleidoscope_cookery:flex_stockpot");
+        for (String block : List.of("chopping_board", "millstone", "steamer", "teapot")) {
             manual(ResourceLocation.parse("kaleidoscope_cookery:" + block),
                     "kaleidoscope_cookery:" + block);
         }
+        // 沙威玛烤叉吃原版营火配方：ShawarmaSpitBlockEntity 内部是
+        // RecipeManager.createCheck(RecipeType.CAMPFIRE_COOKING)，没有自己的类型
+        manual(ResourceLocation.parse("kaleidoscope_cookery:shawarma_spit"),
+                "minecraft:campfire_cooking");
+        // 暮色：炎锅/炎汤锅用的仍是厨房那两条序列化器（kaleidoscope_twilight 自己的配方 JSON 里
+        // type 直接写 kaleidoscope_cookery:pot / stockpot），没有 kaleidoscope_twilight:* 配方类型
+        manual(ResourceLocation.parse("kaleidoscope_twilight:fiery_pot"),
+                "kaleidoscope_cookery:pot", "kaleidoscope_cookery:flex_pot");
+        manual(ResourceLocation.parse("kaleidoscope_twilight:fiery_stockpot"),
+                "kaleidoscope_cookery:stockpot", "kaleidoscope_cookery:flex_stockpot");
+
+        // 森罗物语：酒馆（三个都注册了同名序列化器，类型同样是 simple() 未注册）
         for (String block : List.of("barrel", "pressing_tub", "shaker")) {
             manual(ResourceLocation.parse("kaleidoscope_tavern:" + block),
                     "kaleidoscope_tavern:" + block);
@@ -160,8 +188,17 @@ public final class RecipeFilterWorkstations {
                     "kaleidoscope_chinesefood:freezing",
                     "kaleidoscope_chinesefood:refrigerating");
         }
+        // 世界名酒：只有冰箱既是配方站又注册过 RECIPE_TYPE（freezer 同时注册了类型与序列化器）。
+        // 1.1.8 里没有 kaleidoscope_world_liquor:bamboo_barrel 这个方块，也没有 bamboo_ferment
+        // 序列化器（只有一个 type 写成它的非法示例 JSON，加载即失败），所以这里不给它建映射。
         manual(ResourceLocation.parse("kaleidoscope_world_liquor:freezer"),
                 "kaleidoscope_world_liquor:freezer");
+
+        // 缝纫台：配方不在 RecipeManager 里，走 ConfigSettings.INSULATION_ITEMS（见 SewingTableInsulation）。
+        // 这里不做"没装 ColdSweat 就不登记"的判断：这张表只是 id → 档位的纯映射，方块本身不存在时
+        // 永远点不到；而静态初始化可能早于 FML 建好 ModList，把闸放这里会永久漏注册。
+        // 在场上闸放在采集侧（SewingTableInsulation.available()）。
+        MANUAL_RECIPE_TYPES.put(SEWING_TABLE, List.of());
 
         // 酿造台：配方不在 RecipeManager 里，走 PotionBrewing（见 collectBrewing）
         MANUAL_RECIPE_TYPES.put(BREWING_STAND, List.of());
@@ -249,6 +286,8 @@ public final class RecipeFilterWorkstations {
             ingredients = tacz.ingredients();
         } else if (BREWING_STAND.equals(blockId)) {
             ingredients = collectBrewing(level);
+        } else if (SEWING_TABLE.equals(blockId)) {
+            ingredients = SewingTableInsulation.collect(level.registryAccess());
         } else {
             ingredients = collectFromRecipeTypes(level, MANUAL_RECIPE_TYPES.getOrDefault(blockId, List.of()));
         }
@@ -271,7 +310,10 @@ public final class RecipeFilterWorkstations {
         return TITLE_KEYS.getOrDefault(blockId, "");
     }
 
-    /** 某个手工站点要扫的配方类型 id（测试与文档用；TaCZ / 酿造台为空表，各有专门路径）。 */
+    /**
+     * 某个手工站点要扫的配方类型 id（测试与文档用）。TaCZ / 酿造台 / 缝纫台是空表——
+     * 它们各有专门路径（方块实体索引 / {@code PotionBrewing} / {@code ConfigSettings.INSULATION_ITEMS}）。
+     */
     public static List<ResourceLocation> recipeTypesFor(ResourceLocation blockId) {
         return MANUAL_RECIPE_TYPES.getOrDefault(blockId, List.of());
     }
@@ -295,6 +337,38 @@ public final class RecipeFilterWorkstations {
 
     // ------------------------------------------------------------------ 采集实现
 
+    /**
+     * 一条配方算不算这个站点的：先按<b>配方类型</b>反查 id，再回退按<b>序列化器</b>反查 id。
+     *
+     * <p>为什么必须有回退：森罗全系（{@code kaleidoscope_cookery} / {@code kaleidoscope_tavern} 等）
+     * 的配方类型只是 {@code RecipeType.simple(id)} 的静态字段，<b>从未注册</b>进
+     * {@code Registries.RECIPE_TYPE}，所以 {@code RECIPE_TYPE.getKey(recipe.getType())} 对它们恒返回
+     * {@code null}；而它们的 {@code Registries.RECIPE_SERIALIZER} 是老老实实按同名 id 注册的
+     * （{@code kaleidoscope_cookery:pot}、{@code kaleidoscope_tavern:barrel} …），并且配方 JSON 的
+     * {@code "type"} 字段本来就是序列化器 id。只查类型 = 整站被跳过，右键只会提示"没有可采集的配方"。</p>
+     *
+     * <p>所以清单里的 id 语义是"类型 id <b>或</b>序列化器 id"，哪条查得到就按哪条算。对已注册的原版
+     * 类型没有副作用：{@code minecraft:smithing} / {@code smelting} / {@code smoking} / {@code blasting} /
+     * {@code stonecutting} / {@code campfire_cooking} 的类型 id 与序列化器 id 同名同集合，两条路命中的是
+     * 同一批配方（锻造台的两条配方用 {@code smithing_transform} / {@code smithing_trim} 序列化器，
+     * 而清单写的是类型 {@code minecraft:smithing}，所以它依旧只按类型命中）。</p>
+     */
+    static boolean matchesRecipe(Recipe<?> recipe, Set<ResourceLocation> wanted) {
+        if (wanted.isEmpty()) {
+            return false;
+        }
+        ResourceLocation byType = BuiltInRegistries.RECIPE_TYPE.getKey(recipe.getType());
+        if (byType != null && wanted.contains(byType)) {
+            return true;
+        }
+        RecipeSerializer<?> serializer = recipe.getSerializer();
+        if (serializer == null) {
+            return false;
+        }
+        ResourceLocation bySerializer = BuiltInRegistries.RECIPE_SERIALIZER.getKey(serializer);
+        return bySerializer != null && wanted.contains(bySerializer);
+    }
+
     private static List<Ingredient> collectFromRecipeTypes(ServerLevel level, List<ResourceLocation> typeIds) {
         List<Ingredient> out = new ArrayList<>();
         if (typeIds.isEmpty()) {
@@ -305,8 +379,7 @@ public final class RecipeFilterWorkstations {
         Collection<RecipeHolder<?>> recipes = manager.getRecipes();
         for (RecipeHolder<?> holder : recipes) {
             Recipe<?> recipe = holder.value();
-            ResourceLocation typeId = BuiltInRegistries.RECIPE_TYPE.getKey(recipe.getType());
-            if (typeId == null || !wanted.contains(typeId)) {
+            if (!matchesRecipe(recipe, wanted)) {
                 continue;
             }
             collectIngredients(recipe, out);

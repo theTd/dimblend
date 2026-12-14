@@ -1,63 +1,70 @@
 package dimblend.experience.water;
 
-import java.util.Map;
-import java.util.WeakHashMap;
-
 import javax.annotation.Nullable;
 
-import net.minecraft.core.BlockPos;
-import net.minecraft.network.chat.Component;
-import net.minecraft.server.level.ServerPlayer;
+import dimblend.experience.compat.dirtywater.DirtyWaterCompat;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.BucketItem;
-import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.LiquidBlockContainer;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.material.Fluid;
-import net.neoforged.neoforge.common.util.FakePlayer;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.MobBucketItem;
+import net.minecraft.world.item.component.CustomData;
 
 /**
- * 生存模式禁止用水桶在任何地方制造含水方块（全维度、全部注水路径）。
+ * 生存 / 自动化模式下水桶不再制造含水方块（2026-12-14 用户口径）。
  *
- * <p>口径来源（NeoForge 21.1.249 补丁后的 {@code BucketItem}，见
- * {@code neoforge-21.1.249-sources}）：</p>
- * <ol>
- *   <li>{@code use} 先算 {@code blockpos = hit.getBlockPos()}、{@code blockpos1 = blockpos.relative(hit.getDirection())}，
- *       再用 {@code canBlockContainFluid(player, level, blockpos, hitState) ? blockpos : blockpos1} 得到真正的落水格
- *       {@code blockpos2}，最后 5 参 {@code emptyContents(player, level, blockpos2, hit, stack)}。</li>
- *   <li>{@code emptyContents} 在 {@code pos} 上重算 {@code canPlaceLiquid}，失败且 {@code result != null} 时
- *       递归到 {@code result.getBlockPos().relative(result.getDirection())}。</li>
- *   <li>发射器走 4 参 {@code emptyContents(null, level, blockpos, null)}（{@code DispenseItemBehavior}），
- *       4 参只是转调 5 参。</li>
- *   <li>Create 机械手走 {@code Item#use}（{@code DeployerHandler}，6.0.10 字节码已核）。</li>
- * </ol>
+ * <p>口径原文：「水桶不再制造含水方块」——不是「整手右键不算数」。所以这里<b>不再</b>在
+ * {@code BucketItem#use} 的 HEAD 一刀切 pass，而是放行原版流程、只把「往世界里写水」那一步按掉：
+ * 桶照样换成空桶、方块保持干燥、屏幕上不给任何文字提示。</p>
  *
- * <p>因此「能不能含水」只能问 {@code LiquidBlockContainer#canPlaceLiquid}，不能用
- * {@code BlockState#hasProperty(WATERLOGGED)}：双台阶同时带 {@code WATERLOGGED} 属性，但
+ * <p>落点选择依据（NeoForge 21.1.249 补丁后的 {@code BucketItem}，
+ * {@code javap -c} 已逐个偏移核对，见下表）：</p>
+ *
+ * <table border="1">
+ *   <caption>{@code emptyContents} 里所有会写世界的位置</caption>
+ *   <tr><th>偏移</th><th>调用</th><th>本规则</th></tr>
+ *   <tr><td>402</td><td>{@code LiquidBlockContainer#placeLiquid}（含水方块分支）</td>
+ *       <td>返回 {@code false}，方块保持干燥；原版紧接着照旧 {@code playEmptySound} + {@code return true}</td></tr>
+ *   <tr><td>458</td><td>{@code Level#setBlock}(水源)</td>
+ *       <td>仅生物桶：假装成功返回 {@code true}，不写水源</td></tr>
+ *   <tr><td>440</td><td>{@code Level#destroyBlock}（可替换方块先被拆掉）</td>
+ *       <td>仅生物桶：跳过，草/花/雪层原地留着，鱼直接落在地面上</td></tr>
+ *   <tr><td>228</td><td>{@code DimensionType#ultraWarm}（下界蒸发分支）</td>
+ *       <td>仅生物桶：包成 {@code false}，下界倒鱼也不蒸发</td></tr>
+ * </table>
+ *
+ * <p>为什么不看 {@code BlockState#hasProperty(WATERLOGGED)}：双台阶也带这个属性，但
  * {@code SlabBlock#canPlaceLiquid} 对 {@link net.minecraft.world.level.block.state.properties.SlabType#DOUBLE}
- * 恒为 {@code false}（实心满块，水该落到相邻的 {@code blockpos1}）；反过来，
- * {@code SimpleWaterloggedBlock#canPlaceLiquid} 对水恒为 {@code true}，已经含水的方块也算「会含水」。</p>
+ * 恒为 {@code false}（水该落到相邻那一格）；反过来已含水的方块 {@code canPlaceLiquid} 仍为 {@code true}
+ * （{@code SimpleWaterloggedBlock#placeLiquid} 对已含水返回 {@code false} 且一个字节都不改，
+ * 但 {@code emptyContents} 不看它的返回值，于是这一手照样算「倒水成功」）。两处都只能问
+ * {@code canPlaceLiquid} 本身，所以判定留在了 mixin 的调用点，规则类只回答「这次该不该压水」。</p>
  *
- * <p>已含水的方块要特别说清：{@code emptyContents} 在 {@code canPlaceLiquid} 通过之后只调一次
- * {@code placeLiquid} 就 {@code return true}，不看它的返回值。而
- * {@code SimpleWaterloggedBlock#placeLiquid} 对已经 {@code WATERLOGGED=true} 的方块返回 {@code false}
- * 且一个字节都不改，于是这一手在游戏里照样算「倒水成功」（水桶被换成空桶），
- * 既不会掉到后面 {@code setBlock(pos, 水)} 把方块整块替换掉的那条分支，也不会报任何错。
- * 所以拦截只能靠 {@code canPlaceLiquid}——它恰好把「已经含水」也判成「会含水」。</p>
+ * <p>生物桶（{@link MobBucketItem}：鳕鱼 / 鲑鱼 / 河豚 / 热带鱼 / 美西螈 / 蝌蚪）另有一套口径：
+ * 不出水、只有鱼在地上扑腾、手里变回<b>一桶肮脏水质的水桶</b>，再用这桶脏水右键鱼就能把鱼收回
+ * （{@code Bucketable#bucketMobPickup} 只比 {@code itemstack.getItem() == Items.WATER_BUCKET}，
+ * 是值相等而非组件相等，脏水桶照样命中）。</p>
  */
 public final class SurvivalWaterlogRules {
 
-    /** 服务端 actionbar（hotbar）提示的翻译键；lang 文件需同步补齐中英繁三份。 */
-    public static final String MESSAGE_KEY = "message.dimblend_experience.cannot_waterlog";
+    /** 脏水的水位（{@code DirtyWaterRules#isDirtyPurity} 认定 {@code purity == 0} 为脏）。 */
+    public static final int DIRTY_PURITY = 0;
+
+    /** YAT 的纯度键。{@code WaterItems#dirty} / {@code WaterRules#isDirtyContainer} 读的也是它。 */
+    private static final String PURITY_KEY = "Purity";
 
     /**
-     * 每个玩家上一次发出提示的 {@code gameTime}，用于同一 tick 去重。
+     * 本次桶操作里水是否已被本规则压掉。
      *
-     * <p>弱键：{@link net.minecraft.world.entity.Entity#equals} 按实体 id 比、{@code hashCode} 就是 id，
-     * 所以一对一不串号；玩家退出后对象被回收，条目自动清掉。</p>
+     * <p>只有 {@code BucketItem#use} 一个入口会读：线程内单值即可，用 {@link ThreadLocal} 而不是静态布尔，
+     * 免得客户端渲染线程与服务端主线程互相串味。生命周期由
+     * {@link #beginBucketUse()}（{@code use} HEAD 清零）/
+     * {@link #endBucketUse()}（成功路径 {@code getEmptySuccessItem} 出栈前清零）夹住；
+     * 即便某条失败分支漏清，下一次 {@code use} 的 HEAD 也会先清，不会影响后面的任何一次右键。</p>
      */
-    private static final Map<ServerPlayer, Long> LAST_NOTICE_TICK = new WeakHashMap<>();
+    private static final ThreadLocal<Boolean> SUPPRESSED = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
     /** 谁在尝试放水。{@link #AUTOMATION} 覆盖发射器与任何拿不到玩家的自动化。 */
     public enum Actor {
@@ -105,84 +112,63 @@ public final class SurvivalWaterlogRules {
     }
 
     /**
-     * 原版 {@code BucketItem#canBlockContainFluid} 的等价实现（该方法是 {@code protected}，mixin 里调不到）。
+     * 这一次 {@code emptyContents} 该不该把水压掉：水桶 + 非创造。
+     *
+     * <p>位置维度不再进这里——含水判定留在 mixin 的 {@code placeLiquid} 调用点（那里才拿得到
+     * {@code canPlaceLiquid} 的结论），本方法只回答「这个桶、这个主人，允不允许往世界里写水」。</p>
      */
-    public static boolean canBlockContainFluid(@Nullable Player player, Level level, BlockPos pos, BlockState state,
-            Fluid content) {
-        return state.getBlock() instanceof LiquidBlockContainer container
-                && container.canPlaceLiquid(player, level, pos, state, content);
+    public static boolean suppressWaterlog(BucketItem bucket, @Nullable Player player) {
+        return placesWater(bucket) && !Actor.of(player).exemptFromWaterlogBan();
+    }
+
+    /** 是不是「倒出来是条活物」的水桶（鳕鱼 / 鲑鱼 / 河豚 / 热带鱼 / 美西螈 / 蝌蚪，含第三方同款）。 */
+    public static boolean isWaterMobBucket(BucketItem bucket) {
+        return bucket instanceof MobBucketItem && placesWater(bucket);
+    }
+
+    /** 生物桶是否走「只出鱼不出水」那一套（创造模式照旧放水放鱼）。 */
+    public static boolean suppressesMobBucketWater(BucketItem bucket, @Nullable Player player) {
+        return isWaterMobBucket(bucket) && suppressWaterlog(bucket, player);
+    }
+
+    /** {@code use} HEAD 调用：本次桶操作还没压过水。 */
+    public static void beginBucketUse() {
+        SUPPRESSED.set(Boolean.FALSE);
+    }
+
+    /** {@code use} 成功路径调用：读完了就清，别把标记留到下一次交互。 */
+    public static void endBucketUse() {
+        SUPPRESSED.set(Boolean.FALSE);
+    }
+
+    /** 真的压掉了一次写水（{@code placeLiquid} / {@code setBlock} 被拦下）时置位。 */
+    public static void markSuppressed() {
+        SUPPRESSED.set(Boolean.TRUE);
     }
 
     /**
-     * 原版 {@code BucketItem#use} 的落水格：命中的方块自己就能装液体时落在它身上，否则落到相邻那一格。
+     * 本次 {@code use} 里水是否被压掉过。
      *
-     * <p>必须与 {@code canBlockContainFluid} 的 {@code canPlaceLiquid} 口径完全一致，否则
-     * {@code use} 与 {@code emptyContents} 两个注入点会各判一次、给出不同结论（双台阶就是这条分岔）。</p>
+     * <p>{@code nope_water}（{@code minecraft:placed_block} + {@code match_tool.items = minecraft:water_bucket}）
+     * 的触发点就在 {@code use} 里，靠这个标记区分「真放了水」和「桶空了但一滴水没写」。</p>
      */
-    public static BlockPos landingPos(boolean clickedBlockCanContainFluid, BlockPos clickedPos, BlockPos adjacentPos) {
-        return clickedBlockCanContainFluid ? clickedPos : adjacentPos;
+    public static boolean wasSuppressed() {
+        return SUPPRESSED.get();
     }
 
     /**
-     * 落水格 {@code pos} 是不是「会变成含水方块」的位置。
+     * 生物桶倒空之后留在手里的东西：一桶肮脏水质的水桶。
      *
-     * @param bucket 触发这次放水的桶（只看它的流体是不是水）
-     * @param player 归属玩家；{@code null} 表示发射器一类的无玩家自动化
+     * <p>打标口径与 YAT 的 {@code WaterPurity#addPurity} 等价（{@code CUSTOM_DATA.Purity = 0}），
+     * 但不直接引用 YAT 的类：YAT 缺席时纯度概念不存在，退回普通空桶，不写任何组件——
+     * 否则会给一桶本来干净的水桶打上「脏」的标记。</p>
      */
-    public static boolean shouldBlockAt(BucketItem bucket, @Nullable Player player, Level level, BlockPos pos) {
-        if (!placesWater(bucket)) {
-            return false;
+    public static ItemStack dirtyWaterBucket() {
+        ItemStack bucket = new ItemStack(Items.WATER_BUCKET);
+        if (DirtyWaterCompat.purityAvailable()) {
+            CustomData.update(DataComponents.CUSTOM_DATA, bucket, tag -> tag.putInt(PURITY_KEY, DIRTY_PURITY));
         }
-        Actor actor = Actor.of(player);
-        if (actor.exemptFromWaterlogBan()) {
-            return false;
-        }
-        BlockState state = level.getBlockState(pos);
-        return shouldBlockWaterlog(actor, true, canBlockContainFluid(player, level, pos, state, bucket.content));
-    }
-
-    /**
-     * 同一玩家同一 tick 最多放行一条提示（纯判定层，单测直接覆盖）。
-     *
-     * <p>只拒绝「上次就发在这个 tick」这一种情况：{@code lastSentTick == null} 一定放行；
-     * gameTime 被读档/指令往回拨时值不相等，也照常放行——宁可多发一条，也不要整段哑掉。</p>
-     *
-     * @param lastSentTick 上一次发提示时的 {@code gameTime}；{@code null} 表示还没发过
-     * @param currentTick  这一次的 {@code gameTime}
-     */
-    public static boolean shouldSendNotice(@Nullable Long lastSentTick, long currentTick) {
-        return lastSentTick == null || lastSentTick.longValue() != currentTick;
-    }
-
-    /**
-     * 给拦下来的真实玩家发一次 hotbar 提示，同一玩家同一 tick 最多一条。
-     *
-     * <p>只有真玩家才发：发射器等自动化路径 {@code player == null} 直接跳过；{@code FakePlayer}
-     * （Create 机械手 / 各类自动化）也显式跳过。注意它其实不会 NPE——NeoForge 21.1.249 的
-     * {@code FakePlayer} 构造期就把 {@code connection} 换成 {@code FakePlayerNetHandler}
-     * （内部挂一个 {@code FakeConnection} 假连接，{@code send} 全是空实现），并且自己覆写了
-     * {@code displayClientMessage} 成空方法（{@code FakePlayer.java:100}、{@code :104}、{@code :196}）；
-     * 所以发出去既不会崩、也不会有任何人看到，这里显式跳过只是为了把意图写在代码里。</p>
-     *
-     * <p>去重口径按 {@code (ServerPlayer, gameTime)}。双手各持一桶水、同一 tick 先后点同一格干燥台阶时，
-     * {@code MAIN_HAND} 与 {@code OFF_HAND} 两次 {@code use} 都会 {@code pass}，原本会把同一句 actionbar
-     * 刷两遍；记一笔之后就只发一条。状态是 {@link WeakHashMap}（键弱引用），玩家退出后被回收，
-     * 条目随之消失，不会像强引用表那样攒着不掉。写入只发生在服务端线程
-     * （{@code use} / {@code dispenseFrom} / 机械手全在主线程），不需要额外加锁。</p>
-     */
-    public static void notifyBlocked(@Nullable Player player, Level level) {
-        if (level.isClientSide) {
-            return;
-        }
-        if (!(player instanceof ServerPlayer serverPlayer) || player instanceof FakePlayer) {
-            return;
-        }
-        long now = level.getGameTime();
-        if (!shouldSendNotice(LAST_NOTICE_TICK.get(serverPlayer), now)) {
-            return;
-        }
-        LAST_NOTICE_TICK.put(serverPlayer, now);
-        serverPlayer.displayClientMessage(Component.translatable(MESSAGE_KEY), true);
+        return bucket;
     }
 
     private SurvivalWaterlogRules() {

@@ -367,6 +367,10 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".compat.simurail.PhysicsBogeyChaseBrakeMarkerMixin")) {
             return isLoaded("simurail") && isLoaded("dimblend");
         }
+        if (mixinClassName.endsWith(".compat.create.stockkeeperrequest.StockKeeperRequestScreenDraftAndAddressMixin")) {
+            return isLoaded("create")
+                    && classPresent("com.simibubi.create.content.logistics.stockTicker.StockKeeperRequestScreen");
+        }
         if (mixinClassName.endsWith(".compat.create.StockKeeperRequestScreenOrderMixin")) {
             return isLoaded("create");
         }
@@ -479,7 +483,8 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             return isLoaded("sable") && classPresent("dev.ryanhcode.sable.Sable");
         }
         // Sable 载具水源 + 含水方块清除：Level#setBlock 写入口径（priority 900，先于 LimitedWaterMixin）
-        if (mixinClassName.endsWith(".compat.sable.SableWaterClearMixin")) {
+        if (mixinClassName.endsWith(".compat.sable.SableWaterClearMixin")
+                || mixinClassName.endsWith(".compat.sable.SableCropClientPredictMixin")) {
             return isLoaded("sable") && classPresent("dev.ryanhcode.sable.Sable");
         }
         // 分液池补水路径 3：Sable 子层级上的 OpenEndedPipe（外层 + 内层 handler）输出坐标必须按当前位姿投影。
@@ -726,6 +731,11 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".compat.creatorsword.SturdyDisenchantingMixin")
                 || mixinClassName.endsWith(".compat.creatorsword.SturdyManualDisenchantingMixin")) {
             return isLoaded("disenchanting_table") && classPresent(targetClassName);
+        }
+        if (mixinClassName.endsWith(".compat.sodiumdynamiclights.CuriosCharmDynamicLightMixin")) {
+            return isLoaded("sodiumdynamiclights")
+                    && isLoaded("curios")
+                    && classPresent("toni.sodiumdynamiclights.SodiumDynamicLights");
         }
         return true;
     }

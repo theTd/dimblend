@@ -429,7 +429,6 @@
   "tooltip.dimblend_experience.pumpjack_hole.anchored": "Anchored",
   "tooltip.dimblend_experience.diesel_stress_actual": "Actual Stress Capacity:",
   "message.dimblend_experience.dirty_water_rejected": "Too dirty. Filter it first.",
-  "message.dimblend_experience.cannot_waterlog": "Cannot create waterlogged blocks",
   "tooltip.dimblend_experience.dirty_water_clogged": "Clogged by dirty water",
   "tooltip.dimblend_experience.filter_saturated": "Saturated",
   "tooltip.dimblend_experience.bowls.ceramic_food": "Ceramic Bowl",
@@ -506,5 +505,7 @@
   "tooltip.dimblend_experience.regional_special_health": "In this region: Max Health +10",
   "tooltip.dimblend_experience.hearth.train": "When on a train:",
   "tooltip.dimblend_experience.hearth.temperature": "Regulates temperature across the entire train",
-  "tooltip.dimblend_experience.hearth.player": "Only operates while a player is on that carriage"
+  "tooltip.dimblend_experience.hearth.player": "Only operates while a player is on that carriage",
+  "gui.dimblend_experience.stock_keeper.draft_loaded": "Cache Loaded",
+  "gui.dimblend_experience.stock_keeper.hold_to_edit": "Hold to Edit"
 }
