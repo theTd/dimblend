@@ -9,7 +9,7 @@ package dimblend.experience.compat.yat;
  * 而是<b>继承上游所有可达水源里最脏的那一档</b>（取 {@code min}，即"向下兼容"），
  * 并且玩家截断脏水流后立刻回到干净档。水源格（含含水方块、海带、海草、气泡柱——它们
  * 的 {@code FluidState#isSource()} 都为 {@code true}）、炼药锅、非水方块一律不走本算法，
- * 仍由 YAT 原逻辑判定。
+ * 水源由区块覆盖或高度带判定，炼药锅与非水交回 YAT。
  *
  * <h2>为什么取 min</h2>
  * 用户给的原场景：深处（{@code y=20}）的过滤水（纯度 1）被地表（{@code y=64}）脏水瀑布（纯度 0）
@@ -31,7 +31,7 @@ package dimblend.experience.compat.yat;
  * </ul>
  *
  * <h2>算法</h2>
- * 从起点沿上游做 BFS；水源是<b>终点节点</b>（不再向外扩张），其纯度按
+ * 从起点沿上游做 BFS；水源是<b>终点节点</b>（不再向外扩张），优先读取锁定档，缺省按
  * {@link #sourcePurityAtY(int, int, int)} 现算（Sable plot 里的水源由调用方先投影到世界 y）。
  * 一旦遇到纯度 {@link WaterSourcePurityRules#MIN_PURITY}（0）立即返回 0；BFS 结束仍一个水源都没
  * 遇上时回退到 {@link #sourcePurityAtY(int, int, int)}，且<b>不加</b>

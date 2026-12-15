@@ -69,6 +69,7 @@ public class DimBlend {
     // FML will recognize some parameter types like IEventBus or ModContainer and pass them in automatically.
     public DimBlend(IEventBus modEventBus, ModContainer modContainer) {
         // Register the commonSetup method for modloading
+        dimblend.experience.compat.yat.WaterSourceAttachments.TYPES.register(modEventBus);
         modEventBus.addListener(this::commonSetup);
         modEventBus.addListener(DimBlend::onRegisterGameTests);
         // Batch 1212：虚空桶挂进原版工具页签，让 JEI 的物品集合包含它（Create 的
@@ -316,6 +317,7 @@ public class DimBlend {
         event.register(dimblend.experience.gametest.BedRestGameTests.class);
         if (ModList.get().isLoaded("yet_another_thirst")) {
             event.register(dimblend.experience.gametest.ThirstBedRestGameTests.class);
+            event.register(dimblend.experience.gametest.WaterSourcePurityGameTests.class);
         }
         if (ModList.get().isLoaded("createdieselgenerators") && ModList.get().isLoaded("fluid")
                 && ModList.get().isLoaded("yet_another_thirst") && ModList.get().isLoaded("create_connected")

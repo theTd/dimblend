@@ -129,7 +129,7 @@ public final class FlowingWaterPurityResolver {
         int cavesY = ThirstConfig.CAVES_Y;
         int startWorldY = SableWorldPosition.projectBlock(level, pos).getY();
 
-        Grid grid = new Grid(level, minBuildHeight, maxBuildHeight, mountainsY, cavesY);
+        Grid grid = new Grid(level, minBuildHeight, maxBuildHeight);
         int purity = FlowingWaterPurityRules.resolve(grid, pos.getX(), startY, pos.getZ(),
                 startWorldY, mountainsY, cavesY, minBuildHeight, maxBuildHeight);
         if (purity == NOT_FLOWING_WATER) {
@@ -152,19 +152,16 @@ public final class FlowingWaterPurityResolver {
         private final Level level;
         private final int minBuildHeight;
         private final int maxBuildHeight;
-        private final int mountainsY;
-        private final int cavesY;
+        private final Map<Long, LevelChunk> chunks = new HashMap<>();
         private final Map<Long, FlowingWaterPurityRules.Cell> cells = new HashMap<>(128);
         private final Map<Long, BlockState> states = new HashMap<>(256);
         private final BlockPos.MutableBlockPos readCursor = new BlockPos.MutableBlockPos();
         private final ChunkView view = new ChunkView();
 
-        Grid(Level level, int minBuildHeight, int maxBuildHeight, int mountainsY, int cavesY) {
+        Grid(Level level, int minBuildHeight, int maxBuildHeight) {
             this.level = level;
             this.minBuildHeight = minBuildHeight;
             this.maxBuildHeight = maxBuildHeight;
-            this.mountainsY = mountainsY;
-            this.cavesY = cavesY;
         }
 
         @Override
@@ -212,13 +209,17 @@ public final class FlowingWaterPurityResolver {
                 return FlowingWaterPurityRules.notWater();
             }
             if (fluid.isSource()) {
-                int worldY = SableWorldPosition.projectBlock(this.level, new BlockPos(x, y, z)).getY();
-                return FlowingWaterPurityRules.source(
-                        FlowingWaterPurityRules.sourcePurityAtY(worldY, this.mountainsY, this.cavesY));
+                return FlowingWaterPurityRules.source(WaterSourcePurityStore.effective(
+                        this.level, chunk(x, z), this.readCursor.set(x, y, z)));
             }
             boolean falling = fluid.hasProperty(FlowingFluid.FALLING)
                     && fluid.getValue(FlowingFluid.FALLING);
             return FlowingWaterPurityRules.flowing(fluid.getAmount(), falling);
+        }
+
+        private LevelChunk chunk(int x, int z) {
+            long key = net.minecraft.world.level.ChunkPos.asLong(x >> 4, z >> 4);
+            return chunks.computeIfAbsent(key, ignored -> level.getChunkSource().getChunkNow(x >> 4, z >> 4));
         }
 
         /** 读方块态；{@code null} = 这一格读不到（区块不在内存 / 超出 build height）。 */
@@ -231,7 +232,7 @@ public final class FlowingWaterPurityResolver {
             if (this.states.containsKey(key)) {
                 return this.states.get(key);
             }
-            LevelChunk chunk = this.level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+            LevelChunk chunk = chunk(x, z);
             BlockState state = chunk == null ? null : chunk.getBlockState(this.readCursor.set(x, y, z));
             this.states.put(key, state);
             return state;
@@ -315,10 +316,12 @@ public final class FlowingWaterPurityResolver {
         private final long[] buckets = new long[CLIENT_CACHE_SLOTS];
         private final int[] values = new int[CLIENT_CACHE_SLOTS];
         private final boolean[] valid = new boolean[CLIENT_CACHE_SLOTS];
+        private long generation;
         private WeakReference<Level> owner = new WeakReference<>(null);
 
         int lookup(Level level, long posKey, long bucket) {
             if (!this.ownedBy(level)) {
+                generation = WaterSourceAttachments.clientGeneration;
                 Arrays.fill(this.valid, false);
                 this.owner = new WeakReference<>(level);
                 return NOT_CACHED;
@@ -332,6 +335,7 @@ public final class FlowingWaterPurityResolver {
 
         void store(Level level, long posKey, long bucket, int value) {
             if (!this.ownedBy(level)) {
+                generation = WaterSourceAttachments.clientGeneration;
                 Arrays.fill(this.valid, false);
                 this.owner = new WeakReference<>(level);
             }
@@ -343,7 +347,7 @@ public final class FlowingWaterPurityResolver {
         }
 
         private boolean ownedBy(Level level) {
-            return this.owner.get() == level;
+            return this.owner.get() == level && generation == WaterSourceAttachments.clientGeneration;
         }
 
         private static int slot(long posKey) {

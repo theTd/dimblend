@@ -6,6 +6,7 @@ import dev.minhnh.yetanotherthirst.core.purity.WaterPurity;
 
 import dimblend.experience.compat.sable.SableWorldPosition;
 import dimblend.experience.compat.yat.FlowingWaterPurityResolver;
+import dimblend.experience.compat.yat.WaterSourcePurityStore;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 import org.spongepowered.asm.mixin.Mixin;
@@ -44,9 +45,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * <ul>
  *   <li>{@code public static int getBlockPurity(Level, BlockPos)} —— 自带一份内联的
  *       "Y 带 + 流动水 +1"，并在炼药锅 {@code BLOCK_PURITY == 0} 时写回默认值（服务端）；
- *       本处用 {@link WrapMethod} 包住，<b>非流动水全部原样走原方法</b>（含写回）。</li>
+ *       本处用 {@link WrapMethod} 包住，<b>无覆盖的非流动水走原方法</b>（含写回）。</li>
  *   <li>{@code private static int getOpenWaterPurity(Level, BlockPos)} —— 只读版，
- *       给 {@code getDisplayPurity} 用；这里 HEAD 注入，只拦"流动水"。</li>
+ *       给 {@code getDisplayPurity} 用；这里 HEAD 注入，拦截流动水和锁档水源。</li>
  *   <li>{@code public static int getDisplayPurity(Level, BlockPos)} —— 炼药锅分支自己读方块态，
  *       其余分支 {@code invokestatic getOpenWaterPurity}（字节码 offset 58-63）。
  *       所以<b>包上面两个就等于包住它</b>：再包一次会让同一格被解析两次，炼药锅那支还会因为
@@ -54,7 +55,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * </ul>
  *
  * <p>只读性：{@code getDisplayPurity} 链路（Jade 每帧）绝不写世界——本类新增的两个分支
- * 只调 {@link FlowingWaterPurityResolver#resolveFlowingWaterPurity}，其内部只有
+ * 只查流水图与已有区块附件，其内部只有
  * {@code getChunkNow} + 读取，没有任何 {@code setBlock}。</p>
  */
 @Mixin(WaterPurity.class)
@@ -74,7 +75,8 @@ public abstract class WaterPurityBlockPosMixin {
         if (FlowingWaterPurityResolver.isCauldronAt(level, pos)) {
             return original.call(level, pos);
         }
-        // 水源 / 非水方块：完全交回 YAT，只保留 Sable 投影。
+        int locked = WaterSourcePurityStore.lockedSource(level, pos);
+        if (locked >= 0) return locked;
         return original.call(level, SableWorldPosition.projectBlock(level, pos));
     }
 
@@ -85,6 +87,11 @@ public abstract class WaterPurityBlockPosMixin {
         int resolved = FlowingWaterPurityResolver.resolveFlowingWaterPurity(level, pos);
         if (resolved != FlowingWaterPurityResolver.NOT_FLOWING_WATER) {
             cir.setReturnValue(resolved);
+            return;
+        }
+        int locked = WaterSourcePurityStore.lockedSource(level, pos);
+        if (locked >= 0) {
+            cir.setReturnValue(locked);
         }
     }
 }

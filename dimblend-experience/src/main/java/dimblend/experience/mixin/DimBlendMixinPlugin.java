@@ -1,9 +1,14 @@
 package dimblend.experience.mixin;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Set;
 
+import com.mojang.logging.LogUtils;
+import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.MethodInsnNode;
+import org.slf4j.Logger;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 
 /**
@@ -12,6 +17,8 @@ import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
  * 未列出的 mixin（原版目标）无条件应用。
  */
 public class DimBlendMixinPlugin implements IMixinConfigPlugin {
+
+    private static final Logger LOGGER = LogUtils.getLogger();
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
@@ -636,11 +643,17 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                 || mixinClassName.endsWith(".compat.yat.OpenEndedPipePurityMixin")) {
             return isLoaded("create") && isLoaded("yet_another_thirst");
         }
+        if (mixinClassName.endsWith(".compat.yat.YatBucketPickupMixin")) {
+            return isLoaded("yet_another_thirst") && yatHandlesBucketPickup(targetClassName);
+        }
         if (mixinClassName.endsWith(".compat.yat.BucketPickupPurityMixin")
                 || mixinClassName.endsWith(".compat.yat.CauldronPurityMixin")
                 || mixinClassName.endsWith(".compat.yat.DispenseWaterPurityMixin")
                 || mixinClassName.endsWith(".compat.yat.DrinkByHandFilterMixin")
                 || mixinClassName.endsWith(".compat.yat.WaterPurityBlockPosMixin")
+                || mixinClassName.endsWith(".compat.yat.WaterSourceGenerationMixin")
+                || mixinClassName.endsWith(".compat.yat.WaterSourceChangeMixin")
+                || mixinClassName.endsWith(".compat.yat.WaterConversionMixin")
                 || mixinClassName.endsWith(".compat.yat.WaterPurityDrinkFilterMixin")) {
             return isLoaded("yet_another_thirst");
         }
@@ -782,6 +795,32 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             default -> null;
         };
         return modId != null && isLoaded(modId) && classPresent(target);
+    }
+
+    // Both jars advertise 1.5.2. Only TrainTripWorld's build takes the bucket before BucketItem.use.
+    private static boolean yatHandlesBucketPickup(String target) {
+        String resource = target.replace('.', '/') + ".class";
+        ClassLoader loader = Thread.currentThread().getContextClassLoader();
+        var url = loader == null ? null : loader.getResource(resource);
+        if (url == null) url = DimBlendMixinPlugin.class.getClassLoader().getResource(resource);
+        if (url == null) {
+            LOGGER.warn("Skipping YatBucketPickupMixin because bytecode for {} is unavailable ({})", target, resource);
+            return false;
+        }
+        try (var input = url.openStream()) {
+            ClassNode node = new ClassNode();
+            new ClassReader(input).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            for (var method : node.methods) {
+                if (!method.name.equals("onRightClickItem")) continue;
+                for (var instruction : method.instructions) {
+                    if (instruction instanceof MethodInsnNode call && call.name.equals("pickupBlock")
+                            && call.owner.equals("net/minecraft/world/level/block/BucketPickup")) return true;
+                }
+            }
+            return false;
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot inspect YAT bucket pickup", e);
+        }
     }
 
     private static boolean isLoaded(String modId) {
