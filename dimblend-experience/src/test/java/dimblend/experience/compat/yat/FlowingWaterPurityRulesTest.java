@@ -296,6 +296,18 @@ class FlowingWaterPurityRulesTest {
 
     // ── helpers ────────────────────────────────────────────────────────────
 
+    @Test
+    void sterilizedSpringRecoversAsSoonAsPollutionIsCutOff() {
+        TestGrid grid = new TestGrid().spring(0, 47, 0, 2).flow(1, 47, 0, 7);
+        assertEquals(2, purity(grid, 1, 47, 0));
+        grid.spring(2, 47, 0, 1);
+        assertEquals(1, purity(grid, 1, 47, 0));
+        grid.spring(2, 47, 0, 0);
+        assertEquals(0, purity(grid, 1, 47, 0));
+        grid.remove(2, 47, 0);
+        assertEquals(2, purity(grid, 1, 47, 0));
+    }
+
     private static int purity(TestGrid grid, int x, int y, int z) {
         return FlowingWaterPurityRules.resolve(grid, x, y, z, y,
                 MOUNTAINS_Y, CAVES_Y, MIN_BUILD_Y, MAX_BUILD_Y);

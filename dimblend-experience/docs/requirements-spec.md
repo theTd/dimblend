@@ -1972,3 +1972,21 @@ localRuntime，默认不加，dev 运行仍与实例对齐）。
 - 验证：`CookedRiceBowlReturnTest` 2 项（`needsBowlPatch` 判定：有物品 + 有 FOOD + 无转换物才补，已有转换物不改，缺物品 / 缺 FOOD 不凭空造；字段拷贝需要 `FoodProperties.<clinit>` → `ItemStack` → `BuiltInRegistries`，纯 JUnit 未 bootstrap（"Not bootstrapped"）跑不了，因此字段保留改由 GameTest 断）与 `Batch1203CompatibilityGameTests.CookedRice` 2 项 GameTest（组件是 count 1 的碗且 6/12.0 不变；生存玩家空手单件与余栈各只多一只碗）通过。
 
 **GameTest 接线。** 新增测试专用 `-PwithBatch1203Experience`：仅在 `:dimblend-experience` 的 `localRuntime` 纳入 `eternal-starlight 0.9.0+1.21.1+neoforge` 与 `kaleidoscope-cookery`（均 `transitive = false`），并让 `runGameTestServer` 只加载 `dimblend_compat_batch` 命名空间。命令：`./gradlew :dimblend-experience:test :dimblend-experience:jar`、`./gradlew :dimblend-experience:runGameTestServer -PwithBatch1203Experience`；新增两例须单独通过，sable void-fit/lava-melt 既有整轮时序抖动按 `8278e40` 对照。
+
+## 22. M3 水源分级、持久化与流水继承（1.4.0）
+
+### 22.1 生成与旧存档
+
+YAT 1.5.2 高度基准为 `y > MOUNTAINS_Y || (y < CAVES_Y && y < MOUNTAINS_Y - 32)` 时过滤（1），其余肮脏（0）。TrainTripWorld 配置为 100、48，故 47/48/100/101 依次为 1/0/0/1。高度基准随配置变化，只有偏离基准的格子显式存档。
+
+`ChunkStatusTasks.light` 的 HEAD 仅处理从 INITIALIZE_LIGHT 晋级的中心区块。按上下东西南北六面连通统计所有 WATER 同类源格（含含水方块、海草、海带、气泡柱），跨高度带与区块计数，不计流水和对角。发现第 4 格立即停止，最多走 3 步。只从过滤高度带起搜，只读已完成 INITIALIZE_LIGHT 的一圈邻区块，只写中心。邻区块只有在 `INITIALIZE_LIGHT` 的直接依赖把 FEATURES 钉到半径 2 时才读——判据是运行期读 `ChunkPyramid.GENERATION_PYRAMID`（`directDependencies().size() > 2 && get(2).isOrAfter(FEATURES)`），即核心 `dimblend` 的 `CorridorLavaChunkPyramidMixin` 在场；单装 `dimblend-experience`（原版半径 1 金字塔）时八格邻居一律留空按未知 `-1` 处理，贴边水体因此保守维持各自基准、不会被拆成 2/1，区块内部照常判定。正在升级的区块（`ChunkAccess#isUpgrading`，即 BelowZeroRetrogen）与旧区块一样整块跳过。搜索遇到未就绪边界不升级。总数 1～3 时仅过滤格升至杀菌（2），其余保持各自基准。Y=48～62 的湖连通 Y=47 两格凹坑时坑底仍为 1；仅有两格 Y=47 与一格 Y=48 时分别为 2、2、0。Y=128 的 15×16 下界顶盖为 1，无覆盖。旧区块加载或重打光不补算。
+
+### 22.2 存储、更新与取水
+
+无条件注册 `dimblend_experience:water_source_purity` 区块附件，YAT 缺席时保留存档。按位置排序的不可变整数数组从高位到低位存 Y+2048（12 位）、局部 Z、局部 X（各 4 位）、纯度（2 位，合法值 0～2）。NBT 为独立 IntArray，网络为 VarInt 个数与逐项 VarInt。空表不落盘，首次追踪只写非空数据；变更后整表替换，清空发零长度，客户端收到即使流水缓存失效。无附件或无此格时按高度回退。
+
+服务端仅统计通过同类源水、墙面判定和 NeoForge 转源事件的水平邻居。少于两个沿用原版，两个以上须全部为 0 或全部为 1，且仍须满足原版支撑条件。混档或包含 2 时保留原版流水计算。实际转源继承共同档，仅偏离目标高度时记覆盖。源水变为另一源水保留原档，失去源水即清除；桶、发射器、融冰和创造放置不产生杀菌档。玩家及发射器取水在移除前采样；自定义行为子类覆写 `DispenseItemBehavior#dispense` 绕过采样窗口时，退回在 `consumeWithRemainder` 读发射器正对格的 `getBlockPurity` 补标，宁可落到高度基准档，也不留无标签容器让 YAT 按 `ThirstConfig.DEFAULT_PURITY = 2` 归一。Sable plot 跳过生成、写入与转源限制，流水溯源按投影世界高度计算，炼药锅始终按原坐标读写自身属性。
+
+### 22.3 流水与显示
+
+取水与 Jade 的流水查询仅走已加载区块。在可穿透的相邻面上向正上方和水平更高水量格逆向搜索，下落列只查上方。水源为终点，取可达源水有效档的最小值，遇 0 即停，不加流水净化奖励。找不到源水按起点世界高度回退。杀菌泉单独供水为 2，汇入过滤或肮脏水分别降至 1 或 0，切断污染当 tick 服务端恢复。客户端按维度、位置和 5 tick 时间桶缓存，附件同步使旧缓存立即失效。
