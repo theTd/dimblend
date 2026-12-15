@@ -66,18 +66,108 @@ class StockKeeperDraftRulesTest {
     }
 
     @Test
-    void clampEntriesKeepsOnlyTheNineVisibleSlots() {
+    void clampEntriesKeepsSchematicOrdersBeyondTheNineVisibleSlots() {
         List<Entry> twelve = new ArrayList<>();
         for (int i = 0; i < 12; i++) {
             twelve.add(new Entry("item" + i, 1));
         }
         List<Entry> kept = StockKeeperDraftRules.clampEntries(twelve);
-        assertEquals(9, kept.size(), "面板只有 3x3 九格");
+        assertEquals(12, kept.size(), "蓝图/剪贴板自动填充超过 9 条时绝不能截断");
         assertEquals("item0", kept.get(0).key);
-        assertEquals("item8", kept.get(8).key);
+        assertEquals("item11", kept.get(11).key);
+
+        List<Entry> many = new ArrayList<>();
+        for (int i = 0; i < 300; i++) {
+            many.add(new Entry("item" + i, 1));
+        }
+        List<Entry> keptMany = StockKeeperDraftRules.clampEntries(many);
+        assertEquals(300, keptMany.size(), "300 条蓝图原料（超过旧 256 上限）也必须完整保留，零截断");
+        assertEquals("item299", keptMany.get(299).key);
+        assertEquals(4096, StockKeeperDraftRules.MAX_ENTRIES);
+
+        List<Entry> oversized = new ArrayList<>();
+        for (int i = 0; i < StockKeeperDraftRules.MAX_ENTRIES + 1; i++) {
+            oversized.add(new Entry("item" + i, 1));
+        }
+        List<Entry> capped = StockKeeperDraftRules.clampEntries(oversized);
+        assertEquals(StockKeeperDraftRules.MAX_ENTRIES, capped.size(), "只有宽松防畸形上限才截断");
 
         assertEquals(List.of(), StockKeeperDraftRules.clampEntries(List.of()));
         assertEquals(List.of(), StockKeeperDraftRules.clampEntries(null));
+    }
+
+    @Test
+    void incomingSyncNeverOverwritesLivePlayerEdits() {
+        assertFalse(StockKeeperDraftRules.shouldApplyIncomingSync(true, true, false),
+                "玩家已手改时迟到回包不得覆盖实时订单");
+        assertFalse(StockKeeperDraftRules.shouldApplyIncomingSync(true, false, true),
+                "玩家已手改时即使缓存为空也不走自动填充分支");
+        assertTrue(StockKeeperDraftRules.shouldApplyIncomingSync(false, true, false),
+                "玩家未改且缓存非空时按缓存恢复");
+        assertFalse(StockKeeperDraftRules.shouldApplyIncomingSync(false, false, true),
+                "无缓存时保留 Create 自动填充");
+        assertFalse(StockKeeperDraftRules.shouldApplyIncomingSync(false, true, true),
+                "空缓存不得清空自动填充");
+        assertFalse(StockKeeperDraftRules.shouldApplyIncomingSync(false, false, false));
+    }
+
+    @Test
+    void closeFlushCoversEditsMadeBeforeSyncArrives() {
+        assertTrue(StockKeeperDraftRules.shouldFlushOnClose(true, false), "保存已放行时正常补存");
+        assertTrue(StockKeeperDraftRules.shouldFlushOnClose(false, true),
+                "同步回包未到但玩家已编辑（saveEnabled 仍为 false）关屏也必须补存");
+        assertTrue(StockKeeperDraftRules.shouldFlushOnClose(true, true));
+        assertFalse(StockKeeperDraftRules.shouldFlushOnClose(false, false), "既未放行也未编辑时不发包");
+    }
+
+    @Test
+    void schematicAutoFillSuppressedAfterUserEditOrCachedRestore() {
+        assertTrue(StockKeeperDraftRules.shouldSuppressSchematicAutoFill(false, true),
+                "异步回包未到但玩家已手改，图纸自动填充不得清空重填实时订单");
+        assertTrue(StockKeeperDraftRules.shouldSuppressSchematicAutoFill(true, false),
+                "已恢复缓存草稿时必须屏蔽图纸自动填充");
+        assertTrue(StockKeeperDraftRules.shouldSuppressSchematicAutoFill(true, true));
+        assertFalse(StockKeeperDraftRules.shouldSuppressSchematicAutoFill(false, false),
+                "首次打开且玩家未编辑时保留 Create 正常图纸自动填充");
+        assertFalse(StockKeeperDraftRules.shouldApplyIncomingSync(true, true, false),
+                "手改后迟到回包不得覆盖实时订单");
+    }
+
+    @Test
+    void closeFlushSendsEmptyEditWhenServerStateUnconfirmed() {
+        assertTrue(StockKeeperDraftRules.shouldSendCloseFlush(false, true, false, true),
+                "服务端状态未确认时，编辑后删空且与初始空基线相同也必须发包清掉服务端旧草稿");
+        assertFalse(StockKeeperDraftRules.shouldSendCloseFlush(true, true, true, true),
+                "服务端状态已确认且与上次保存一致时不发冗余包");
+        assertTrue(StockKeeperDraftRules.shouldSendCloseFlush(true, false, true, false),
+                "服务端状态已确认但订单与基线不同时照常补存");
+        assertFalse(StockKeeperDraftRules.shouldSendCloseFlush(false, false, false, false),
+                "既未放行也未编辑时关屏不发包");
+    }
+
+    @Test
+    void truncationNoticeDetectsCountsBeyondLimit() {
+        assertFalse(StockKeeperDraftRules.wasTruncated(0, 0));
+        assertFalse(StockKeeperDraftRules.wasTruncated(300, 0), "300 条蓝图不再截断");
+        assertFalse(StockKeeperDraftRules.wasTruncated(
+                StockKeeperDraftRules.MAX_ENTRIES, StockKeeperDraftRules.MAX_ENTRIES));
+        assertEquals(4096, StockKeeperDraftRules.MAX_ENTRIES);
+        assertTrue(StockKeeperDraftRules.wasTruncated(StockKeeperDraftRules.MAX_ENTRIES + 1, 0),
+                "订货条目超限必须提示玩家");
+        assertTrue(StockKeeperDraftRules.wasTruncated(0, StockKeeperDraftRules.MAX_ENTRIES + 1),
+                "配方条目超限同样必须提示");
+    }
+
+    @Test
+    void cachedDraftOverridesSchematicAutoFillOnlyWhenNonEmpty() {
+        assertTrue(StockKeeperDraftRules.cachedDraftOverridesAutoFill(true, false),
+                "同管理员有非空缓存时必须清空剪贴板自动填充并恢复缓存");
+        assertFalse(StockKeeperDraftRules.cachedDraftOverridesAutoFill(false, true),
+                "没有缓存时必须保留 Create 的剪贴板自动填充");
+        assertFalse(StockKeeperDraftRules.cachedDraftOverridesAutoFill(true, true),
+                "空草稿不得清空剪贴板自动填充");
+        assertFalse(StockKeeperDraftRules.cachedDraftOverridesAutoFill(false, false),
+                "没有缓存回包时不得恢复任何东西");
     }
 
     @Test
@@ -163,6 +253,20 @@ class StockKeeperDraftRulesTest {
         assertFalse(StockKeeperDraftRules.canAcceptCloseFlush(
                 OVERWORLD, POS, 7, closedAt, OVERWORLD, POS.above(), 7, closedAt + 1L),
                 "坐标不同必须拒绝");
+    }
+
+    @Test
+    void requestMenuIdentityRequiresKnownImplementationAndExactRequestType() {
+        Object requestType = new Object();
+        Object categoryType = new Object();
+        assertTrue(StockKeeperDraftRules.isRequestMenu(true, requestType, requestType),
+                "已知请求/分类实现类 + STOCK_KEEPER_REQUEST 类型必须放行");
+        assertFalse(StockKeeperDraftRules.isRequestMenu(true, categoryType, requestType),
+                "STOCK_KEEPER_CATEGORY 分类编辑面板必须排除");
+        assertFalse(StockKeeperDraftRules.isRequestMenu(true, null, requestType),
+                "空 MenuType 不得放行");
+        assertFalse(StockKeeperDraftRules.isRequestMenu(false, requestType, requestType),
+                "未知菜单实现即使类型碰巧相同也必须拒绝");
     }
 
     /** 只读条目：规则层不认 Create 的 {@code BigItemStack}。 */

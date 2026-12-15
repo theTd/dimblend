@@ -22,19 +22,23 @@ public final class DragonChaseClient {
         ClientChaseMusicController.init();
         DragonChaseClientReceivers.install(new DragonChaseClientReceivers(
                 ClientCrystalBeams::accept, ClientCrystalMounts::accept,
-                payload -> ClientChaseMusicController.accept(payload.phase(), payload.track(), payload.crossfade())));
+                payload -> ClientChaseMusicController.accept(payload.phase(), payload.track(), payload.crossfade()),
+                ClientWorldCrystalPillars::accept));
         modEventBus.addListener(DragonChaseClient::onRegisterRenderers);
         NeoForge.EVENT_BUS.addListener(ClientCrystalMounts::onClientTick);
         NeoForge.EVENT_BUS.addListener(ClientCrystalMounts::onRenderLevelStage);
+        NeoForge.EVENT_BUS.addListener(WorldCrystalPillarRenderer::onRenderLevelStage);
         NeoForge.EVENT_BUS.addListener((LevelEvent.Unload event) -> {
             if (event.getLevel().isClientSide()) {
                 ClientCrystalBeams.reset();
                 ClientCrystalMounts.reset();
+                ClientWorldCrystalPillars.reset();
             }
         });
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
             ClientCrystalBeams.reset();
             ClientCrystalMounts.reset();
+            ClientWorldCrystalPillars.reset();
         });
     }
 

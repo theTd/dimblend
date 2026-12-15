@@ -24,6 +24,7 @@ import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -301,11 +302,11 @@ public final class TrainHornGameTests {
     }
 
     /**
-     * 非潜行扳手（2026-12-14 用户拍板反向：递减）：每次 −0.1、尺寸随档位、0.0 后回 2.0，
-     * 且全程不发声（不锁鸣笛）。
+     * 非潜行扳手（2026-12-14 用户拍板反向：递减）：每次 −0.1、尺寸随档位（低音大、高音小）、
+     * 0.0 后回 2.0，且全程不发声（不锁鸣笛）。
      *
      * <p>点击次数全部走真实扳手点击（{@code ServerPlayerGameMode.useItemOn}），刻意让递减
-     * 方向穿过两个尺寸边界与一次回绕：9 → 7 仍 MEDIUM、6 起 SMALL、0 → 20 回绕成 LARGE、
+     * 方向穿过两个尺寸边界与一次回绕：9 → 7 仍 MEDIUM、6 起 LARGE、0 → 20 回绕成 SMALL、
      * 14 → 13 落回 MEDIUM。</p>
      */
     @GameTest(template = "item_drain_refill", templateNamespace = "dimblend_experience", timeoutTicks = 40)
@@ -323,7 +324,7 @@ public final class TrainHornGameTests {
             helper.assertTrue(hasPitchActionBar(packets, "0.9"),
                     "the click must show the new pitch (0.9) on the action bar");
             helper.assertTrue(hornUntil(helper) == 0L, "wrenching must not play the horn");
-            // 递减穿过 0.7 下边界：9 → 7 仍是 MEDIUM，再一格到 0.6 变 SMALL
+            // 递减穿过 0.7 下边界：9 → 7 仍是 MEDIUM，再一格到 0.6 进入大尺寸档
             wrenchClick(helper, false);
             wrenchClick(helper, false);
             helper.assertTrue(pitchTenths(helper) == 7,
@@ -333,30 +334,30 @@ public final class TrainHornGameTests {
             wrenchClick(helper, false);
             helper.assertTrue(pitchTenths(helper) == 6,
                     "four clicks must reach 0.6, tenths=" + pitchTenths(helper));
-            helper.assertTrue(whistleSize(helper) == WhistleSize.SMALL,
-                    "0.6 and below must be SMALL, size=" + whistleSize(helper));
-            // 继续递减到 0.0，再一格回绕到 2.0：尺寸必须跨回绕同步成 LARGE
+            helper.assertTrue(whistleSize(helper) == WhistleSize.LARGE,
+                    "0.6 and below must be LARGE, size=" + whistleSize(helper));
+            // 继续递减到 0.0，再一格回绕到 2.0：尺寸必须跨回绕同步成 SMALL
             for (int i = 0; i < 6; i++) {
                 wrenchClick(helper, false);
             }
             helper.assertTrue(pitchTenths(helper) == TrainHorn.PITCH_TENTHS_MIN,
                     "ten clicks must reach 0.0, tenths=" + pitchTenths(helper));
-            helper.assertTrue(whistleSize(helper) == WhistleSize.SMALL,
-                    "0.0-0.6 must be SMALL, size=" + whistleSize(helper));
+            helper.assertTrue(whistleSize(helper) == WhistleSize.LARGE,
+                    "0.0-0.6 must be LARGE, size=" + whistleSize(helper));
             wrenchClick(helper, false);
             helper.assertTrue(pitchTenths(helper) == TrainHorn.PITCH_TENTHS_MAX,
                     "0.0 must wrap up to 2.0, tenths=" + pitchTenths(helper));
-            helper.assertTrue(whistleSize(helper) == WhistleSize.LARGE,
-                    "the wrap to 2.0 must sync the whistle to LARGE, size=" + whistleSize(helper));
+            helper.assertTrue(whistleSize(helper) == WhistleSize.SMALL,
+                    "the wrap to 2.0 must sync the whistle to SMALL, size=" + whistleSize(helper));
             helper.assertTrue(hornUntil(helper) == 0L, "the wrap must not play the horn either");
-            // 从 2.0 递减穿过 1.4 上边界：20 → 14 仍是 LARGE，再一格到 1.3 落回 MEDIUM
+            // 从 2.0 递减穿过 1.4 上边界：20 → 14 仍是 SMALL，再一格到 1.3 落回 MEDIUM
             for (int i = 0; i < 6; i++) {
                 wrenchClick(helper, false);
             }
             helper.assertTrue(pitchTenths(helper) == 14,
                     "seventeen clicks must reach 1.4, tenths=" + pitchTenths(helper));
-            helper.assertTrue(whistleSize(helper) == WhistleSize.LARGE,
-                    "1.4 and above must be LARGE, size=" + whistleSize(helper));
+            helper.assertTrue(whistleSize(helper) == WhistleSize.SMALL,
+                    "1.4 and above must be SMALL, size=" + whistleSize(helper));
             wrenchClick(helper, false);
             helper.assertTrue(pitchTenths(helper) == 13,
                     "eighteen clicks must reach 1.3, tenths=" + pitchTenths(helper));
@@ -364,6 +365,49 @@ public final class TrainHornGameTests {
                     "1.3 and below must be MEDIUM, size=" + whistleSize(helper));
             helper.succeed();
         });
+    }
+
+    /**
+     * 旧档自愈（B1）：1.4.0 存档里特殊模式标志已为真、刻度为 0（0.0），但汽笛与延长管尺寸
+     * 仍停在 SMALL。对账不得因标志一致而早退：按当前刻度把两者刷成 LARGE，同时保持刻度 0。
+     */
+    @GameTest(template = "item_drain_refill", templateNamespace = "dimblend_experience", timeoutTicks = 40)
+    public static void persistedSpecialWhistleSelfHealsSizeOnReconcile(GameTestHelper helper) {
+        placeWhistleRig(helper);
+        helper.setBlock(ENGINE, AllBlocks.STEAM_ENGINE.get().defaultBlockState());
+        helper.setBlock(WHISTLE.above(), AllBlocks.STEAM_WHISTLE_EXTENSION.getDefaultState()
+                .setValue(WhistleExtenderBlock.SIZE, WhistleSize.SMALL));
+        ServerLevel level = helper.getLevel();
+        BlockPos absoluteWhistle = helper.absolutePos(WHISTLE);
+        BlockPos absoluteExtender = absoluteWhistle.above();
+        // 只更新客户端可见状态、不触发邻居更新，避免放置/改块时的对账提前修复。
+        level.setBlock(absoluteWhistle, whistleState(WhistleSize.SMALL), Block.UPDATE_CLIENTS);
+        level.setBlock(absoluteExtender, level.getBlockState(absoluteExtender)
+                .setValue(WhistleExtenderBlock.SIZE, WhistleSize.SMALL), Block.UPDATE_CLIENTS);
+        TrainHornStateAccess access = access(helper);
+        access.dimblend$setSpecialMode(true);
+        access.dimblend$setPitchTenths(TrainHorn.PITCH_TENTHS_MIN);
+        helper.assertTrue(specialMode(helper), "precondition: special mode flag must already be persisted");
+        helper.assertTrue(pitchTenths(helper) == TrainHorn.PITCH_TENTHS_MIN,
+                "precondition: pitch tenths must be 0, tenths=" + pitchTenths(helper));
+        helper.assertTrue(whistleSize(helper) == WhistleSize.SMALL,
+                "precondition: old save has the wrong SMALL size, size=" + whistleSize(helper));
+        helper.assertTrue(extenderSize(helper) == WhistleSize.SMALL,
+                "precondition: old save has the wrong SMALL extender size, size=" + extenderSize(helper));
+        TrainHorn.reconcile(level, absoluteWhistle, level.getBlockState(absoluteWhistle));
+        helper.assertTrue(pitchTenths(helper) == TrainHorn.PITCH_TENTHS_MIN,
+                "self-heal must keep the stored pitch tenths unchanged, tenths=" + pitchTenths(helper));
+        helper.assertTrue(specialMode(helper), "self-heal must keep special mode");
+        helper.assertTrue(whistleSize(helper) == WhistleSize.LARGE,
+                "a 0.0 special whistle must self-heal to LARGE, size=" + whistleSize(helper));
+        helper.assertTrue(extenderSize(helper) == WhistleSize.LARGE,
+                "the extender above must mirror LARGE too, size=" + extenderSize(helper));
+        // 尺寸已一致：再次对账保持 LARGE 与刻度 0（零副作用路径）。
+        TrainHorn.reconcile(level, absoluteWhistle, level.getBlockState(absoluteWhistle));
+        helper.assertTrue(whistleSize(helper) == WhistleSize.LARGE, "second reconcile must keep LARGE");
+        helper.assertTrue(pitchTenths(helper) == TrainHorn.PITCH_TENTHS_MIN,
+                "second reconcile must keep tenths 0, tenths=" + pitchTenths(helper));
+        helper.succeed();
     }
 
     /** 离开特殊模式保留刻度但不保留特殊语义；再进入再次重置 1.0 与 MEDIUM。 */
@@ -409,10 +453,10 @@ public final class TrainHornGameTests {
             wrenchClick(helper, false);
             helper.assertTrue(pitchTenths(helper) == TrainHorn.PITCH_TENTHS_MAX,
                     "precondition: the wrench must wrap 0.0 up to 2.0, tenths=" + pitchTenths(helper));
-            helper.assertTrue(whistleSize(helper) == WhistleSize.LARGE,
-                    "1.4-2.0 must be LARGE, size=" + whistleSize(helper));
-            helper.assertTrue(extenderSize(helper) == WhistleSize.LARGE,
-                    "the wrap to 2.0 must mirror LARGE onto the whistle extender, size=" + extenderSize(helper));
+            helper.assertTrue(whistleSize(helper) == WhistleSize.SMALL,
+                    "1.4-2.0 must be SMALL, size=" + whistleSize(helper));
+            helper.assertTrue(extenderSize(helper) == WhistleSize.SMALL,
+                    "the wrap to 2.0 must mirror SMALL onto the whistle extender, size=" + extenderSize(helper));
             helper.succeed();
         });
     }

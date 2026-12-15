@@ -411,14 +411,22 @@ if (project.hasProperty('withBatchCompat') || project.hasProperty('withLinkedTra
         || project.hasProperty('withBatch1203Experience')) {
     neoForge.runs.gameTestServer.systemProperty 'neoforge.enabledGameTestNamespaces', 'dimblend_compat_batch'
 }
-if (project.hasProperty('withBatchCompat') && !project.hasProperty('withChassis')
-        && !project.hasProperty('withSupplement')) {
+def batchCompatVoidFixture = project.hasProperty('withBatchCompat')
+        && !project.hasProperty('withChassis') && !project.hasProperty('withSupplement')
+def fireHoseWaterVoidFixture = project.hasProperty('withFireHoseWater')
+        && !project.hasProperty('withChassis') && !project.hasProperty('withSupplement')
+if (batchCompatVoidFixture || fireHoseWaterVoidFixture) {
     // GameTestServer loads dimensions from minecraft:flat. Keep this void fixture out of the jar.
     def grapeVoidFixture = sourceSets.create('grapeVoidFixture')
     neoForge.mods.named(project.mod_id) {
         sourceSet(grapeVoidFixture)
     }
-    neoForge.runs.gameTestServer.systemProperty 'dimblend.test.grapeVoid', 'true'
+    if (batchCompatVoidFixture) {
+        neoForge.runs.gameTestServer.systemProperty 'dimblend.test.grapeVoid', 'true'
+    }
+    if (fireHoseWaterVoidFixture) {
+        neoForge.runs.gameTestServer.systemProperty 'dimblend.test.voidFixture', 'true'
+    }
 }
 if (project.hasProperty('withSleepRest')) {
     neoForge.runs.gameTestServer.systemProperty 'neoforge.enabledGameTestNamespaces', 'dimblend_sleep'

@@ -237,6 +237,8 @@ public class DimBlend {
         // 分液池管道补水：补齐 UP 面流体接口，仅 Create 在场时注册（避免无 Create 环境类加载失败）
         if (ModList.get().isLoaded("create")) {
             modEventBus.addListener(ItemDrainPipeRefill::registerCapabilities);
+            // 虚空超频抽水机：区块卸载时释放该区块里抽水机布在相邻管道上的压力
+            dimblend.experience.compat.firefighting.WaterIntakeVoidPipes.registerUnloadListener();
             dimblend.experience.compat.dolls.DollKeeperSeats.register(modEventBus);
             dimblend.experience.compat.create.stockkeeperrequest.StockKeeperDraftNetwork.register(modEventBus);
             // Create sliding-door pairing is registered only after the optional mod is present;
@@ -414,6 +416,7 @@ public class DimBlend {
             // 脏水直推白名单/护目镜：水带与 YAT 同时在场才有意义（dev 下 -PwithFireHoseWater）
             if (ModList.get().isLoaded("create") && ModList.get().isLoaded("yet_another_thirst")) {
                 event.register(dimblend.experience.gametest.FireHoseWaterGameTests.class);
+                event.register(dimblend.experience.gametest.WaterIntakeVoidGameTests.class);
             }
         }
         if (ModList.get().isLoaded("simurail")) {

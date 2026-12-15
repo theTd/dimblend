@@ -252,6 +252,7 @@
 		"compat.coldsweat.SoulLampTempModifierMixin",
 		"compat.firefighting.WaterIntakePurityMixin",
 		"compat.firefighting.WaterIntakeVoidMixin",
+		"compat.firefighting.FluidTransportPressureEpochMixin",
 		"compat.sophisticatedcore.PumpUpgradeWrapperPurityMixin",
 		"compat.tavern.BarrelBlockMixin",
 		"compat.tavern.FluidUtilsPurityMixin",

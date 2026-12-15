@@ -4,6 +4,7 @@ import dimblend.dragonchase.entity.ChaseDragon;
 import dimblend.dragonchase.entity.ChaseFireball;
 import dimblend.dragonchase.entity.CrystalBeams;
 import dimblend.dragonchase.entity.CrystalMountsPayload;
+import dimblend.dragonchase.entity.WorldCrystalPillars;
 import dimblend.dragonchase.music.ChaseMusicStatePayload;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.entity.EntityType;
@@ -68,6 +69,7 @@ public final class DragonChaseRegistries {
         PayloadRegistrar registrar = event.registrar("1");
         registrar.playToClient(CrystalBeams.TYPE, CrystalBeams.STREAM_CODEC, CrystalBeams::handle);
         CrystalMountsPayload.register(registrar);
+        WorldCrystalPillars.register(registrar);
         registrar.playToClient(
                 ChaseMusicStatePayload.TYPE, ChaseMusicStatePayload.STREAM_CODEC, ChaseMusicStatePayload::handle);
     }

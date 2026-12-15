@@ -87,6 +87,8 @@ public final class ChaseDirector {
                 // tick them outside every director early return (the method itself verifies this
                 // ServerLevel actually holds a table, so a level without curtains costs one lookup).
                 HeldBreathCurtains.tick(level);
+                // World crystals keep their 8 s lifetime even after the chase phase changes/ends.
+                ChaseWorldCrystals.tickLifetimes(level);
             } catch (RuntimeException error) {
                 long now = level.getGameTime();
                 if (lastErrorLogTick == Long.MIN_VALUE || now - lastErrorLogTick >= ERROR_LOG_INTERVAL) {
@@ -125,6 +127,7 @@ public final class ChaseDirector {
             HeldBreathCurtains.clear(level);
             if (level.dimension().equals(DimBlendRegistries.ROTATING_LEVEL)) {
                 clearPresentation(level);
+                ChaseWorldCrystals.clear(level);
             }
         }
     }
@@ -716,6 +719,7 @@ public final class ChaseDirector {
         data.phaseBTriggered = false;
         data.resetPhaseBShowcase();
         data.setDirty();
+        ChaseWorldCrystals.syncPillars(level, data);
     }
 
     /** §3.4: passing local 1024 of the nest's region forces the next region to the End, once. */
@@ -894,18 +898,21 @@ public final class ChaseDirector {
     public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             syncMusicOnArrival(player);
+            ChaseWorldCrystals.syncPillarsTo(player);
         }
     }
 
     public static void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             syncMusicOnArrival(player);
+            ChaseWorldCrystals.syncPillarsTo(player);
         }
     }
 
     static void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             syncMusicOnArrival(player);
+            ChaseWorldCrystals.syncPillarsTo(player);
         }
     }
 
@@ -984,7 +991,10 @@ public final class ChaseDirector {
         // §3.4 batch 1204: held breath curtains are deliberately NOT cleared here — they are bound
         // to the ender latch (HeldBreathCurtains.tick), which may outlive the chase that fired it.
         data.breathZones.clear();
+        // World crystals stop healing/counting, but keep their 8 s lifetime and pillar until
+        // tickLifetimes expires them; syncPillars below reads worldCrystalSpawnTicks.
         data.worldCrystalIds.clear();
+        data.crystalDropFireballs.clear();
         data.pendingCarKind = null;
         data.musicPhase = ChaseMusicPhase.IDLE;
         data.nestTicketEnsured = false;
@@ -999,6 +1009,7 @@ public final class ChaseDirector {
             dragon.setHealingCrystalCount(0);
         }
         DragonCarriages.syncCrystalMounts(level);
+        ChaseWorldCrystals.syncPillars(level, data);
     }
 
     /** §3.6: pay the shared reward once, then release the combat state. */

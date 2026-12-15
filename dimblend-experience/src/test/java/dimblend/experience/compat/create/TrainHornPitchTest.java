@@ -8,7 +8,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * 列车汽笛音高刻度纯数学（2026-10-26 改版、2026-12-14 扳手方向反向）：扳手循环（递减，
- * 0.0 后回 2.0）、尺寸档位边界（0.6/0.7、1.3/1.4）、播放音高 2^(v−1)（0/1/2 → 0.5/1.0/2.0）。
+ * 0.0 后回 2.0）、尺寸档位边界（低音大、高音小：0.0–0.6 大 / 0.7–1.3 中 / 1.4–2.0 小）、
+ * 播放音高 2^(v−1)（0/1/2 → 0.5/1.0/2.0）。
  * 刻度以整数十分位存储（0..20），断言全部按整数刻度做，不引入浮点漂移。
  */
 class TrainHornPitchTest {
@@ -45,24 +46,51 @@ class TrainHornPitchTest {
     }
 
     @Test
+    void wrenchCycleFromDefaultVisitsMediumLargeSmallMediumSizes() {
+        // 从默认 1.0 一路拧到 0.0（10 格）、回绕到 2.0、再拧回 1.0（10 格）
+        int tenths = TrainHorn.PITCH_TENTHS_DEFAULT;
+        assertEquals("1.0", TrainHorn.pitchText(tenths));
+        assertEquals(1.0F, TrainHorn.heardPitch(tenths), 1.0E-6F);
+        assertEquals(WhistleSize.MEDIUM, TrainHorn.sizeForTenths(tenths), "1.0 must be MEDIUM");
+        for (int i = 0; i < 10; i++) {
+            tenths = TrainHorn.cycleTenths(tenths);
+        }
+        assertEquals(0, tenths);
+        assertEquals("0.0", TrainHorn.pitchText(tenths));
+        assertEquals(0.5F, TrainHorn.heardPitch(tenths), 1.0E-6F);
+        assertEquals(WhistleSize.LARGE, TrainHorn.sizeForTenths(tenths), "0.0 (low pitch) must be LARGE");
+        tenths = TrainHorn.cycleTenths(tenths);
+        assertEquals(20, tenths);
+        assertEquals("2.0", TrainHorn.pitchText(tenths));
+        assertEquals(2.0F, TrainHorn.heardPitch(tenths), 1.0E-6F);
+        assertEquals(WhistleSize.SMALL, TrainHorn.sizeForTenths(tenths), "2.0 (high pitch) must be SMALL");
+        for (int i = 0; i < 10; i++) {
+            tenths = TrainHorn.cycleTenths(tenths);
+        }
+        assertEquals(TrainHorn.PITCH_TENTHS_DEFAULT, tenths);
+        assertEquals("1.0", TrainHorn.pitchText(tenths));
+        assertEquals(WhistleSize.MEDIUM, TrainHorn.sizeForTenths(tenths), "return to 1.0 must be MEDIUM");
+    }
+
+    @Test
     void sizeBandsFollowUserThresholdsAtEveryBoundary() {
-        // v 0.0–0.6 → SMALL
+        // 低音用大尺寸：v 0.0–0.6 → LARGE
         for (int tenths = 0; tenths <= 6; tenths++) {
-            assertEquals(WhistleSize.SMALL, TrainHorn.sizeForTenths(tenths), "tenths=" + tenths);
+            assertEquals(WhistleSize.LARGE, TrainHorn.sizeForTenths(tenths), "tenths=" + tenths);
         }
         // v 0.7–1.3 → MEDIUM
         for (int tenths = 7; tenths <= 13; tenths++) {
             assertEquals(WhistleSize.MEDIUM, TrainHorn.sizeForTenths(tenths), "tenths=" + tenths);
         }
-        // v 1.4–2.0 → LARGE
+        // 高音用小尺寸：v 1.4–2.0 → SMALL
         for (int tenths = 14; tenths <= 20; tenths++) {
-            assertEquals(WhistleSize.LARGE, TrainHorn.sizeForTenths(tenths), "tenths=" + tenths);
+            assertEquals(WhistleSize.SMALL, TrainHorn.sizeForTenths(tenths), "tenths=" + tenths);
         }
         // 两个边界对（0.6/0.7、1.3/1.4）单独钉死，防档位边界漂移
-        assertEquals(WhistleSize.SMALL, TrainHorn.sizeForTenths(6));
+        assertEquals(WhistleSize.LARGE, TrainHorn.sizeForTenths(6));
         assertEquals(WhistleSize.MEDIUM, TrainHorn.sizeForTenths(7));
         assertEquals(WhistleSize.MEDIUM, TrainHorn.sizeForTenths(13));
-        assertEquals(WhistleSize.LARGE, TrainHorn.sizeForTenths(14));
+        assertEquals(WhistleSize.SMALL, TrainHorn.sizeForTenths(14));
         // 进入特殊模式的默认 v = 1.0 落在 MEDIUM
         assertEquals(WhistleSize.MEDIUM, TrainHorn.sizeForTenths(TrainHorn.PITCH_TENTHS_DEFAULT));
     }
@@ -103,8 +131,8 @@ class TrainHornPitchTest {
     void outOfRangeTenthsAreClampedBeforeAnyMapping() {
         assertEquals(0, TrainHorn.clampTenths(-3));
         assertEquals(20, TrainHorn.clampTenths(31));
-        assertEquals(WhistleSize.SMALL, TrainHorn.sizeForTenths(-1));
-        assertEquals(WhistleSize.LARGE, TrainHorn.sizeForTenths(99));
+        assertEquals(WhistleSize.LARGE, TrainHorn.sizeForTenths(-1));
+        assertEquals(WhistleSize.SMALL, TrainHorn.sizeForTenths(99));
         assertEquals(0.5F, TrainHorn.heardPitch(-1), 1.0E-6F);
         assertEquals(2.0F, TrainHorn.heardPitch(99), 1.0E-6F);
         // 越界先在钳制后循环：99 钳到 20 再减一格 → 19；-5 钳到 0（下限）再回绕 → 20

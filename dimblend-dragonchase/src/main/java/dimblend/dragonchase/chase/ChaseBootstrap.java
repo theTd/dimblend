@@ -29,6 +29,7 @@ public final class ChaseBootstrap {
         ChaseDragons.setListener(new ChaseListener());
         NeoForge.EVENT_BUS.addListener(ChaseDirector::onLevelTick);
         NeoForge.EVENT_BUS.addListener(ChaseWorldCrystals::onEntityLeave);
+        NeoForge.EVENT_BUS.addListener(ChaseWorldCrystals::onEntityJoin);
         // LOWEST: no later listener may re-enable a spawn this rule denied (§4).
         NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, ChaseSpawnRule::onFinalizeSpawn);
         NeoForge.EVENT_BUS.addListener(ChaseSpawnRule::onLevelUnload);

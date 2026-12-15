@@ -77,8 +77,8 @@ import java.util.Map;
  * <li>音高（2026-10-26 改版，取代原「音效 × 尺寸 9 键配置」；2026-12-14 用户拍板把扳手
  * 循环方向反过来）：每支汽笛自带整数刻度
  * {@code tenths ∈ [0, 20]}（v = tenths / 10，整数存储避免浮点漂移），非潜行扳手右键
- * 逐格 −0.1、0.0 后回 2.0（{@link #cycleTenths}）。尺寸随档位：0.0–0.6 小 / 0.7–1.3 中 /
- * 1.4–2.0 大（{@link #sizeForTenths}）。播放音高 = 2^(v−1)（{@link #heardPitch}）：
+ * 逐格 −0.1、0.0 后回 2.0（{@link #cycleTenths}）。尺寸随档位反向映射（低音大、高音小）：
+ * 0.0–0.6 大 / 0.7–1.3 中 / 1.4–2.0 小（{@link #sizeForTenths}）。播放音高 = 2^(v−1)（{@link #heardPitch}）：
  * 1.0 为原声，0.0 低一个八度（0.5），2.0 高一个八度（2.0）——恰好落在引擎
  * {@code SoundEngine.calculatePitch} 的 [0.5, 2.0] 钳制区间内。</li>
  * <li>素材时长（ffprobe：steam 2.60s / diesel 3.04s / elec 2.78s（2026-10-26 换新素材），
@@ -106,11 +106,11 @@ public final class TrainHorn {
     public static final int PITCH_TENTHS_DEFAULT = 10;
 
     /**
-     * 尺寸档位边界（用户口径，刻度值）：0.0–0.6 → SMALL、0.7–1.3 → MEDIUM、
-     * 1.4–2.0 → LARGE，即 7 起为 MEDIUM、14 起为 LARGE。
+     * 尺寸档位边界（用户口径，刻度值；低音大、高音小）：0.0–0.6 → LARGE、
+     * 0.7–1.3 → MEDIUM、1.4–2.0 → SMALL，即 7 起为 MEDIUM、14 起为 SMALL。
      */
     private static final int MEDIUM_FROM_TENTHS = 7;
-    private static final int LARGE_FROM_TENTHS = 14;
+    private static final int SMALL_FROM_TENTHS = 14;
 
     /** 汽笛延长管向上连续格数上限（同 {@code WhistleBlockEntity.updatePitch} 的 24 格扫描）。 */
     private static final int EXTENDER_SCAN_LIMIT = 24;
@@ -357,6 +357,19 @@ public final class TrainHorn {
         }
         boolean special = kindAt(level, pos, state) != null;
         if (special == access.dimblend$specialMode()) {
+            if (special) {
+                // B1 旧档自愈：1.4.0 存档里特殊模式标志已为真但尺寸仍停在旧值（如刻度 0.0 却
+                // 存成 SMALL）。尺寸一致时零副作用；不一致则按已存刻度把汽笛与延长管刷成正确档位，
+                // 刻度本身保持不变。
+                WhistleSize expected = sizeForTenths(access.dimblend$pitchTenths());
+                if (state.getOptionalValue(WhistleBlock.SIZE).orElse(null) != expected) {
+                    applySize(level, pos, state, expected);
+                    be.setChanged();
+                    if (be instanceof SyncedBlockEntity synced) {
+                        synced.sendData();
+                    }
+                }
+            }
             return;
         }
         access.dimblend$setSpecialMode(special);
@@ -441,13 +454,13 @@ public final class TrainHorn {
         return (clamped / 10) + "." + (clamped % 10);
     }
 
-    /** 刻度 → Create 汽笛尺寸档位（0.0–0.6 小 / 0.7–1.3 中 / 1.4–2.0 大）。 */
+    /** 刻度 → Create 汽笛尺寸档位（低音大、高音小：0.0–0.6 大 / 0.7–1.3 中 / 1.4–2.0 小）。 */
     public static WhistleSize sizeForTenths(int tenths) {
         int clamped = clampTenths(tenths);
-        if (clamped >= LARGE_FROM_TENTHS) {
-            return WhistleSize.LARGE;
+        if (clamped >= SMALL_FROM_TENTHS) {
+            return WhistleSize.SMALL;
         }
-        return clamped >= MEDIUM_FROM_TENTHS ? WhistleSize.MEDIUM : WhistleSize.SMALL;
+        return clamped >= MEDIUM_FROM_TENTHS ? WhistleSize.MEDIUM : WhistleSize.LARGE;
     }
 
     /**

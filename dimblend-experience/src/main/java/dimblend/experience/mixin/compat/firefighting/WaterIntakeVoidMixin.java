@@ -1,14 +1,18 @@
 package dimblend.experience.mixin.compat.firefighting;
 
+import java.util.List;
+
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import com.simibubi.create.content.fluids.FluidTransportBehaviour;
 import com.simibubi.create.content.kinetics.KineticNetwork;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
+import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import dimblend.experience.client.compat.firefighting.WaterIntakeVoidClient;
 import dimblend.experience.compat.firefighting.WaterIntakeVoidAccess;
+import dimblend.experience.compat.firefighting.WaterIntakeVoidPipes;
 import dimblend.experience.compat.firefighting.WaterIntakeVoidRules;
 import dimblend.experience.exploration.VoidGrowthRules;
 import dimblend.experience.mixin.compat.create.KineticBlockEntityStressAccessor;
@@ -16,6 +20,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -25,8 +30,10 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DirectionProperty;
 import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
+import org.jetbrains.annotations.Nullable;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
@@ -142,6 +149,9 @@ public abstract class WaterIntakeVoidMixin implements WaterIntakeVoidAccess {
     private static final String DIMBLEND_SPRAYING_KEY = "DimBlendVoidSpraying";
 
     @Unique
+    private static final String DIMBLEND_VOID_PIPES_KEY = "DimBlendVoidPipeApplied";
+
+    @Unique
     private boolean dimblend$voidOverdrive;
 
     @Unique
@@ -152,6 +162,10 @@ public abstract class WaterIntakeVoidMixin implements WaterIntakeVoidAccess {
 
     @Unique
     private Object dimblend$voidHum;
+
+    @Unique
+    private final WaterIntakeVoidPipes.PressureTracker dimblend$voidPipes =
+            new WaterIntakeVoidPipes.PressureTracker();
 
     /** 目标类自声明（{@code public}），直接 shadow 方法，不碰任何字段。 */
     @Shadow
@@ -177,6 +191,26 @@ public abstract class WaterIntakeVoidMixin implements WaterIntakeVoidAccess {
         this.dimblend$voidHum = hum;
     }
 
+    @Override
+    public void dimblend$releaseVoidPipePressure(ServerLevel level, @Nullable LevelChunk hintChunk) {
+        BlockEntity self = (BlockEntity) (Object) this;
+        if (WaterIntakeVoidPipes.releasePressure(level, self.getBlockPos(), this.dimblend$voidPipes, hintChunk)) {
+            self.setChanged();
+        }
+    }
+
+    /**
+     * 拆除与区块卸载都会经 {@code SmartBlockEntity#setRemoved → invalidate} 回调 behaviours 的
+     * {@code unload()}；把释放钩子挂进目标类自己声明的 {@code addBehaviours}（require/allow 钉死）。
+     * 此时仍在父类构造器内，钩子只保存引用，不读本 mixin 尚未初始化的字段。
+     */
+    @Inject(method = "addBehaviours(Ljava/util/List;)V", at = @At("TAIL"), require = 1, allow = 1)
+    private void dimblend$voidRegisterUnloadHook(List<BlockEntityBehaviour> behaviours, CallbackInfo ci) {
+        Object self = this;
+        behaviours.add(new WaterIntakeVoidPipes.UnloadHook(
+                (SmartBlockEntity) self, (WaterIntakeVoidAccess) self));
+    }
+
     @Inject(method = "tick", at = @At("HEAD"))
     private void dimblend$voidTickHead(CallbackInfo ci) {
         BlockEntity self = (BlockEntity) (Object) this;
@@ -184,7 +218,7 @@ public abstract class WaterIntakeVoidMixin implements WaterIntakeVoidAccess {
         if (level == null) {
             return;
         }
-        int tick = ++this.dimblend$voidTicks;
+        int tick = this.dimblend$voidTicks++;
         if (level.isClientSide()) {
             // 客户端只用同步下来的两个状态位驱动粒子与嗡鸣，不重算区带。
             Direction facing = dimblend$facingOf(self.getBlockState());
@@ -195,6 +229,11 @@ public abstract class WaterIntakeVoidMixin implements WaterIntakeVoidAccess {
         if (!(level instanceof ServerLevel serverLevel)) {
             return;
         }
+        if (!this.dimblend$voidOverdrive && this.dimblend$voidPipes.hasApplied()) {
+            if (WaterIntakeVoidPipes.releasePressure(serverLevel, self.getBlockPos(), this.dimblend$voidPipes)) {
+                self.setChanged();
+            }
+        }
         if (!WaterIntakeVoidRules.needsRegionRefresh(tick)) {
             return;
         }
@@ -204,6 +243,11 @@ public abstract class WaterIntakeVoidMixin implements WaterIntakeVoidAccess {
         boolean flipped = overdrive != this.dimblend$voidOverdrive;
         boolean changed = flipped;
         this.dimblend$voidOverdrive = overdrive;
+        if (!overdrive) {
+            if (WaterIntakeVoidPipes.releasePressure(serverLevel, pos, this.dimblend$voidPipes)) {
+                self.setChanged();
+            }
+        }
         boolean spraying = overdrive && dimblend$spraysIntoOpenAir(serverLevel, state, pos);
         if (spraying != this.dimblend$voidSpraying) {
             this.dimblend$voidSpraying = spraying;
@@ -358,16 +402,22 @@ public abstract class WaterIntakeVoidMixin implements WaterIntakeVoidAccess {
     }
 
     /**
-     * {@code distributePressureTo} 里 {@code getSpeed()} 有<b>两处</b>
-     * （偏移 1：入口总压力；偏移 690：递归给邻接段分配）。
-     * 只改第一处会让下游段按 0 rpm 收压力——泵在转、管网不走水。故 {@code require = 2, allow = 2}。
+     * 超频时接管整个管网布压（不跑 addon 那套带缺陷的 BFS），由
+     * {@link WaterIntakeVoidPipes} 做幂等压力同步；不超频时照原逻辑走。
      */
-    @ModifyExpressionValue(method = "distributePressureTo",
-            at = @At(value = "INVOKE",
-                    target = "Lcom/mikoalopex/createfirefightingadd/content/fluids/water_intake/WaterIntakeBlockEntity;getSpeed()F"),
-            require = 2, allow = 2)
-    private float dimblend$voidPressureSpeed(float original) {
-        return this.dimblend$voidOverdrive ? WaterIntakeVoidRules.VOID_OVERDRIVE_RPM : original;
+    @Inject(method = "distributePressureTo", at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
+    private void dimblend$voidDistributePressure(Direction outFace, CallbackInfo ci) {
+        if (!this.dimblend$voidOverdrive) {
+            return;
+        }
+        BlockEntity self = (BlockEntity) (Object) this;
+        if (self.getLevel() instanceof ServerLevel serverLevel) {
+            if (WaterIntakeVoidPipes.maintainPressure(
+                    serverLevel, self.getBlockPos(), outFace, this.dimblend$voidPipes)) {
+                self.setChanged();
+            }
+        }
+        ci.cancel();
     }
 
     /**
@@ -417,6 +467,22 @@ public abstract class WaterIntakeVoidMixin implements WaterIntakeVoidAccess {
         }
         BlockState state = self.getBlockState();
         BlockPos pos = self.getBlockPos();
+        if (this.dimblend$voidPipes.hasApplied()) {
+            Direction facing = dimblend$facingOf(state);
+            Direction outFace = facing == null ? null : facing.getOpposite();
+            BlockPos pipePos = outFace == null ? null : pos.relative(outFace);
+            boolean connected = outFace != null
+                    && outFace == this.dimblend$voidPipes.lastOutFace()
+                    && serverLevel.isLoaded(pipePos)
+                    && BlockEntityBehaviour.get(serverLevel, pipePos, FluidTransportBehaviour.TYPE)
+                            instanceof FluidTransportBehaviour pipe
+                    && pipe.canHaveFlowToward(serverLevel.getBlockState(pipePos), outFace.getOpposite());
+            if (!connected) {
+                if (WaterIntakeVoidPipes.releasePressure(serverLevel, pos, this.dimblend$voidPipes)) {
+                    self.setChanged();
+                }
+            }
+        }
         boolean liveSpraying = dimblend$spraysIntoOpenAir(serverLevel, state, pos);
         if (liveSpraying != this.dimblend$voidSpraying) {
             this.dimblend$voidSpraying = liveSpraying;
@@ -439,6 +505,14 @@ public abstract class WaterIntakeVoidMixin implements WaterIntakeVoidAccess {
             CallbackInfo ci) {
         tag.putBoolean(DIMBLEND_OVERDRIVE_KEY, this.dimblend$voidOverdrive);
         tag.putBoolean(DIMBLEND_SPRAYING_KEY, this.dimblend$voidSpraying);
+        if (!clientPacket) {
+            CompoundTag pipes = this.dimblend$voidPipes.saveToTag();
+            if (!pipes.isEmpty()) {
+                tag.put(DIMBLEND_VOID_PIPES_KEY, pipes);
+            } else {
+                tag.remove(DIMBLEND_VOID_PIPES_KEY);
+            }
+        }
     }
 
     @Inject(method = "read(Lnet/minecraft/nbt/CompoundTag;Lnet/minecraft/core/HolderLookup$Provider;Z)V",
@@ -447,5 +521,12 @@ public abstract class WaterIntakeVoidMixin implements WaterIntakeVoidAccess {
             CallbackInfo ci) {
         this.dimblend$voidOverdrive = tag.getBoolean(DIMBLEND_OVERDRIVE_KEY);
         this.dimblend$voidSpraying = tag.getBoolean(DIMBLEND_SPRAYING_KEY);
+        if (!clientPacket) {
+            if (tag.contains(DIMBLEND_VOID_PIPES_KEY, Tag.TAG_COMPOUND)) {
+                this.dimblend$voidPipes.loadFromTag(tag.getCompound(DIMBLEND_VOID_PIPES_KEY));
+            } else {
+                this.dimblend$voidPipes.loadFromTag(new CompoundTag());
+            }
+        }
     }
 }

@@ -14,6 +14,8 @@ public final class CdgPumpjackTooltips {
         if (PUMPJACK_HOLE.equals(BuiltInRegistries.ITEM.getKey(event.getItemStack().getItem()))) {
             event.getToolTip().add(Component.translatable("tooltip.dimblend_experience.pumpjack_hole.fracturing_water")
                     .withStyle(ChatFormatting.GRAY));
+            event.getToolTip().add(Component.translatable("tooltip.dimblend_experience.pumpjack_hole.oil_source")
+                    .withStyle(ChatFormatting.GRAY));
         }
     }
 

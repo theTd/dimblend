@@ -64,15 +64,20 @@ class LanguageOverridesTest {
             "block.tf_dnv.mushroom_bed", new String[] {"蘑菇列车床铺", "Mushroom Train Bed"});
 
     @Test
-    void bothOverrideTablesParseAndShareTheSameKeySet() {
-        Map<String, String> zh = LanguageOverrides.load("zh_cn");
+    void allOverrideTablesParseAndShareTheSameKeySet() {
+        Map<String, String> zhCn = LanguageOverrides.load("zh_cn");
+        Map<String, String> zhTw = LanguageOverrides.load("zh_tw");
         Map<String, String> en = LanguageOverrides.load("en_us");
-        assertFalse(zh.isEmpty(), "zh_cn.json 解析失败（缺文件、JSON 非法或资源路径变了）");
+        assertFalse(zhCn.isEmpty(), "zh_cn.json 解析失败（缺文件、JSON 非法或资源路径变了）");
+        assertFalse(zhTw.isEmpty(), "zh_tw.json 解析失败（缺文件、JSON 非法或资源路径变了）");
         assertFalse(en.isEmpty(), "en_us.json 解析失败（缺文件、JSON 非法或资源路径变了）");
         // 语义是「先铺英文、再叠当前语言」：键集一致才不会出现某种语言漏改名。
-        assertEquals(en.keySet(), zh.keySet(), "zh_cn 与 en_us 的键集必须一致");
-        for (Map.Entry<String, String> entry : zh.entrySet()) {
-            assertFalse(entry.getValue().isBlank(), "空值：" + entry.getKey());
+        assertEquals(en.keySet(), zhCn.keySet(), "zh_cn 与 en_us 的键集必须一致");
+        assertEquals(en.keySet(), zhTw.keySet(), "zh_tw 与 en_us 的键集必须一致");
+        for (Map<String, String> table : List.of(zhCn, zhTw, en)) {
+            for (Map.Entry<String, String> entry : table.entrySet()) {
+                assertFalse(entry.getValue().isBlank(), "空值：" + entry.getKey());
+            }
         }
     }
 
@@ -115,12 +120,51 @@ class LanguageOverridesTest {
     }
 
     /**
+     * Terralith 全部 95 个群系（含 11 个 {@code cave/} 洞穴群系）的本地化覆盖。
+     */
+    @Test
+    void allNinetyFiveTerralithBiomesAreTranslatedInAllLanguages() {
+        Map<String, String> zhCn = LanguageOverrides.load("zh_cn");
+        Map<String, String> zhTw = LanguageOverrides.load("zh_tw");
+        Map<String, String> en = LanguageOverrides.load("en_us");
+        List<String> terralithKeys = zhCn.keySet().stream()
+                .filter(k -> k.startsWith("biome.terralith."))
+                .toList();
+        assertEquals(95, terralithKeys.size(), "Terralith 群系覆盖数量必须为 95");
+        long caveCount = terralithKeys.stream()
+                .filter(k -> k.startsWith("biome.terralith.cave/"))
+                .count();
+        assertEquals(11, caveCount, "Terralith cave/ 洞穴群系覆盖数量必须为 11");
+        Set<String> zhCnValues = new LinkedHashSet<>();
+        Set<String> zhTwValues = new LinkedHashSet<>();
+        for (String key : terralithKeys) {
+            String zhCnVal = zhCn.get(key);
+            String zhTwVal = zhTw.get(key);
+            String enVal = en.get(key);
+            assertNotNull(zhCnVal, key + " 缺少 zh_cn");
+            assertNotNull(zhTwVal, key + " 缺少 zh_tw");
+            assertNotNull(enVal, key + " 缺少 en_us");
+            assertFalse(zhCnVal.isBlank(), key + " 的 zh_cn 为空");
+            assertFalse(zhTwVal.isBlank(), key + " 的 zh_tw 为空");
+            assertFalse(zhCnVal.chars().anyMatch(c -> (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')),
+                    key + " 的 zh_cn 含英文残留：" + zhCnVal);
+            assertFalse(zhTwVal.chars().anyMatch(c -> (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')),
+                    key + " 的 zh_tw 含英文残留：" + zhTwVal);
+            assertFalse(enVal.isBlank(), key + " 的 en_us 为空");
+            zhCnValues.add(zhCnVal);
+            zhTwValues.add(zhTwVal);
+        }
+        assertEquals(95, zhCnValues.size(), "Terralith 群系中文名必须各不相同");
+        assertEquals(95, zhTwValues.size(), "Terralith 群系繁体中文名必须各不相同");
+    }
+
+    /**
      * 覆盖表的两种静默失效：值写成非字符串（{@code LanguageOverrides#read} 直接丢弃）与键重复
      * （Gson 只留后者，两行里改错一行也看不出来）。
      */
     @Test
     void tablesHoldPlainStringsAndNeverRepeatAKey() throws Exception {
-        for (String code : new String[] {"en_us", "zh_cn"}) {
+        for (String code : new String[] {"en_us", "zh_cn", "zh_tw"}) {
             String path = RESOURCE_DIR + code + ".json";
             String text;
             try (InputStream in = LanguageOverrides.class.getClassLoader().getResourceAsStream(path)) {
@@ -144,6 +188,34 @@ class LanguageOverridesTest {
             assertEquals(keys.size(), unique.size(), path + " 存在重复键");
             assertEquals(json.size(), keys.size(), path + " 有 " + keys.size() + " 行键但解析出 "
                     + json.size() + " 个键（多行或格式被破坏）");
+        }
+    }
+
+    /** 三个覆盖表都必须是 UTF-8 无 BOM、LF、2 空格缩进、末尾无换行，且每个键独占一行。 */
+    @Test
+    void overrideTablesAreFormattingClean() throws Exception {
+        for (String code : new String[] {"en_us", "zh_cn", "zh_tw"}) {
+            String path = RESOURCE_DIR + code + ".json";
+            byte[] bytes;
+            try (InputStream in = LanguageOverrides.class.getClassLoader().getResourceAsStream(path)) {
+                assertNotNull(in, "缺少随包覆盖表：" + path);
+                bytes = in.readAllBytes();
+            }
+            assertFalse(bytes.length >= 3 && bytes[0] == (byte) 0xEF && bytes[1] == (byte) 0xBB
+                    && bytes[2] == (byte) 0xBF, path + " 不得带 UTF-8 BOM");
+            String text = new String(bytes, StandardCharsets.UTF_8);
+            assertFalse(text.contains("\r"), path + " 必须使用 LF 换行");
+            assertFalse(text.endsWith("\n"), path + " 末尾不得有换行");
+            assertTrue(text.endsWith("}"), path + " 必须以 } 结尾");
+            assertTrue(text.contains("\n  \""), path + " 必须使用 2 空格缩进");
+            JsonObject json = JsonParser.parseString(text).getAsJsonObject();
+            int keyLines = 0;
+            for (String line : text.split("\n")) {
+                if (line.startsWith("  \"")) {
+                    keyLines++;
+                }
+            }
+            assertEquals(json.size(), keyLines, path + " 必须每个键独占一行且 2 空格缩进");
         }
     }
 }
