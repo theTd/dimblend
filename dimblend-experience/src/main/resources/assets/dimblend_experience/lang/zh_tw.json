@@ -155,5 +155,6 @@
   "tooltip.dimblend_experience.water_intake.line1": "可以從任意附近水體處汲取無限的髒水",
   "tooltip.dimblend_experience.water_intake.line2": "位於列車上時也可汲取列車周圍的水體",
   "tooltip.dimblend_experience.water_intake.line3": "至少在大多數維度是這樣…",
-  "dimblend_experience.stock_keeper_draft.truncated": "訂貨快取超出上限（%s 項），超出部分未儲存"
+  "dimblend_experience.stock_keeper_draft.truncated": "訂貨快取超出上限（%s 項），超出部分未儲存",
+  "soundCategory.dimblend_experience.gunshot": "槍聲"
 }

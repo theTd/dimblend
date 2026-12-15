@@ -86,6 +86,115 @@ class EdibleThirstOverridesTest {
     }
 
     @Test
+    void activeWaterAndDefaultStockpotResultsUseRuleA() {
+        List<String> items = List.of(
+                "kaleidoscope_chinesefood:yellow_croaker_soup",
+                "kaleidoscope_chinesefood:yellow_croaker_tofu_soup",
+                "kaleidoscope_cookery:brown_mushroom_pot_soup",
+                "kaleidoscope_cookery:buddha_jumps_over_the_wall",
+                "kaleidoscope_cookery:crimson_fungus_pot_soup",
+                "kaleidoscope_cookery:dough_drop_soup",
+                "kaleidoscope_cookery:four_joy_meatball_soup",
+                "kaleidoscope_cookery:red_mushroom_pot_soup",
+                "kaleidoscope_cookery:warped_fungus_pot_soup",
+                "kaleidoscope_end:dark_dragon_egg_stew",
+                "kaleidoscope_end:dragon_egg_custard",
+                "kaleidoscope_grilling:potato_beef_stew",
+                "kaleidoscope_sculk:boil_sculk_pinapple",
+                "kaleidoscope_sculk:pork_ancient_bone_soup",
+                "kaleidoscope_sculk:sculk_chicken_stew_block",
+                "kaleidoscope_sculk:sculk_fungus_soup",
+                "kaleidoscope_sculk:sculk_stew_block",
+                "kaleidoscope_twilight:glow_mushroom_pot_soup",
+                "kaleidoscope_twilight:lotus_chicken");
+        for (String id : items) {
+            assertEntry(id, Kind.FOOD, Rule.A);
+        }
+    }
+
+    @Test
+    void activeLavaStockpotResultsUseRuleA() {
+        List<String> items = List.of(
+                "kaleidoscope_chinesefood:maocai",
+                "kaleidoscope_chinesefood:sichuan_boiled_fish",
+                "kaleidoscope_chinesefood:sichuan_boiled_pork_slices",
+                "kaleidoscope_chinesefood:sichuan_wonton",
+                "kaleidoscope_cookery:fearsome_thick_soup",
+                "kaleidoscope_cookery:hot_dry_noodles",
+                "kaleidoscope_cookery:numbing_spicy_chicken",
+                "kaleidoscope_cookery:shengjian_mantou",
+                "kaleidoscope_cookery:spicy_blood_stew",
+                "kaleidoscope_nether:blaze_soup",
+                "kaleidoscope_nether:wither_bone_soup");
+        for (String id : items) {
+            assertEntry(id, Kind.FOOD, Rule.A);
+        }
+    }
+
+    @Test
+    void conditionalWaterStockpotResultsUseRuleA() {
+        List<String> items = List.of(
+                "betternether:stalagnate_bowl_apple",
+                "betternether:stalagnate_bowl_mushroom",
+                "betternether:stalagnate_bowl_wart",
+                "kaleidoscope_nether:corn_carrot_pork_rib_soup");
+        for (String id : items) {
+            assertEntry(id, Kind.FOOD, Rule.A);
+        }
+    }
+
+    @Test
+    void dragonBreathChorusSoupRemainsRuleC() {
+        EdibleThirstRuleEngine.Entry entry =
+                EdibleThirstRuleEngine.loadBundled().get("kaleidoscope_end:dragon_breath_chorus_soup");
+        assertNotNull(entry, "kaleidoscope_end:dragon_breath_chorus_soup 未出现在覆盖表中");
+        assertEquals(Kind.FOOD, entry.kind());
+        assertEquals(Rule.C, entry.rule());
+        assertEquals(1, entry.thirst());
+        assertEquals(1, entry.quenched());
+    }
+
+    @Test
+    void foodBiteHydrationDefaultsToFullRuleValuePerBite() {
+        FoodBiteThirstHelper.Hydration full = FoodBiteThirstHelper.computeBiteHydration(4, 5, 3, false);
+        assertEquals(4, full.thirst());
+        assertEquals(5, full.quenched());
+        assertEquals(4, FoodBiteThirstHelper.computeBiteHydration(4, 5, 1, false).thirst());
+        assertEquals(5, FoodBiteThirstHelper.computeBiteHydration(4, 5, 1, false).quenched());
+    }
+
+    @Test
+    void foodBiteHydrationSplitsAcrossBitesWhenEnabled() {
+        FoodBiteThirstHelper.Hydration three = FoodBiteThirstHelper.computeBiteHydration(4, 5, 3, true);
+        assertEquals(1, three.thirst());
+        assertEquals(1, three.quenched());
+        FoodBiteThirstHelper.Hydration two = FoodBiteThirstHelper.computeBiteHydration(4, 5, 2, true);
+        assertEquals(2, two.thirst());
+        assertEquals(2, two.quenched());
+        FoodBiteThirstHelper.Hydration four = FoodBiteThirstHelper.computeBiteHydration(4, 5, 4, true);
+        assertEquals(1, four.thirst());
+        assertEquals(1, four.quenched());
+    }
+
+    @Test
+    void foodBiteHydrationHandlesZeroAndNegativeInputs() {
+        assertEquals(0, FoodBiteThirstHelper.computeBiteHydration(-4, -5, 3, false).thirst());
+        assertEquals(0, FoodBiteThirstHelper.computeBiteHydration(-4, -5, 3, false).quenched());
+        assertEquals(0, FoodBiteThirstHelper.computeBiteHydration(-4, -5, 3, true).thirst());
+        assertEquals(0, FoodBiteThirstHelper.computeBiteHydration(-4, -5, 3, true).quenched());
+        assertEquals(0, FoodBiteThirstHelper.computeBiteHydration(0, 0, 3, true).thirst());
+        assertEquals(0, FoodBiteThirstHelper.computeBiteHydration(0, 0, 3, true).quenched());
+        // 非正整数口数按一口整份处理
+        assertEquals(4, FoodBiteThirstHelper.computeBiteHydration(4, 5, 0, true).thirst());
+        assertEquals(5, FoodBiteThirstHelper.computeBiteHydration(4, 5, 0, true).quenched());
+        assertEquals(4, FoodBiteThirstHelper.computeBiteHydration(4, 5, -3, true).thirst());
+        assertEquals(5, FoodBiteThirstHelper.computeBiteHydration(4, 5, -3, true).quenched());
+        // 向下取整、余数舍弃：1/1 均到 3 口每口为 0/0，不会反向超量补水
+        assertEquals(0, FoodBiteThirstHelper.computeBiteHydration(1, 1, 3, true).thirst());
+        assertEquals(0, FoodBiteThirstHelper.computeBiteHydration(1, 1, 3, true).quenched());
+    }
+
+    @Test
     void fruitsAndFruitFoodsUseRuleC() {
         assertEntry("minecraft:apple", Kind.FOOD, Rule.C);
         assertEntry("minecraft:melon_slice", Kind.FOOD, Rule.C);

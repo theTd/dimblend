@@ -23,6 +23,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.BonemealableBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.neoforged.fml.ModList;
@@ -31,8 +32,10 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import org.joml.Vector3d;
 
 /**
- * Sable 载具路径的葡萄区带规则：结构停在 surface 带时金葡萄的自然生长判定、骨粉生长判定与分液池催熟
- * 全部放行；把同一结构平移到 end / nether 带后三者同时收紧（金葡萄只认 surface / underground）。
+ * Sable 载具路径的葡萄区带规则：结构停在 surface 带时金葡萄的自然生长与骨粉判定放行，
+ * 把同一结构平移到 end / nether 带后两者同时收紧（金葡萄只认 surface / underground）。
+ * 金葡萄作物挂在棚架下方、并非直接种在耕地上方，按 2026-12-16「仅耕地上方作物可催熟」
+ * 口径，分液池在所有区带都必须保持停走。
  *
  * <p>引用 Sable + Create 类，不加 {@code @GameTestHolder}：只由 {@code DimBlend} 在
  * dimblend / sable / kaleidoscope_tavern / create 都在场时显式注册。</p>
@@ -91,11 +94,13 @@ public final class SableGrapeRegionGameTests {
             helper.assertTrue(handle != null && handle.isValid(), "Assembled plot must have a live physics handle");
 
             assertGrapeConsumers(helper, level, trellis, crop, "surface", true);
-            assertDrainArms(helper, level, drain, growth, "surface", true);
+            // 金葡萄作物挂在棚架下方（非直接种在耕地上方）：按「仅耕地上方作物可催熟」口径，
+            // 即使 surface 带 isValidBonemealTarget 放行，分液池仍必须停走。
+            assertDrainArms(helper, level, drain, growth, "surface", false);
 
             movePlot(handle, car, endRegion - startRegion, bandSize);
             assertGrapeConsumers(helper, level, trellis, crop, "end", false);
-            // end 带不是下界群系，ItemDrainNetherEvaporation 不参与：停走只可能来自葡萄区带规则
+            // end 带不是下界群系，ItemDrainNetherEvaporation 不参与；停走由非耕地口径与区带收紧共同保证
             assertDrainArms(helper, level, drain, growth, "end", false);
 
             movePlot(handle, car, netherRegion - endRegion, bandSize);
@@ -111,12 +116,16 @@ public final class SableGrapeRegionGameTests {
         helper.runAfterDelay(5, helper::succeed);
     }
 
-    /** 金葡萄的全部消费端：区带名、{@link GrapeRegionRules} 的适宜判定与 {@code CropGrowEvent}。 */
+    /** 金葡萄的全部消费端：区带名、{@link GrapeRegionRules} 的适宜判定、{@code CropGrowEvent} 与作物骨粉目标判定。 */
     private static void assertGrapeConsumers(GameTestHelper helper, ServerLevel level, BlockPos trellis, BlockPos crop,
             String lane, boolean grows) {
         assertLane(helper, level, trellis, lane);
         assertGrape(helper, level, trellis, "gold_grapevine_trellis", lane, grows);
         assertGrape(helper, level, crop, "gold_grape_crop", lane, grows);
+        BlockState cropState = level.getBlockState(crop);
+        helper.assertTrue(((BonemealableBlock) cropState.getBlock())
+                        .isValidBonemealTarget(level, crop, cropState) == grows,
+                "gold_grape_crop isValidBonemealTarget in the " + lane + " lane should be " + grows);
     }
 
     private static void assertLane(GameTestHelper helper, ServerLevel level, BlockPos plotPos, String expected) {

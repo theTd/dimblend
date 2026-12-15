@@ -13,6 +13,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.BonemealableBlock;
+import net.minecraft.world.level.block.FarmBlock;
 import net.minecraft.world.level.block.GrassBlock;
 import net.minecraft.world.level.block.LevelEvent;
 import net.minecraft.world.level.block.MossBlock;
@@ -57,7 +58,8 @@ import net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction;
  * 缠根泥土/海草/粉红色花簇这类蔓延/装饰型骨粉目标<b>不算候选</b>
  * （2026-10-22 修订，见 {@link #isCropCandidate}）：户外农田四周几乎恒有草方块，
  * 算候选时“无作物停走”永远不可观察，击发还会抽中草——照扣配置水量（默认 20mb）
- * 却零可见变化。</p>
+ * 却零可见变化。另按 2026-12-16 口径，候选还必须是<b>直接种在耕地上方</b>的作物
+ * （{@code pos.below()} 为 {@code FarmBlock}）：悬挂葡萄、灵魂沙地狱疣等一律不算候选。</p>
  *
  * <p>消耗口径：只认水（与保湿同一水箱，非水时保湿/催熟都不工作）；扣水走公开
  * capability（DOWN 面，理由同 {@link ItemDrainIrrigation}），SIMULATE 先验、
@@ -200,7 +202,10 @@ public final class ItemDrainGrowthBoost {
     }
 
     private static boolean canBoostTarget(ServerLevel level, BlockPos pos, BlockState state, BonemealableBlock plant) {
+        // 仅对直接种在耕地上方的作物催熟（2026-12-16 用户口径）：悬挂葡萄、灵魂沙地狱疣等一律不碰
         return isCropCandidate(plant)
+                && level.isLoaded(pos.below())
+                && level.getBlockState(pos.below()).getBlock() instanceof FarmBlock
                 && !VoidGrowthRules.pausesDrainGrowth(level, pos)
                 && !GrapeRegionRules.isUnsuitable(level, pos, state)
                 && plant.isValidBonemealTarget(level, pos, state);
