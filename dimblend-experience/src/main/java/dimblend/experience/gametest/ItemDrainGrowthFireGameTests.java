@@ -15,6 +15,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.BonemealableBlock;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.material.Fluids;
@@ -32,7 +33,8 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  * {@code itemDrainGrowthCostMb} 默认 20 不符）；带数据组件的存水（供水链路差异会附加
  * 组件，裸探头匹配失配致 "cannot drain" 空走，2026-10-23 实机事故）同样击发扣水；
  * 另锁定候选口径——草方块不算候选（户外农田恒有草，算候选则“无作物停走”永不触发
- * 且击发抽中草白扣水）。
+ * 且击发抽中草白扣水）；非耕地上的有效骨粉目标（甜浆果丛种在泥土上）不算候选，同一
+ * 分液池改铺耕地 + 小麦后才会重新上弦（2026-12-16 C7 修订）。
  *
  * <p>节拍时序：击发 = 上弦（首个节拍）后 2 节拍 ≈ 20 tick，最晚 30 tick；35 tick 处
  * 断言恰好接住唯一一次击发（第二次击发最早 41 tick）。配置约定：每个用例开头保存
@@ -199,6 +201,62 @@ public final class ItemDrainGrowthFireGameTests {
             } finally {
                 restore.run();
             }
+        });
+    }
+
+    @GameTest(template = "item_drain_refill", templateNamespace = "dimblend_experience",
+            timeoutTicks = 200, batch = "item_drain_non_farmland_no_candidate")
+    public static void cropNotOnFarmlandIsNotACandidate(GameTestHelper helper) {
+        Runnable restore = saveConfig();
+        try {
+            Config.ITEM_DRAIN_GROWTH.set(true);
+            Config.ITEM_DRAIN_GROWTH_INTERVAL_SECONDS.set(1);
+            helper.setBlock(DRAIN, AllBlocks.ITEM_DRAIN.get().defaultBlockState());
+            // 甜浆果丛是原版骨粉有效目标（AGE=0 时 isValidBonemealTarget=true），且不在
+            // isCropCandidate 排除表里；种在泥土上（pos.below() 非 FarmBlock）才应被跳过
+            helper.setBlock(FARMLAND, Blocks.DIRT.defaultBlockState());
+            helper.setBlock(CROP, Blocks.SWEET_BERRY_BUSH.defaultBlockState());
+            var bushState = helper.getBlockState(CROP);
+            helper.assertTrue(bushState.getBlock() instanceof BonemealableBlock,
+                    "sweet berry bush must implement BonemealableBlock for this test to be meaningful");
+            helper.assertTrue(bushState.getBlock() instanceof BonemealableBlock bonemealable
+                            && bonemealable.isValidBonemealTarget(helper.getLevel(), helper.absolutePos(CROP), bushState),
+                    "sweet berry bush on dirt must be a valid bonemeal target; only the missing FarmBlock should disqualify it");
+            fillWater(helper, 1000);
+        } catch (RuntimeException | Error e) {
+            restore.run();
+            throw e;
+        }
+
+        helper.runAfterDelay(25, () -> {
+            try {
+                BlockEntity be = helper.getBlockEntity(DRAIN);
+                int countdown = ((ItemDrainGrowthBoost.HasState) be).dimblend$growthState().countdown;
+                helper.assertTrue(countdown == 0,
+                        "growth countdown must stay disarmed when only non-farmland crops are around, got "
+                                + countdown);
+                helper.assertTrue(nextBoostAtOf(helper) == -1,
+                        "next boost at must be -1 with only non-farmland crops around");
+                helper.assertTrue(storedWater(helper) == 1000,
+                        "drain must not spend water while no farmland crop is in range");
+                // 正向对照（同一池子/同一位置）：换回耕地 + 小麦后应重新上弦
+                helper.setBlock(FARMLAND, Blocks.FARMLAND.defaultBlockState());
+                helper.setBlock(CROP, Blocks.WHEAT.defaultBlockState());
+            } catch (RuntimeException | Error e) {
+                restore.run();
+                throw e;
+            }
+            helper.runAfterDelay(20, () -> {
+                try {
+                    BlockEntity be = helper.getBlockEntity(DRAIN);
+                    int countdown = ((ItemDrainGrowthBoost.HasState) be).dimblend$growthState().countdown;
+                    helper.assertTrue(countdown > 0,
+                            "growth countdown must arm once the crop sits on farmland, got " + countdown);
+                    helper.succeed();
+                } finally {
+                    restore.run();
+                }
+            });
         });
     }
 }

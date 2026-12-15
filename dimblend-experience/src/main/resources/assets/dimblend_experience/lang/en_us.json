@@ -526,5 +526,6 @@
   "tooltip.dimblend_experience.water_intake.line1": "Draws infinite dirty water from any nearby body of water",
   "tooltip.dimblend_experience.water_intake.line2": "Also draws water around the train when mounted on a train",
   "tooltip.dimblend_experience.water_intake.line3": "At least in most dimensions...",
-  "dimblend_experience.stock_keeper_draft.truncated": "Order draft exceeds limit (%s entries); extra items were not cached"
+  "dimblend_experience.stock_keeper_draft.truncated": "Order draft exceeds limit (%s entries); extra items were not cached",
+  "soundCategory.dimblend_experience.gunshot": "Gunshots"
 }

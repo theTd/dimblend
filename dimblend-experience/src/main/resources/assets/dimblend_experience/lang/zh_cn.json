@@ -526,5 +526,6 @@
   "tooltip.dimblend_experience.water_intake.line1": "可以从任意附近水体处汲取无限的脏水",
   "tooltip.dimblend_experience.water_intake.line2": "位于列车上时也可汲取列车周围的水体",
   "tooltip.dimblend_experience.water_intake.line3": "至少在大多数维度是这样…",
-  "dimblend_experience.stock_keeper_draft.truncated": "订货缓存超出上限（%s 项），超出部分未保存"
+  "dimblend_experience.stock_keeper_draft.truncated": "订货缓存超出上限（%s 项），超出部分未保存",
+  "soundCategory.dimblend_experience.gunshot": "枪声"
 }

@@ -288,8 +288,8 @@ public final class GrapeAndVoidGrowthGameTests {
         crop.randomTick(level, cropPos, growthRoll());
         helper.assertTrue(level.getBlockState(cropPos).getValue(BlockStateProperties.AGE_5) == 0,
                 "Ice grapes grew naturally on the surface");
-        helper.assertTrue(((BonemealableBlock) crop.getBlock()).isValidBonemealTarget(level, cropPos, crop),
-                "Ice grapes must be a valid bone meal target for the drain test");
+        helper.assertFalse(((BonemealableBlock) crop.getBlock()).isValidBonemealTarget(level, cropPos, crop),
+                "Ice grapes outside their region must not be a valid bone meal target");
         ItemDrainBlockEntity drain = placeDrain(level, drainPos);
         ItemDrainGrowthBoost.State growth = growthState(drain);
         ItemDrainGrowthBoost.tick(level, drain, growth);
@@ -297,9 +297,54 @@ public final class GrapeAndVoidGrowthGameTests {
         growth.countdown = 1;
         ItemDrainGrowthBoost.tick(level, drain, growth);
         helper.assertTrue(growth.countdown == 0, "Armed drain targeted ice grapes outside their region");
-        helper.assertTrue(BoneMealItem.applyBonemeal(new ItemStack(Items.BONE_MEAL), level, cropPos, player)
-                        && level.getBlockState(cropPos).getValue(BlockStateProperties.AGE_5) > 0,
-                "Player bone meal did not grow ice grapes on the surface");
+        ItemStack blockedMeal = new ItemStack(Items.BONE_MEAL);
+        helper.assertFalse(BoneMealItem.applyBonemeal(blockedMeal, level, cropPos, player),
+                "Player bone meal must not grow ice grapes outside their region");
+        helper.assertTrue(blockedMeal.getCount() == 1,
+                "Blocked ice grape bone meal must not consume bone meal");
+        helper.assertTrue(level.getBlockState(cropPos).getValue(BlockStateProperties.AGE_5) == 0,
+                "Blocked ice grape bone meal must not advance age");
+        ((BonemealableBlock) crop.getBlock()).performBonemeal(level, growthRoll(), cropPos,
+                level.getBlockState(cropPos));
+        helper.assertTrue(level.getBlockState(cropPos).getValue(BlockStateProperties.AGE_5) == 0,
+                "Direct performBonemeal must not grow ice grapes outside their region");
+        ItemDrainGrowthBoost.State stillDisarmed = growthState(drain);
+        ItemDrainGrowthBoost.tick(level, drain, stillDisarmed);
+        helper.assertTrue(stillDisarmed.countdown == 0,
+                "Drain must stay disarmed with only unsuitable ice grapes nearby");
+
+        // 正向对照：适宜区带（主世界普通葡萄）仍可被骨粉正常催熟
+        BlockPos ordinaryCropPos = drainPos.west(3);
+        BlockPos ordinaryTrellisPos = ordinaryCropPos.above();
+        BlockState ordinaryTrellisBlock = BuiltInRegistries.BLOCK
+                .get(ResourceLocation.parse("kaleidoscope_tavern:grapevine_trellis")).defaultBlockState();
+        BlockState ordinaryCrop = BuiltInRegistries.BLOCK
+                .get(ResourceLocation.parse("kaleidoscope_tavern:grape_crop")).defaultBlockState();
+        level.setBlockAndUpdate(ordinaryTrellisPos, ordinaryTrellisBlock.setValue(BlockStateProperties.AGE_3, 3));
+        level.setBlockAndUpdate(ordinaryCropPos, ordinaryCrop);
+        helper.assertTrue(((BonemealableBlock) ordinaryCrop.getBlock())
+                        .isValidBonemealTarget(level, ordinaryCropPos, ordinaryCrop),
+                "Ordinary grape crops must remain a valid bone meal target on the surface");
+        helper.assertTrue(BoneMealItem.applyBonemeal(new ItemStack(Items.BONE_MEAL), level, ordinaryCropPos, player)
+                        && level.getBlockState(ordinaryCropPos).getValue(BlockStateProperties.AGE_5) > 0,
+                "Player bone meal should still grow ordinary grapes on the surface");
+
+        // 成熟棚架在区带不宜时不得用骨粉结穗（下方挂出作物）
+        BlockPos sproutTrellisPos = drainPos.west(2).above(2);
+        level.setBlockAndUpdate(sproutTrellisPos, trellis.setValue(BlockStateProperties.AGE_3, 3));
+        helper.assertTrue(level.getBlockState(sproutTrellisPos.below()).isAir(),
+                "Trellis sprout fixture needs air below the trellis");
+        BlockState matureTrellis = level.getBlockState(sproutTrellisPos);
+        helper.assertFalse(((BonemealableBlock) matureTrellis.getBlock())
+                        .isValidBonemealTarget(level, sproutTrellisPos, matureTrellis),
+                "Mature ice trellis outside its region must not be a valid bone meal target for sprouting");
+        ItemStack sproutMeal = new ItemStack(Items.BONE_MEAL);
+        helper.assertFalse(BoneMealItem.applyBonemeal(sproutMeal, level, sproutTrellisPos, player),
+                "Player bone meal must not sprout ice grapes under a trellis on the surface");
+        helper.assertTrue(sproutMeal.getCount() == 1,
+                "Blocked trellis sprout must not consume bone meal");
+        helper.assertTrue(level.getBlockState(sproutTrellisPos.below()).isAir(),
+                "Blocked trellis sprout must not place a grape crop below the trellis");
         helper.succeed();
     }
 

@@ -246,6 +246,9 @@
 		"compat.cookery.TeapotItemBarMixin",
 		"compat.cookery.TeapotRecipeMixin",
 		"compat.cookery.FoodBiteAdvancementMixin",
+		"compat.cookery.FoodBiteThirstMixin",
+		"compat.cookery.SculkFoodBiteThirstMixin",
+		"compat.cookery.ContraptionFoodBiteThirstMixin",
 		"compat.coldsweat.WaterskinDrinkPurityMixin",
 		"compat.coldsweat.WaterskinPurityMixin",
 		"compat.coldsweat.SoulspringLampItemMixin",
@@ -400,6 +403,8 @@
 		"compat.creatorsword.SturdyManualDisenchantingMixin",
 		"compat.tavern.GrapeCropGrowthHalvingMixin",
 		"compat.tavern.GrapevineTrellisGrowthHalvingMixin",
+		"compat.tavern.GrapeCropBonemealBlockMixin",
+		"compat.tavern.GrapevineTrellisBonemealMixin",
 		"worldgen.EnvironmentScanGrapevineMixin",
 		"SolFoodItemUseMixin",
 		"SolFoodLivingEntityMixin",
@@ -518,7 +523,10 @@
 		"client.compat.tacz.PlayerModelTaczHandAlignMixin",
 		"compat.sable.SableCropClientPredictMixin",
 		"compat.sodiumdynamiclights.CuriosCharmDynamicLightMixin",
-		"client.compat.aether.AetherInvisibilityKeyMixin"
+		"client.compat.aether.AetherInvisibilityKeyMixin",
+		"client.SoundOptionsScreenGunshotMixin",
+		"client.TaczGunshotSoundEngineMixin",
+		"client.compat.tacz.TaczSoundPlayManagerGunshotMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

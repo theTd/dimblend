@@ -1,6 +1,7 @@
 package dimblend.experience.compat.connected;
 
 import dimblend.experience.DimBlend;
+import javax.annotation.Nullable;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.config.ModConfigEvent;
@@ -33,6 +34,8 @@ public final class LinkedTransmitterDebugSettings {
     public static final double DEFAULT_SABER_HUM_VOLUME = 0.30D;
     /** 光剑嗡鸣默认开关。 */
     public static final boolean DEFAULT_SABER_HUM_ENABLED = true;
+    /** TaCZ 枪声独立音量默认值（1.0 = 与 PLAYERS 滑条原样一致）。 */
+    public static final double DEFAULT_GUNSHOT_VOLUME = 1.0D;
     /** 日志里用的配置文件名（写盘失败时提示去哪儿看）。 */
     private static final String CONFIG_FILE_NAME = "config/dimblend_experience-client.toml";
 
@@ -49,11 +52,20 @@ public final class LinkedTransmitterDebugSettings {
                     "Default: 0.30. The hum is mixed ~8 dB under the ignition sound at this value; 0.0 silences it.",
                     "Applies live; set saberHumEnabled to false to remove the hum entirely.")
             .defineInRange("saberHumVolume", DEFAULT_SABER_HUM_VOLUME, 0.0D, 1.0D);
+    private static final ModConfigSpec.DoubleValue GUNSHOT_VOLUME = BUILDER
+            .comment("Independent volume slider for TaCZ gunshot sounds (0.0 - 1.0).",
+                    "Default: 1.0. Decoupled from the vanilla Players slider: Players = 0 no longer silences gunshots,",
+                    "and 0.0 silences gunshots without affecting other Players-category sounds.",
+                    "Shown in Options -> Sounds right after the Players slider while TaCZ is installed.")
+            .defineInRange("gunshotVolume", DEFAULT_GUNSHOT_VOLUME, 0.0D, 1.0D);
     public static final ModConfigSpec SPEC = BUILDER.build();
 
     private static volatile boolean enabled;
     private static volatile boolean saberHumEnabled = DEFAULT_SABER_HUM_ENABLED;
     private static volatile double saberHumVolume = DEFAULT_SABER_HUM_VOLUME;
+    private static volatile double gunshotVolume = DEFAULT_GUNSHOT_VOLUME;
+    /** TOML 重载导致 {@code gunshotVolume} 变化时的客户端刷新回调（避免 common 类依赖客户端类）。 */
+    private static volatile Runnable gunshotVolumeReloadListener;
 
     public static boolean enabled() {
         return enabled;
@@ -67,6 +79,16 @@ public final class LinkedTransmitterDebugSettings {
     /** Create Sabers 光剑嗡鸣音量系数（0.0 - 1.0）；配置未加载时回落到 {@code 0.30}。 */
     public static double saberHumVolume() {
         return saberHumVolume;
+    }
+
+    /** TaCZ 枪声独立音量（0.0 - 1.0）；配置未加载时回落到 {@code 1.0}。 */
+    public static double gunshotVolume() {
+        return gunshotVolume;
+    }
+
+    /** 注册/清除 TOML 重载后的枪声音量刷新回调；传 {@code null} 清除。 */
+    public static void setGunshotVolumeReloadListener(@Nullable Runnable listener) {
+        gunshotVolumeReloadListener = listener;
     }
 
     public static void setEnabled(boolean value) {
@@ -144,6 +166,31 @@ public final class LinkedTransmitterDebugSettings {
         saveQuietly();
     }
 
+    /** TaCZ 枪声独立音量（0.0 - 1.0），写入 TOML。 */
+    public static void setGunshotVolume(double value) {
+        setGunshotVolume(value, true);
+    }
+
+    /**
+     * TaCZ 枪声独立音量。
+     *
+     * <p>与 {@link #setSaberHumVolume(double, boolean)} 同款两档写入：滑条拖动中只改
+     * volatile 缓存（{@code save = false}），声音选项界面 {@code removed()} 时再由
+     * {@code TaczGunshotVolume.flushPendingSave()} 落盘；非有限值回落默认 1.0。</p>
+     */
+    public static void setGunshotVolume(double value, boolean save) {
+        double clamped = clampGunshotVolume(value);
+        synchronized (LinkedTransmitterDebugSettings.class) {
+            gunshotVolume = clamped;
+            if (save && SPEC.isLoaded()) {
+                GUNSHOT_VOLUME.set(clamped);
+            }
+        }
+        if (save) {
+            saveQuietly();
+        }
+    }
+
     /**
      * 写盘失败不该把界面/游戏带崩：volatile 缓存已经是新值，玩家听到的就是他刚选的，
      * 顶多下次启动回到旧值。
@@ -155,13 +202,20 @@ public final class LinkedTransmitterDebugSettings {
         try {
             SPEC.save();
         } catch (RuntimeException failed) {
-            DimBlend.LOGGER.warn("[saber] failed to save {}", CONFIG_FILE_NAME, failed);
+            DimBlend.LOGGER.warn("[dimblend_experience] failed to save {}", CONFIG_FILE_NAME, failed);
         }
     }
 
     private static double clampVolume(double value) {
         if (!Double.isFinite(value)) {
             return DEFAULT_SABER_HUM_VOLUME;
+        }
+        return Math.max(0.0D, Math.min(1.0D, value));
+    }
+
+    private static double clampGunshotVolume(double value) {
+        if (!Double.isFinite(value)) {
+            return DEFAULT_GUNSHOT_VOLUME;
         }
         return Math.max(0.0D, Math.min(1.0D, value));
     }
@@ -181,19 +235,36 @@ public final class LinkedTransmitterDebugSettings {
     }
 
     @SubscribeEvent
-    public static void unloaded(ModConfigEvent.Unloading event) {
+    public static synchronized void unloaded(ModConfigEvent.Unloading event) {
         if (event.getConfig().getSpec() == SPEC) {
+            double previousGunshotVolume = gunshotVolume;
             enabled = false;
             // 卸载后回到安全默认值：嗡鸣按默认 30% 继续工作，而不是突然静音或残留旧滑条。
             saberHumEnabled = DEFAULT_SABER_HUM_ENABLED;
             saberHumVolume = DEFAULT_SABER_HUM_VOLUME;
+            gunshotVolume = DEFAULT_GUNSHOT_VOLUME;
+            if (Double.compare(previousGunshotVolume, gunshotVolume) != 0) {
+                notifyGunshotVolumeReloaded();
+            }
         }
     }
 
     private static synchronized void refresh() {
+        double previousGunshotVolume = gunshotVolume;
         enabled = SPEC.isLoaded() && ENABLED.get();
         saberHumEnabled = readBoolean(SABER_HUM_ENABLED, DEFAULT_SABER_HUM_ENABLED);
         saberHumVolume = readDouble(SABER_HUM_VOLUME, DEFAULT_SABER_HUM_VOLUME);
+        gunshotVolume = clampGunshotVolume(readDouble(GUNSHOT_VOLUME, DEFAULT_GUNSHOT_VOLUME));
+        if (Double.compare(previousGunshotVolume, gunshotVolume) != 0) {
+            notifyGunshotVolumeReloaded();
+        }
+    }
+
+    private static void notifyGunshotVolumeReloaded() {
+        Runnable listener = gunshotVolumeReloadListener;
+        if (listener != null) {
+            listener.run();
+        }
     }
 
     /**

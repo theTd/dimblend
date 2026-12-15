@@ -286,11 +286,13 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         // 这条精确门控必须排在下面的 .compat.tavern. 兜底组之前——兜底只查 BarrelBlockEntity，
         // 那个类在旧版本里一直存在，起不到"目标类缺失就跳过"的作用，会直接
         // NoClassDefFoundError 崩在 mixin 应用期。
-        if (mixinClassName.endsWith(".compat.tavern.GrapeCropGrowthHalvingMixin")) {
+        if (mixinClassName.endsWith(".compat.tavern.GrapeCropGrowthHalvingMixin")
+                || mixinClassName.endsWith(".compat.tavern.GrapeCropBonemealBlockMixin")) {
             return isLoaded("kaleidoscope_tavern")
                     && classPresent("com.github.ysbbbbbb.kaleidoscopetavern.block.plant.GrapeCropBlock");
         }
-        if (mixinClassName.endsWith(".compat.tavern.GrapevineTrellisGrowthHalvingMixin")) {
+        if (mixinClassName.endsWith(".compat.tavern.GrapevineTrellisGrowthHalvingMixin")
+                || mixinClassName.endsWith(".compat.tavern.GrapevineTrellisBonemealMixin")) {
             return isLoaded("kaleidoscope_tavern")
                     && classPresent("com.github.ysbbbbbb.kaleidoscopetavern.block.plant.GrapevineTrellisBlock");
         }
@@ -587,6 +589,23 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             return isLoaded("kaleidoscope_cookery")
                     && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.block.food.FoodBiteBlock");
         }
+        if (mixinClassName.endsWith(".compat.cookery.FoodBiteThirstMixin")) {
+            return isLoaded("yet_another_thirst")
+                    && isLoaded("kaleidoscope_cookery")
+                    && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.block.food.FoodBiteBlock");
+        }
+        if (mixinClassName.endsWith(".compat.cookery.SculkFoodBiteThirstMixin")) {
+            return isLoaded("yet_another_thirst")
+                    && isLoaded("kaleidoscope_sculk")
+                    && classPresent("org.kaleidoscope_sculk.block.FoodBiteBlock");
+        }
+        if (mixinClassName.endsWith(".compat.cookery.ContraptionFoodBiteThirstMixin")) {
+            return isLoaded("yet_another_thirst")
+                    && isLoaded("kaleidoscope_cookery")
+                    && isLoaded("kaleidoscope_contraption")
+                    && isLoaded("create")
+                    && classPresent("com.sshakusora.kaleidoscope_contraption.content.behaviour.interaction.FoodBiteBlockMovingInteraction");
+        }
         if (mixinClassName.contains(".compat.cookery.")) {
             return isLoaded("kaleidoscope_cookery");
         }
@@ -702,6 +721,15 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".client.compat.tacz.PlayerModelTaczHandAlignMixin")) {
             return isLoaded("tacz")
                     && classPresent("com.tacz.guns.api.client.other.KeepingItemRenderer");
+        }
+        // Batch 1216 / C4：TaCZ 独立枪声音量滑条（客户端，仅 TaCZ 在场时启用）
+        if (mixinClassName.endsWith(".client.SoundOptionsScreenGunshotMixin")
+                || mixinClassName.endsWith(".client.TaczGunshotSoundEngineMixin")) {
+            return isLoaded("tacz");
+        }
+        if (mixinClassName.endsWith(".client.compat.tacz.TaczSoundPlayManagerGunshotMixin")) {
+            return isLoaded("tacz")
+                    && classPresent("com.tacz.guns.client.sound.SoundPlayManager");
         }
         if (mixinClassName.contains(".compat.tacz.AmmoMod")
                 || mixinClassName.endsWith(".compat.gunsmith.AmmoModGunDurabilityMixin")) {
