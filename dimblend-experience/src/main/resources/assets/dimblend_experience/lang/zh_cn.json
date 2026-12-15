@@ -424,6 +424,7 @@
 	"screen.dimblend_experience.spyglass_sources.status.confirm_required": "请在面板中确认后整批提交",
 	"tooltip.dimblend_experience.diesel_stress_max": "最大应力量：",
 	"tooltip.dimblend_experience.pumpjack_hole.fracturing_water": "需要提供1:1消耗压裂用水",
+	"tooltip.dimblend_experience.pumpjack_hole.oil_source": "在富油区通过管道从基岩或磐石抽取原油",
 	"tooltip.dimblend_experience.pumpjack_hole.water": "压裂用水：%1$s / %2$s mB",
 	"tooltip.dimblend_experience.pumpjack.speed_too_low": "转速不足：需 ≥32 RPM",
 	"tooltip.dimblend_experience.pumpjack_hole.anchored": "已锚定",
@@ -524,5 +525,6 @@
   "screen.dimblend_experience.config.all_settings.tooltip": "打开 NeoForge 通用配置界面，联动传导器排障开关也在那里。",
   "tooltip.dimblend_experience.water_intake.line1": "可以从任意附近水体处汲取无限的脏水",
   "tooltip.dimblend_experience.water_intake.line2": "位于列车上时也可汲取列车周围的水体",
-  "tooltip.dimblend_experience.water_intake.line3": "至少在大多数维度是这样…"
+  "tooltip.dimblend_experience.water_intake.line3": "至少在大多数维度是这样…",
+  "dimblend_experience.stock_keeper_draft.truncated": "订货缓存超出上限（%s 项），超出部分未保存"
 }

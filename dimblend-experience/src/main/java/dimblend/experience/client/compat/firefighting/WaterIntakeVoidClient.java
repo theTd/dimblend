@@ -1,7 +1,10 @@
 package dimblend.experience.client.compat.firefighting;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 
 import dimblend.api.WorldPositions;
@@ -9,6 +12,7 @@ import dimblend.experience.compat.firefighting.WaterIntakeVoidAccess;
 import dimblend.experience.compat.firefighting.WaterIntakeVoidRules;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.particle.Particle;
 import net.minecraft.client.sounds.SoundManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -16,11 +20,12 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 
 /**
- * 虚空超频抽水机的客户端表现：紫色 portal 粒子 + 循环嗡鸣。
+ * 虚空超频抽水机的客户端表现：紫色 ReversePortal 粒子 + 循环嗡鸣。
  *
  * <p>进这里的唯一入口是 {@code WaterIntakeVoidMixin} 的 {@code tick} HEAD 客户端分支，
  * 所以只有装了 createfirefightingadd 且真的有一台抽水机才可能触达本类。</p>
@@ -72,8 +77,10 @@ import net.neoforged.fml.ModList;
  */
 public final class WaterIntakeVoidClient {
 
-    /** 每个粒子拍喷几颗 portal 粒子。 */
-    private static final int PORTAL_PARTICLES = 3;
+    /** portal 粒子每拍从四个水平面各吸一颗进来（共 4 颗）。 */
+    private static final Direction[] PORTAL_SIDES = {
+            Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST
+    };
 
     /** 喷空气时每拍补几颗水花。 */
     private static final int SPLASH_PARTICLES = 2;
@@ -101,6 +108,33 @@ public final class WaterIntakeVoidClient {
     /** 死键清扫的节拍器，只给 {@link #pruneInactive()} 用。 */
     private static int pruneTicks;
 
+    /** Sable 子层级上生成、需要每 tick 按最新位姿重新投影的 ReversePortal 粒子上限。 */
+    private static final int MAX_TRACKED_PORTAL_PARTICLES = 512;
+
+    private static final List<TrackedPortalParticle> TRACKED_PORTAL_PARTICLES = new ArrayList<>();
+
+    /** 一个跟随 Sable 子层级位姿的 ReversePortal 粒子（弱引用粒子本体，死了直接剔除）。 */
+    private static final class TrackedPortalParticle {
+
+        private final WeakReference<Particle> particle;
+        private final ClientLevel level;
+        private final BlockPos pos;
+        private final BlockState blockState;
+        private final WaterIntakeVoidRules.PortalLocalTrajectory trajectory;
+        private final int lifetime;
+        private int step;
+
+        private TrackedPortalParticle(Particle particle, ClientLevel level, BlockPos pos, BlockState blockState,
+                WaterIntakeVoidRules.PortalLocalTrajectory trajectory, int lifetime) {
+            this.particle = new WeakReference<>(particle);
+            this.level = level;
+            this.pos = pos;
+            this.blockState = blockState;
+            this.trajectory = trajectory;
+            this.lifetime = lifetime;
+        }
+    }
+
     /**
      * 每 tick 由 mixin 调用（仅客户端）。
      *
@@ -119,6 +153,7 @@ public final class WaterIntakeVoidClient {
         if (level != trackedLevel) {
             // 换维度 / 重新进档：旧关卡里的实例全部作废（SoundEngine 已随关卡切换清空通道）。
             stopAll(soundManager);
+            clearTrackedPortalParticles();
             trackedLevel = level;
         }
 
@@ -129,7 +164,7 @@ public final class WaterIntakeVoidClient {
 
         maintainHum(access, level, be, anchor, overdrive, distanceSquared, soundManager, minecraft, level.getGameTime());
 
-        if (!overdrive || outFace == null || distanceSquared > PARTICLE_RANGE * PARTICLE_RANGE) {
+        if (!overdrive || distanceSquared > PARTICLE_RANGE * PARTICLE_RANGE) {
             return;
         }
         if (!WaterIntakeVoidRules.needsClientEffect(tick)) {
@@ -225,7 +260,19 @@ public final class WaterIntakeVoidClient {
     /** 断线/回标题界面时由 {@code DimBlendClient} 的 logout 监听器调用。 */
     public static void reset() {
         stopAll(Minecraft.getInstance().getSoundManager());
+        clearTrackedPortalParticles();
         trackedLevel = null;
+    }
+
+    /** 移除所有已跟踪的粒子本体再清表：零速度粒子若只从表里删掉会永远冻在世界空间里。 */
+    private static void clearTrackedPortalParticles() {
+        for (TrackedPortalParticle tracked : TRACKED_PORTAL_PARTICLES) {
+            Particle particle = tracked.particle.get();
+            if (particle != null) {
+                particle.remove();
+            }
+        }
+        TRACKED_PORTAL_PARTICLES.clear();
     }
 
     /**
@@ -243,6 +290,8 @@ public final class WaterIntakeVoidClient {
      * 就是两次 {@code isEmpty()}。</p>
      */
     public static void pruneInactive() {
+        // 粒子位姿必须每 tick 跟一次（不能被下面的清扫节流挡住）；列表空时只做一次 isEmpty。
+        tickTrackedPortalParticles();
         if (ACTIVE.isEmpty() && RETRY_AFTER_TICK.isEmpty()) {
             pruneTicks = 0;
             return;
@@ -306,22 +355,76 @@ public final class WaterIntakeVoidClient {
      */
     private static void spawnParticles(ClientLevel level, BlockPos pos, Direction outFace, boolean spraying) {
         Vec3 center = anchorOf(level, pos);
-        Vec3 worldDir = worldDirection(level, pos, outFace);
-        Vec3 base = center.add(worldDir.scale(SPRAY_OFFSET));
         RandomSource random = level.random;
-        for (int i = 0; i < PORTAL_PARTICLES; i++) {
-            double dx = (random.nextDouble() - 0.5D) * 0.38D;
-            double dy = (random.nextDouble() - 0.5D) * 0.38D;
-            double dz = (random.nextDouble() - 0.5D) * 0.38D;
-            level.addParticle(ParticleTypes.PORTAL,
-                    base.x + dx, base.y + dy, base.z + dz,
-                    worldDir.x * 0.22D + dx * 0.45D,
-                    worldDir.y * 0.22D + dy * 0.45D,
-                    worldDir.z * 0.22D + dz * 0.45D);
+        Vec3 upAxis = worldDirection(level, pos, Direction.UP);
+        WaterIntakeVoidRules.PortalPoint centerPoint = toPortalPoint(center);
+        WaterIntakeVoidRules.PortalPoint upPoint = toPortalPoint(upAxis);
+        Vec3 localCenter = Vec3.atCenterOf(pos);
+        boolean onSubLevel = center.distanceToSqr(localCenter) > 1.0E-6D;
+        WaterIntakeVoidRules.PortalPoint xAxis = onSubLevel
+                ? toPortalPoint(worldDirection(level, pos, Direction.EAST)) : null;
+        WaterIntakeVoidRules.PortalPoint yAxis = onSubLevel ? upPoint : null;
+        WaterIntakeVoidRules.PortalPoint zAxis = onSubLevel
+                ? toPortalPoint(worldDirection(level, pos, Direction.SOUTH)) : null;
+        WaterIntakeVoidRules.PortalPoint localUp = new WaterIntakeVoidRules.PortalPoint(0.0D, 1.0D, 0.0D);
+        Minecraft minecraft = onSubLevel ? Minecraft.getInstance() : null;
+        BlockPos immutablePos = onSubLevel ? pos.immutable() : null;
+        BlockState currentState = onSubLevel ? level.getBlockState(pos) : null;
+        for (Direction side : PORTAL_SIDES) {
+            double targetInset = lerp(WaterIntakeVoidRules.PORTAL_TARGET_INSET_MIN,
+                    WaterIntakeVoidRules.PORTAL_TARGET_INSET_MAX, random.nextDouble());
+            double lateralEnd = signed(random.nextDouble(), WaterIntakeVoidRules.PORTAL_LATERAL_END_JITTER);
+            double verticalEnd = signed(random.nextDouble(), WaterIntakeVoidRules.PORTAL_VERTICAL_END_JITTER);
+            double outwardDistance = lerp(WaterIntakeVoidRules.PORTAL_OUTWARD_DISTANCE_MIN,
+                    WaterIntakeVoidRules.PORTAL_OUTWARD_DISTANCE_MAX, random.nextDouble());
+            double lateralStart = signed(random.nextDouble(), WaterIntakeVoidRules.PORTAL_LATERAL_START_JITTER);
+            double verticalStart = signed(random.nextDouble(), WaterIntakeVoidRules.PORTAL_VERTICAL_START_JITTER);
+            if (!onSubLevel) {
+                // 地面机器：投影是恒等，维持零开销的 level.addParticle 路径。
+                Vec3 sideAxis = worldDirection(level, pos, side);
+                Vec3 tangentAxis = worldDirection(level, pos, side.getClockWise());
+                WaterIntakeVoidRules.PortalParticleSample sample = WaterIntakeVoidRules.computeInwardPortalParticle(
+                        centerPoint,
+                        toPortalPoint(sideAxis),
+                        toPortalPoint(tangentAxis),
+                        upPoint,
+                        targetInset, lateralEnd, verticalEnd,
+                        outwardDistance, lateralStart, verticalStart);
+                level.addParticle(ParticleTypes.REVERSE_PORTAL,
+                        sample.xStart(), sample.yStart(), sample.zStart(),
+                        sample.xd(), sample.yd(), sample.zd());
+                continue;
+            }
+            Direction tangent = side.getClockWise();
+            WaterIntakeVoidRules.PortalLocalTrajectory trajectory = WaterIntakeVoidRules.computeLocalPortalTrajectory(
+                    new WaterIntakeVoidRules.PortalPoint(side.getStepX(), side.getStepY(), side.getStepZ()),
+                    new WaterIntakeVoidRules.PortalPoint(tangent.getStepX(), tangent.getStepY(), tangent.getStepZ()),
+                    localUp,
+                    targetInset, lateralEnd, verticalEnd,
+                    outwardDistance, lateralStart, verticalStart);
+            WaterIntakeVoidRules.PortalPoint worldStart = WaterIntakeVoidRules.projectLocalOffset(
+                    centerPoint, xAxis, yAxis, zAxis, trajectory.startLocal());
+            // 速度给 0：后续位置完全由我们每 tick 按最新 Sable 位姿重投影，粒子自身不会在旧世界位置漂移。
+            Particle particle = minecraft.particleEngine.createParticle(ParticleTypes.REVERSE_PORTAL,
+                    worldStart.x(), worldStart.y(), worldStart.z(), 0.0D, 0.0D, 0.0D);
+            if (particle != null) {
+                if (TRACKED_PORTAL_PARTICLES.size() >= MAX_TRACKED_PORTAL_PARTICLES) {
+                    TrackedPortalParticle evicted = TRACKED_PORTAL_PARTICLES.remove(0);
+                    Particle evictedParticle = evicted.particle.get();
+                    if (evictedParticle != null) {
+                        // 被挤出跟踪表的粒子不会再被重投影，必须一并从粒子引擎移除，不能留成冻在半空的残骸。
+                        evictedParticle.remove();
+                    }
+                }
+                TRACKED_PORTAL_PARTICLES.add(new TrackedPortalParticle(particle, level, immutablePos, currentState,
+                        trajectory, particle.getLifetime()));
+            }
         }
-        if (!spraying) {
+        if (!spraying || outFace == null) {
             return;
         }
+        Vec3 worldDir = worldDirection(level, pos, outFace);
+        Vec3 base = center.add(worldDir.scale(SPRAY_OFFSET));
         for (int i = 0; i < SPLASH_PARTICLES; i++) {
             double dx = (random.nextDouble() - 0.5D) * 0.30D;
             double dy = (random.nextDouble() - 0.5D) * 0.30D;
@@ -332,6 +435,68 @@ public final class WaterIntakeVoidClient {
                     -0.12D + worldDir.y * 0.30D + dy * 0.25D,
                     worldDir.z * 0.30D + dz * 0.25D);
         }
+    }
+
+    /**
+     * 每客户端 tick 把跟随 Sable 子层级的 ReversePortal 粒子重新投影到该方块当前世界位姿。
+     * 由 {@link #pruneInactive()} 在节流之前无条件调用（列表空时只是一次 isEmpty）。
+     */
+    private static void tickTrackedPortalParticles() {
+        if (TRACKED_PORTAL_PARTICLES.isEmpty()) {
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        ClientLevel currentLevel = minecraft.level;
+        if (currentLevel == null) {
+            clearTrackedPortalParticles();
+            return;
+        }
+        // 与 vanilla Minecraft#tick() 对 particleEngine.tick() 的门控完全一致：
+        // 暂停或 tick 冻结时粒子 age 不前进，我们的 step 也不能前进，否则轨迹和寿命脱拍。
+        if (minecraft.isPaused() || !currentLevel.tickRateManager().runsNormally()) {
+            return;
+        }
+        Iterator<TrackedPortalParticle> iterator = TRACKED_PORTAL_PARTICLES.iterator();
+        while (iterator.hasNext()) {
+            TrackedPortalParticle tracked = iterator.next();
+            Particle particle = tracked.particle.get();
+            if (particle == null || !particle.isAlive() || tracked.level != currentLevel
+                    || tracked.step >= tracked.lifetime) {
+                if (particle != null && particle.isAlive()) {
+                    particle.remove();
+                }
+                iterator.remove();
+                continue;
+            }
+            if (!currentLevel.isLoaded(tracked.pos)
+                    || !currentLevel.getBlockState(tracked.pos).equals(tracked.blockState)) {
+                particle.remove();
+                iterator.remove();
+                continue;
+            }
+            tracked.step++;
+            Vec3 center = anchorOf(currentLevel, tracked.pos);
+            Vec3 xAxis = worldDirection(currentLevel, tracked.pos, Direction.EAST);
+            Vec3 yAxis = worldDirection(currentLevel, tracked.pos, Direction.UP);
+            Vec3 zAxis = worldDirection(currentLevel, tracked.pos, Direction.SOUTH);
+            WaterIntakeVoidRules.PortalPoint local = WaterIntakeVoidRules.evaluateLocalPortalOffset(
+                    tracked.trajectory.startLocal(), tracked.trajectory.endLocal(), tracked.step, tracked.lifetime);
+            WaterIntakeVoidRules.PortalPoint world = WaterIntakeVoidRules.projectLocalOffset(
+                    toPortalPoint(center), toPortalPoint(xAxis), toPortalPoint(yAxis), toPortalPoint(zAxis), local);
+            particle.setPos(world.x(), world.y(), world.z());
+        }
+    }
+
+    private static WaterIntakeVoidRules.PortalPoint toPortalPoint(Vec3 v) {
+        return new WaterIntakeVoidRules.PortalPoint(v.x, v.y, v.z);
+    }
+
+    private static double lerp(double min, double max, double t) {
+        return min + (max - min) * t;
+    }
+
+    private static double signed(double t, double amplitude) {
+        return (t * 2.0D - 1.0D) * amplitude;
     }
 
     /**

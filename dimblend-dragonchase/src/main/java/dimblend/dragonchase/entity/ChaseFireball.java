@@ -78,9 +78,13 @@ public class ChaseFireball extends DragonFireball {
         if (!(this.level() instanceof ServerLevel level)) {
             return;
         }
-        if (this.crystalChaseId != null && !ChaseWorldCrystals.isCurrentChase(level, this.crystalChaseId)) {
-            this.discard();
-            return;
+        if (this.crystalChaseId != null) {
+            if (!ChaseWorldCrystals.isCurrentChase(level, this.crystalChaseId)) {
+                this.discard();
+                return;
+            }
+            // Covers a drop restored into a hidden section whose onAddedToLevel ran untracked.
+            ChaseWorldCrystals.onCrystalDropLoaded(level, this);
         }
         if (this.elapsedTicks == 0 || this.tickCount % 10 == 0) {
             ChaseEntityTickets.keepTicking(level, this);
@@ -132,10 +136,27 @@ public class ChaseFireball extends DragonFireball {
     }
 
     @Override
+    public void onAddedToLevel() {
+        super.onAddedToLevel();
+        // Only entered after ServerLevel.addEntity accepted the entity (or a chunk load
+        // inserted it); registration never happens pre-insertion in EntityJoinLevelEvent.
+        if (this.crystalChaseId != null && this.level() instanceof ServerLevel level) {
+            ChaseWorldCrystals.onCrystalDropLoaded(level, this);
+        }
+    }
+
+    @Override
     public void remove(Entity.RemovalReason reason) {
         super.remove(reason);
-        if (this.level() instanceof ServerLevel level && !reason.shouldSave()) {
-            ChaseEntityTickets.releaseChase(level, this.getUUID());
+        if (this.level() instanceof ServerLevel level) {
+            if (!reason.shouldSave()) {
+                ChaseEntityTickets.releaseChase(level, this.getUUID());
+            }
+            if (this.crystalChaseId != null) {
+                // Chunk unload calls Entity#setRemoved(UNLOADED_TO_CHUNK) directly (final method),
+                // bypassing this override; ChaseWorldCrystals prunes those via the stored instance.
+                ChaseWorldCrystals.onCrystalDropRemoved(level, this.getUUID());
+            }
         }
     }
 
@@ -199,6 +220,11 @@ public class ChaseFireball extends DragonFireball {
         }
     }
 
+    /** Chase/dragon id this descending crystal-drop belongs to, or null for ordinary shots. */
+    public UUID crystalChaseId() {
+        return this.crystalChaseId;
+    }
+
     /** Convenience for callers that already built a fireball for {@code dragon}. */
     static ChaseFireball spawn(Level level, ChaseDragon dragon, Vec3 from, Vec3 target, int travelTicks) {
         ChaseFireball fireball = new ChaseFireball(DragonChaseRegistries.DRAGON_FIREBALL.get(), level);
@@ -221,7 +247,10 @@ public class ChaseFireball extends DragonFireball {
         ChaseFireball fireball = new ChaseFireball(DragonChaseRegistries.DRAGON_FIREBALL.get(), level);
         fireball.crystalChaseId = dragonId;
         fireball.launch(from, target, CRYSTAL_DESCENT_TICKS);
-        addShot(level, fireball);
+        if (level.addFreshEntity(fireball)) {
+            ChaseEntityTickets.keepTicking(level, fireball);
+            ChaseWorldCrystals.onCrystalDropSpawned(level, fireball);
+        }
     }
 
     private static void addShot(ServerLevel level, ChaseFireball fireball) {

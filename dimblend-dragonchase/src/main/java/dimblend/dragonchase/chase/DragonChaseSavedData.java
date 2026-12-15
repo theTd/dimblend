@@ -1,6 +1,7 @@
 package dimblend.dragonchase.chase;
 
 import dimblend.dragonchase.DimBlendDragonChase;
+import dimblend.dragonchase.entity.ChaseFireball;
 import dimblend.dragonchase.music.ChaseMusicPhase;
 import dimblend.dragonchase.structure.CarKind;
 import java.io.File;
@@ -8,8 +9,10 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.HolderLookup;
@@ -20,6 +23,7 @@ import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.storage.LevelResource;
@@ -121,7 +125,20 @@ public final class DragonChaseSavedData extends SavedData {
     long phaseBShowcaseStartTick = -1L;
     // A nullable chunk key avoids reserving a real X/Z pair as a sentinel.
     Long lastNestChunk;
+    /** Loaded world-crystal ids; transient — world crystals vanish on unload/restart. */
     final Set<UUID> worldCrystalIds = new LinkedHashSet<>();
+    /** Transient: spawn game-time of each live world crystal, for the 8 s lifetime and pillars. */
+    final Map<UUID, Long> worldCrystalSpawnTicks = new LinkedHashMap<>();
+    /**
+     * Transient: crystal-drop fireballs currently in flight, keyed by entity id and counted toward
+     * the cap. The live instance lets a hidden (visibility-lost) drop stay counted: the section
+     * manager keeps it alive, and NeoForge resumes it without another join event.
+     */
+    final Map<UUID, ChaseFireball> crystalDropFireballs = new LinkedHashMap<>();
+    /** Transient: crystals whose leave arrived mid-section-iteration; discarded on the next tick. */
+    final List<EndCrystal> pendingWorldCrystalDiscards = new ArrayList<>();
+    /** 0.1.0 saved untagged crystal ids; persisted only until each is purged on join. */
+    final Set<UUID> legacyWorldCrystalIds = new LinkedHashSet<>();
 
     /** §3.4: one lingering breath cloud on the track, until a car (never the nest) crosses it. */
     public record BreathZone(double minX, double maxX) {
@@ -257,6 +274,7 @@ public final class DragonChaseSavedData extends SavedData {
         this.phaseBShowcaseStartTick = -1L;
         this.lastNestChunk = null;
         this.worldCrystalIds.clear();
+        this.crystalDropFireballs.clear();
     }
 
     boolean showcasePending() {
@@ -303,7 +321,8 @@ public final class DragonChaseSavedData extends SavedData {
         snapshot.putInt("generation", ChaseSettlement.nextGeneration(this.generation));
         snapshot.putString("music_phase", ChaseMusicPhase.IDLE.name());
         snapshot.remove("pending_car");
-        snapshot.remove("world_crystals");
+        // save() writes only still-pending 0.1.0 legacy ids under "world_crystals"; keep them so a
+        // crash before the next normal save does not lose the join-time cleanup list.
         snapshot.put("breath_zones", new ListTag());
         return snapshot;
     }
@@ -375,12 +394,6 @@ public final class DragonChaseSavedData extends SavedData {
         if (this.lastNestChunk != null) {
             tag.putLong("phase_b_nest_chunk", this.lastNestChunk);
         }
-        ListTag crystals = new ListTag();
-        for (UUID id : this.worldCrystalIds) {
-            crystals.add(NbtUtils.createUUID(id));
-        }
-        tag.put("world_crystals", crystals);
-
         ListTag zones = new ListTag();
         for (BreathZone zone : this.breathZones) {
             CompoundTag entry = new CompoundTag();
@@ -389,6 +402,14 @@ public final class DragonChaseSavedData extends SavedData {
             zones.add(entry);
         }
         tag.put("breath_zones", zones);
+
+        if (!this.legacyWorldCrystalIds.isEmpty()) {
+            ListTag legacyCrystals = new ListTag();
+            for (UUID id : this.legacyWorldCrystalIds) {
+                legacyCrystals.add(NbtUtils.createUUID(id));
+            }
+            tag.put("world_crystals", legacyCrystals);
+        }
 
         if (this.pendingCarKind != null) {
             CompoundTag car = new CompoundTag();
@@ -468,12 +489,6 @@ public final class DragonChaseSavedData extends SavedData {
         if (tag.contains("phase_b_nest_chunk")) {
             data.lastNestChunk = tag.getLong("phase_b_nest_chunk");
         }
-        for (Tag crystal : tag.getList("world_crystals", Tag.TAG_INT_ARRAY)) {
-            if (crystal instanceof IntArrayTag id && id.size() == 4) {
-                data.worldCrystalIds.add(NbtUtils.loadUUID(id));
-            }
-        }
-
         ListTag zones = tag.getList("breath_zones", Tag.TAG_COMPOUND);
         for (int i = 0; i < zones.size(); i++) {
             CompoundTag entry = zones.getCompound(i);
@@ -491,6 +506,13 @@ public final class DragonChaseSavedData extends SavedData {
             data.pendingCarVx = car.getDouble("vx");
             data.pendingCarDeadline = car.getLong("deadline");
             data.pendingCarRetryAt = car.getLong("retry_at");
+        }
+        ListTag legacyCrystals = tag.getList("world_crystals", Tag.TAG_INT_ARRAY);
+        for (int i = 0; i < legacyCrystals.size(); i++) {
+            Tag entry = legacyCrystals.get(i);
+            if (entry instanceof IntArrayTag array && array.getAsIntArray().length == 4) {
+                data.legacyWorldCrystalIds.add(NbtUtils.loadUUID(entry));
+            }
         }
         return data;
     }

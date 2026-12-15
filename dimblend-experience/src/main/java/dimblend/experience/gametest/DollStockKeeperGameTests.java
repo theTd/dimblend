@@ -9,7 +9,9 @@ import com.simibubi.create.AllMenuTypes;
 import com.simibubi.create.Create;
 import com.simibubi.create.content.contraptions.actors.seat.SeatBlock;
 import com.simibubi.create.content.contraptions.actors.seat.SeatEntity;
+import com.simibubi.create.content.logistics.BigItemStack;
 import com.simibubi.create.content.logistics.packagerLink.LogisticsNetwork;
+import com.simibubi.create.content.logistics.stockTicker.StockKeeperCategoryMenu;
 import com.simibubi.create.content.logistics.stockTicker.StockTickerBlockEntity;
 import com.simibubi.create.content.logistics.stockTicker.StockTickerInteractionHandler;
 import com.simibubi.create.content.logistics.tableCloth.ShoppingListItem;
@@ -20,12 +22,23 @@ import dev.ryanhcode.sable.companion.math.BoundingBox3i;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dimblend.experience.compat.create.stockkeeper.DollSeatPlacement;
 import dimblend.experience.compat.create.stockkeeper.DollStockKeeperCompat;
+import dimblend.experience.compat.create.stockkeeperrequest.StockKeeperDraftQueryPayload;
+import dimblend.experience.compat.create.stockkeeperrequest.StockKeeperDraftSavePayload;
+import dimblend.experience.compat.create.stockkeeperrequest.StockKeeperDraftServerHandler;
+import dimblend.experience.compat.create.stockkeeperrequest.StockKeeperDraftSyncPayload;
+import dimblend.experience.compat.create.stockkeeperrequest.StockKeeperOrderDraft;
+import dimblend.experience.compat.create.stockkeeperrequest.StockKeeperOrderDraft.RecipeEntry;
+import dimblend.experience.compat.create.stockkeeperrequest.StockKeeperOrderDraftAttachments;
 import dimblend.experience.compat.dolls.DollKeeperSeatBlock;
 import dimblend.experience.compat.dolls.DollKeeperSeatBlockEntity;
 import dimblend.experience.compat.dolls.DollStockKeeperInteraction;
 import dimblend.experience.compat.dolls.VanillaDollItems;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -39,6 +52,7 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
@@ -67,6 +81,7 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.PlayLevelSoundEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 /**
  * Both keeper models are covered here after the merge:
@@ -562,7 +577,171 @@ public final class DollStockKeeperGameTests {
         helper.succeed();
     }
 
+    // ---------------------------------------------------------------- order draft cache (server flow)
+
+    /**
+     * Create 6.0.10's {@code StockKeeperRequestMenu.create} installs a server-side
+     * {@link StockKeeperCategoryMenu} (still typed {@code STOCK_KEEPER_REQUEST}) on
+     * {@code ServerPlayer.containerMenu}. Verifies the draft handler accepts that real server menu,
+     * persists open-save and close-flush saves, replays on reopen, clears on send/empty, and
+     * clears the player's stored draft when switching to a different stock keeper.
+     */
+    @GameTest(template = "empty", templateNamespace = "dimblend_compat_batch", timeoutTicks = 100)
+    public static void requestDraftServerFlowAcceptsCategoryMenuAndSwitchesKeeper(GameTestHelper helper) {
+        BlockPos tickerARel = new BlockPos(1, 2, 1);
+        BlockPos tickerBRel = new BlockPos(2, 2, 1);
+        helper.setBlock(tickerARel, AllBlocks.STOCK_TICKER.getDefaultState());
+        helper.setBlock(tickerBRel, AllBlocks.STOCK_TICKER.getDefaultState());
+        StockTickerBlockEntity tickerA = (StockTickerBlockEntity) helper.getBlockEntity(tickerARel);
+        StockTickerBlockEntity tickerB = (StockTickerBlockEntity) helper.getBlockEntity(tickerBRel);
+        helper.assertTrue(tickerA != null && tickerB != null,
+                "precondition: both stock tickers must exist");
+        helper.assertTrue(tickerA.behaviour != null && tickerB.behaviour != null,
+                "precondition: both stock tickers must have a logistics behaviour");
+        BlockPos posA = tickerA.getBlockPos();
+        BlockPos posB = tickerB.getBlockPos();
+        helper.assertTrue(!posA.equals(posB), "precondition: two distinct stock keepers");
+
+        ServerLevel level = helper.getLevel();
+        List<Packet<?>> packets = new ArrayList<>();
+        ServerPlayer player = draftPlayer(helper, packets);
+        IPayloadContext context = draftContext(player);
+        try {
+            // 1) Open ticker A -> save while open -> close -> late close-flush save must still land.
+            openRequestMenu(helper, player, tickerA);
+            int containerA = player.containerMenu.containerId;
+            Optional<UUID> freqA = Optional.ofNullable(tickerA.behaviour.freqId);
+            StockKeeperDraftServerHandler.handleSave(new StockKeeperDraftSavePayload(posA, containerA, freqA,
+                    draftEntries(12), List.of()), context);
+            StockKeeperOrderDraft saved = player.getData(StockKeeperOrderDraftAttachments.ORDER_DRAFT.get());
+            helper.assertTrue(saved.hasEntries() && saved.entries().size() == 1
+                    && saved.entries().getFirst().count == 12
+                    && saved.matches(level.dimension(), posA, freqA),
+                    "saving while the server request menu is open must persist the draft for ticker A");
+            player.closeContainer();
+            helper.assertTrue(player.containerMenu == player.inventoryMenu,
+                    "closing must return the player to the inventory menu");
+            StockKeeperDraftServerHandler.handleSave(new StockKeeperDraftSavePayload(posA, containerA, freqA,
+                    draftEntries(20),
+                    List.of(new RecipeEntry(ResourceLocation.parse("minecraft:iron_block"), 18))), context);
+            saved = player.getData(StockKeeperOrderDraftAttachments.ORDER_DRAFT.get());
+            helper.assertTrue(saved.hasEntries() && saved.entries().getFirst().count == 20
+                    && saved.recipes().size() == 1
+                    && saved.recipes().getFirst().recipeId().equals(ResourceLocation.parse("minecraft:iron_block"))
+                    && saved.recipes().getFirst().count() == 18,
+                    "onContainerClosed(StockKeeperCategoryMenu) must record the close flush and persist it");
+
+            // 2) Re-open ticker A -> query returns the saved entries/recipes for the new container id.
+            packets.clear();
+            openRequestMenu(helper, player, tickerA);
+            int reopenedA = player.containerMenu.containerId;
+            helper.assertTrue(reopenedA != containerA,
+                    "precondition: reopening must allocate a new container id");
+            StockKeeperDraftServerHandler.handleQuery(new StockKeeperDraftQueryPayload(posA, reopenedA), context);
+            StockKeeperDraftSyncPayload synced = lastSyncPayload(packets);
+            helper.assertTrue(synced != null, "query must answer with a draft sync payload");
+            helper.assertTrue(posA.equals(synced.pos()) && synced.containerId() == reopenedA,
+                    "the sync payload must match ticker A and the reopened container id");
+            helper.assertTrue(synced.hasDraft() && synced.entries().size() == 1
+                    && synced.entries().getFirst().count == 20
+                    && synced.entries().getFirst().stack.is(Items.IRON_INGOT)
+                    && synced.recipes().size() == 1
+                    && synced.recipes().getFirst().count() == 18,
+                    "reopening ticker A must return the saved draft entries and recipes");
+            helper.assertTrue(player.getData(StockKeeperOrderDraftAttachments.ORDER_DRAFT.get())
+                    .matches(level.dimension(), posA, freqA),
+                    "the stored draft must still match ticker A after the query");
+
+            // 3) Send / clear with an empty draft -> clears ORDER_DRAFT on the player.
+            StockKeeperDraftServerHandler.handleSave(new StockKeeperDraftSavePayload(posA, reopenedA, freqA,
+                    List.of(), List.of()), context);
+            helper.assertTrue(!player.getData(StockKeeperOrderDraftAttachments.ORDER_DRAFT.get()).hasEntries(),
+                    "an empty save after sending must clear the stored draft");
+
+            // 4) Save on A -> close -> open B -> query returns empty AND clears ORDER_DRAFT.
+            StockKeeperDraftServerHandler.handleSave(new StockKeeperDraftSavePayload(posA, reopenedA, freqA,
+                    draftEntries(5), List.of()), context);
+            helper.assertTrue(player.getData(StockKeeperOrderDraftAttachments.ORDER_DRAFT.get()).hasEntries(),
+                    "precondition: ticker A must hold a draft before switching keepers");
+            player.closeContainer();
+            packets.clear();
+            openRequestMenu(helper, player, tickerB);
+            int containerB = player.containerMenu.containerId;
+            StockKeeperDraftServerHandler.handleQuery(new StockKeeperDraftQueryPayload(posB, containerB), context);
+            StockKeeperDraftSyncPayload cleared = lastSyncPayload(packets);
+            helper.assertTrue(cleared != null, "switching keepers must answer with a draft sync payload");
+            helper.assertTrue(!cleared.hasDraft() && cleared.entries().isEmpty()
+                    && posB.equals(cleared.pos()) && cleared.containerId() == containerB,
+                    "switching to ticker B must return an empty draft");
+            helper.assertTrue(!player.getData(StockKeeperOrderDraftAttachments.ORDER_DRAFT.get()).hasEntries(),
+                    "switching to another stock keeper must clear the stored draft on the player");
+        } finally {
+            if (player.containerMenu != player.inventoryMenu) {
+                player.closeContainer();
+            }
+            StockKeeperDraftServerHandler.clearSession(player.getUUID());
+            player.discard();
+        }
+        helper.succeed();
+    }
+
     // ---------------------------------------------------------------- shared helpers
+
+    private static void openRequestMenu(GameTestHelper helper, ServerPlayer player, StockTickerBlockEntity ticker) {
+        helper.assertTrue(StockTickerInteractionHandler.interactWithLogisticsManagerAt(
+                        player, helper.getLevel(), ticker.getBlockPos()),
+                "opening a stock keeper request menu must be handled");
+        helper.assertTrue(player.containerMenu instanceof StockKeeperCategoryMenu,
+                "Create 6.0.10 must install StockKeeperCategoryMenu on the server, got " + player.containerMenu);
+        helper.assertTrue(player.containerMenu.getType() == AllMenuTypes.STOCK_KEEPER_REQUEST.get(),
+                "the server request menu must keep AllMenuTypes.STOCK_KEEPER_REQUEST");
+    }
+
+    private static List<BigItemStack> draftEntries(int count) {
+        return List.of(new BigItemStack(new ItemStack(Items.IRON_INGOT), count));
+    }
+
+    private static ServerPlayer draftPlayer(GameTestHelper helper, List<Packet<?>> packets) {
+        ServerLevel level = helper.getLevel();
+        ServerPlayer player = new ServerPlayer(level.getServer(), level,
+                new GameProfile(UUID.randomUUID(), "draft-test"), ClientInformation.createDefault());
+        new ServerGamePacketListenerImpl(level.getServer(), new Connection(PacketFlow.SERVERBOUND), player,
+                CommonListenerCookie.createInitial(player.getGameProfile(), false)) {
+            @Override
+            public void send(Packet<?> packet) {
+                packets.add(packet);
+            }
+        };
+        player.gameMode.changeGameModeForPlayer(GameType.SURVIVAL);
+        player.setPos(helper.absolutePos(SEAT.above(2)).getCenter());
+        return player;
+    }
+
+    private static IPayloadContext draftContext(ServerPlayer player) {
+        return (IPayloadContext) Proxy.newProxyInstance(
+                IPayloadContext.class.getClassLoader(), new Class<?>[] {IPayloadContext.class},
+                (proxy, method, arguments) -> {
+                    if (method.getName().equals("player")) {
+                        return player;
+                    }
+                    if (method.getName().equals("enqueueWork") && arguments != null
+                            && arguments.length == 1 && arguments[0] instanceof Runnable task) {
+                        task.run();
+                        return CompletableFuture.completedFuture(null);
+                    }
+                    throw new UnsupportedOperationException(method.getName());
+                });
+    }
+
+    private static StockKeeperDraftSyncPayload lastSyncPayload(List<Packet<?>> packets) {
+        for (int i = packets.size() - 1; i >= 0; i--) {
+            if (packets.get(i) instanceof ClientboundCustomPayloadPacket custom
+                    && custom.payload() instanceof StockKeeperDraftSyncPayload sync) {
+                return sync;
+            }
+        }
+        return null;
+    }
 
     private static boolean skipWithoutDoll(GameTestHelper helper) {
         if (ModList.get().isLoaded("kaleidoscope_doll")) return false;

@@ -31,6 +31,155 @@ public final class WaterIntakeVoidRules {
     public static final int VOID_PUMP_RATE = 128;
 
     /**
+     * 原版 {@code ReversePortalParticle#tick()} 每 tick 位移 {@code vel * (age / lifetime)}；
+     * 满寿命 {@code L} 的总位移系数为 {@code sum_{k=1}^{L} k/L = (L + 1) / 2}
+     * （{@code L = 60 → 30.5}，{@code L = 61 → 31.0}）。把 {@code (end - start)} 除以
+     * {@code 30.75}，粒子整条轨迹从外侧严格单调吸进方块内部，末端偏差约 0.8% 行程（≤ 0.02 格）。
+     */
+    public static final double REVERSE_PORTAL_TRAVEL_DIVISOR = 30.75D;
+
+    /** 原版 {@code ReversePortalParticle} 的寿命候选（{@code random.nextInt(2) + 60}）。 */
+    public static final int REVERSE_PORTAL_LIFETIME_MIN = 60;
+    public static final int REVERSE_PORTAL_LIFETIME_MAX = 61;
+
+    /** 目标落点（粒子终点）沿侧面朝方块内部收进的深度范围（格）。 */
+    public static final double PORTAL_TARGET_INSET_MIN = 0.10D;
+    public static final double PORTAL_TARGET_INSET_MAX = 0.25D;
+
+    /**
+     * 终点沿切向 / 竖直方向的抖动幅度（格），保证终点落在方块内部（距中心 &lt; 0.5）。
+     * 上限取 0.10 而非 0.15：起点与终点抖动反向时，切向/竖直交叉项最多
+     * {@code 2 * 0.10 * (0.20 + 0.22)}，仍小于侧面内收项的最小值
+     * {@code 0.10 * (0.85 - 0.10) = 0.075}，从而保证整条轨迹径向距离每 tick 严格递减；
+     * 若取 0.15，最后几步会出现约 0.002 格的径向回弹。
+     */
+    public static final double PORTAL_LATERAL_END_JITTER = 0.10D;
+    public static final double PORTAL_VERTICAL_END_JITTER = 0.10D;
+
+    /** 起点（可见生成位置）沿侧面朝外偏离的距离范围（格）。 */
+    public static final double PORTAL_OUTWARD_DISTANCE_MIN = 0.85D;
+    public static final double PORTAL_OUTWARD_DISTANCE_MAX = 1.25D;
+
+    /** 起点沿切向 / 竖直方向的抖动幅度（格），让四面粒子不是四条死板的直线。 */
+    public static final double PORTAL_LATERAL_START_JITTER = 0.20D;
+    public static final double PORTAL_VERTICAL_START_JITTER = 0.22D;
+
+    /** 一个原版 ReversePortal 粒子的构造参数：{@code addParticle} 的起点与速度分量。 */
+    public record PortalParticleSample(double xStart, double yStart, double zStart,
+            double xd, double yd, double zd) { }
+
+    /** 纯数学三维点，避免规则层依赖 Minecraft 向量类。 */
+    public record PortalPoint(double x, double y, double z) { }
+
+    /**
+     * 方块局部坐标系里的粒子轨迹（相对方块中心的偏移）：
+     * {@code +X = EAST}、{@code +Y = UP}、{@code +Z = SOUTH}。
+     * 移动/旋转的 Sable 子层级每一帧都把这两个端点按当前位姿重新投影，
+     * 粒子就跟着车体走，而不是只在生成瞬间投影一次后留在原地。
+     */
+    public record PortalLocalTrajectory(PortalPoint startLocal, PortalPoint endLocal) { }
+
+    /**
+     * 在方块局部轴（side / tangent / up 均为单位向量）上构造吸入粒子的起止偏移。
+     */
+    public static PortalLocalTrajectory computeLocalPortalTrajectory(PortalPoint sideAxis,
+            PortalPoint tangentAxis, PortalPoint upAxis, double targetInset, double lateralEnd,
+            double verticalEnd, double outwardDistance, double lateralStart, double verticalStart) {
+        PortalPoint start = new PortalPoint(
+                sideAxis.x() * outwardDistance + tangentAxis.x() * lateralStart + upAxis.x() * verticalStart,
+                sideAxis.y() * outwardDistance + tangentAxis.y() * lateralStart + upAxis.y() * verticalStart,
+                sideAxis.z() * outwardDistance + tangentAxis.z() * lateralStart + upAxis.z() * verticalStart);
+        PortalPoint end = new PortalPoint(
+                sideAxis.x() * targetInset + tangentAxis.x() * lateralEnd + upAxis.x() * verticalEnd,
+                sideAxis.y() * targetInset + tangentAxis.y() * lateralEnd + upAxis.y() * verticalEnd,
+                sideAxis.z() * targetInset + tangentAxis.z() * lateralEnd + upAxis.z() * verticalEnd);
+        return new PortalLocalTrajectory(start, end);
+    }
+
+    /**
+     * 按原版 {@code ReversePortalParticle} 的二次进度
+     * {@code step * (step + 1) / (lifetime * (lifetime + 1))} 在局部起止点间插值。
+     * 进度从 {@code step = 0} 的 0 严格单调走到 {@code step = lifetime} 的 1。
+     */
+    public static PortalPoint evaluateLocalPortalOffset(PortalPoint startLocal, PortalPoint endLocal,
+            int step, int lifetime) {
+        if (step <= 0) {
+            return startLocal;
+        }
+        double progress = lifetime <= 0
+                ? 1.0D
+                : Math.min(1.0D, (double) step * (step + 1) / ((double) lifetime * (lifetime + 1)));
+        return new PortalPoint(
+                startLocal.x() + (endLocal.x() - startLocal.x()) * progress,
+                startLocal.y() + (endLocal.y() - startLocal.y()) * progress,
+                startLocal.z() + (endLocal.z() - startLocal.z()) * progress);
+    }
+
+    /**
+     * 把方块局部偏移投影到某一 tick 的世界位姿：
+     * {@code center + xAxis * local.x + yAxis * local.y + zAxis * local.z}。
+     * {@code xAxis/yAxis/zAxis} 分别是当前位姿下 EAST/UP/SOUTH 的世界方向（正交基）。
+     */
+    public static PortalPoint projectLocalOffset(PortalPoint center, PortalPoint xAxis, PortalPoint yAxis,
+            PortalPoint zAxis, PortalPoint localOffset) {
+        return new PortalPoint(
+                center.x() + xAxis.x() * localOffset.x() + yAxis.x() * localOffset.y()
+                        + zAxis.x() * localOffset.z(),
+                center.y() + xAxis.y() * localOffset.x() + yAxis.y() * localOffset.y()
+                        + zAxis.y() * localOffset.z(),
+                center.z() + xAxis.z() * localOffset.x() + yAxis.z() * localOffset.y()
+                        + zAxis.z() * localOffset.z());
+    }
+
+    /**
+     * 构造一颗"从侧面外严格单调吸进方块"的 ReversePortal 粒子。
+     *
+     * <p>{@code targetInset / lateralEnd / verticalEnd} 决定方块内侧的终点；
+     * {@code outwardDistance / lateralStart / verticalStart} 决定侧面外的可见起点。
+     * 返回的速度是 {@code (end - start) / REVERSE_PORTAL_TRAVEL_DIVISOR}：原版
+     * {@code ReversePortalParticle#tick()} 按 {@code vel * (age / lifetime)} 累加，
+     * 满寿命总位移系数恰为 30.5 / 31.0，轨迹没有 Portal 的 {@code 1 → 1.125} 外冲，
+     * 也没有 {@code +(1 - f)} 的竖直抬升，因此每 tick 径向距离与沿侧面深度都严格递减。</p>
+     */
+    public static PortalParticleSample computeInwardPortalParticle(PortalPoint center, PortalPoint sideAxis,
+            PortalPoint tangentAxis, PortalPoint upAxis, double targetInset, double lateralEnd,
+            double verticalEnd, double outwardDistance, double lateralStart, double verticalStart) {
+        double xStart = center.x() + sideAxis.x() * outwardDistance
+                + tangentAxis.x() * lateralStart + upAxis.x() * verticalStart;
+        double yStart = center.y() + sideAxis.y() * outwardDistance
+                + tangentAxis.y() * lateralStart + upAxis.y() * verticalStart;
+        double zStart = center.z() + sideAxis.z() * outwardDistance
+                + tangentAxis.z() * lateralStart + upAxis.z() * verticalStart;
+        double xEnd = center.x() + sideAxis.x() * targetInset
+                + tangentAxis.x() * lateralEnd + upAxis.x() * verticalEnd;
+        double yEnd = center.y() + sideAxis.y() * targetInset
+                + tangentAxis.y() * lateralEnd + upAxis.y() * verticalEnd;
+        double zEnd = center.z() + sideAxis.z() * targetInset
+                + tangentAxis.z() * lateralEnd + upAxis.z() * verticalEnd;
+        return new PortalParticleSample(xStart, yStart, zStart,
+                (xEnd - xStart) / REVERSE_PORTAL_TRAVEL_DIVISOR,
+                (yEnd - yStart) / REVERSE_PORTAL_TRAVEL_DIVISOR,
+                (zEnd - zStart) / REVERSE_PORTAL_TRAVEL_DIVISOR);
+    }
+
+    /**
+     * 镜像原版 {@code ReversePortalParticle#tick()} 的累积位移：
+     * {@code step == 0}（生成瞬间）停在起点；第 {@code 1..lifetime} 次 tick 后
+     * {@code pos = start + vel * sum_{k=1..step} (k / lifetime)}
+     * = {@code start + vel * step * (step + 1) / (2 * lifetime)}。
+     */
+    public static PortalPoint evaluatePortalPosition(PortalParticleSample sample, int step, int lifetime) {
+        if (step <= 0) {
+            return new PortalPoint(sample.xStart(), sample.yStart(), sample.zStart());
+        }
+        double total = step * (step + 1) / (2.0D * lifetime);
+        return new PortalPoint(
+                sample.xStart() + sample.xd() * total,
+                sample.yStart() + sample.yd() * total,
+                sample.zStart() + sample.zd() * total);
+    }
+
+    /**
      * 虚空区归属的重扫周期（tick）。区带边界是静态的，机器只会在列车/载具上移动，
      * 每 10 tick 重算一次已经够跟手，同时把 {@code ServerLevel#dimension()} 与
      * 区带查表的开销摊掉。

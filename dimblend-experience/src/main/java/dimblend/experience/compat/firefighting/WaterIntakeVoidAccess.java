@@ -1,5 +1,9 @@
 package dimblend.experience.compat.firefighting;
 
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.chunk.LevelChunk;
+import org.jetbrains.annotations.Nullable;
+
 /**
  * {@code WaterIntakeBlockEntity} 借 mixin 主入的形状：外部只读它对外的两个虚空超频状态位。
  *
@@ -29,4 +33,12 @@ public interface WaterIntakeVoidAccess {
 
     /** 写回嗡鸣槽位；传 {@code null} 表示回收。 */
     void dimblend$setVoidHum(Object hum);
+
+    /** 服务端在拆除 / 区块卸载 / 退出超频时释放该抽水机布在管网上的压力。 */
+    default void dimblend$releaseVoidPipePressure(ServerLevel level) {
+        dimblend$releaseVoidPipePressure(level, null);
+    }
+
+    /** 同上；{@code hintChunk} 为正在卸载的抽水机所在区块，用于释放后标脏区块存档。 */
+    void dimblend$releaseVoidPipePressure(ServerLevel level, @Nullable LevelChunk hintChunk);
 }

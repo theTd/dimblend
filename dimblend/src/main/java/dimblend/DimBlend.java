@@ -51,7 +51,6 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
-import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
 import net.neoforged.fml.loading.FMLEnvironment;
@@ -147,9 +146,6 @@ public final class DimBlend {
         NeoForge.EVENT_BUS.register(WATCHDOG);
         NeoForge.EVENT_BUS.addListener(dimblend.diagnostics.SlowTickRecorder::onServerStopping);
         NeoForge.EVENT_BUS.register(PURGE);
-        if (ModList.get().isLoaded("sable") && ModList.get().isLoaded("simurail")) {
-            dimblend.purge.UnpoweredTrainXSpeedCap.register();
-        }
         dimblend.compat.AetherVoidRescue.register(NeoForge.EVENT_BUS);
     }
 

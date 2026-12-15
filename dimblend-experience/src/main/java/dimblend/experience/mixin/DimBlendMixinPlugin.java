@@ -619,8 +619,12 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".compat.firefighting.WaterIntakeVoidMixin")) {
             // 不要求 yet_another_thirst：虚空超频只管产量与应力，不盖章水质；
             // 盖章那一层（WaterIntakePurityMixin）自己会按 YAT 缺席跳过。
-            return isLoaded("createfirefightingadd")
+            return isLoaded("createfirefightingadd") && isLoaded("create")
                     && classPresent("com.mikoalopex.createfirefightingadd.content.fluids.water_intake.WaterIntakeBlockEntity");
+        }
+        if (mixinClassName.endsWith(".compat.firefighting.FluidTransportPressureEpochMixin")) {
+            return isLoaded("create") && isLoaded("createfirefightingadd")
+                    && classPresent(targetClassName);
         }
         if (mixinClassName.endsWith(".client.compat.aether.AetherInvisibilityKeyMixin")) {
             // 目标类在 aether 的 client 包里，专用服务端不存在；classPresent 双保险，

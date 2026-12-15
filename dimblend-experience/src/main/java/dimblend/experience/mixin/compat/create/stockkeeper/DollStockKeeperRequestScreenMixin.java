@@ -68,12 +68,18 @@ public abstract class DollStockKeeperRequestScreenMixin extends AbstractContaine
         original.call(player);
     }
 
-    /** Upstream proxy keeper preview: the installed doll item drawn at 2x in the keeper corner. */
+    /** Keeper preview at 2x in the corner: upstream proxy keeper item or real DollEntity pick result. */
     @Inject(method = "renderBg", at = @At("TAIL"), require = 1, allow = 1)
     private void dimblend$renderProxyKeeper(GuiGraphics graphics, float partialTick, int mouseX, int mouseY,
             CallbackInfo ci) {
-        if ((Object) this == Minecraft.getInstance().screen) {
+        if ((Object) this != Minecraft.getInstance().screen) {
+            return;
+        }
+        if (dimblend$hasProxyKeeper()) {
             DollStockKeeperScreenSupport.renderKeeper(graphics, blockEntity, leftPos, topPos + imageHeight);
+        } else if (dimblend$hasValidDoll()) {
+            DollStockKeeperScreenSupport.renderDollKeeper(graphics, dimblend$doll.get(), leftPos,
+                    topPos + imageHeight);
         }
     }
 

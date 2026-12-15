@@ -1,9 +1,12 @@
 package dimblend.experience.compat.create.stockkeeperrequest;
 
+import com.simibubi.create.AllMenuTypes;
 import com.simibubi.create.content.logistics.BigItemStack;
 import com.simibubi.create.content.logistics.packagerLink.LogisticallyLinkedBehaviour;
+import com.simibubi.create.content.logistics.stockTicker.StockKeeperCategoryMenu;
 import com.simibubi.create.content.logistics.stockTicker.StockKeeperRequestMenu;
 import com.simibubi.create.content.logistics.stockTicker.StockTickerBlockEntity;
+import com.simibubi.create.foundation.gui.menu.MenuBase;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -38,19 +41,26 @@ public final class StockKeeperDraftServerHandler {
     private StockKeeperDraftServerHandler() {
     }
 
-    /** 服务端确认关闭 {@code StockKeeperRequestMenu} 时开启 40 tick 一次性补存宽限。 */
+    /**
+     * 服务端确认关闭仓库管理员订货面板时开启 40 tick 一次性补存宽限。
+     *
+     * <p>Create 6.0.10 的 {@code StockKeeperRequestMenu.create} 在服务端实际构造
+     * {@code StockKeeperCategoryMenu}（菜单类型仍是 {@code STOCK_KEEPER_REQUEST}），
+     * 必须通过 {@link #asRequestTicker} 同时接受两种实现类。</p>
+     */
     public static void onContainerClosed(ServerPlayer player, AbstractContainerMenu container) {
-        if (player == null || !(container instanceof StockKeeperRequestMenu menu)) {
+        if (player == null) {
             return;
         }
-        if (!(menu.contentHolder instanceof StockTickerBlockEntity ticker) || ticker.getLevel() == null) {
+        StockTickerBlockEntity ticker = asRequestTicker(container);
+        if (ticker == null) {
             return;
         }
         RECENTLY_CLOSED.put(player.getUUID(), new ClosedTicker(
                 ticker.getLevel().dimension(),
                 ticker.getBlockPos().immutable(),
                 frequencyOf(ticker),
-                menu.containerId,
+                container.containerId,
                 serverTick(player)));
     }
 
@@ -126,9 +136,10 @@ public final class StockKeeperDraftServerHandler {
             }
 
             List<BigItemStack> entries = payload.entries();
-            StockKeeperOrderDraft next = entries.isEmpty()
+            List<StockKeeperOrderDraft.RecipeEntry> recipes = payload.recipes();
+            StockKeeperOrderDraft next = entries.isEmpty() && recipes.isEmpty()
                     ? StockKeeperOrderDraft.EMPTY
-                    : new StockKeeperOrderDraft(dimension, pos, frequency, entries);
+                    : new StockKeeperOrderDraft(dimension, pos, frequency, entries, recipes);
             player.setData(StockKeeperOrderDraftAttachments.ORDER_DRAFT.get(), next);
         });
     }
@@ -137,19 +148,42 @@ public final class StockKeeperDraftServerHandler {
         if (expected == null) {
             return null;
         }
-        if (!(player.containerMenu instanceof StockKeeperRequestMenu menu)) {
+        AbstractContainerMenu container = player.containerMenu;
+        if (container == null || container.containerId != expectedContainerId) {
             return null;
         }
-        if (menu.containerId != expectedContainerId) {
-            return null;
-        }
-        if (!(menu.contentHolder instanceof StockTickerBlockEntity ticker)) {
-            return null;
-        }
-        if (ticker.getLevel() == null || !ticker.getBlockPos().equals(expected)) {
+        StockTickerBlockEntity ticker = asRequestTicker(container);
+        if (ticker == null || !ticker.getBlockPos().equals(expected)) {
             return null;
         }
         return ticker;
+    }
+
+    /**
+     * 当前菜单是否为仓库管理员订货面板并返回其管理员方块实体。
+     *
+     * <p>Create 6.0.10：客户端构造 {@link StockKeeperRequestMenu}，服务端由
+     * {@code StockKeeperRequestMenu.create} 构造 {@link StockKeeperCategoryMenu}，
+     * 两者都是 {@link MenuBase} 子类且类型同为 {@link AllMenuTypes#STOCK_KEEPER_REQUEST}；
+     * 分类编辑面板使用 {@code STOCK_KEEPER_CATEGORY}，必须排除。先判实现类再读
+     * {@code getType()}，避免原版空 MenuType 菜单抛 {@code UnsupportedOperationException}。</p>
+     */
+    private static StockTickerBlockEntity asRequestTicker(AbstractContainerMenu container) {
+        if (container == null) {
+            return null;
+        }
+        boolean knownRequestMenuClass = container instanceof StockKeeperRequestMenu
+                || container instanceof StockKeeperCategoryMenu;
+        if (!StockKeeperDraftRules.isRequestMenu(knownRequestMenuClass,
+                knownRequestMenuClass ? container.getType() : null,
+                AllMenuTypes.STOCK_KEEPER_REQUEST.get())) {
+            return null;
+        }
+        if (!(container instanceof MenuBase<?> menu)) {
+            return null;
+        }
+        return menu.contentHolder instanceof StockTickerBlockEntity ticker && ticker.getLevel() != null
+                ? ticker : null;
     }
 
     private static long serverTick(ServerPlayer player) {

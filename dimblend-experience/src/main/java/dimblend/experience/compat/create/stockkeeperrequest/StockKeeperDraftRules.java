@@ -17,8 +17,14 @@ import net.minecraft.world.level.Level;
  */
 public final class StockKeeperDraftRules {
 
-    /** 订货面板可见槽位上限（Create 面板 3x3 九格）。 */
-    public static final int MAX_ENTRIES = 9;
+    /**
+     * 草稿条目/配方条目上限。
+     *
+     * <p>面板 3x3 九格只限制玩家手动加购的可见槽位；Create 的剪贴板/蓝图模式下
+     * {@code requestSchematicList()} 会把图纸里所有配方的原料一次性塞进 {@code itemsToOrder}，
+     * 10 条以上是常态，草稿层绝不能截断成 9 条。这里只保留一个防畸形包/损坏存档的宽松上限。</p>
+     */
+    public static final int MAX_ENTRIES = 4096;
 
     /** {@code BigItemStack.INF} 的数值，超过它 Create 会当成无限库存，草稿里必须夹住。 */
     public static final int MAX_COUNT = 1_000_000_000;
@@ -68,10 +74,10 @@ public final class StockKeeperDraftRules {
     }
 
     /**
-     * 条目裁剪：只保留前 {@link #MAX_ENTRIES} 条（面板 3x3 可见槽位）。
+     * 条目裁剪：只保留前 {@link #MAX_ENTRIES} 条（4096 条宽松上限，覆盖真实整合包蓝图调色板，不截断蓝图自动填充）。
      *
-     * <p>这是「九格」这条边界的唯一出处：{@code StockKeeperOrderDraft#copyEntries} 净化完数量后
-     * 也走这里收尾，所以单测覆盖本方法就等于覆盖了落盘与同步两条链路的九格上限。
+     * <p>这是草稿条目数量边界的唯一出处：{@code StockKeeperOrderDraft#copyEntries} 与
+     * {@code copyRecipes} 净化完后都走这里收尾，所以单测覆盖本方法就等于覆盖了落盘与同步链路的上限。</p>
      *
      * @return 截断后的只读列表视图；入参为空或 {@code null} 时返回空表
      */
@@ -167,6 +173,97 @@ public final class StockKeeperDraftRules {
         }
         long elapsed = nowServerTick - closedAtServerTick;
         return elapsed >= 0L && elapsed <= CLOSE_FLUSH_TTL_TICKS;
+    }
+
+    /**
+     * 仓库管理员订货面板身份守卫（Create 6.0.10 的服务端菜单实现类是
+     * {@code StockKeeperCategoryMenu}，客户端是 {@code StockKeeperRequestMenu}，
+     * 两者共用 {@code STOCK_KEEPER_REQUEST} 类型；分类编辑面板则是 {@code STOCK_KEEPER_CATEGORY}）。
+     *
+     * <p>调用方必须先确认实现类，再决定是否读取 {@code getType()}——原版部分菜单在
+     * {@code MenuType} 为空时 {@code getType()} 会抛 {@code UnsupportedOperationException}。</p>
+     *
+     * @param knownRequestMenuClass 实现类是否为 {@code StockKeeperRequestMenu} 或
+     *                              {@code StockKeeperCategoryMenu}
+     * @param actualMenuType        已确认实现类后读出的菜单类型（可为 null）
+     * @param requestMenuType       注册的 {@code STOCK_KEEPER_REQUEST} 菜单类型
+     * @return 只有已知实现类且类型精确等于请求面板类型时才为 true
+     */
+    public static boolean isRequestMenu(boolean knownRequestMenuClass, Object actualMenuType,
+            Object requestMenuType) {
+        return knownRequestMenuClass && actualMenuType != null && actualMenuType.equals(requestMenuType);
+    }
+
+    /**
+     * 重新打开同一台仓库管理员时收到的草稿回包该怎么处理：
+     *
+     * <p>Create 6.0.10 在持有剪贴板/蓝图时会把图纸配方自动填进 {@code itemsToOrder}（可能早于
+     * 草稿回包到达）。同管理员且缓存草稿非空时，缓存必须覆盖这份自动填充并显示「已加载缓存」；
+     * 没有缓存或缓存为空时必须原样保留自动填充，不得清空玩家的图纸列表。</p>
+     *
+     * @param hasCachedDraft 服务端回包是否带有该管理员的缓存草稿
+     * @param draftEmpty     草稿的订货条目与配方条目是否都为空
+     * @return true = 清空面板当前列表并恢复缓存；false = 保留 Create 的剪贴板自动填充
+     */
+    public static boolean cachedDraftOverridesAutoFill(boolean hasCachedDraft, boolean draftEmpty) {
+        return hasCachedDraft && !draftEmpty;
+    }
+
+    /**
+     * 服务端草稿同步回包到达时，是否应当用缓存草稿覆盖面板当前列表。
+     *
+     * <p>玩家在等待回包期间已经手动改过订单（{@code userEdited}）时，迟到回包绝不能用缓存覆盖实时编辑，
+     * 否则玩家刚加购/改数量的条目会被悄悄冲掉；此时由界面保留实时订单并立刻回写服务端。</p>
+     *
+     * @param userEdited     玩家是否已实际修改过订货条目或配方条目
+     * @param hasCachedDraft 服务端回包是否带有该管理员的缓存草稿
+     * @param draftEmpty     草稿的订货条目与配方条目是否都为空
+     * @return true = 恢复缓存草稿；false = 保留玩家实时订单或 Create 自动填充
+     */
+    public static boolean shouldApplyIncomingSync(boolean userEdited, boolean hasCachedDraft, boolean draftEmpty) {
+        return !userEdited && cachedDraftOverridesAutoFill(hasCachedDraft, draftEmpty);
+    }
+
+    /**
+     * 关屏时是否必须尝试补存草稿。
+     *
+     * <p>正常链路在收到同步回包（或兜底 tick）后放行 {@code saveEnabled}；但玩家可能在回包到达前就改完并关屏，
+     * 此时只要 {@code userEdited} 为真也必须补存，否则玩家的编辑会被整单丢掉。</p>
+     */
+    public static boolean shouldFlushOnClose(boolean saveEnabled, boolean userEdited) {
+        return saveEnabled || userEdited;
+    }
+
+    /**
+     * Create 触发 {@code requestSchematicList()} 自动填充前，是否必须屏蔽它以免清空重填 {@code itemsToOrder}。
+     *
+     * <p>恢复缓存草稿后当然要屏蔽；玩家在异步草稿回包到达前就已手改订单（{@code userEdited}）时同样要屏蔽，
+     * 否则 Create 会先清掉玩家编辑再填回图纸，随后回包跳过旧草稿并把图纸订单当玩家编辑保存。</p>
+     */
+    public static boolean shouldSuppressSchematicAutoFill(boolean restoredDraft, boolean userEdited) {
+        return restoredDraft || userEdited;
+    }
+
+    /**
+     * 关屏时是否必须真的发出草稿保存包。
+     *
+     * <p>服务端草稿状态尚未确认（{@code hasConfirmedSavedState == false}，例如玩家在同步回包到达前就
+     * 加购又删空并关屏）时，即使当前订单与初始空基线逐项相同也必须发包，才能把服务端旧草稿清空；
+     * 服务端状态已确认时才按基线比对跳过冗余包。</p>
+     */
+    public static boolean shouldSendCloseFlush(boolean saveEnabled, boolean userEdited,
+            boolean hasConfirmedSavedState, boolean matchesLastSaved) {
+        if (!shouldFlushOnClose(saveEnabled, userEdited)) {
+            return false;
+        }
+        return !hasConfirmedSavedState || !matchesLastSaved;
+    }
+
+    /**
+     * 待保存的订货条目或配方条目是否超过 {@link #MAX_ENTRIES} 上限（超出部分会被裁掉，调用方必须给玩家可见提示，绝不静默截断）。
+     */
+    public static boolean wasTruncated(int itemCount, int recipeCount) {
+        return itemCount > MAX_ENTRIES || recipeCount > MAX_ENTRIES;
     }
 
     /**

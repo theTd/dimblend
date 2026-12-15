@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.Window;
 import com.simibubi.create.content.logistics.AddressEditBox;
 import com.simibubi.create.content.logistics.BigItemStack;
 import com.simibubi.create.content.logistics.packager.InventorySummary;
+import com.simibubi.create.content.logistics.stockTicker.CraftableBigItemStack;
 import com.simibubi.create.content.logistics.stockTicker.PackageOrderRequestPacket;
 import com.simibubi.create.content.logistics.stockTicker.PackageOrderWithCrafts;
 import com.simibubi.create.content.logistics.stockTicker.StockKeeperRequestMenu;
@@ -12,11 +13,13 @@ import com.simibubi.create.content.logistics.stockTicker.StockTickerBlockEntity;
 import com.simibubi.create.content.processing.burner.BlazeBurnerBlockEntity;
 import dimblend.experience.compat.create.stockkeeperrequest.StockKeeperAddressHold;
 import dimblend.experience.compat.create.stockkeeperrequest.StockKeeperDraftRules;
+import dimblend.experience.compat.create.stockkeeperrequest.StockKeeperDraftSyncPayload;
 import dimblend.experience.compat.create.stockkeeperrequest.StockKeeperOrderDraft;
 import dimblend.experience.compat.create.stockkeeperrequest.StockKeeperRevalidateAware;
 import dimblend.experience.compat.create.stockkeeperrequest.client.StockKeeperDraftBanner;
 import dimblend.experience.compat.create.stockkeeperrequest.client.StockKeeperDraftClient;
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -25,6 +28,7 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.lwjgl.glfw.GLFW;
 import org.spongepowered.asm.mixin.Mixin;
@@ -60,6 +64,7 @@ public abstract class StockKeeperRequestScreenDraftAndAddressMixin
     @Shadow private WeakReference<BlazeBurnerBlockEntity> blaze;
     @Shadow private int windowHeight;
     @Shadow private List<BigItemStack> itemsToOrder;
+    @Shadow private List<CraftableBigItemStack> recipesToOrder;
     @Shadow private AddressEditBox addressBox;
 
     // ---- 草稿 ----
@@ -71,8 +76,14 @@ public abstract class StockKeeperRequestScreenDraftAndAddressMixin
     @Unique private boolean dimblend$draftAdopted;
     @Unique private boolean dimblend$saveEnabled;
     @Unique private boolean dimblend$restoring;
+    @Unique private boolean dimblend$restoredDraft;
     @Unique private boolean dimblend$initialized;
     @Unique private boolean dimblend$revalidatingAfterPlayerEdit;
+    @Unique private boolean dimblend$userEdited;
+    @Unique private boolean dimblend$hasConfirmedSavedState;
+    @Unique private boolean dimblend$truncationNotified;
+    @Unique private List<BigItemStack> dimblend$knownItems;
+    @Unique private List<CraftableBigItemStack> dimblend$knownRecipes;
     @Unique private int dimblend$ticks;
     @Unique private int dimblend$saveCooldown;
 
@@ -161,9 +172,21 @@ public abstract class StockKeeperRequestScreenDraftAndAddressMixin
     /** 界面关闭：先补推尚未落盘的订单改动（Create 自己的 removed() 负责落盘地址）。 */
     @Inject(method = "removed", at = @At("HEAD"), require = 1, allow = 1)
     private void dimblend$onRemoved(CallbackInfo ci) {
+        dimblend$detectUserEdit();
         dimblend$flushDraftOnClose();
         dimblend$releaseAddress(false);
         StockKeeperDraftClient.clear();
+    }
+
+    /** 发送前先记下两次 tick 之间的玩家编辑；发送成功后 Create 重置两张列表属于系统行为。 */
+    @Inject(method = "sendIt", at = @At("HEAD"), require = 1, allow = 1)
+    private void dimblend$beforeSendIt(CallbackInfo ci) {
+        dimblend$detectUserEdit();
+    }
+
+    @Inject(method = "sendIt", at = @At("RETURN"), require = 2, allow = 2)
+    private void dimblend$afterSendIt(CallbackInfo ci) {
+        dimblend$refreshKnownOrders();
     }
 
     /** 仅在 Create 校验完非空订单、真正发包前清空草稿缓存并隐藏横幅（被夹空提前返回时不误清）。 */
@@ -182,7 +205,7 @@ public abstract class StockKeeperRequestScreenDraftAndAddressMixin
         dimblend$saveCooldown = StockKeeperDraftRules.SAVE_INTERVAL_TICKS;
         if (blockEntity != null) {
             StockKeeperDraftClient.pushDraft(blockEntity.getBlockPos(), menu.containerId,
-                    dimblend$frequency(), List.of());
+                    dimblend$frequency(), List.of(), List.of());
         }
         // Create 的 PackageOrderRequestPacket 已带当前 addressBox 文本；若处于编辑态则同步记录并上锁
         if (dimblend$addressHold.canEdit()) {
@@ -282,6 +305,37 @@ public abstract class StockKeeperRequestScreenDraftAndAddressMixin
     // 草稿缓存
     // ------------------------------------------------------------------
 
+    /**
+     * 恢复缓存草稿后，Create 在剪贴板/图纸模式下仍会周期性由库存快照刷新触发
+     * {@code requestSchematicList()}，把已恢复的 {@code itemsToOrder} 清空重填。
+     * 这里在恢复后屏蔽该自动填充；没有缓存草稿时保持 Create 原有行为不动。
+     */
+    @Inject(method = "requestSchematicList", at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
+    private void dimblend$keepRestoredDraftAgainstSchematicRefresh(CallbackInfo ci) {
+        dimblend$detectUserEdit();
+        if (StockKeeperDraftRules.shouldSuppressSchematicAutoFill(dimblend$restoredDraft, dimblend$userEdited)) {
+            ci.cancel();
+        }
+    }
+
+    @Inject(method = "refreshSearchResults", at = @At("HEAD"), require = 1, allow = 1)
+    private void dimblend$beforeRefreshSearchResults(boolean moveToTop, CallbackInfo ci) {
+        // Create 在图纸模式下会经 requestSchematicList() 清空重填 itemsToOrder，必须在它覆盖前先识别玩家编辑
+        dimblend$detectUserEdit();
+    }
+
+    @Inject(method = "refreshSearchResults", at = @At("RETURN"), require = 4, allow = 4)
+    private void dimblend$afterRefreshSearchResults(boolean moveToTop, CallbackInfo ci) {
+        // 图纸自动填充与 updateCraftableAmounts 的库存夹取都是系统行为，刷新后纳入已知快照，不误判成玩家编辑
+        dimblend$refreshKnownOrders();
+    }
+
+    @Inject(method = "containerTick", at = @At("HEAD"), require = 1, allow = 1)
+    private void dimblend$beforeContainerTick(CallbackInfo ci) {
+        // 玩家点击/滚轮/JEI 编辑发生在两次 tick 之间，创建 tick 体内任何系统刷新前先比对
+        dimblend$detectUserEdit();
+    }
+
     @Inject(method = "init", at = @At("TAIL"), require = 1, allow = 1)
     private void dimblend$onInit(CallbackInfo ci) {
         // 缩放重建控件前，若此前处于编辑态，先提交已输入的地址文本再重新上锁
@@ -304,9 +358,11 @@ public abstract class StockKeeperRequestScreenDraftAndAddressMixin
         }
         dimblend$initialized = true;
         dimblend$lastSaved = dimblend$draftKey;
+        dimblend$hasConfirmedSavedState = false;
         dimblend$saveCooldown = 0;
         StockKeeperDraftClient.requestDraft(blockEntity.getBlockPos(), menu.containerId);
         dimblend$consumeSyncedDraft();
+        dimblend$refreshKnownOrders();
     }
 
     @Inject(method = "containerTick", at = @At("TAIL"), require = 1, allow = 1)
@@ -341,11 +397,12 @@ public abstract class StockKeeperRequestScreenDraftAndAddressMixin
      */
     @Override
     public void dimblend$beforeOrdersRevalidated() {
+        dimblend$detectUserEdit();
         dimblend$revalidatingAfterPlayerEdit = false;
         if (dimblend$restoring || blockEntity == null) {
             return;
         }
-        StockKeeperOrderDraft before = dimblend$currentKey().withEntries(itemsToOrder);
+        StockKeeperOrderDraft before = dimblend$currentDraft();
         if (dimblend$loadedFromCache && dimblend$baseline != null && !dimblend$bannerDismissed
                 && !before.sameEntries(dimblend$baseline)) {
             dimblend$bannerDismissed = true;
@@ -368,11 +425,13 @@ public abstract class StockKeeperRequestScreenDraftAndAddressMixin
         dimblend$revalidatingAfterPlayerEdit = false;
         if (hadPlayerEdit || !dimblend$loadedFromCache || dimblend$bannerDismissed
                 || dimblend$restoring || blockEntity == null) {
+            dimblend$refreshKnownOrders();
             return;
         }
-        StockKeeperOrderDraft revalidated = dimblend$currentKey().withEntries(itemsToOrder);
+        StockKeeperOrderDraft revalidated = dimblend$currentDraft();
         dimblend$baseline = revalidated;
         dimblend$lastSaved = revalidated;
+        dimblend$refreshKnownOrders();
     }
 
     @Unique
@@ -380,49 +439,156 @@ public abstract class StockKeeperRequestScreenDraftAndAddressMixin
         if (blockEntity == null || dimblend$restoring || dimblend$draftAdopted) {
             return;
         }
-        List<BigItemStack> synced = StockKeeperDraftClient.consumeFor(blockEntity.getBlockPos(), menu.containerId);
+        dimblend$detectUserEdit();
+        StockKeeperDraftSyncPayload synced =
+                StockKeeperDraftClient.consumeFor(blockEntity.getBlockPos(), menu.containerId);
         if (synced == null) {
             return;
         }
         dimblend$draftAdopted = true;
         dimblend$saveEnabled = true;
-        if (synced.isEmpty()) {
+        dimblend$hasConfirmedSavedState = true;
+        boolean draftEmpty = synced.entries().isEmpty() && synced.recipes().isEmpty();
+        if (!StockKeeperDraftRules.shouldApplyIncomingSync(dimblend$userEdited, synced.hasDraft(), draftEmpty)) {
             dimblend$loadedFromCache = false;
             dimblend$baseline = null;
+            if (dimblend$userEdited) {
+                // 玩家在等待回包期间已手改：迟到缓存绝不能覆盖实时订单，立刻回写玩家当前订单并保持横幅隐藏
+                dimblend$bannerDismissed = true;
+                StockKeeperOrderDraft live = dimblend$currentDraft();
+                dimblend$pushCurrentDraft(live);
+                dimblend$lastSaved = live;
+                dimblend$saveCooldown = StockKeeperDraftRules.SAVE_INTERVAL_TICKS;
+            } else {
+                // 无缓存（或缓存为空）：保留 Create 根据剪贴板/蓝图自动填充的 itemsToOrder / recipesToOrder。
+                dimblend$refreshKnownOrders();
+            }
             return;
         }
-        if (!itemsToOrder.isEmpty()) {
-            return;
-        }
+        // 同管理员的非空缓存优先于蓝图自动填充：清掉自动填进去的两张列表再整体恢复缓存。
         dimblend$restoring = true;
         try {
             itemsToOrder.clear();
-            for (BigItemStack entry : synced) {
+            for (BigItemStack entry : synced.entries()) {
                 itemsToOrder.add(new BigItemStack(entry.stack.copy(), entry.count));
             }
+            recipesToOrder.clear();
+            recipesToOrder.addAll(StockKeeperDraftClient.resolveRecipes(synced.recipes()));
         } finally {
             dimblend$restoring = false;
         }
+        dimblend$restoredDraft = true;
         dimblend$loadedFromCache = true;
-        dimblend$baseline = dimblend$currentKey().withEntries(itemsToOrder);
+        dimblend$baseline = dimblend$currentDraft();
         dimblend$lastSaved = dimblend$baseline;
         dimblend$bannerDismissed = false;
+        dimblend$refreshKnownOrders();
+    }
+
+    /**
+     * 玩家是否实际改过面板上的 {@code itemsToOrder} / {@code recipesToOrder}：与最近一次系统快照逐项比对。
+     *
+     * <p>只在 {@code init()} 之后才有已知快照；图纸自动填充、库存重校验、同步恢复与发送重置都会刷新快照，
+     * 因此只有玩家点击/滚轮/JEI 配方等真正改动面板列表的操作才会把 {@code dimblend$userEdited} 置真。</p>
+     */
+    @Unique
+    private void dimblend$detectUserEdit() {
+        if (dimblend$userEdited || dimblend$restoring || dimblend$knownItems == null) {
+            return;
+        }
+        if (dimblend$itemsChangedFromKnown() || dimblend$recipesChangedFromKnown()) {
+            dimblend$userEdited = true;
+        }
+    }
+
+    @Unique
+    private boolean dimblend$itemsChangedFromKnown() {
+        int index = 0;
+        if (itemsToOrder != null) {
+            for (BigItemStack entry : itemsToOrder) {
+                if (entry == null || entry.stack == null || entry.stack.isEmpty() || entry.count <= 0) {
+                    continue;
+                }
+                if (index >= dimblend$knownItems.size()) {
+                    return true;
+                }
+                BigItemStack expected = dimblend$knownItems.get(index++);
+                if (StockKeeperDraftRules.clampCount(entry.count) != expected.count
+                        || !ItemStack.isSameItemSameComponents(entry.stack, expected.stack)) {
+                    return true;
+                }
+            }
+        }
+        return index != dimblend$knownItems.size();
+    }
+
+    @Unique
+    private boolean dimblend$recipesChangedFromKnown() {
+        List<CraftableBigItemStack> known = dimblend$knownRecipes == null ? List.of() : dimblend$knownRecipes;
+        int index = 0;
+        if (recipesToOrder != null) {
+            for (CraftableBigItemStack entry : recipesToOrder) {
+                if (entry == null || entry.recipe == null || entry.stack == null || entry.stack.isEmpty()
+                        || entry.count <= 0) {
+                    continue;
+                }
+                if (index >= known.size()) {
+                    return true;
+                }
+                CraftableBigItemStack expected = known.get(index++);
+                if (entry.recipe != expected.recipe || entry.count != expected.count
+                        || !ItemStack.isSameItemSameComponents(entry.stack, expected.stack)) {
+                    return true;
+                }
+            }
+        }
+        return index != known.size();
+    }
+
+    @Unique
+    private void dimblend$refreshKnownOrders() {
+        dimblend$knownItems = itemsToOrder == null ? List.of() : StockKeeperOrderDraft.copyEntries(itemsToOrder);
+        if (recipesToOrder == null || recipesToOrder.isEmpty()) {
+            dimblend$knownRecipes = List.of();
+            return;
+        }
+        List<CraftableBigItemStack> snapshot = new ArrayList<>(recipesToOrder.size());
+        for (CraftableBigItemStack entry : recipesToOrder) {
+            if (entry == null || entry.recipe == null || entry.stack == null || entry.stack.isEmpty()
+                    || entry.count <= 0) {
+                continue;
+            }
+            CraftableBigItemStack copy = new CraftableBigItemStack(entry.stack.copy(), entry.recipe);
+            copy.count = entry.count;
+            snapshot.add(copy);
+        }
+        dimblend$knownRecipes = snapshot;
+    }
+
+    @Unique
+    private StockKeeperOrderDraft dimblend$currentDraft() {
+        if (blockEntity == null) {
+            return StockKeeperOrderDraft.EMPTY;
+        }
+        return dimblend$currentKey().withOrders(itemsToOrder,
+                StockKeeperDraftClient.snapshotRecipes(recipesToOrder));
     }
 
     @Unique
     private void dimblend$tickBaseline() {
-        InventorySummary summary = blockEntity.getLastClientsideStockSnapshotAsSummary();
-        if (!dimblend$saveEnabled && (summary != null || dimblend$draftAdopted || dimblend$ticks >= 100)) {
+        if (!dimblend$saveEnabled && (dimblend$draftAdopted || dimblend$ticks >= 100)) {
             dimblend$saveEnabled = true;
         }
         if (!dimblend$loadedFromCache || dimblend$baseline == null || dimblend$bannerDismissed || dimblend$restoring) {
             return;
         }
-        StockKeeperOrderDraft current = dimblend$currentKey().withEntries(itemsToOrder);
+        StockKeeperOrderDraft current = dimblend$currentDraft();
         if (current.sameEntries(dimblend$baseline)) {
             return;
         }
-        if (StockKeeperOrderDraft.isInventoryClamp(dimblend$baseline.entries(), itemsToOrder, summary)) {
+        InventorySummary summary = blockEntity.getLastClientsideStockSnapshotAsSummary();
+        if (current.sameRecipes(dimblend$baseline)
+                && StockKeeperOrderDraft.isInventoryClamp(dimblend$baseline.entries(), itemsToOrder, summary)) {
             dimblend$baseline = current;
             dimblend$lastSaved = current;
             return;
@@ -435,7 +601,7 @@ public abstract class StockKeeperRequestScreenDraftAndAddressMixin
         if (!dimblend$saveEnabled || dimblend$restoring || blockEntity == null) {
             return;
         }
-        StockKeeperOrderDraft current = dimblend$currentKey().withEntries(itemsToOrder);
+        StockKeeperOrderDraft current = dimblend$currentDraft();
         if (current.sameEntries(dimblend$lastSaved)) {
             dimblend$saveCooldown = StockKeeperDraftRules.SAVE_INTERVAL_TICKS;
             return;
@@ -443,8 +609,7 @@ public abstract class StockKeeperRequestScreenDraftAndAddressMixin
         if (--dimblend$saveCooldown > 0) {
             return;
         }
-        StockKeeperDraftClient.pushDraft(blockEntity.getBlockPos(), menu.containerId,
-                dimblend$frequency(), itemsToOrder);
+        dimblend$pushCurrentDraft(current);
         dimblend$lastSaved = current;
         dimblend$saveCooldown = StockKeeperDraftRules.SAVE_INTERVAL_TICKS;
     }
@@ -454,16 +619,35 @@ public abstract class StockKeeperRequestScreenDraftAndAddressMixin
         if (dimblend$restoring || blockEntity == null) {
             return;
         }
-        if (!dimblend$saveEnabled && itemsToOrder.isEmpty()) {
+        StockKeeperOrderDraft current = dimblend$currentDraft();
+        if (!StockKeeperDraftRules.shouldSendCloseFlush(dimblend$saveEnabled, dimblend$userEdited,
+                dimblend$hasConfirmedSavedState, current.sameEntries(dimblend$lastSaved))) {
             return;
         }
-        StockKeeperOrderDraft current = dimblend$currentKey().withEntries(itemsToOrder);
-        if (current.sameEntries(dimblend$lastSaved)) {
+        dimblend$pushCurrentDraft(current);
+        dimblend$lastSaved = current;
+    }
+
+    /**
+     * 把面板当前订单推给服务端；若条目数超过上限会被裁掉，每个界面会话只提示一次，绝不静默截断。
+     */
+    @Unique
+    private void dimblend$pushCurrentDraft(StockKeeperOrderDraft current) {
+        if (blockEntity == null) {
             return;
+        }
+        if (StockKeeperDraftRules.wasTruncated(itemsToOrder.size(), recipesToOrder.size())
+                && !dimblend$truncationNotified) {
+            dimblend$truncationNotified = true;
+            if (minecraft != null && minecraft.player != null) {
+                minecraft.player.displayClientMessage(Component.translatable(
+                        "dimblend_experience.stock_keeper_draft.truncated",
+                        StockKeeperDraftRules.MAX_ENTRIES), true);
+            }
         }
         StockKeeperDraftClient.pushDraft(blockEntity.getBlockPos(), menu.containerId,
-                dimblend$frequency(), itemsToOrder);
-        dimblend$lastSaved = current;
+                dimblend$frequency(), itemsToOrder, current.recipes());
+        dimblend$hasConfirmedSavedState = true;
     }
 
     @Unique
@@ -507,7 +691,7 @@ public abstract class StockKeeperRequestScreenDraftAndAddressMixin
     private boolean dimblend$shouldShowBanner() {
         return dimblend$loadedFromCache && dimblend$baseline != null
                 && !dimblend$bannerDismissed && blockEntity != null && !dimblend$restoring
-                && dimblend$currentKey().withEntries(itemsToOrder).sameEntries(dimblend$baseline);
+                && dimblend$currentDraft().sameEntries(dimblend$baseline);
     }
 
     @Unique
