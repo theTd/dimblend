@@ -6,13 +6,11 @@ import dimblend.experience.client.advancement.AdvancementPageLayout;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import net.minecraft.client.gui.components.events.GuiEventListener;
-import net.minecraft.client.gui.narration.NarratableEntry;
-import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.advancements.AdvancementHolder;
 import net.minecraft.advancements.AdvancementNode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.advancements.AdvancementTab;
 import net.minecraft.client.gui.screens.advancements.AdvancementsScreen;
 import net.minecraft.network.chat.Component;
@@ -30,7 +28,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * 真实页签按逻辑页分配 {@code index/page}，并同步修正 {@code maxPages} 与翻页按钮。
  */
 @Mixin(AdvancementsScreen.class)
-public abstract class AdvancementsScreenGuidePaginationMixin {
+public abstract class AdvancementsScreenGuidePaginationMixin extends Screen {
+
+    protected AdvancementsScreenGuidePaginationMixin(Component title) {
+        super(title);
+    }
 
     @Shadow
     @Final
@@ -41,15 +43,6 @@ public abstract class AdvancementsScreenGuidePaginationMixin {
 
     @Shadow
     private static int maxPages;
-
-    @Shadow
-    public int width;
-
-    @Shadow
-    public int height;
-
-    @Shadow
-    protected abstract <T extends GuiEventListener & Renderable & NarratableEntry> T addRenderableWidget(T widget);
 
     @WrapOperation(
             method = "onAddAdvancementRoot(Lnet/minecraft/advancements/AdvancementNode;)V",

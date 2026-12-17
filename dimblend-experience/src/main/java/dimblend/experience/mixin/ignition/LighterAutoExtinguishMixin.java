@@ -51,7 +51,6 @@ abstract class LighterAutoExtinguishMixin {
         }
     }
 
-    @Unique
     @Inject(method = "inventoryTick", at = @At("TAIL"), require = 1, allow = 1)
     private void dimblend$autoExtinguishInInventory(ItemStack stack, Level level, Entity entity, int slot,
             boolean selected, CallbackInfo ci) {
@@ -61,7 +60,6 @@ abstract class LighterAutoExtinguishMixin {
         dimblend$autoExtinguishTick(stack, level, entity);
     }
 
-    @Unique
     @Inject(method = "onEntityItemUpdate", at = @At("TAIL"), require = 1, allow = 1)
     private void dimblend$autoExtinguishItemEntity(ItemStack stack, ItemEntity itemEntity,
             CallbackInfoReturnable<Boolean> cir) {
