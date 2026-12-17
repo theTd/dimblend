@@ -31,9 +31,18 @@ public final class DimBlendMixinPlugin implements IMixinConfigPlugin {
             VOIDSCAPE_MIXIN_PREFIX + "GerminatorBlockEntityMixin";
     private static final String GERMINATOR_PROBE =
             "tamaized/voidscape/block/entity/GerminatorBlockEntity.class";
+    private static final String COOP_MIXIN = VOIDSCAPE_MIXIN_PREFIX + "CoopBlockEntityMixin";
+    private static final String COOP_PROBE =
+            "tamaized/voidscape/block/entity/CoopBlockEntity.class";
+    private static final String COOP_SLOT_MIXIN =
+            VOIDSCAPE_MIXIN_PREFIX + "CoopBlockEntitySlotMixin";
+    private static final String COOP_SLOT_PROBE =
+            "tamaized/voidscape/block/entity/CoopBlockEntity$1.class";
     private static final boolean VOIDSCAPE_PRESENT = detectVoidscape();
     private static final boolean DEFUSER_PRESENT = VOIDSCAPE_PRESENT && probe(DEFUSER_PROBE);
     private static final boolean GERMINATOR_PRESENT = VOIDSCAPE_PRESENT && probe(GERMINATOR_PROBE);
+    private static final boolean COOP_PRESENT = VOIDSCAPE_PRESENT && probe(COOP_PROBE);
+    private static final boolean COOP_SLOT_PRESENT = VOIDSCAPE_PRESENT && probe(COOP_SLOT_PROBE);
 
     private static boolean detectVoidscape() {
         return FMLLoader.getLoadingModList() != null
@@ -64,6 +73,12 @@ public final class DimBlendMixinPlugin implements IMixinConfigPlugin {
         }
         if (GERMINATOR_MIXIN.equals(mixinClassName)) {
             return GERMINATOR_PRESENT;
+        }
+        if (COOP_MIXIN.equals(mixinClassName)) {
+            return COOP_PRESENT;
+        }
+        if (COOP_SLOT_MIXIN.equals(mixinClassName)) {
+            return COOP_SLOT_PRESENT;
         }
         return true;
     }

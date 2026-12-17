@@ -15,6 +15,13 @@ class TeapotServingRulesTest {
     }
 
     @Test
+    void onePotRequiresFourIngredients() {
+        assertEquals(4, TeapotServingRules.INGREDIENTS_PER_POT);
+        assertEquals(4, TeapotServingRules.ingredientCount());
+        assertEquals(TeapotServingRules.INGREDIENTS_PER_POT, TeapotServingRules.ingredientCount());
+    }
+
+    @Test
     void barIsFullAtFourServings() {
         assertEquals(13, TeapotServingRules.barWidth(4));
         assertEquals(10, TeapotServingRules.barWidth(3));

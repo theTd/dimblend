@@ -21,6 +21,7 @@ public final class TeapotWaterBoilingRules {
     public static final int TICK_INTERVAL = 23;
 
     public static final ResourceLocation WATER_FLUID_ID = ResourceLocation.withDefaultNamespace("water");
+    public static final ResourceLocation EMPTY_FLUID_ID = ResourceLocation.withDefaultNamespace("empty");
 
     public static final int PURITY_UNKNOWN = -1;
     public static final int PURITY_DIRTY = 0;

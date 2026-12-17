@@ -4,6 +4,9 @@
   "plugin": "dimblend.mixin.DimBlendMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "minVersion": "0.8",
+  "mixinextras": {
+    "minVersion": "0.5.3"
+  },
   "mixins": [
     "BetterCavesMasterControllerMixin",
     "BiomeSourceCacheAccessor",
@@ -97,6 +100,8 @@
     "twilight.TravellersGearLogicMixin",
     "twilight.YetiCaveStructureMixin",
     "voidscape.BlockTransformerItemMixin",
+    "voidscape.CoopBlockEntityMixin",
+    "voidscape.CoopBlockEntitySlotMixin",
     "voidscape.DefuserBlockEntityMixin",
     "voidscape.EtherealPlantGeneratorMixin",
     "voidscape.GerminatorBlockEntityMixin",

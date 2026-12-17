@@ -1,5 +1,7 @@
 package dimblend.experience.compat.cookery;
 
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.fluids.FluidStack;
 
 /**
@@ -16,4 +18,8 @@ public interface TeapotWaterBoilingAccess {
     void dimblend$setWaterPurityFromFluid(FluidStack stack);
 
     boolean dimblend$isBoilingWater();
+
+    ResourceLocation dimblend$getTeapotFluidId();
+
+    ItemStack dimblend$getTeapotInput();
 }

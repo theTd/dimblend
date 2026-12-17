@@ -13,6 +13,8 @@ import org.junit.jupiter.api.Test;
 class VoidscapeMixinContractTest {
     private static final List<String> COMMON = List.of(
             "voidscape.BlockTransformerItemMixin",
+            "voidscape.CoopBlockEntityMixin",
+            "voidscape.CoopBlockEntitySlotMixin",
             "voidscape.EtherealPlantGeneratorMixin",
             "voidscape.GerminatorBlockEntityMixin",
             "voidscape.InsanityMixin",

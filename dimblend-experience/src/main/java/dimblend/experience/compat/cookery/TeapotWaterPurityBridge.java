@@ -154,6 +154,53 @@ public final class TeapotWaterPurityBridge {
                 : TeapotWaterBoilingRules.clampWaterPurity(purity);
     }
 
+    /**
+     * Persists the scooped water purity into a teapot item's {@code BLOCK_ENTITY_DATA} tag.
+     * Non-water fluids never keep a stale purity value.
+     */
+    public static void writeScoopedPurity(CompoundTag tag, boolean water, int purity) {
+        if (tag == null) {
+            return;
+        }
+        if (water) {
+            tag.putInt(TeapotWaterBoilingRules.TAG_WATER_PURITY,
+                    TeapotWaterBoilingRules.clampWaterPurity(purity));
+        } else {
+            tag.remove(TeapotWaterBoilingRules.TAG_WATER_PURITY);
+        }
+    }
+
+    /**
+     * Reads the water purity stored in a teapot item's {@code BLOCK_ENTITY_DATA} tag.
+     * Unknown/missing values fall back to {@link TeapotWaterBoilingRules#PURITY_DIRTY}.
+     */
+    public static int readItemWaterPurity(CompoundTag blockEntityTag) {
+        if (blockEntityTag == null || !blockEntityTag.contains(TeapotWaterBoilingRules.TAG_WATER_PURITY)) {
+            return TeapotWaterBoilingRules.PURITY_DIRTY;
+        }
+        return TeapotWaterBoilingRules.clampWaterPurity(
+                blockEntityTag.getInt(TeapotWaterBoilingRules.TAG_WATER_PURITY));
+    }
+
+    /**
+     * A teapot item whose {@code Status} is non-zero (cooking/finished) must fail before
+     * {@code pickupBlock}, otherwise it would consume a world water source and then fail to fill.
+     * Missing {@code Status} is treated as 0 (idle), matching KC's own {@code getInt} default.
+     */
+    public static boolean shouldFailUseBeforeScoop(CompoundTag blockEntityTag) {
+        return blockEntityTag != null && blockEntityTag.getInt("Status") != 0;
+    }
+
+    /**
+     * Whether the item tooltip should append the inherited purity suffix: only an idle teapot
+     * ({@code Status == 0}) holding {@code minecraft:water} carries a meaningful water purity.
+     */
+    public static boolean shouldShowInheritedPurityInHover(CompoundTag blockEntityTag) {
+        return blockEntityTag != null
+                && blockEntityTag.getInt("Status") == 0
+                && TeapotWaterBoilingRules.WATER_FLUID_ID.toString().equals(blockEntityTag.getString("TeaFluidId"));
+    }
+
     /** Lazy holder so YAT classes are only linked when YAT is loaded. */
     private static final class YatFluidBridge {
         private static boolean hasPurity(FluidStack stack) {

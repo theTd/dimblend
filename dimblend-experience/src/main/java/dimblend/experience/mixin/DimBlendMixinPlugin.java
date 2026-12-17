@@ -225,7 +225,9 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         }
         if (mixinClassName.endsWith(".compat.connected.KineticBatteryLifecycleMixin")
                 || mixinClassName.endsWith(".compat.connected.LinkHandlerEventHitMixin")
-                || mixinClassName.endsWith(".compat.connected.LinkedItemUseOverridesMixin")) {
+                || mixinClassName.endsWith(".compat.connected.LinkedItemUseOverridesMixin")
+                || mixinClassName.endsWith(".compat.connected.InventoryBridgeRedstoneMixin")
+                || mixinClassName.endsWith(".compat.connected.InventoryAccessPortRedstoneMixin")) {
             return isLoaded("create_connected");
         }
         // 消防水带放置/拆卸数量守恒：目标为 Create: Fire Fighting Add 的水带方块实体
@@ -573,6 +575,9 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                 || mixinClassName.endsWith(".compat.simurail.BogeyMenuScreenSurvivalMixin")) {
             return isLoaded("simurail");
         }
+        if (mixinClassName.endsWith(".compat.jei.FluidTankRendererWaterPurityMixin")) {
+            return isLoaded("jei") && classPresent("mezz.jei.library.render.FluidTankRenderer");
+        }
         if (mixinClassName.endsWith(".compat.cookery.TeapotJeiCategoryMixin")) {
             return isLoaded("kaleidoscope_cookery") && isLoaded("jei");
         }
@@ -625,6 +630,18 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".compat.cookery.TeapotItemWaterPurityMixin")) {
             return isLoaded("kaleidoscope_cookery")
                     && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.item.TeapotItem");
+        }
+        if (mixinClassName.endsWith(".compat.cookery.TeapotIngredientCountMixin")) {
+            return isLoaded("kaleidoscope_cookery")
+                    && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.crafting.recipe.TeapotRecipe");
+        }
+        if (mixinClassName.endsWith(".compat.cookery.TeapotIngredientRuleMixin")) {
+            return isLoaded("kaleidoscope_cookery")
+                    && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.blockentity.kitchen.TeapotBlockEntity");
+        }
+        if (mixinClassName.endsWith(".compat.cookery.TeapotFloatingTextMixin")) {
+            return isLoaded("kaleidoscope_cookery")
+                    && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.client.render.block.TeapotBlockEntityRender");
         }
         if (mixinClassName.contains(".compat.cookery.")) {
             return isLoaded("kaleidoscope_cookery");

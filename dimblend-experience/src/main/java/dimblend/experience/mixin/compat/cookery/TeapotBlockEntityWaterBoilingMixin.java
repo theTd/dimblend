@@ -58,6 +58,12 @@ public abstract class TeapotBlockEntityWaterBoilingMixin extends BlockEntity imp
     public abstract boolean hasHeatSource(Level level);
 
     @Shadow
+    public abstract ResourceLocation getTeaFluidId();
+
+    @Shadow
+    public abstract ItemStack getInput();
+
+    @Shadow
     private void onProcessingEffects(Level level) {
         throw new AssertionError();
     }
@@ -92,6 +98,16 @@ public abstract class TeapotBlockEntityWaterBoilingMixin extends BlockEntity imp
     @Override
     public boolean dimblend$isBoilingWater() {
         return this.dimblend$boilingWater;
+    }
+
+    @Override
+    public ResourceLocation dimblend$getTeapotFluidId() {
+        return this.getTeaFluidId();
+    }
+
+    @Override
+    public ItemStack dimblend$getTeapotInput() {
+        return this.getInput();
     }
 
     @Unique

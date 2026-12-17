@@ -233,6 +233,8 @@ public final class DimBlendClient {
         dimblend.experience.client.compat.createsabers.SaberSfxResourcePack.onAddPackFinders(event);
         // 五个森罗炉灶的焖烧态 blockstate 覆盖：钉在 TOP，独立于 mod 加载顺序压过上游 jar。
         dimblend.experience.compat.cookery.StoveSmolderingResourcePack.onAddPackFinders(event);
+        // 安山漏斗贴图去红（Batch 1217 #9）：两个红石贴图 PNG 换成安山岩灰，同样钉在 TOP。
+        dimblend.experience.compat.create.AndesiteFunnelTexturePack.onAddPackFinders(event);
     }
 
     @SubscribeEvent
