@@ -87,6 +87,7 @@ public class DimBlend {
         }
         dimblend.experience.item.ExperienceItems.ITEMS.register(modEventBus);
         dimblend.experience.compat.cdg.LighterSkinRecipe.register(modEventBus);
+        dimblend.experience.compat.cdg.LighterExtinguishData.register(modEventBus);
 
         // 音效事件注册（无条件，播放侧由条件 mixin + Config 门控）
         ModSounds.SOUNDS.register(modEventBus);
@@ -101,6 +102,7 @@ public class DimBlend {
         CurseEffects.EFFECTS.register(modEventBus);
         RegionalCocktailEvents.register(modEventBus);
         DblInventoryAdvancements.register();
+        dimblend.experience.advancement.guide.GuideTriggerHandler.register();
         // Batch 1212：SOL 满饥饿度食物策略（服务端算 + 位图同步 + 3 个使用入口 mixin）
         dimblend.experience.food.SolFoodPolicyNetwork.register();
         // Batch 1212：「我怎么到这儿的？」地表基岩成就（每 20 tick；Sable/核心模组都在内部守卫）
@@ -262,6 +264,15 @@ public class DimBlend {
         dimblend.experience.compat.bowls.PlacedBowlSync.register(modEventBus);
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
                 dimblend.experience.compat.bowls.BowlTooltips::onItemTooltip);
+
+        // Batch 1217 热水壶 / 浑浊的热水壶：方块 + 物品 + 瓶装配方序列化器无条件注册（类本身不引用
+        // Cookery / YAT 类型，茶壶物品只在运行时按注册名查）；浑浊配方掉泥土的 ItemCraftedEvent 监听器
+        // 单独挂游戏总线（每轮合成触发一次，含 Shift 批量合成）。
+        dimblend.experience.compat.cookery.HotKettleBlocks.register(modEventBus);
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
+                dimblend.experience.compat.cookery.HotKettleCraftingEvents::onItemCrafted);
+        dimblend.experience.compat.cookery.StoveFuelAttachments.TYPES.register(modEventBus);
+        dimblend.experience.compat.cookery.StoveFuelTracker.register();
 
         // 探索规则都在服务端执行，走 SERVER 配置
         modContainer.registerConfig(ModConfig.Type.SERVER, Config.SPEC);

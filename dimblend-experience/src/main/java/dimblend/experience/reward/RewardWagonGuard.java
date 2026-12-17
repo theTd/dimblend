@@ -12,7 +12,9 @@ package dimblend.experience.reward;
  * <p><b>The rule, from the requirement and the user's 2026-11-03 corrections.</b>
  * <ul>
  *   <li>In <b>survival</b> the three brick kinds — slab, double slab and bogey — may not be
- *       interacted with in any way, couplers may not be uncoupled by hand, nothing may be placed,
+ *       interacted with in any way, couplers may not be uncoupled by hand (since 2026-12-17 a
+ *       survival player holding a Create wrench may right-click a coupler, see
+ *       {@link #mayInteract(boolean, Brick, boolean, boolean)}), nothing may be placed,
  *       and only content may be removed. The player confirmed this against the existing Simurail
  *       guard, which deliberately lets creative players through; this guard is its own policy and
  *       must not reuse it.</li>
@@ -135,20 +137,38 @@ public final class RewardWagonGuard {
      * scroll-behaviour value a wrench re-rolls, and the requirement pins it at 256 and says it
      * cannot be adjusted. So the motor may still be broken like any content, but
      * {@link #mayAdjustMotorSpeed} refuses the wrench.
+     *
+     * <p><b>Survival with a Create wrench may right-click a coupler (2026-12-17).</b> The user
+     * wanted reward-wagon automatic couplers to be uncouplable by wrench at any speed, and a
+     * survival player cannot even reach that path while {@link Verdict#DENY_COUPLER} blocks the
+     * click. The exemption matches {@code SimurailSurvivalInteraction}'s {@code holdingCreateWrench}
+     * input: only {@code create:wrench} lifts it, and only for {@code COUPLER} — every other
+     * survival interaction with structure stays refused.
      */
     public static Verdict mayInteract(boolean insideWagon, Brick brick, boolean creative) {
+        return mayInteract(insideWagon, brick, creative, false);
+    }
+
+    /**
+     * @param holdingCreateWrench survival player's interacting hand holds {@code create:wrench}
+     */
+    public static Verdict mayInteract(boolean insideWagon, Brick brick, boolean creative,
+            boolean holdingCreateWrench) {
         if (!insideWagon || brick == Brick.CONTENT || brick == Brick.MOTOR) {
             return Verdict.ALLOW;
         }
         if (creative) {
             return Verdict.ALLOW;
         }
-        return brick == Brick.COUPLER ? Verdict.DENY_COUPLER : Verdict.DENY_STRUCTURE;
+        if (brick == Brick.COUPLER) {
+            return holdingCreateWrench ? Verdict.ALLOW : Verdict.DENY_COUPLER;
+        }
+        return Verdict.DENY_STRUCTURE;
     }
 
     /** Convenience for the non-player paths, which are never creative. */
     public static Verdict mayInteract(boolean insideWagon, Brick brick) {
-        return mayInteract(insideWagon, brick, false);
+        return mayInteract(insideWagon, brick, false, false);
     }
 
     /**

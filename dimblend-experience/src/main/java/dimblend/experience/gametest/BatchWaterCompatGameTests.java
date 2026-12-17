@@ -203,56 +203,80 @@ public final class BatchWaterCompatGameTests {
     }
 
     @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
-    public static void waterRecipesUseExactPurityAndKeepCatalyst(GameTestHelper helper) {
+    public static void waterRecipesUseExactPurityAndProduceFullBucket(GameTestHelper helper) {
         var manager = helper.getLevel().getRecipeManager();
         helper.assertTrue(manager.byKey(ResourceLocation.parse("yet_another_thirst:clean_fabric_filter")).isEmpty(),
                 "clogged fabric cleaning recipe must be removed");
         helper.assertTrue(manager.byKey(ResourceLocation.parse("yet_another_thirst:water_bottle_from_smelting_acceptable_purity_0")).isEmpty(),
                 "old purification shortcut must be removed");
-        var recipe = (MixingRecipe) manager.byKey(ResourceLocation.parse("dimblend_craft:acceptable_water_from_mixing")).orElseThrow().value();
-        var input = recipe.getFluidIngredients().getFirst();
-        helper.assertTrue(input.amount() == 1000 && input.ingredient().test(water(1, 1000))
-                        && !input.ingredient().test(water(0, 1000)) && !input.ingredient().test(water(2, 1000)),
-                "mixing purity predicate: " + input.ingredient().getClass().getSimpleName() + ", amount=" + input.amount()
-                        + ", matches=" + input.ingredient().test(water(0, 1000)) + "/" + input.ingredient().test(water(1, 1000))
-                        + "/" + input.ingredient().test(water(2, 1000)));
-        helper.assertTrue(recipe.getFluidResults().getFirst().getAmount() == 1000
-                        && FluidPurityHelper.getPurity(recipe.getFluidResults().getFirst()) == 2,
-                "mixing must produce 1000mB acceptable water");
-        helper.assertTrue(recipe.getIngredients().getFirst().test(new ItemStack(Items.BLAZE_POWDER))
-                        && recipe.getRollableResults().getFirst().getStack().is(Items.BLAZE_POWDER),
-                "blaze powder must be required and returned");
+        helper.assertTrue(manager.byKey(ResourceLocation.parse("dimblend_craft:acceptable_water_from_mixing")).isEmpty(),
+                "old acceptable_water_from_mixing recipe must stay removed");
         // 烟熏档"脏水瓶 → 可饮水瓶"的洗水捷径已在 2026-11-25 批次删除（决议 9/14），
         // 这里断言它不在配方表里（原来是对它 orElseThrow()，一旦删除整条 GameTest 直接崩）。
         helper.assertTrue(manager.byKey(ResourceLocation.parse("dimblend_craft:dirty_water_bottle_from_smoking")).isEmpty(),
                 "dirty water bottle smoking shortcut must stay removed");
+
+        var rawHeated = (MixingRecipe) manager.byKey(ResourceLocation.parse("dimblend_craft:purified_water_from_raw_heated_mixing"))
+                .orElseThrow().value();
+        var springHeated = (MixingRecipe) manager.byKey(ResourceLocation.parse("dimblend_craft:purified_water_from_heated_mixing"))
+                .orElseThrow().value();
+
+        var rawInput = rawHeated.getFluidIngredients().getFirst();
+        helper.assertTrue(rawInput.amount() == 1000 && rawInput.ingredient().test(water(1, 1000))
+                        && !rawInput.ingredient().test(water(0, 1000)) && !rawInput.ingredient().test(water(2, 1000)),
+                "raw heated mixing purity predicate: " + rawInput.ingredient().getClass().getSimpleName()
+                        + ", amount=" + rawInput.amount());
+        helper.assertTrue(rawHeated.getRequiredHeat() == HeatCondition.HEATED
+                        && rawHeated.getIngredients().isEmpty()
+                        && rawHeated.getRollableResults().isEmpty()
+                        && rawHeated.getFluidResults().getFirst().getAmount() == 1000
+                        && FluidPurityHelper.getPurity(rawHeated.getFluidResults().getFirst()) == 3,
+                "raw heated mixing must produce 1000mB purified water (Purity=3) with HEATED and no item catalyst");
+
+        var springInput = springHeated.getFluidIngredients().getFirst();
+        helper.assertTrue(springInput.amount() == 1000 && springInput.ingredient().test(water(2, 1000))
+                        && !springInput.ingredient().test(water(0, 1000)) && !springInput.ingredient().test(water(1, 1000)),
+                "spring heated mixing purity predicate: " + springInput.ingredient().getClass().getSimpleName()
+                        + ", amount=" + springInput.amount());
+        helper.assertTrue(springHeated.getRequiredHeat() == HeatCondition.HEATED
+                        && springHeated.getIngredients().isEmpty()
+                        && springHeated.getRollableResults().isEmpty()
+                        && springHeated.getFluidResults().getFirst().getAmount() == 1000
+                        && FluidPurityHelper.getPurity(springHeated.getFluidResults().getFirst()) == 3,
+                "spring heated mixing must produce 1000mB purified water (Purity=3) with HEATED and no item catalyst");
+
+        placeHotBurner(helper, HeatLevel.KINDLED);
         helper.setBlock(MID, AllBlocks.BASIN.getDefaultState());
         helper.runAfterDelay(2, () -> {
             var basin = (BasinBlockEntity) helper.getBlockEntity(MID);
+            clearBasin(basin);
             helper.assertTrue(basin.inputTank.getCapability().fill(water(1, 1000), FluidAction.EXECUTE) == 1000,
-                    "basin must accept 1000mB slightly dirty water");
-            helper.assertTrue(basin.getInputInventory().insertItem(0, new ItemStack(Items.BLAZE_POWDER), false).isEmpty(),
-                    "basin must accept the catalyst");
-            helper.assertTrue(BasinRecipe.match(basin, recipe), "the loaded recipe must match an actual basin");
-            helper.assertTrue(basin.inputTank.getPrimaryHandler().getFluidAmount() == 1000
-                            && basin.getInputInventory().getStackInSlot(0).getCount() == 1,
-                    "matching must not consume water or catalyst");
-            helper.assertTrue(BasinRecipe.apply(basin, recipe), "the basin must execute purification");
-            var output = basin.getTanks().getSecond().getPrimaryHandler().getFluid();
-            helper.assertTrue(basin.inputTank.isEmpty() && output.getAmount() == 1000
-                            && FluidPurityHelper.hasPurity(output) && FluidPurityHelper.getPurity(output) == 2,
-                    "actual basin output must be 1000mB explicitly acceptable water: " + output);
-            int returnedCatalysts = 0;
-            for (int slot = 0; slot < basin.getOutputInventory().getSlots(); slot++) {
-                var stack = basin.getOutputInventory().getStackInSlot(slot);
-                if (stack.is(Items.BLAZE_POWDER)) returnedCatalysts += stack.getCount();
-            }
-            helper.assertTrue(basin.getInputInventory().isEmpty() && returnedCatalysts == 1,
-                    "actual processing must return exactly one catalyst");
-            var extracted = basin.getTanks().getSecond().getCapability().drain(1000, FluidAction.EXECUTE);
-            helper.assertTrue(extracted.getAmount() == 1000 && FluidPurityHelper.getPurity(extracted) == 2
+                    "basin must accept 1000mB raw water (Purity=1)");
+            helper.assertTrue(BasinRecipe.match(basin, rawHeated), "raw heated recipe must match heated basin");
+            helper.assertTrue(basin.inputTank.getPrimaryHandler().getFluidAmount() == 1000,
+                    "matching must not consume water");
+            helper.assertTrue(BasinRecipe.apply(basin, rawHeated), "basin must execute raw water heated purification");
+            var rawOut = basin.getTanks().getSecond().getPrimaryHandler().getFluid();
+            helper.assertTrue(basin.inputTank.isEmpty() && rawOut.getAmount() == 1000
+                            && FluidPurityHelper.hasPurity(rawOut) && FluidPurityHelper.getPurity(rawOut) == 3,
+                    "raw heated output must be 1000mB purified water: " + rawOut);
+            var extractedRaw = basin.getTanks().getSecond().getCapability().drain(1000, FluidAction.EXECUTE);
+            helper.assertTrue(extractedRaw.getAmount() == 1000 && FluidPurityHelper.getPurity(extractedRaw) == 3
                             && basin.getTanks().getSecond().isEmpty(),
-                    "fluid extraction must retain the produced purity and consume the stored output");
+                    "fluid extraction must retain Purity=3 and consume the stored output");
+
+            helper.assertTrue(basin.inputTank.getCapability().fill(water(2, 1000), FluidAction.EXECUTE) == 1000,
+                    "basin must accept 1000mB spring water (Purity=2)");
+            helper.assertTrue(BasinRecipe.match(basin, springHeated), "spring heated recipe must match heated basin");
+            helper.assertTrue(BasinRecipe.apply(basin, springHeated), "basin must execute spring water heated purification");
+            var springOut = basin.getTanks().getSecond().getPrimaryHandler().getFluid();
+            helper.assertTrue(basin.inputTank.isEmpty() && springOut.getAmount() == 1000
+                            && FluidPurityHelper.hasPurity(springOut) && FluidPurityHelper.getPurity(springOut) == 3,
+                    "spring heated output must be 1000mB purified water: " + springOut);
+            var extractedSpring = basin.getTanks().getSecond().getCapability().drain(1000, FluidAction.EXECUTE);
+            helper.assertTrue(extractedSpring.getAmount() == 1000 && FluidPurityHelper.getPurity(extractedSpring) == 3
+                            && basin.getTanks().getSecond().isEmpty(),
+                    "spring extraction must retain Purity=3 and consume the stored output");
             helper.succeed();
         });
     }
@@ -444,7 +468,7 @@ public final class BatchWaterCompatGameTests {
     private static BasinBlockEntity buildMixingRig(GameTestHelper helper, HeatLevel heat) {
         // 夹具护栏（两轮实测踩到）：模板 empty 只有 1x1，rig 摆在模板格子之外，
         // 同一格被前后批次复用时 setBlock 放"和原来同状态"的方块不会重建 BlockEntity，
-        // 上一批的输入/输出（例如 output tank 里 500mB Purity:3 的水）会原样留下，
+        // 上一批的输入/输出（例如 output tank 里 1000mB Purity:3 的水）会原样留下，
         // applyBasinRecipe 就会卡在"水已抽干、药材还没消耗"的中间态。先抹成空气强制换新 BE。
         for (BlockPos pos : new BlockPos[] { BURNER, MID, MIXER, MIXER_COG, MIXER_MOTOR }) {
             helper.setBlock(pos, Blocks.AIR.defaultBlockState());
@@ -813,6 +837,22 @@ public final class BatchWaterCompatGameTests {
         helper.useBlock(MID, creative, creativeClick.getHitVec());
         helper.assertTrue(level.getBlockState(pos).is(Blocks.WATER_CAULDRON),
                 "creative pouring must also reach the cauldron handler");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
+    public static void itemDrainRejectsDirtyPipeWaterButStillAcceptsDirtyBucket(GameTestHelper helper) {
+        helper.assertTrue(!WaterRules.acceptsDirtyPipeWater(WaterRules.ITEM_DRAIN),
+                "dirty water must not be delivered to the item drain through pipes");
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(MID);
+        var player = helper.makeMockPlayer(GameType.SURVIVAL);
+        helper.setBlock(MID, AllBlocks.ITEM_DRAIN.get());
+        player.setItemInHand(InteractionHand.MAIN_HAND, dirtyWaterBucket());
+        var event = waterClick(player, pos);
+        WaterInteractionEvents.useBlock(event);
+        helper.assertTrue(!event.isCanceled(),
+                "a dirty bucket must still reach the item drain for manual emptying");
         helper.succeed();
     }
 

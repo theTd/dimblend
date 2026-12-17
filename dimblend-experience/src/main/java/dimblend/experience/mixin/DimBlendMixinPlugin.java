@@ -45,7 +45,7 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                     case "CookeryStoveLighterMixin" -> "kaleidoscope_cookery";
                     case "LowHeatedBurnerLighterMixin" -> "createlowheated";
                     case "SprayIgnitionMixin" -> "createfirefightingadd";
-                    case "LighterItemParityMixin", "CreeperLighterMixin", "CanisterBlockIgnitionMixin", "CanisterTntRendererMixin" -> "createdieselgenerators";
+                    case "LighterItemParityMixin", "LighterAutoExtinguishMixin", "CreeperLighterMixin", "CanisterBlockIgnitionMixin", "CanisterTntRendererMixin" -> "createdieselgenerators";
                     case "LighterSkinRendererMixin" -> "createdieselgenerators";
                     default -> null;
             };
@@ -605,6 +605,26 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                     && isLoaded("kaleidoscope_contraption")
                     && isLoaded("create")
                     && classPresent("com.sshakusora.kaleidoscope_contraption.content.behaviour.interaction.FoodBiteBlockMovingInteraction");
+        }
+        if (mixinClassName.endsWith(".compat.cookery.StoveBlockMixin")) {
+            return isLoaded("kaleidoscope_cookery")
+                    && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.block.kitchen.StoveBlock");
+        }
+        if (mixinClassName.endsWith(".compat.cookery.DeepslateStoveBlockMixin")) {
+            return isLoaded("kaleidoscope_sculk")
+                    && classPresent("org.kaleidoscope_sculk.block.DeepslateStoveBlock");
+        }
+        if (mixinClassName.endsWith(".compat.cookery.TeapotBlockEntityWaterBoilingMixin")) {
+            return isLoaded("kaleidoscope_cookery")
+                    && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.blockentity.kitchen.TeapotBlockEntity");
+        }
+        if (mixinClassName.endsWith(".compat.cookery.CookeryFluidUtilsPurityMixin")) {
+            return isLoaded("kaleidoscope_cookery")
+                    && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.util.FluidUtils");
+        }
+        if (mixinClassName.endsWith(".compat.cookery.TeapotItemWaterPurityMixin")) {
+            return isLoaded("kaleidoscope_cookery")
+                    && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.item.TeapotItem");
         }
         if (mixinClassName.contains(".compat.cookery.")) {
             return isLoaded("kaleidoscope_cookery");

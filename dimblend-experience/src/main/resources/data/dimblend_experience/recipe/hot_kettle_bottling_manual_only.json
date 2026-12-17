@@ -1,0 +1,22 @@
+{
+  "type": "dimblend_experience:hot_kettle_bottling",
+  "category": "misc",
+  "bottles": 3,
+  "ingredients": [
+    {
+      "item": "dimblend_experience:hot_kettle"
+    },
+    {
+      "item": "minecraft:glass_bottle"
+    },
+    {
+      "item": "minecraft:glass_bottle"
+    },
+    {
+      "item": "minecraft:glass_bottle"
+    }
+  ],
+  "result": {
+    "id": "minecraft:potion"
+  }
+}

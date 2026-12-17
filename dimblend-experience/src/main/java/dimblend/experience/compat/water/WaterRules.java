@@ -22,12 +22,13 @@ public final class WaterRules {
     public static final ResourceLocation WATER_INTAKE = ResourceLocation.parse("createfirefightingadd:water_intake");
     public static final ResourceLocation HOSE_PULLEY = ResourceLocation.parse("create:hose_pulley");
     public static final ResourceLocation VOIDIC_WELL = ResourceLocation.parse("voidscape:machine_well");
+    public static final ResourceLocation TEAPOT = ResourceLocation.parse("kaleidoscope_cookery:teapot");
 
     private static final ResourceLocation HIGH_PRESSURE_PUMP = ResourceLocation.parse("createfirefightingadd:high_pressure_pump");
     private static final ResourceLocation CENTRIFUGAL_PUMP = ResourceLocation.parse("fluid:centrifugal_pump");
+    // Teapot intentionally omitted: accepts dirty water (Purity=0) to boil into Muddy Hot Kettle.
     private static final Set<ResourceLocation> DIRECT_FLUID_INTERACTIONS = Set.of(
             ResourceLocation.parse("kaleidoscope_cookery:stockpot"),
-            ResourceLocation.parse("kaleidoscope_cookery:teapot"),
             ResourceLocation.parse("kaleidoscope_tavern:barrel"),
             ResourceLocation.parse("fluid:copper_sink"),
             ResourceLocation.parse("fluid:copper_tap"),
@@ -48,7 +49,7 @@ public final class WaterRules {
     public static final int FILTER_SPEED = 10;
 
     public static boolean acceptsDirtyPipeWater(ResourceLocation block) {
-        return ITEM_DRAIN.equals(block) || COPPER_TANK.equals(block)
+        return COPPER_TANK.equals(block)
                 || CREATIVE_TANK.equals(block) || FILTER_FRAME.equals(block)
                 || FLUID_VESSEL.equals(block) || CREATIVE_FLUID_VESSEL.equals(block)
                 || FIRE_HOSE.equals(block) || CONE_NOZZLE.equals(block)
@@ -76,6 +77,10 @@ public final class WaterRules {
     public static boolean blocksDirtyPipeFlow(ResourceLocation block) {
         return HIGH_PRESSURE_PUMP.equals(block)
                 || CENTRIFUGAL_PUMP.equals(block);
+    }
+
+    public static boolean acceptsDirtyDirectWater(ResourceLocation block) {
+        return ITEM_DRAIN.equals(block) || FILTER_FRAME.equals(block) || TEAPOT.equals(block);
     }
 
     static boolean hasDirectFluidInteraction(ResourceLocation block) {

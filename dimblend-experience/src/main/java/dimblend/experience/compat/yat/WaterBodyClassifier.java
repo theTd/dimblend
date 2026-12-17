@@ -1,6 +1,5 @@
 package dimblend.experience.compat.yat;
 
-import java.util.BitSet;
 import java.util.stream.IntStream;
 
 /** One scan per center chunk. Coordinates are relative to its NW corner, Y is absolute. */
@@ -16,78 +15,31 @@ final class WaterBodyClassifier {
     private final Grid grid;
     private final int mountains;
     private final int caves;
-    private final int minY;
-    private final BitSet visited = new BitSet();
     private final IntStream.Builder springs = IntStream.builder();
-    private final int[] xs = new int[4], ys = new int[4], zs = new int[4];
 
-    WaterBodyClassifier(Grid grid, int mountains, int caves, int minY) {
+    WaterBodyClassifier(Grid grid, int mountains, int caves) {
         this.grid = grid;
         this.mountains = mountains;
         this.caves = caves;
-        this.minY = minY;
     }
 
     boolean filtered(int y) {
         return FlowingWaterPurityRules.sourcePurityAtY(y, mountains, caves) == 1;
     }
 
-    private static boolean center(int x, int z) {
-        return ((x | z) & ~15) == 0;
-    }
-
-    private int index(int x, int y, int z) {
-        return ((y - minY) << 8) | (z << 4) | x;
-    }
-
-    /** Seed only from center source blocks. A previously completed adjacent body must be large
-     * (a small one would already have visited this seed). Never flood beyond the fourth cell. */
+    /**
+     * 2026-12-17：自然泉水只认严格 1x1x1 的孤立水源。
+     *
+     * <p>六个面邻格必须全是 {@code 0}（非水源且边界可读）：任一邻格是水源（{@code 1}，
+     * 含竖直方向与未过滤高度带的源水）或未知边界（{@code -1}，邻区块读不到）都不算泉水。
+     * 判定只依赖这 6 个邻格，所以不需要 BFS / visited：中心区块每个过滤带源格独立判定。</p>
+     */
     void visit(int x, int y, int z) {
-        int seed = index(x, y, z);
-        if (!filtered(y) || visited.get(seed)) return;
-        // Scan order is Y/Z/X. Extend a known large body without starting another search.
-        if ((x > 0 && visited.get(seed - 1)) || (z > 0 && visited.get(seed - 16))
-                || (y > minY && visited.get(seed - 256))) {
-            visited.set(seed);
-            return;
+        if (!filtered(y)) return;
+        for (int d = 0; d < 6; d++) {
+            if (grid.read(x + DX[d], y + DY[d], z + DZ[d]) != 0) return;
         }
-        xs[0] = x;
-        ys[0] = y;
-        zs[0] = z;
-        int size = 1;
-        boolean small = true;
-        search:
-        for (int i = 0; i < size; i++) {
-            directions:
-            for (int d = 0; d < 6; d++) {
-                int nx = xs[i] + DX[d], ny = ys[i] + DY[d], nz = zs[i] + DZ[d];
-                for (int j = 0; j < size; j++) {
-                    if (xs[j] == nx && ys[j] == ny && zs[j] == nz) continue directions;
-                }
-                if (center(nx, nz) && ny >= minY && visited.get(index(nx, ny, nz))) {
-                    small = false;
-                    break search;
-                }
-                int cell = grid.read(nx, ny, nz);
-                if (cell == 0) continue;
-                if (cell < 0) {
-                    small = false;
-                    break search;
-                }
-                xs[size] = nx;
-                ys[size] = ny;
-                zs[size++] = nz;
-                if (size == 4) {
-                    small = false;
-                    break search;
-                }
-            }
-        }
-        for (int i = 0; i < size; i++) {
-            if (!center(xs[i], zs[i])) continue;
-            visited.set(index(xs[i], ys[i], zs[i]));
-            if (small && filtered(ys[i])) springs.add(WaterSourceOverrides.key(xs[i], ys[i], zs[i]));
-        }
+        springs.add(WaterSourceOverrides.key(x, y, z));
     }
 
     WaterSourceOverrides finish() {

@@ -1,6 +1,8 @@
 package dimblend.spyglass;
 
 import com.mojang.logging.LogUtils;
+import dimblend.api.SpyglassMapMarks;
+import dimblend.spyglass.server.SpyglassMeasuredStructuresData;
 import dimblend.spyglass.server.SpyglassServerSettings;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
@@ -22,5 +24,8 @@ public final class DimBlendSpyglass {
         modEventBus.addListener(SpyglassServerSettings::onUnloading);
         // The client-side snapshot handler install and the client GUI layers register themselves
         // through @EventBusSubscriber; there is no client config and no client setup call any more.
+        // Magic maps pull spyglass-measured structures through this server-only provider.
+        SpyglassMapMarks.install((level, minX, maxX, minZ, maxZ) ->
+                SpyglassMeasuredStructuresData.get(level).queryMarkers(minX, maxX, minZ, maxZ));
     }
 }

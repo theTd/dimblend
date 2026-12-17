@@ -1,0 +1,36 @@
+{
+  "parent": "dimblend_experience:guide/power/root",
+  "display": {
+    "icon": {
+      "id": "create:white_sail"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.power.windmill_bearing.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.power.windmill_bearing.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "has_item": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "create:windmill_bearing"
+          }
+        ]
+      }
+    }
+  },
+  "requirements": [
+    [
+      "has_item"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

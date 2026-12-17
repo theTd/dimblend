@@ -108,6 +108,9 @@ public final class DimBlendClient {
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(CameraTooltips::onItemTooltip));
         // Batch 1212：壁炉位于列车上时的整车调温说明（纯注册名判定，Cold Sweat 缺席时永不命中）
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(HearthTooltips::onItemTooltip));
+        // 森罗厨房：五个炉灶的燃料提示与茶壶的烧水/净水两行说明（纯注册名判定，缺席时永不命中）
+        event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(
+                dimblend.experience.client.cookery.CookeryItemTooltips::onItemTooltip));
         // R5：消防抽水机的虚空超频三行说明（纯注册名判定，Fire Fighting Add 缺席时永不命中）
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(
                 dimblend.experience.client.compat.firefighting.WaterIntakeTooltips::onItemTooltip));
@@ -228,6 +231,8 @@ public final class DimBlendClient {
         // Create Sabers 命中挥砍声（q4_hit_sfx = NEW）：独立内置包钉在 TOP，
         // 只重写 swing1/2/3，点火/收刀（saber_on/saber_off）保持 create_sabers 原样。
         dimblend.experience.client.compat.createsabers.SaberSfxResourcePack.onAddPackFinders(event);
+        // 五个森罗炉灶的焖烧态 blockstate 覆盖：钉在 TOP，独立于 mod 加载顺序压过上游 jar。
+        dimblend.experience.compat.cookery.StoveSmolderingResourcePack.onAddPackFinders(event);
     }
 
     @SubscribeEvent

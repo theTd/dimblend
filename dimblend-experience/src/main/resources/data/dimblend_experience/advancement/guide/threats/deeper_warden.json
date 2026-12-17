@@ -1,0 +1,29 @@
+{
+  "parent": "dimblend_experience:guide/threats/root",
+  "display": {
+    "icon": {
+      "id": "deeperdarker:heart_of_the_deep"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.threats.deeper_warden.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.threats.deeper_warden.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "impossible": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "impossible"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

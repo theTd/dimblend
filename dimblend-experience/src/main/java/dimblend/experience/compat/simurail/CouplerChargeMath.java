@@ -15,6 +15,10 @@ package dimblend.experience.compat.simurail;
  *
  * <p>2026-11-25：扳手充能取消「只在地面区域」限制，改为<b>速度门槛</b>——
  * 编组速度达到 {@link #UNCOUPLE_MAX_SPEED}（1 m/s）时不允许临时断钩。</p>
+ *
+ * <p>2026-12-17：<b>仅奖励车厢 / 龙巢车厢本体车钩免限速</b>——只有车钩自身所在 sub-level 是
+ * 奖励车厢或龙巢车厢时，该只车钩的扳手右键断钩才不受速度门槛约束（玩家列车一侧与它连挂的
+ * 车钩不免限速，见 {@link #isSpeedLimitExempt}）。普通车钩仍按 1 m/s 门槛。</p>
  */
 public final class CouplerChargeMath {
 
@@ -27,15 +31,40 @@ public final class CouplerChargeMath {
     /** 充能态在 BE NBT 里的键（落盘与更新包共用同一个 write/read）。 */
     public static final String TAG_WRENCH_CHARGED = "DimBlendWrenchCharged";
 
+    /** 免限速位在 BE NBT 里的键（与 {@link #TAG_WRENCH_CHARGED} 同一条 clientPacket 同步路径）。 */
+    public static final String TAG_SPEED_LIMIT_EXEMPT = "DimBlendCouplerSpeedExempt";
+
     /**
-     * 扳手这一次右键是否生效。
+     * 扳手这一次右键是否生效（普通车钩口径：不免限速）。
      *
      * @param currentlyCharged 当前是否已在充能态（取消充能不受速度限制）
      * @param speed            车钩所在编组的速度绝对值（m/s，未组装为 0）
      * @return true = 允许切换；false = 静默失败
      */
     public static boolean allowsWrenchToggle(boolean currentlyCharged, double speed) {
-        return currentlyCharged || speed < UNCOUPLE_MAX_SPEED;
+        return allowsWrenchToggle(currentlyCharged, speed, false);
+    }
+
+    /**
+     * 扳手这一次右键是否生效。
+     *
+     * @param currentlyCharged 当前是否已在充能态（取消充能不受速度限制）
+     * @param speed            车钩所在编组的速度绝对值（m/s，未组装为 0）
+     * @param speedLimitExempt 该车钩本身是否免限速（所在 sub-level 是奖励车厢或龙巢车厢）
+     * @return true = 允许切换；false = 静默失败
+     */
+    public static boolean allowsWrenchToggle(boolean currentlyCharged, double speed, boolean speedLimitExempt) {
+        return currentlyCharged || speedLimitExempt || speed < UNCOUPLE_MAX_SPEED;
+    }
+
+    /**
+     * 免限速口径：<b>仅车钩自身</b>所在 sub-level 是奖励车厢或龙巢车厢时豁免；连挂伙伴
+     * 一侧是不是奖励/龙巢车厢不影响本车钩（玩家列车一侧的车钩不免限速）。
+     *
+     * <p>单独收成一个纯函数，便于口径修订时只改这一处、单测直接钉死。</p>
+     */
+    public static boolean isSpeedLimitExempt(boolean selfIsSpecialCar, boolean partnerIsSpecialCar) {
+        return selfIsSpecialCar;
     }
 
     /**

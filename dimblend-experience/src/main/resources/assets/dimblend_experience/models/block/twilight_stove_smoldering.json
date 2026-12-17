@@ -1,0 +1,12 @@
+{
+  "parent": "minecraft:block/cube",
+  "textures": {
+    "down": "kaleidoscope_twilight:block/twilight_stove_top",
+    "east": "kaleidoscope_twilight:block/twilight_stove_side",
+    "north": "dimblend_experience:block/stove_smoldering/twilight_stove_front",
+    "particle": "kaleidoscope_twilight:block/twilight_stove_side",
+    "south": "kaleidoscope_twilight:block/twilight_stove_side",
+    "up": "dimblend_experience:block/stove_smoldering/twilight_stove_top",
+    "west": "kaleidoscope_twilight:block/twilight_stove_side"
+  }
+}

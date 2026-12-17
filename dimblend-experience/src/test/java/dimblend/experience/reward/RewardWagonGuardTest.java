@@ -42,6 +42,28 @@ class RewardWagonGuardTest {
         assertEquals(Verdict.DENY_COUPLER,
                 RewardWagonGuard.mayRemove(true, Brick.COUPLER, Source.PLAYER, false));
         assertEquals(Verdict.DENY_COUPLER, RewardWagonGuard.mayInteract(true, Brick.COUPLER, false));
+        assertEquals(Verdict.DENY_COUPLER, RewardWagonGuard.mayInteract(true, Brick.COUPLER, false, false));
+    }
+
+    /**
+     * 2026-12-17：生存持 Create 扳手右键奖励车厢自动车钩放行（断钩不再被守卫整体拦死），
+     * 与 SimurailSurvivalInteraction 的 holdingCreateWrench 同口径；非扳手交互与拆结构仍拦。
+     */
+    @Test
+    void survivalCreateWrenchMayInteractWithRewardWagonCouplerOnly() {
+        assertEquals(Verdict.ALLOW, RewardWagonGuard.mayInteract(true, Brick.COUPLER, false, true));
+        // 创造性已豁免，扳手与否不影响。
+        assertEquals(Verdict.ALLOW, RewardWagonGuard.mayInteract(true, Brick.COUPLER, true, false));
+        assertEquals(Verdict.ALLOW, RewardWagonGuard.mayInteract(true, Brick.COUPLER, true, true));
+        // 扳手不是万能钥匙：生存持扳手仍不能碰伪装结构/转向架。
+        assertEquals(Verdict.DENY_STRUCTURE, RewardWagonGuard.mayInteract(true, Brick.SLAB, false, true));
+        assertEquals(Verdict.DENY_STRUCTURE, RewardWagonGuard.mayInteract(true, Brick.BOGEY, false, true));
+        // 拆除（左键/破坏）口径不变：生存仍不能拆车钩，持不持扳手都一样。
+        assertEquals(Verdict.DENY_COUPLER,
+                RewardWagonGuard.mayRemove(true, Brick.COUPLER, Source.PLAYER, false));
+        // 车厢外不受影响。
+        assertEquals(Verdict.ALLOW, RewardWagonGuard.mayInteract(false, Brick.COUPLER, false, true));
+        assertEquals(Verdict.ALLOW, RewardWagonGuard.mayInteract(false, Brick.COUPLER, false, false));
     }
 
     @Test

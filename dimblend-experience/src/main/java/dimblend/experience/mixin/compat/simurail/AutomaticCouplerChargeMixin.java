@@ -16,7 +16,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * E10/E11 自动车钩的扳手充能状态与类型锁定。
+ * E10/E11 自动车钩的扳手充能状态、免限速同步位与类型锁定。
  *
  * <ul>
  * <li><b>状态字段</b>：{@code @Unique} 布尔值，随 BE NBT 落盘并随更新包同步客户端。
@@ -32,6 +32,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * {@code cycleType} 拦，旧存档里已存成 SHIBATA 的车钩读档后仍是 SHIBATA。</li>
  * <li><b>自动取消充能</b>：服务端 {@code lazyTick} RETURN 调
  * {@link CouplerCharge#reconcile}。</li>
+ * <li><b>免限速位</b>（2026-12-17）：{@code @Unique private boolean dimblend$speedLimitExempt}
+ * 随 {@code write}/{@code read} 用 {@code DimBlendCouplerSpeedExempt} 落盘并同步；服务端在
+ * {@code lazyTick} 时经 {@link CouplerCharge#refreshSpeedLimitExempt} 按车钩自身所在
+ * sub-level 重算（仅奖励/龙巢车厢本体车钩免限速），客户端预测与 {@code toggleCharge} 的
+ * 服务端重算不会脱节。</li>
  * </ul>
  *
  * <p>mixin 包外不引用本类，状态一律经 {@link CouplerChargeAccess}。</p>
@@ -42,14 +47,27 @@ public abstract class AutomaticCouplerChargeMixin implements CouplerChargeAccess
     @Unique
     private boolean dimblend$wrenchCharged;
 
+    @Unique
+    private boolean dimblend$speedLimitExempt;
+
     @Override
     public boolean dimblend$wrenchCharged() {
-        return dimblend$wrenchCharged;
+        return this.dimblend$wrenchCharged;
     }
 
     @Override
     public void dimblend$setWrenchCharged(boolean charged) {
         this.dimblend$wrenchCharged = charged;
+    }
+
+    @Override
+    public boolean dimblend$speedLimitExempt() {
+        return this.dimblend$speedLimitExempt;
+    }
+
+    @Override
+    public void dimblend$setSpeedLimitExempt(boolean exempt) {
+        this.dimblend$speedLimitExempt = exempt;
     }
 
     @Inject(method = "isPowered", at = @At("RETURN"), cancellable = true, require = 1, allow = 1)
@@ -69,6 +87,7 @@ public abstract class AutomaticCouplerChargeMixin implements CouplerChargeAccess
     private void dimblend$writeCharge(CompoundTag tag, HolderLookup.Provider registries,
             boolean clientPacket, CallbackInfo ci) {
         tag.putBoolean(CouplerChargeMath.TAG_WRENCH_CHARGED, this.dimblend$wrenchCharged);
+        tag.putBoolean(CouplerChargeMath.TAG_SPEED_LIMIT_EXEMPT, this.dimblend$speedLimitExempt);
     }
 
     @Inject(method = "read(Lnet/minecraft/nbt/CompoundTag;Lnet/minecraft/core/HolderLookup$Provider;Z)V",
@@ -78,16 +97,19 @@ public abstract class AutomaticCouplerChargeMixin implements CouplerChargeAccess
         if (tag.contains(CouplerChargeMath.TAG_WRENCH_CHARGED)) {
             this.dimblend$wrenchCharged = tag.getBoolean(CouplerChargeMath.TAG_WRENCH_CHARGED);
         }
+        // 旧存档/旧更新包缺键按不免限速处理（缺失即 false），不保留先前对象上的陈旧值。
+        this.dimblend$speedLimitExempt = tag.getBoolean(CouplerChargeMath.TAG_SPEED_LIMIT_EXEMPT);
         ((AutomaticCouplerTypeAccessor) this).dimblend$setType(SimurailCouplers.KNUCKLE);
     }
 
     @Inject(method = "lazyTick", at = @At("RETURN"), require = 1, allow = 1)
-    private void dimblend$dechargeWhenAlone(CallbackInfo ci) {
+    private void dimblend$lazyTickMaintenance(CallbackInfo ci) {
         AutomaticCouplerBlockEntity self = (AutomaticCouplerBlockEntity) (Object) this;
         Level level = self.getLevel();
         if (level == null || level.isClientSide()) {
             return;
         }
+        CouplerCharge.refreshSpeedLimitExempt(level, self, this);
         CouplerCharge.reconcile(level, self, this,
                 ((AutomaticCouplerPartnerAccessor) self).dimblend$getPartnerPos());
     }

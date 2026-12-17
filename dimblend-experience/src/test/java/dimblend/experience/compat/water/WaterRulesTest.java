@@ -28,7 +28,12 @@ class WaterRulesTest {
     @Test
     void handFilledVesselsAreRecognizedWithoutCapabilities() {
         assertTrue(WaterRules.hasDirectFluidInteraction(id("kaleidoscope_cookery:stockpot")));
-        assertTrue(WaterRules.hasDirectFluidInteraction(id("kaleidoscope_cookery:teapot")));
+        assertFalse(WaterRules.hasDirectFluidInteraction(id("kaleidoscope_cookery:teapot")),
+                "茶壶允许倒入脏水以便烧成浑浊的热水壶");
+        assertTrue(WaterRules.acceptsDirtyDirectWater(id("kaleidoscope_cookery:teapot")));
+        assertTrue(WaterRules.acceptsDirtyDirectWater(id("create:item_drain")));
+        assertTrue(WaterRules.acceptsDirtyDirectWater(id("yet_another_thirst:filter_frame")));
+        assertFalse(WaterRules.acceptsDirtyDirectWater(id("kaleidoscope_cookery:stockpot")));
         assertTrue(WaterRules.hasDirectFluidInteraction(id("kaleidoscope_tavern:barrel")));
         assertTrue(WaterRules.hasDirectFluidInteraction(id("fluid:copper_sink")));
         assertTrue(WaterRules.hasDirectFluidInteraction(id("fluid:copper_tap")));
@@ -39,14 +44,16 @@ class WaterRulesTest {
 
     @Test
     void dirtyWaterDestinationsAreExactRegistryIds() {
-        for (String allowed : new String[]{"create:item_drain", "create:fluid_tank",
+        for (String allowed : new String[]{"create:fluid_tank",
                 "create:creative_fluid_tank", "yet_another_thirst:filter_frame",
                 "create_connected:fluid_vessel", "create_connected:creative_fluid_vessel",
                 "createfirefightingadd:fire_hose", "createfirefightingadd:cone_nozzle",
                 "createfirefightingadd:flat_nozzle", "createfirefightingadd:fire_hydrant_cabinet"}) {
             assertTrue(WaterRules.acceptsDirtyPipeWater(id(allowed)), allowed);
         }
-        for (String denied : new String[]{"enderstorage:ender_tank",
+        assertFalse(WaterRules.acceptsDirtyPipeWater(id("create:item_drain")),
+                "分液池仍可用水桶装入脏水，但不再接受管路供给的脏水");
+        for (String denied : new String[]{"create:item_drain", "enderstorage:ender_tank",
                 "createpropulsion:platinum_fluid_tank", "fluid:copper_sink",
                 "create_dragons_plus:fragile_fluid_tank", "create_dragons_plus:fluid_hatch", "minecraft:cauldron",
                 "create:hose_pulley", "createfirefightingadd:water_intake",

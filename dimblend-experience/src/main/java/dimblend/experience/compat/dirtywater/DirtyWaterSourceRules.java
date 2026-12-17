@@ -9,14 +9,22 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 
 /**
- * 从世界取水的脏水判定（森罗物语水壶 {@code TeapotItem#use} 用）。
+ * 世界水源纯度读取与脏水判定。
  *
- * <p>水壶从世界水源装水时没有 ItemStack 纯度可读，纯度只能从方块位置推：YAT 对开阔水面
- * 按高度带与流动状态给纯度（平原/洞穴常态 0 = 脏，高山 1，流动水 +1），所以这里读
- * {@code WaterPurity.getBlockPurity} 而不是一律拒收。判定放在 {@code pickupBlock} 之前——
- * 取水会真的把水源变成空气，事后再拒就把水弄没了。</p>
+ * <p>森罗物语茶壶（{@code kaleidoscope_cookery:teapot}）现在允许直接从世界水源盛取脏水
+ * （{@code Purity = 0}）再烧成浑浊的热水壶，因此不再借 {@link #isDirtyWaterInReach} 拦截茶壶盛水，
+ * 而是通过 {@link #readWorldWaterPurity} 读取该格水源的真实纯度并随壶保存。</p>
  */
 public final class DirtyWaterSourceRules {
+
+    /** 读取指定格世界水源的 YAT 纯度（0..3）；YAT 缺席时回退 0。 */
+    public static int readWorldWaterPurity(Level level, BlockPos pos) {
+        if (level == null || pos == null || !DirtyWaterCompat.purityAvailable()) {
+            return 0;
+        }
+        int purity = DirtyWaterPurity.blockPurity(level, pos);
+        return Math.max(0, Math.min(3, purity));
+    }
 
     /** 玩家视线内（方块交互距离）的取水目标是否是脏水水源。 */
     public static boolean isDirtyWaterInReach(Level level, Player player) {

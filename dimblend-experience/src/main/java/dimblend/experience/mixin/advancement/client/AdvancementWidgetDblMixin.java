@@ -1,6 +1,7 @@
 package dimblend.experience.mixin.advancement.client;
 
 import dimblend.experience.advancement.DblAdvancements;
+import dimblend.experience.advancement.GuideAdvancements;
 import java.util.List;
 import net.minecraft.advancements.AdvancementNode;
 import net.minecraft.client.gui.GuiGraphics;
@@ -41,7 +42,7 @@ public abstract class AdvancementWidgetDblMixin {
             allow = 1
     )
     private void dimblend$hideConnectivity(GuiGraphics graphics, int x, int y, boolean shadow, CallbackInfo ci) {
-        if (DblAdvancements.isInTab(this.advancementNode)) {
+        if (GuideAdvancements.isCustomTab(this.advancementNode)) {
             ci.cancel();
         }
     }
@@ -54,7 +55,7 @@ public abstract class AdvancementWidgetDblMixin {
             allow = 1
     )
     private void dimblend$hideRootIcon(GuiGraphics graphics, int x, int y, CallbackInfo ci) {
-        if (DblAdvancements.isRoot(this.advancementNode)) {
+        if (DblAdvancements.isRoot(this.advancementNode) || GuideAdvancements.isGuideRoot(this.advancementNode)) {
             for (AdvancementWidget child : this.children) {
                 child.draw(graphics, x, y);
             }
@@ -70,7 +71,7 @@ public abstract class AdvancementWidgetDblMixin {
             allow = 1
     )
     private void dimblend$hideRootHover(int mouseX, int mouseY, int x, int y, CallbackInfoReturnable<Boolean> cir) {
-        if (DblAdvancements.isRoot(this.advancementNode)) {
+        if (DblAdvancements.isRoot(this.advancementNode) || GuideAdvancements.isGuideRoot(this.advancementNode)) {
             cir.setReturnValue(false);
         }
     }

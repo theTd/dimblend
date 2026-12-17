@@ -1,0 +1,29 @@
+{
+  "parent": "dimblend_experience:guide/power/root",
+  "display": {
+    "icon": {
+      "id": "createdieselgenerators:oil_scanner"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.power.oil_scanner.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.power.oil_scanner.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "impossible": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "impossible"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

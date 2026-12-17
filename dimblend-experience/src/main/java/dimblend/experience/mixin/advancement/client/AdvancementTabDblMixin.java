@@ -3,6 +3,7 @@ package dimblend.experience.mixin.advancement.client;
 import dimblend.experience.advancement.DblAdvancements;
 import dimblend.experience.advancement.DblClientScatter;
 import dimblend.experience.advancement.DblScatterLayout;
+import dimblend.experience.advancement.GuideAdvancements;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 import net.minecraft.advancements.AdvancementNode;
@@ -76,11 +77,17 @@ public abstract class AdvancementTabDblMixin {
                                                  AdvancementNode root, CallbackInfoReturnable<AdvancementTab> cir) {
         if (DblAdvancements.isRoot(root)) {
             DblClientScatter.centerRoot(root);
+        } else if (GuideAdvancements.isGuideRoot(root)) {
+            GuideAdvancements.centerRoot(root);
         }
     }
 
     @Inject(method = "addAdvancement", at = @At("HEAD"), require = 1, allow = 1)
     private void dimblend$positionChild(AdvancementNode node, CallbackInfo ci) {
+        if (GuideAdvancements.isGuideRoot(this.rootNode)) {
+            GuideAdvancements.placeNode(node);
+            return;
+        }
         if (!DblAdvancements.isRoot(this.rootNode)) {
             return;
         }

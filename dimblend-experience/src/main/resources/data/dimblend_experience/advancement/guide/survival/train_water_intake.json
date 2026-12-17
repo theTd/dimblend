@@ -1,0 +1,36 @@
+{
+  "parent": "dimblend_experience:guide/survival/root",
+  "display": {
+    "icon": {
+      "id": "createfirefightingadd:water_intake"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.survival.train_water_intake.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.survival.train_water_intake.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "has_item": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "createfirefightingadd:water_intake"
+          }
+        ]
+      }
+    }
+  },
+  "requirements": [
+    [
+      "has_item"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

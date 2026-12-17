@@ -1,0 +1,64 @@
+{
+  "variants": {
+    "facing=east,lit=false,smoldering=false": {
+      "model": "kaleidoscope_nether:block/nether_stove",
+      "y": 90
+    },
+    "facing=east,lit=false,smoldering=true": {
+      "model": "dimblend_experience:block/nether_stove_smoldering",
+      "y": 90
+    },
+    "facing=east,lit=true,smoldering=false": {
+      "model": "kaleidoscope_nether:block/nether_stove_lit",
+      "y": 90
+    },
+    "facing=east,lit=true,smoldering=true": {
+      "model": "kaleidoscope_nether:block/nether_stove_lit",
+      "y": 90
+    },
+    "facing=north,lit=false,smoldering=false": {
+      "model": "kaleidoscope_nether:block/nether_stove"
+    },
+    "facing=north,lit=false,smoldering=true": {
+      "model": "dimblend_experience:block/nether_stove_smoldering"
+    },
+    "facing=north,lit=true,smoldering=false": {
+      "model": "kaleidoscope_nether:block/nether_stove_lit"
+    },
+    "facing=north,lit=true,smoldering=true": {
+      "model": "kaleidoscope_nether:block/nether_stove_lit"
+    },
+    "facing=south,lit=false,smoldering=false": {
+      "model": "kaleidoscope_nether:block/nether_stove",
+      "y": 180
+    },
+    "facing=south,lit=false,smoldering=true": {
+      "model": "dimblend_experience:block/nether_stove_smoldering",
+      "y": 180
+    },
+    "facing=south,lit=true,smoldering=false": {
+      "model": "kaleidoscope_nether:block/nether_stove_lit",
+      "y": 180
+    },
+    "facing=south,lit=true,smoldering=true": {
+      "model": "kaleidoscope_nether:block/nether_stove_lit",
+      "y": 180
+    },
+    "facing=west,lit=false,smoldering=false": {
+      "model": "kaleidoscope_nether:block/nether_stove",
+      "y": 270
+    },
+    "facing=west,lit=false,smoldering=true": {
+      "model": "dimblend_experience:block/nether_stove_smoldering",
+      "y": 270
+    },
+    "facing=west,lit=true,smoldering=false": {
+      "model": "kaleidoscope_nether:block/nether_stove_lit",
+      "y": 270
+    },
+    "facing=west,lit=true,smoldering=true": {
+      "model": "kaleidoscope_nether:block/nether_stove_lit",
+      "y": 270
+    }
+  }
+}

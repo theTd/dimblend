@@ -96,13 +96,16 @@ public final class RewardWagonEvents {
         // pullable, or the wagon could never be started.
         if (brickOf(level, event.getPos()) == RewardWagonGuard.Brick.MOTOR
                 && insideWagon(level, event.getPos())
-                && event.getItemStack().is(com.simibubi.create.AllItems.WRENCH)
+                && isCreateWrench(event.getItemStack())
                 && RewardWagonGuard.denies(RewardWagonGuard.mayAdjustMotorSpeed(true))) {
             event.setCanceled(true);
             event.setCancellationResult(InteractionResult.FAIL);
             return;
         }
-        if (RewardWagonGuard.denies(verdict(level, event.getPos(), false, true, creative(event.getEntity())))) {
+        // 2026-12-17: 生存持 Create 扳手右键自动车钩放行（与 SimurailSurvivalInteraction 的
+        // holdingCreateWrench 同口径），让奖励车厢车钩能走 CouplerCharge 的断钩路径；其余交互不变。
+        if (RewardWagonGuard.denies(verdict(level, event.getPos(), false, true, creative(event.getEntity()),
+                isCreateWrench(event.getItemStack())))) {
             event.setCanceled(true);
             event.setCancellationResult(InteractionResult.FAIL);
         }
@@ -139,6 +142,11 @@ public final class RewardWagonEvents {
      */
     private static RewardWagonGuard.Verdict verdict(ServerLevel level, BlockPos pos, boolean removing,
             boolean interacting, boolean creative) {
+        return verdict(level, pos, removing, interacting, creative, false);
+    }
+
+    private static RewardWagonGuard.Verdict verdict(ServerLevel level, BlockPos pos, boolean removing,
+            boolean interacting, boolean creative, boolean holdingCreateWrench) {
         if (!insideWagon(level, pos)) {
             return RewardWagonGuard.Verdict.ALLOW;
         }
@@ -147,9 +155,14 @@ public final class RewardWagonEvents {
             return RewardWagonGuard.mayRemove(true, brick, RewardWagonGuard.Source.PLAYER, creative);
         }
         if (interacting) {
-            return RewardWagonGuard.mayInteract(true, brick, creative);
+            return RewardWagonGuard.mayInteract(true, brick, creative, holdingCreateWrench);
         }
         return RewardWagonGuard.Verdict.ALLOW;
+    }
+
+    /** Same detection as {@code SimurailBlockGuard}: only {@code create:wrench}, not the wrench tag. */
+    private static boolean isCreateWrench(net.minecraft.world.item.ItemStack stack) {
+        return !stack.isEmpty() && stack.is(com.simibubi.create.AllItems.WRENCH);
     }
 
     /** True when this actor is a creative player; anything else counts as survival. */

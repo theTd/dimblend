@@ -1,5 +1,6 @@
 package dimblend.experience.compat.simurail;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -88,5 +89,52 @@ class CouplerChargeMathTest {
     @Test
     void speedGateIsTheOneMetrePerSecondTheUserAskedFor() {
         assertTrue(CouplerChargeMath.UNCOUPLE_MAX_SPEED == 1.0D);
+    }
+
+    // ---- 2026-12-17：奖励车厢 / 龙巢车厢所在连挂对免限速 ----
+
+    /** 未充能 + 高速，但所在连挂对是奖励/龙巢车厢：免限速，允许断钩。 */
+    @Test
+    void exemptPairMayUncoupleAtAnySpeed() {
+        assertTrue(CouplerChargeMath.allowsWrenchToggle(false, 0.999999D, true));
+        assertTrue(CouplerChargeMath.allowsWrenchToggle(false, 1.0D, true));
+        assertTrue(CouplerChargeMath.allowsWrenchToggle(false, 12.5D, true));
+        assertTrue(CouplerChargeMath.allowsWrenchToggle(false, 300.0D, true));
+    }
+
+    /** 非豁免时仍按 1 m/s 开区间门槛；已充能取消照样忽略速度。 */
+    @Test
+    void nonExemptPairKeepsTheSpeedGate() {
+        assertTrue(CouplerChargeMath.allowsWrenchToggle(false, 0.5D, false));
+        assertFalse(CouplerChargeMath.allowsWrenchToggle(false, 1.0D, false));
+        assertFalse(CouplerChargeMath.allowsWrenchToggle(false, 3.2D, false));
+        assertTrue(CouplerChargeMath.allowsWrenchToggle(true, 12.5D, false));
+    }
+
+    /** 默认两参重载 = 不免限速（普通车钩口径不变）。 */
+    @Test
+    void twoArgOverloadDelegatesToNonExempt() {
+        for (boolean charged : new boolean[] {true, false}) {
+            for (double speed : new double[] {0.0D, 0.999D, 1.0D, 10.0D}) {
+                assertEquals(CouplerChargeMath.allowsWrenchToggle(charged, speed, false),
+                        CouplerChargeMath.allowsWrenchToggle(charged, speed));
+            }
+        }
+    }
+
+    /** 免限速口径：仅奖励/龙巢车厢本体车钩豁免，伙伴一侧是特殊车厢不豁免本车钩。 */
+    @Test
+    void onlyTheSpecialCarOwnCouplerIsExempt() {
+        assertFalse(CouplerChargeMath.isSpeedLimitExempt(false, false));
+        assertTrue(CouplerChargeMath.isSpeedLimitExempt(true, false));
+        assertFalse(CouplerChargeMath.isSpeedLimitExempt(false, true));
+        assertTrue(CouplerChargeMath.isSpeedLimitExempt(true, true));
+    }
+
+    /** NBT 键是同步/落盘契约，改名必须有新口径。 */
+    @Test
+    void exemptionTagKeyIsPinned() {
+        assertEquals("DimBlendCouplerSpeedExempt", CouplerChargeMath.TAG_SPEED_LIMIT_EXEMPT);
+        assertEquals("DimBlendWrenchCharged", CouplerChargeMath.TAG_WRENCH_CHARGED);
     }
 }

@@ -1029,6 +1029,12 @@ public final class SpyglassServerService {
                     List<StructureOutline> structures = limited.structures();
                     SpyglassSnapshotPayload.sendTo(player, request.sequence(), structures);
                     this.marks.recordDelivery(player.getUUID(), request.dimension(), structures);
+                    try {
+                        SpyglassMeasuredStructuresData.get(level).record(structures);
+                    } catch (RuntimeException exception) {
+                        DimBlendSpyglass.LOGGER.warn(
+                                "Failed to persist measured spyglass structures for magic maps", exception);
+                    }
                     delivered = structures.size();
                 }
                 reportReadErrors(request, outcome.readErrors());

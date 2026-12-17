@@ -194,6 +194,8 @@
   "tag.item.c.storage_blocks.platinum": "Platinum Storage Blocks",
   "tag.item.c.storage_blocks.raw_platinum": "Raw Platinum Storage Blocks",
   "tooltip.tf_dnv.miner_helmet": "Places a free torch when you crouch",
-  "yet_another_thirst.purity.acceptable": "Sterilized",
-  "yet_another_thirst.purity.slightly_dirty": "Filtered"
+  "yet_another_thirst.purity.acceptable": "Spring",
+  "yet_another_thirst.purity.dirty": "Dirty",
+  "yet_another_thirst.purity.purified": "Purified",
+  "yet_another_thirst.purity.slightly_dirty": "Raw"
 }

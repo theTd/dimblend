@@ -51,5 +51,12 @@ public abstract class AdvancementsScreenDefaultTabMixin {
                 return;
             }
         }
+        // 回退：指南根缺失时仍默认打开旧 DBL 页签。
+        for (AdvancementHolder holder : tabs.keySet()) {
+            if (AdvancementTabOrdering.DBL_TAB.equals(holder.id())) {
+                advancements.setSelectedTab(holder, false);
+                return;
+            }
+        }
     }
 }

@@ -74,33 +74,56 @@ public final class WaterSourcePurityGameTests {
     }
 
     @GameTest(template = "empty", templateNamespace = "dimblend_experience", batch = "batch_1207")
-    public static void borderPoolReadsNeighborsOnPromotion(GameTestHelper helper) {
+    public static void borderSpringRequiresStrictIsolationOnPromotion(GameTestHelper helper) {
         var level = helper.getLevel();
         var here = level.getChunkAt(helper.absolutePos(CENTER)).getPos();
         var east = new ChunkPos(here.x + 1, here.z);
-        var a = here.getBlockAt(14, 120, 8);
-        var b = here.getBlockAt(15, 120, 8);
-        var c = east.getBlockAt(0, 120, 8);
-        var d = east.getBlockAt(1, 120, 8);
+        var inner = here.getBlockAt(14, 120, 8);
+        var edge = here.getBlockAt(15, 120, 8);
+        var neighbor = east.getBlockAt(0, 120, 8);
+        var below = here.getBlockAt(6, 120, 6);
+        var above = here.getBlockAt(6, 121, 6);
+        var pool = new BlockPos[] {here.getBlockAt(3, 120, 3), here.getBlockAt(4, 120, 3),
+                here.getBlockAt(5, 120, 3)};
 
-        var grouped = proto(level, here, a, b);
-        classify(level, grouped, proto(level, east, c), true);
-        var promoted = new LevelChunk(level, grouped, null);
+        // 1) 过滤高度带内 1x1x1 孤立源（贴边但邻区块可读且无水）-> grade 2
+        var single = proto(level, here, edge);
+        classify(level, single, proto(level, east), true);
+        var promoted = new LevelChunk(level, single, null);
         var read = promoted.getExistingDataOrNull(WaterSourceAttachments.SOURCES.get());
         helper.assertTrue(read != null
-                        && read.get(WaterSourceOverrides.key(a.getX(), a.getY(), a.getZ())) == 2
-                        && read.get(WaterSourceOverrides.key(b.getX(), b.getY(), b.getZ())) == 2,
-                "both center cells of the three-cell pool must stay sterilized after promotion");
+                        && read.get(WaterSourceOverrides.key(edge.getX(), edge.getY(), edge.getZ())) == 2,
+                "an isolated 1x1x1 source must become a spring after promotion");
 
-        var standalone = proto(level, here, a, b);
-        classify(level, standalone, proto(level, east, c), false);
-        helper.assertTrue(standalone.getExistingDataOrNull(WaterSourceAttachments.SOURCES.get()) == null,
-                "unknown neighbour must keep the three-cell border pool filtered");
+        // 2) 邻区块不可读 -> 贴边格东邻是未知边界 -1 -> 保持基准纯度，不算泉水
+        var unknown = proto(level, here, edge);
+        classify(level, unknown, proto(level, east), false);
+        helper.assertTrue(unknown.getExistingDataOrNull(WaterSourceAttachments.SOURCES.get()) == null,
+                "unknown neighbour must keep a lone border source at grade 1");
 
-        var four = proto(level, here, a, b);
-        classify(level, four, proto(level, east, c, d), true);
-        helper.assertTrue(four.getExistingDataOrNull(WaterSourceAttachments.SOURCES.get()) == null,
-                "two border cells plus two neighbour cells is a large body and stays filtered");
+        // 3) 跨区块 2 格水平池（中心 (15) + 东邻 (0)）-> 都不算泉水
+        var cross = proto(level, here, edge);
+        classify(level, cross, proto(level, east, neighbor), true);
+        helper.assertTrue(cross.getExistingDataOrNull(WaterSourceAttachments.SOURCES.get()) == null,
+                "a two-cell pool across the chunk border must not become a spring");
+
+        // 4) 区块内 2 格水平池 -> 不算泉水
+        var horizontal = proto(level, here, inner, edge);
+        classify(level, horizontal, proto(level, east), true);
+        helper.assertTrue(horizontal.getExistingDataOrNull(WaterSourceAttachments.SOURCES.get()) == null,
+                "a two-block horizontal pool must not become a spring");
+
+        // 5) 2 格竖直池 -> 不算泉水
+        var vertical = proto(level, here, below, above);
+        classify(level, vertical, proto(level, east), true);
+        helper.assertTrue(vertical.getExistingDataOrNull(WaterSourceAttachments.SOURCES.get()) == null,
+                "a two-block vertical pool must not become a spring");
+
+        // 6) 3 格池 -> 不算泉水
+        var trio = proto(level, here, pool[0], pool[1], pool[2]);
+        classify(level, trio, proto(level, east), true);
+        helper.assertTrue(trio.getExistingDataOrNull(WaterSourceAttachments.SOURCES.get()) == null,
+                "a three-block pool must not become a spring");
         helper.succeed();
     }
 

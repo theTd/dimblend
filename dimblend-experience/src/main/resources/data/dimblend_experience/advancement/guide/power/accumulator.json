@@ -1,0 +1,36 @@
+{
+  "parent": "dimblend_experience:guide/power/root",
+  "display": {
+    "icon": {
+      "id": "createaddition:modular_accumulator"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.power.accumulator.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.power.accumulator.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "has_item": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "createaddition:modular_accumulator"
+          }
+        ]
+      }
+    }
+  },
+  "requirements": [
+    [
+      "has_item"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

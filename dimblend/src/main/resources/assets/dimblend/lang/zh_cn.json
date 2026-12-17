@@ -10,5 +10,7 @@
   "tooltip.dimblend.voidscape_germinator": "对世界施与代码层面的\"催熟\"",
   "tooltip.dimblend.voidscape_well": "\"很好的\"虚空水井",
   "tooltip.dimblend.voidscape_coop": "像鸡蛋就行 不要细想",
-  "tooltip.dimblend.voidscape_hatchery": "…………"
+  "tooltip.dimblend.voidscape_hatchery": "…………",
+  "tooltip.dimblend.magic_map.twilight_terrain": "绘制暮色区域内的地形",
+  "tooltip.dimblend.magic_map.outside_spyglass": "暮色区域外 配合望远镜 定位建筑位置"
 }

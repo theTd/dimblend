@@ -4,6 +4,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import javax.annotation.Nullable;
 
+import dimblend.experience.compat.cookery.TeapotWaterBoilingAccess;
 import dimblend.experience.compat.dirtywater.DirtyWaterCompat;
 import dimblend.experience.compat.water.WaterFluids;
 import net.minecraft.core.BlockPos;
@@ -91,7 +92,7 @@ public final class CookeryCopperTapSupport {
                 if (!shouldFillStockpot(hasLid, status)) {
                     return TapFill.NOT_APPLICABLE;
                 }
-                FluidStack drained = drainOneBucketOfWater(source);
+                FluidStack drained = drainOneBucketOfWater(source, false);
                 if (drained.isEmpty()) {
                     return TapFill.NOT_APPLICABLE;
                 }
@@ -106,12 +107,15 @@ public final class CookeryCopperTapSupport {
                 if (!shouldFillTeapot(status, emptyTeaFluidId.equals(currentFluid))) {
                     return TapFill.NOT_APPLICABLE;
                 }
-                FluidStack drained = drainOneBucketOfWater(source);
+                FluidStack drained = drainOneBucketOfWater(source, true);
                 if (drained.isEmpty()) {
                     return TapFill.NOT_APPLICABLE;
                 }
                 ResourceLocation waterKey = BuiltInRegistries.FLUID.getKey(Fluids.WATER);
                 teapotTeaFluidId.set(be, waterKey);
+                if (be instanceof TeapotWaterBoilingAccess access) {
+                    access.dimblend$setWaterPurityFromFluid(drained);
+                }
                 teapotRefresh.invoke(be);
                 return new TapFill(TapFillStatus.FILLED, drained);
             }
@@ -140,13 +144,14 @@ public final class CookeryCopperTapSupport {
         return source.drain(new FluidStack(Fluids.WATER, FILL_AMOUNT_MB), IFluidHandler.FluidAction.SIMULATE);
     }
 
-    private static FluidStack drainOneBucketOfWater(IFluidHandler source) {
+    private static FluidStack drainOneBucketOfWater(IFluidHandler source, boolean allowDirty) {
         FluidStack simulated = simulateOneBucketOfWater(source);
         if (!isFullWaterBucket(simulated)) {
             return FluidStack.EMPTY;
         }
         // 按探测到的 FluidStack 抽取：组件（纯度）随栈精确匹配，不会抽到别的变体。
-        if (DirtyWaterCompat.purityAvailable() && WaterFluids.dirty(simulated)) {
+        // 汤锅仍拒收脏水，茶壶放行脏水（Purity=0）以便烧成浑浊的热水壶。
+        if (!allowDirty && DirtyWaterCompat.purityAvailable() && WaterFluids.dirty(simulated)) {
             return FluidStack.EMPTY;
         }
         FluidStack drained = source.drain(simulated.copy(), IFluidHandler.FluidAction.EXECUTE);

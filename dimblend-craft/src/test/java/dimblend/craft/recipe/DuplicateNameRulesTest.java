@@ -296,25 +296,31 @@ class DuplicateNameRulesTest {
     }
 
     /**
-     * 2026-11-25：YAT 净水纯度的两档显示名改叫「过滤 / 杀菌」。
+     * 2026-12-17：YAT 净水四档显示名统一改叫「肮脏 / 生水 / 泉水 / 纯净」。
      *
-     * <p>这两档原来的中文名与 UI 上的动作（滤芯过滤、烈焰粉杀菌）不一致，玩家看不出
-     * 手里的水是哪一档。只改 {@code yet_another_thirst.purity.*} 这两个键，
-     * 不受其它覆盖键影响；三个语言文件的键集由 {@link #languageOverrideTablesShareOneKeySet}
-     * 钉死，缺一个键会让该语言静默回落到英文。</p>
+     * <p>此前只覆盖 {@code slightly_dirty}（过滤）与 {@code acceptable}（杀菌）两档，
+     * 另两档吃 YAT 默认值且与「水质四档」新口径不一致。现在四档在三个语言文件里全部
+     * 显式覆盖；键集一致由 {@link #languageOverrideTablesShareOneKeySet} 钉死，
+     * 缺一个键会让该语言静默回落到英文。</p>
      */
     @Test
     void waterPurityNamesAreRenamed() {
         Map<String, Map<String, String>> expected = new LinkedHashMap<>();
         expected.put("zh_cn", Map.of(
-                "yet_another_thirst.purity.slightly_dirty", "过滤",
-                "yet_another_thirst.purity.acceptable", "杀菌"));
+                "yet_another_thirst.purity.dirty", "肮脏",
+                "yet_another_thirst.purity.slightly_dirty", "生水",
+                "yet_another_thirst.purity.acceptable", "泉水",
+                "yet_another_thirst.purity.purified", "纯净"));
         expected.put("zh_tw", Map.of(
-                "yet_another_thirst.purity.slightly_dirty", "過濾",
-                "yet_another_thirst.purity.acceptable", "殺菌"));
+                "yet_another_thirst.purity.dirty", "骯髒",
+                "yet_another_thirst.purity.slightly_dirty", "生水",
+                "yet_another_thirst.purity.acceptable", "泉水",
+                "yet_another_thirst.purity.purified", "純淨"));
         expected.put("en_us", Map.of(
-                "yet_another_thirst.purity.slightly_dirty", "Filtered",
-                "yet_another_thirst.purity.acceptable", "Sterilized"));
+                "yet_another_thirst.purity.dirty", "Dirty",
+                "yet_another_thirst.purity.slightly_dirty", "Raw",
+                "yet_another_thirst.purity.acceptable", "Spring",
+                "yet_another_thirst.purity.purified", "Purified"));
 
         for (Map.Entry<String, Map<String, String>> entry : expected.entrySet()) {
             Map<String, String> table = LanguageOverrides.load(entry.getKey());

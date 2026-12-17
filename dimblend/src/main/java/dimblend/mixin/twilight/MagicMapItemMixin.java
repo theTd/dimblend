@@ -1,35 +1,39 @@
 package dimblend.mixin.twilight;
 
-import dimblend.compat.TwilightBand;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.Holder;
-import net.minecraft.world.level.ChunkPos;
+import dimblend.compat.MagicMapCharting;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.biome.Biome;
-import net.minecraft.world.level.material.MapColor;
+import net.minecraft.world.level.saveddata.maps.MapItemSavedData;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import twilightforest.item.MagicMapItem;
-import twilightforest.util.datamaps.MagicMapBiomeColor;
+import twilightforest.item.mapdata.TFMagicMapData;
 
+/**
+ * Replaces {@link MagicMapItem#update} on the server with {@link MagicMapCharting}.
+ *
+ * <p>The original loop samples the whole 262,144-biome area eagerly and lets foreign biomes draw
+ * a blank pixel; the replacement keeps TF's pixel-for-pixel terrain drawing inside Twilight
+ * columns, paints non-Twilight columns with a uniform explored tint, and adds spyglass banners.
+ * The original guard is mirrored here: when it would do nothing (client, wrong dimension, non-player
+ * viewer) the injection returns without cancelling and TF's own no-op body runs.
+ */
 @Mixin(value = MagicMapItem.class, remap = false)
 public abstract class MagicMapItemMixin {
-    @Redirect(
-            method = "lambda$update$0",
-            at = @At(value = "NEW", target = "(III)Lnet/minecraft/core/BlockPos;", remap = true)
-    )
-    private static BlockPos dimblend$sampleLiftedBiome(int x, int y, int z, int biomesPerPixel, Level level, int startX, int startZ, ChunkPos chunkPos) {
-        int sampleY = TwilightBand.isTwilightColumn(level, x) ? TwilightBand.sampleY(level) : y;
-        return new BlockPos(x, sampleY, z);
-    }
 
-    @Inject(method = "getMapColorPerBiome", at = @At("HEAD"), cancellable = true)
-    private void dimblend$blankForeignBiomes(Holder<Biome> biome, CallbackInfoReturnable<MagicMapBiomeColor> cir) {
-        if (!TwilightBand.isTwilightBiome(biome)) {
-            cir.setReturnValue(new MagicMapBiomeColor(MapColor.NONE));
+    @Inject(method = "update", at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
+    private void dimblend$chartMagicMap(
+            Level level, Entity viewer, MapItemSavedData data, CallbackInfo callback) {
+        if (!(data instanceof TFMagicMapData magicData)
+                || !(viewer instanceof Player player)
+                || level.isClientSide
+                || level.dimension() != magicData.dimension) {
+            return;
         }
+        MagicMapCharting.update(level, player, magicData);
+        callback.cancel();
     }
 }

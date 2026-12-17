@@ -1,0 +1,36 @@
+{
+  "parent": "dimblend_experience:guide/power/root",
+  "display": {
+    "icon": {
+      "id": "create:hand_crank"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.power.crank.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.power.crank.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "has_item": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "create:hand_crank"
+          }
+        ]
+      }
+    }
+  },
+  "requirements": [
+    [
+      "has_item"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

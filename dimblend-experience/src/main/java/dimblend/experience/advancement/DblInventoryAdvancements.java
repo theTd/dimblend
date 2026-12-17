@@ -1,7 +1,6 @@
 package dimblend.experience.advancement;
 
 import com.google.common.collect.Iterables;
-import dimblend.experience.exploration.BedItems;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.HashSet;
@@ -84,17 +83,11 @@ public final class DblInventoryAdvancements {
         }
         boolean needsWine = DblAdvancements.isPending(player, DblAdvancements.DRINK_DRIVING);
         boolean needsSabers = DblAdvancements.isPending(player, DblAdvancements.LIGHTSABER_COLLECTION);
-        boolean needsBed = DblAdvancements.isPending(player, DblAdvancements.DIFFERENT_BED);
-        if (!needsWine && !needsSabers && !needsBed) {
+        if (!needsWine && !needsSabers) {
             return;
         }
 
         var inventory = player.getInventory();
-        if (needsBed && (inventory.items.stream().anyMatch(BedItems::isBed)
-                || inventory.offhand.stream().anyMatch(BedItems::isBed))) {
-            DblAdvancements.award(player, DblAdvancements.DIFFERENT_BED,
-                    DblAdvancements.CRITERION_OBTAINED_BED);
-        }
         if (needsWine && (inventory.items.stream().anyMatch(DblInventoryAdvancements::isBottledAlcoholicWine)
                 || inventory.offhand.stream().anyMatch(DblInventoryAdvancements::isBottledAlcoholicWine))) {
             DblAdvancements.award(player, DblAdvancements.DRINK_DRIVING,

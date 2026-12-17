@@ -1,0 +1,29 @@
+{
+  "parent": "dimblend_experience:guide/regions/root",
+  "display": {
+    "icon": {
+      "id": "aeronautics:end_stone_powder"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.regions.end_stone_powder.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.regions.end_stone_powder.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "impossible": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "impossible"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

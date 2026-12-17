@@ -1,6 +1,8 @@
 package dimblend.experience.mixin.advancement;
 
 import dimblend.experience.advancement.DblAdvancements;
+import dimblend.experience.advancement.GuideAdvancements;
+import net.minecraft.resources.ResourceLocation;
 import java.util.Set;
 import net.minecraft.advancements.AdvancementNode;
 import net.minecraft.advancements.AdvancementTree;
@@ -26,6 +28,12 @@ abstract class PlayerAdvancementsDblMixin {
             AdvancementNode root = this.tree.get(DblAdvancements.ROOT_ID);
             if (root != null) {
                 this.rootsToUpdate.add(root);
+            }
+            for (ResourceLocation guideRootId : GuideAdvancements.tabRoots()) {
+                AdvancementNode guideRoot = this.tree.get(guideRootId);
+                if (guideRoot != null) {
+                    this.rootsToUpdate.add(guideRoot);
+                }
             }
         }
     }

@@ -14,8 +14,8 @@ import net.minecraft.resources.ResourceLocation;
  * DBL 成就树的散点格子布局（纯几何，无任何客户端类依赖，单测可直接跑）。
  *
  * <p>每个格子是一个成就单位 = 28×27 px，因此只要 {@code (gx, gy)} 互不相同，图标就绝不会重叠。
- * 三个环带互不相交（内环 1.0–3.1、中环 4.0–6.8、外环 7.8–10.8），既保证层次感，也天然保证
- * 跨环不重叠。</p>
+ * 两个环带互不相交（内环 1.0–3.1、外环 4.0–7.2），既保证层次感，也天然保证
+ * 跨环不重叠；外环向中心收拢，让整团成就更紧凑地聚在 {@code (0,0)} 周围。</p>
  *
  * <p>{@link #computeLayout(Collection, long)} 对同一组 id 与同一个 seed 完全确定：
  * 先按 id 字符串排序，再用 {@link Random} 打乱候选格，最后贪心取互相间隔足够远的格子，
@@ -27,18 +27,14 @@ public final class DblScatterLayout {
 
     public static final double INNER_MIN_RADIUS = 1.0D;
     public static final double INNER_MAX_RADIUS = 3.1D;
-    public static final double MIDDLE_MIN_RADIUS = 4.0D;
-    public static final double MIDDLE_MAX_RADIUS = 6.8D;
-    public static final double OUTER_MIN_RADIUS = 7.8D;
-    public static final double OUTER_MAX_RADIUS = 10.8D;
+    public static final double OUTER_MIN_RADIUS = 4.0D;
+    public static final double OUTER_MAX_RADIUS = 7.2D;
 
     private static final double RADIUS_EPSILON = 1.0E-9D;
     private static final double INNER_MIN_SPACING = 2.0D;
-    private static final double MIDDLE_MIN_SPACING = 2.4D;
-    private static final double OUTER_MIN_SPACING = 2.6D;
+    private static final double OUTER_MIN_SPACING = 2.4D;
 
     private static final List<GridPos> INNER_CELLS = ringCells(INNER_MIN_RADIUS, INNER_MAX_RADIUS);
-    private static final List<GridPos> MIDDLE_CELLS = ringCells(MIDDLE_MIN_RADIUS, MIDDLE_MAX_RADIUS);
     private static final List<GridPos> OUTER_CELLS = ringCells(OUTER_MIN_RADIUS, OUTER_MAX_RADIUS);
 
     private DblScatterLayout() {
@@ -74,7 +70,6 @@ public final class DblScatterLayout {
     public static List<GridPos> cellsFor(DblAdvancements.Tier tier) {
         return switch (tier) {
             case INNER -> INNER_CELLS;
-            case MIDDLE -> MIDDLE_CELLS;
             case OUTER -> OUTER_CELLS;
         };
     }
@@ -82,7 +77,6 @@ public final class DblScatterLayout {
     public static double minRadius(DblAdvancements.Tier tier) {
         return switch (tier) {
             case INNER -> INNER_MIN_RADIUS;
-            case MIDDLE -> MIDDLE_MIN_RADIUS;
             case OUTER -> OUTER_MIN_RADIUS;
         };
     }
@@ -90,7 +84,6 @@ public final class DblScatterLayout {
     public static double maxRadius(DblAdvancements.Tier tier) {
         return switch (tier) {
             case INNER -> INNER_MAX_RADIUS;
-            case MIDDLE -> MIDDLE_MAX_RADIUS;
             case OUTER -> OUTER_MAX_RADIUS;
         };
     }
@@ -107,7 +100,6 @@ public final class DblScatterLayout {
     private static double spacingFor(DblAdvancements.Tier tier) {
         return switch (tier) {
             case INNER -> INNER_MIN_SPACING;
-            case MIDDLE -> MIDDLE_MIN_SPACING;
             case OUTER -> OUTER_MIN_SPACING;
         };
     }

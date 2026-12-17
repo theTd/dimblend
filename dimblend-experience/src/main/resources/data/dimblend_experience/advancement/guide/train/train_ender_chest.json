@@ -1,0 +1,29 @@
+{
+  "parent": "dimblend_experience:guide/train/root",
+  "display": {
+    "icon": {
+      "id": "dimblend_blocks:train_ender_chest"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.train.train_ender_chest.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.train.train_ender_chest.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "impossible": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "impossible"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

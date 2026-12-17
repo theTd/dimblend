@@ -1,0 +1,39 @@
+{
+  "parent": "dimblend_experience:guide/power/root",
+  "display": {
+    "icon": {
+      "id": "create:large_water_wheel"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.power.water_wheel.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.power.water_wheel.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "has_item": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": [
+              "create:water_wheel",
+              "create:large_water_wheel"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "requirements": [
+    [
+      "has_item"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

@@ -194,6 +194,8 @@
   "tag.item.c.storage_blocks.platinum": "鉑方塊",
   "tag.item.c.storage_blocks.raw_platinum": "粗鉑方塊",
   "tooltip.tf_dnv.miner_helmet": "潛行時免費放置一根火把",
-  "yet_another_thirst.purity.acceptable": "殺菌",
-  "yet_another_thirst.purity.slightly_dirty": "過濾"
+  "yet_another_thirst.purity.acceptable": "泉水",
+  "yet_another_thirst.purity.dirty": "骯髒",
+  "yet_another_thirst.purity.purified": "純淨",
+  "yet_another_thirst.purity.slightly_dirty": "生水"
 }

@@ -1,0 +1,36 @@
+{
+  "parent": "dimblend_experience:guide/survival/root",
+  "display": {
+    "icon": {
+      "id": "yet_another_thirst:filter_frame"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.survival.pipe_filter.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.survival.pipe_filter.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "has_item": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "yet_another_thirst:filter_frame"
+          }
+        ]
+      }
+    }
+  },
+  "requirements": [
+    [
+      "has_item"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

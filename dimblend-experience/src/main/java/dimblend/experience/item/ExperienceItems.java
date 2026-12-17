@@ -58,6 +58,12 @@ public final class ExperienceItems {
                         || HARDCORE_NVG_CREATIVE_TAB.equals(event.getTabKey().location()))) {
             event.accept(CreativeNvgItems.CREATIVE_WHITE_NVG);
         }
+        // Batch 1217：热水壶 / 浑浊的热水壶挂进原版「功能方块」页签（同时进入搜索 / JEI 物品集合）。
+        // 两者走 DeferredRegister.Items 注册，不自动进任何页签，这里只登记一次。
+        if (event.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS) {
+            event.accept(dimblend.experience.compat.cookery.HotKettleBlocks.HOT_KETTLE_ITEM);
+            event.accept(dimblend.experience.compat.cookery.HotKettleBlocks.MUDDY_HOT_KETTLE_ITEM);
+        }
     }
 
     private ExperienceItems() {

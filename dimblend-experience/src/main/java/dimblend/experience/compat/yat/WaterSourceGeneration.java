@@ -59,7 +59,7 @@ public final class WaterSourceGeneration {
             // getSections delegates to the wrapped LevelChunk even when writes are disabled.
             return WaterSourcePurityStore.source(chunk.getSections()[chunk.getSectionIndex(y)]
                     .getFluidState(x & 15, y & 15, z & 15)) ? 1 : 0;
-        }, ThirstConfig.MOUNTAINS_Y, ThirstConfig.CAVES_Y, center.getMinBuildHeight());
+        }, ThirstConfig.MOUNTAINS_Y, ThirstConfig.CAVES_Y);
 
         var sections = center.getSections();
         for (int i = 0; i < sections.length; i++) {

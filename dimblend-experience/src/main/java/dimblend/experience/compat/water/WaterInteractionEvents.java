@@ -23,7 +23,7 @@ public final class WaterInteractionEvents {
         var pos = event.getPos();
         var state = level.getBlockState(pos);
         var block = WaterFluids.blockId(state);
-        if (WaterRules.ITEM_DRAIN.equals(block) || WaterRules.FILTER_FRAME.equals(block)) {
+        if (WaterRules.acceptsDirtyDirectWater(block)) {
             return;
         }
         if (WaterRules.FLUID_HATCH.equals(block)) {

@@ -58,30 +58,48 @@ class Batch1125RecipesTest {
         assertEquals("heated", recipe.get("heat_requirement").getAsString(), "热度档不在本次需求内");
     }
 
-    // —— 3. 净水链两条的交换：可饮用水 500 -> 1000，纯净水 1000 -> 500 ——
+    // —— 3. 2026-12-17 净水搅拌重做：取消旧水→水净水链，生水/泉水 + 加热 → 纯净 1000mB ——
 
     @Test
-    void acceptableWaterMixingReturnsFullBucket() throws Exception {
-        JsonObject recipe = pack("acceptable_water_from_mixing.json");
-        JsonObject water = result(recipe, 0);
-        assertEquals(1000, water.get("amount").getAsInt(),
-                "可饮用水（Purity 1 + 烈焰粉）应产出 1000mB，与输入等量");
-        assertEquals("{Purity:2}", purity(water), "产物纯度必须是 2（杀菌）");
-        assertEquals(1000, recipe.getAsJsonArray("ingredients").get(0).getAsJsonObject()
-                .get("amount").getAsInt(), "输入仍是 1000mB Purity 1 水");
-        assertEquals("minecraft:blaze_powder", result(recipe, 1).get("id").getAsString(),
-                "烈焰粉必须作为催化剂返还");
+    void acceptableWaterMixingRecipeIsGone() {
+        assertFalse(exists("acceptable_water_from_mixing.json"),
+                "acceptable_water_from_mixing.json 应已删除（生水→泉水不再走混合搅拌）");
     }
 
     @Test
-    void purifiedWaterMixingHalvesOutput() throws Exception {
-        JsonObject recipe = pack("purified_water_from_heated_mixing.json");
-        JsonObject water = result(recipe, 0);
-        assertEquals(500, water.get("amount").getAsInt(), "纯净水（加热）应产出 500mB");
-        assertEquals("{Purity:3}", purity(water), "产物纯度必须是 3（纯净）");
+    void purifiedWaterFromSpringWaterMixingYieldsFullBucket() throws Exception {
+        assertPurifiedWaterRecipe("purified_water_from_heated_mixing.json", "{Purity:2}");
+    }
+
+    @Test
+    void purifiedWaterFromRawWaterMixingYieldsFullBucket() throws Exception {
+        assertPurifiedWaterRecipe("purified_water_from_raw_heated_mixing.json", "{Purity:1}");
+    }
+
+    private static void assertPurifiedWaterRecipe(String fileName, String inputPurity) throws Exception {
+        JsonObject recipe = pack(fileName);
+        assertEquals("create:mixing", recipe.get("type").getAsString());
         assertEquals("heated", recipe.get("heat_requirement").getAsString(), "仍必须加热");
-        assertEquals(1000, recipe.getAsJsonArray("ingredients").get(0).getAsJsonObject()
-                .get("amount").getAsInt(), "输入仍是 1000mB Purity 2 水");
+
+        JsonArray ingredients = recipe.getAsJsonArray("ingredients");
+        assertEquals(1, ingredients.size(), "只应有一条水材料，实际 " + ingredients);
+        JsonObject input = ingredients.get(0).getAsJsonObject();
+        assertEquals("neoforge:components", input.get("type").getAsString());
+        assertEquals("minecraft:water", input.get("fluids").getAsString());
+        assertEquals(inputPurity,
+                input.getAsJsonObject("components").get("minecraft:custom_data").getAsString(),
+                "输入必须是 " + inputPurity + " 的水");
+        assertFalse(input.get("strict").getAsBoolean(), "输入必须 strict:false");
+        assertEquals(1000, input.get("amount").getAsInt(), "输入仍是 1000mB");
+
+        JsonArray results = recipe.getAsJsonArray("results");
+        assertEquals(1, results.size(), "只产出水，不再有烈焰粉产物，实际 " + results);
+        JsonObject water = result(recipe, 0);
+        assertEquals("minecraft:water", water.get("id").getAsString());
+        assertEquals(1000, water.get("amount").getAsInt(), "纯净水（加热）应产出 1000mB");
+        assertEquals("{Purity:3}", purity(water), "产物纯度必须是 3（纯净）");
+
+        assertEquals(Set.of("create", "yet_another_thirst"), requiredMods(recipe));
     }
 
     // —— 4. 细雪熔水补上杀菌纯度（审计 Default #7） ——

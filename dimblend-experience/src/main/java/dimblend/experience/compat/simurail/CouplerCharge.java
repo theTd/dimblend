@@ -6,11 +6,16 @@ import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
+import dimblend.experience.reward.RewardWagonBuilder;
+import dimblend.experience.reward.RewardWagonSites;
+import java.util.UUID;
+import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 
 /**
- * E10/E11 扳手充能：状态切换、自动取消充能的对账。
+ * E10/E11 扳手充能：状态切换、自动取消充能的对账、奖励/龙巢车厢免限速位维护。
  *
  * <p><b>充能 = 解锁</b>。Simurail 的自动车钩「已通电」就是解锁态：
  * {@code sable$physicsTick} 在 {@code isPowered()} 为真时解除伙伴、并且不再
@@ -24,6 +29,12 @@ import net.minecraft.world.level.Level;
  * 1 m/s 及以上时整次交互静默失败（不摆臂、不播音、不发粒子）。两端各自算速度：
  * 服务端读子层级的刚体线速度，客户端读 {@code Sable.HELPER.getVelocity}，
  * 未组装的方块速度按 0 处理。</p>
+ *
+ * <p>2026-12-17 口径：<b>仅奖励车厢 / 龙巢车厢本体车钩免限速</b>。只有车钩自身所在 sub-level
+ * 是奖励车厢（{@link RewardWagonSites}，仅 {@code dimblend:rotating}）或未移除的龙巢车厢
+ * （{@link DragonNestCouplerBridge}）时才不受 1 m/s 门控约束；玩家列车一侧与它连挂的车钩
+ * 仍按原门槛。免限速位由服务端算好写入 BE 并随更新包同步（{@link CouplerChargeAccess}），
+ * 客户端预测读同步值、服务端在点击当下用活数据重算，两端不会脱节。</p>
  *
  * <p>两种充能形式并存且互不干扰：红石信号（Simurail 原生，受 {@code couplerRedstone}
  * 开关约束）与扳手充能（本功能）。只有扳手充能发粒子——用户口径「此种类型的充能会使
@@ -42,8 +53,12 @@ public final class CouplerCharge {
             return false;
         }
         boolean charged = access.dimblend$wrenchCharged();
-        // 两端同判：速度不达标时都返回 false，客户端不会摆臂/播音，服务端也不会改状态。
-        if (!CouplerChargeMath.allowsWrenchToggle(charged, currentSpeed(level, pos))) {
+        // 客户端读同步来的免限速位做预测；服务端点击当下用活数据重算并同步，拒绝前先保证标记不陈旧。
+        boolean speedLimitExempt = level.isClientSide()
+                ? access.dimblend$speedLimitExempt()
+                : refreshSpeedLimitExempt(level, be, access);
+        // 两端同判：普通编组速度不达标时都返回 false，客户端不会摆臂/播音，服务端也不会改状态。
+        if (!CouplerChargeMath.allowsWrenchToggle(charged, currentSpeed(level, pos), speedLimitExempt)) {
             return false;
         }
         // The client acknowledges the click; only the server decides and synchronizes state.
@@ -68,6 +83,50 @@ public final class CouplerCharge {
         }
         RigidBodyHandle handle = RigidBodyHandle.of(server);
         return handle == null ? 0.0D : handle.getLinearVelocity().length();
+    }
+
+    /**
+     * 服务端按当前自身所在 sub-level 重算免限速位；有变化时写入 BE 并 {@code sendData()}
+     * 同步客户端。客户端调用只返回已同步的值，不写状态。
+     *
+     * @return 重算后（或客户端已同步）的免限速位
+     */
+    public static boolean refreshSpeedLimitExempt(Level level, AutomaticCouplerBlockEntity self,
+            CouplerChargeAccess access) {
+        if (!(level instanceof ServerLevel server)) {
+            return access.dimblend$speedLimitExempt();
+        }
+        boolean exempt = computeSpeedLimitExempt(server, self);
+        if (access.dimblend$speedLimitExempt() != exempt) {
+            access.dimblend$setSpeedLimitExempt(exempt);
+            self.setChanged();
+            self.sendData();
+        }
+        return exempt;
+    }
+
+    /** 仅自身子层级是奖励车厢/龙巢车厢即免限速；连挂伙伴一侧不参与判定。 */
+    private static boolean computeSpeedLimitExempt(ServerLevel level, AutomaticCouplerBlockEntity self) {
+        UUID selfSubLevelId = selfSubLevelId(level, self);
+        return CouplerChargeMath.isSpeedLimitExempt(isExemptCar(level, selfSubLevelId), false);
+    }
+
+    @Nullable
+    private static UUID selfSubLevelId(ServerLevel level, AutomaticCouplerBlockEntity self) {
+        SubLevel containing = Sable.HELPER.getContaining(level, self.getBlockPos());
+        return containing == null ? null : containing.getUniqueId();
+    }
+
+    /** 奖励车厢只在 {@code dimblend:rotating}；龙巢由 dragonchase mod（缺席时桥恒 false）登记。 */
+    private static boolean isExemptCar(ServerLevel level, @Nullable UUID subLevelId) {
+        if (subLevelId == null) {
+            return false;
+        }
+        if (RewardWagonBuilder.inDimension(level)
+                && RewardWagonSites.get(level).findBySubLevel(subLevelId) != null) {
+            return true;
+        }
+        return DragonNestCouplerBridge.isNest(level, subLevelId);
     }
 
     /**

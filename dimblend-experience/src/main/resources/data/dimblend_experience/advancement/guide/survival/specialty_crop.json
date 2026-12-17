@@ -1,0 +1,47 @@
+{
+  "parent": "dimblend_experience:guide/survival/root",
+  "display": {
+    "icon": {
+      "id": "kaleidoscope_cookery:rice_panicle"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.survival.specialty_crop.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.survival.specialty_crop.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "sugar_cane": {
+      "trigger": "minecraft:impossible"
+    },
+    "cactus": {
+      "trigger": "minecraft:impossible"
+    },
+    "rice": {
+      "trigger": "minecraft:impossible"
+    },
+    "kelp": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "sugar_cane"
+    ],
+    [
+      "cactus"
+    ],
+    [
+      "rice"
+    ],
+    [
+      "kelp"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

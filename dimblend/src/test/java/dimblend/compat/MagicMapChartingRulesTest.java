@@ -1,0 +1,164 @@
+package dimblend.compat;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Arrays;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.Level;
+import org.junit.jupiter.api.Test;
+
+class MagicMapChartingRulesTest {
+
+    private static final int CENTER = 1024;
+    private static final ResourceKey<Level> ROTATING = ResourceKey.create(
+            Registries.DIMENSION, ResourceLocation.fromNamespaceAndPath("dimblend", "rotating"));
+
+    @Test
+    void keepsTwilightMapGeometryConstants() {
+        assertEquals(2048, MagicMapChartingRules.MAP_BLOCKS);
+        assertEquals(16, MagicMapChartingRules.BLOCKS_PER_PIXEL);
+        assertEquals(128, MagicMapChartingRules.MAP_PIXELS);
+        assertEquals(512, MagicMapChartingRules.REVEAL_RADIUS_BLOCKS);
+        assertEquals(32, MagicMapChartingRules.REVEAL_RADIUS_PIXELS);
+        assertEquals(1008, MagicMapChartingRules.DECORATION_LIMIT_BLOCKS);
+        assertEquals(0, MagicMapChartingRules.EXPLORED_NON_TWILIGHT_COLOR, "non-Twilight columns stay pure blank parchment");
+        assertFalse(MagicMapChartingRules.REQUIRE_EXPLORED_FOR_BANNERS, "banners show without pixel exploration");
+    }
+
+    @Test
+    void pixelCoordinateMapsBlocksSymmetricallyAroundTheCenter() {
+        assertEquals(64, MagicMapChartingRules.pixelCoordinate(CENTER, CENTER));
+        assertEquals(64, MagicMapChartingRules.pixelCoordinate(CENTER + 15, CENTER));
+        assertEquals(65, MagicMapChartingRules.pixelCoordinate(CENTER + 16, CENTER));
+        assertEquals(63, MagicMapChartingRules.pixelCoordinate(CENTER - 1, CENTER));
+        assertEquals(63, MagicMapChartingRules.pixelCoordinate(CENTER - 16, CENTER));
+        assertEquals(62, MagicMapChartingRules.pixelCoordinate(CENTER - 17, CENTER));
+
+        // +/-1008 is the furthest decoration offset (63 pixels from centre).
+        assertEquals(1, MagicMapChartingRules.pixelCoordinate(CENTER - 1008, CENTER));
+        assertEquals(127, MagicMapChartingRules.pixelCoordinate(CENTER + 1008, CENTER));
+        assertEquals(0, MagicMapChartingRules.pixelCoordinate(CENTER - 1024, CENTER));
+        assertEquals(127, MagicMapChartingRules.pixelCoordinate(CENTER + 1023, CENTER));
+    }
+
+    @Test
+    void pixelBlockCoordinateMatchesTfLandmarkFormula() {
+        assertEquals(CENTER, MagicMapChartingRules.pixelBlockCoordinate(64, CENTER));
+        assertEquals(CENTER - 1024, MagicMapChartingRules.pixelBlockCoordinate(0, CENTER));
+        assertEquals(CENTER + 1008, MagicMapChartingRules.pixelBlockCoordinate(127, CENTER));
+        assertEquals(1040, MagicMapChartingRules.pixelBlockCoordinate(
+                MagicMapChartingRules.pixelCoordinate(1050, CENTER), CENTER));
+    }
+
+    @Test
+    void viewerPixelMatchesTfFloorThenTruncatingDivision() {
+        assertEquals(64, MagicMapChartingRules.viewerPixel(1024.0, CENTER));
+        assertEquals(65, MagicMapChartingRules.viewerPixel(1040.0, CENTER));
+        assertEquals(63, MagicMapChartingRules.viewerPixel(1008.0, CENTER));
+        // TF floors the double delta, then divides by 16 with int truncation toward zero.
+        assertEquals(64, MagicMapChartingRules.viewerPixel(1023.5, CENTER));
+        assertEquals(63, MagicMapChartingRules.viewerPixel(1007.0, CENTER));
+        assertEquals(95, MagicMapChartingRules.viewerPixel(1024.0 + 511.9, CENTER));
+    }
+
+    @Test
+    void revealCircleHonoursRadiusAndOuterParityFuzz() {
+        int vx = 64;
+        int vz = 64;
+        assertTrue(MagicMapChartingRules.isRevealed(64, 64, vx, vz));
+        assertTrue(MagicMapChartingRules.isRevealed(64 + 30, 64, vx, vz), "distance^2 == 900 is inside the solid core");
+        assertTrue(MagicMapChartingRules.isRevealed(64 + 31, 64, vx, vz), "outer ring keeps odd parity pixels");
+        assertFalse(MagicMapChartingRules.isRevealed(96, 64, 65, vz), "same offset with even parity is fuzzed out");
+        assertFalse(MagicMapChartingRules.isRevealed(64 + 30, 64 + 10, vx, vz), "distance^2 1000, even parity");
+        assertTrue(MagicMapChartingRules.isRevealed(64 + 30, 64 + 9, vx, vz), "distance^2 981, odd parity");
+        assertFalse(MagicMapChartingRules.isRevealed(64 + 32, 64, vx, vz), "distance == 512 blocks is outside");
+        assertFalse(MagicMapChartingRules.isRevealed(64, 64 - 32, vx, vz));
+        assertFalse(MagicMapChartingRules.isRevealed(64 + 31, 64 + 31, vx, vz));
+    }
+
+    @Test
+    void mapDecorationBoundsArePlusMinus1008Blocks() {
+        assertTrue(MagicMapChartingRules.isInsideMapDecorationBounds(CENTER + 1008, CENTER));
+        assertTrue(MagicMapChartingRules.isInsideMapDecorationBounds(CENTER - 1008, CENTER));
+        assertFalse(MagicMapChartingRules.isInsideMapDecorationBounds(CENTER + 1009, CENTER));
+        assertFalse(MagicMapChartingRules.isInsideMapDecorationBounds(CENTER - 1009, CENTER));
+
+        assertTrue(MagicMapChartingRules.isMarkerOnMap(CENTER + 1008, CENTER - 1008, CENTER, CENTER));
+        assertFalse(MagicMapChartingRules.isMarkerOnMap(CENTER + 1009, CENTER, CENTER, CENTER));
+        assertFalse(MagicMapChartingRules.isMarkerOnMap(CENTER, CENTER - 1009, CENTER, CENTER));
+    }
+
+    @Test
+    void explorationIsGatedByNonBlankMapPixel() {
+        byte[] colors = new byte[MagicMapChartingRules.MAP_PIXELS * MagicMapChartingRules.MAP_PIXELS];
+        assertFalse(MagicMapChartingRules.isPixelExplored(colors, 64, 64));
+        assertFalse(MagicMapChartingRules.isPixelExplored(colors, -1, 0));
+        assertFalse(MagicMapChartingRules.isPixelExplored(colors, 0, 128));
+        assertFalse(MagicMapChartingRules.isPixelExplored(null, 64, 64));
+
+        colors[MagicMapChartingRules.pixelIndex(127, 1)] = 42;
+        assertTrue(MagicMapChartingRules.isPixelExplored(colors, 127, 1));
+        assertTrue(MagicMapChartingRules.isBannerPixelExplored(colors, CENTER + 1008, CENTER - 1008, CENTER, CENTER));
+        assertFalse(MagicMapChartingRules.isBannerPixelExplored(colors, CENTER + 1008, CENTER + 1008, CENTER, CENTER));
+    }
+
+    @Test
+    void spyglassBannerNeedsNonTwilightColumnAndExploredPixelWhenRequired() {
+        byte[] colors = new byte[MagicMapChartingRules.MAP_PIXELS * MagicMapChartingRules.MAP_PIXELS];
+        int markerX = CENTER + 1008;
+        int markerZ = CENTER - 1008;
+
+        assertFalse(MagicMapChartingRules.allowsSpyglassBanner(true, true, true), "Twilight columns never get banners");
+        assertFalse(MagicMapChartingRules.allowsSpyglassBanner(false, false, true));
+        assertTrue(MagicMapChartingRules.allowsSpyglassBanner(false, true, true));
+        assertTrue(MagicMapChartingRules.allowsSpyglassBanner(false, false, false));
+        assertTrue(MagicMapChartingRules.allowsSpyglassBanner(false, true, false));
+
+        assertFalse(MagicMapChartingRules.shouldAddSpyglassBanner(
+                colors, markerX, markerZ, CENTER, CENTER, false, true), "unexplored pixel hides the banner");
+        assertTrue(MagicMapChartingRules.shouldAddSpyglassBanner(
+                colors, markerX, markerZ, CENTER, CENTER, false, false), "explored gating disabled");
+        assertFalse(MagicMapChartingRules.shouldAddSpyglassBanner(
+                colors, markerX, markerZ, CENTER, CENTER, true, false), "Twilight column always hides it");
+
+        colors[MagicMapChartingRules.pixelIndex(
+                MagicMapChartingRules.pixelCoordinate(markerX, CENTER),
+                MagicMapChartingRules.pixelCoordinate(markerZ, CENTER))] = 42;
+        assertTrue(MagicMapChartingRules.shouldAddSpyglassBanner(
+                colors, markerX, markerZ, CENTER, CENTER, false, true));
+
+        assertFalse(MagicMapChartingRules.shouldAddSpyglassBanner(
+                colors, CENTER + 1009, CENTER, CENTER, CENTER, false, false), "outside +/-1008 bounds");
+    }
+
+    @Test
+    void twilightColumnsCoverNativeDimensionAndRotatingTwilightBandsOnly() {
+        assertEquals("twilightforest:twilight_forest",
+                MagicMapChartingRules.TWILIGHT_FOREST_DIMENSION.location().toString());
+
+        assertTrue(MagicMapChartingRules.isTwilightMapColumn(MagicMapChartingRules.TWILIGHT_FOREST_DIMENSION, false));
+        assertTrue(MagicMapChartingRules.isTwilightMapColumn(MagicMapChartingRules.TWILIGHT_FOREST_DIMENSION, true));
+        assertTrue(MagicMapChartingRules.isTwilightMapColumn(ROTATING, true));
+        assertFalse(MagicMapChartingRules.isTwilightMapColumn(ROTATING, false));
+        assertFalse(MagicMapChartingRules.isTwilightMapColumn(Level.OVERWORLD, false));
+        assertFalse(MagicMapChartingRules.isTwilightMapColumn(Level.NETHER, false));
+        assertFalse(MagicMapChartingRules.isTwilightMapColumn(Level.END, false));
+    }
+
+    @Test
+    void decorationIdsUseTheStableSpyglassPrefix() {
+        String id = MagicMapChartingRules.decorationId("minecraft:village@12,-3");
+        assertEquals("dimblend_spyglass_minecraft:village@12,-3", id);
+        assertTrue(MagicMapChartingRules.isSpyglassDecorationId(id));
+        assertFalse(MagicMapChartingRules.isSpyglassDecorationId("frame-7"));
+        assertFalse(MagicMapChartingRules.isSpyglassDecorationId(null));
+
+        byte[] colors = new byte[MagicMapChartingRules.MAP_PIXELS * MagicMapChartingRules.MAP_PIXELS];
+        Arrays.fill(colors, (byte) 1);
+        assertTrue(MagicMapChartingRules.isBannerPixelExplored(colors, CENTER, CENTER, CENTER, CENTER));
+    }
+}

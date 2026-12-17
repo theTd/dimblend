@@ -1,6 +1,7 @@
 package dimblend.experience.mixin.advancement;
 
 import dimblend.experience.advancement.DblAdvancements;
+import dimblend.experience.advancement.GuideAdvancements;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.function.Predicate;
@@ -32,7 +33,7 @@ public abstract class AdvancementVisibilityEvaluatorMixin {
     )
     private static void dimblend$revealDblTree(AdvancementNode node, Predicate<AdvancementNode> done,
                                                AdvancementVisibilityEvaluator.Output output, CallbackInfo ci) {
-        if (!DblAdvancements.isInTab(node)) {
+        if (!DblAdvancements.isInTab(node) && !GuideAdvancements.isInGuideTab(node)) {
             return;
         }
         Deque<AdvancementNode> stack = new ArrayDeque<>();
