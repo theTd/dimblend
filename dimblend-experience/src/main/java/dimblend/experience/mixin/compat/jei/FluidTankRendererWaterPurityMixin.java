@@ -59,7 +59,7 @@ public abstract class FluidTankRendererWaterPurityMixin {
     @Inject(
             method = "getTooltip(Ljava/lang/Object;Lnet/minecraft/world/item/TooltipFlag;)Ljava/util/List;",
             at = @At("RETURN"),
-            cancellable = true, remap = false, require = 1, allow = 1)
+            cancellable = true, remap = false, require = 2, allow = 2)
     private void dimblend$appendWaterPurityTooltip(
             Object ingredient, TooltipFlag tooltipFlag, CallbackInfoReturnable<List<Component>> cir) {
         if (!(ingredient instanceof FluidStack stack)) {
