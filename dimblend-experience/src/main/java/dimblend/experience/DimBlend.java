@@ -107,6 +107,12 @@ public class DimBlend {
         dimblend.experience.advancement.guide.GuideTriggerHandler.register();
         dimblend.experience.fishing.FishingAbundanceEvents.register();
         dimblend.experience.advancement.guide.GuideUnreadEvents.register();
+        // 批次 1219：TaCZ 击杀信息全局广播（仅 TaCZ 在场时反射订阅 EntityKillByGunEvent 的 SERVER 侧）
+        if (ModList.get().isLoaded("tacz")) {
+            dimblend.experience.compat.tacz.killfeed.TaczKillFeedGlobal.register();
+            // 批次 1219：TaCZ 枪声引怪（反射订阅 GunFireEvent 的 SERVER 侧，Sable 感知）
+            dimblend.experience.compat.tacz.TaczGunshotMobAttract.register();
+        }
         // Batch 1212：SOL 满饥饿度食物策略（服务端算 + 位图同步 + 3 个使用入口 mixin）
         dimblend.experience.food.SolFoodPolicyNetwork.register();
         // Batch 1212：「我怎么到这儿的？」地表基岩成就（每 20 tick；Sable/核心模组都在内部守卫）
@@ -268,6 +274,12 @@ public class DimBlend {
         dimblend.experience.compat.bowls.PlacedBowlSync.register(modEventBus);
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
                 dimblend.experience.compat.bowls.BowlTooltips::onItemTooltip);
+
+        // 永恒星光合金炉「自动模式」：载荷 + 方块能力 + 开容器同步；整块只在 ES 在场时挂载，
+        // 缺席时连 AlloyFurnaceAutoService 都不会被类加载。
+        if (ModList.get().isLoaded("eternal_starlight")) {
+            dimblend.experience.compat.starlight.alloyfurnace.network.AlloyFurnaceAutoPayloads.register(modEventBus);
+        }
 
         // Batch 1217 热水壶 / 浑浊的热水壶：方块 + 物品 + 瓶装配方序列化器无条件注册（类本身不引用
         // Cookery / YAT 类型，茶壶物品只在运行时按注册名查）；浑浊配方掉泥土的 ItemCraftedEvent 监听器

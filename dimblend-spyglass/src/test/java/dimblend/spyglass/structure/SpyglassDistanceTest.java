@@ -59,6 +59,19 @@ class SpyglassDistanceTest {
     }
 
     @Test
+    void outerEdgeHasNoInnerEdgeSoApproachingNeverDropsAStructure() {
+        assertTrue(SpyglassDistance.withinOuterEdge(0.0), "standing on the centre is still inside");
+        assertTrue(SpyglassDistance.withinOuterEdge(15.9));
+        assertTrue(SpyglassDistance.withinOuterEdge(63.999), "the old inner edge no longer drops");
+        assertTrue(SpyglassDistance.withinOuterEdge(64.0));
+        assertTrue(SpyglassDistance.withinOuterEdge(1024.0), "the outer edge is inclusive");
+        assertFalse(SpyglassDistance.withinOuterEdge(1024.001), "past the outer edge drops");
+        assertFalse(SpyglassDistance.withinOuterEdge(-0.001), "a negative distance is not valid");
+        assertFalse(SpyglassDistance.withinOuterEdge(Double.NaN));
+        assertFalse(SpyglassDistance.withinOuterEdge(Double.POSITIVE_INFINITY));
+    }
+
+    @Test
     void snapshotRangeIsPaddedOnBothEnds() {
         double pad = 48.0;
 
@@ -68,6 +81,20 @@ class SpyglassDistanceTest {
         assertFalse(SpyglassDistance.inSnapshotRange(1024.0 + pad + 0.01, pad));
         assertThrows(IllegalArgumentException.class,
                 () -> SpyglassDistance.inSnapshotRange(500.0, -1.0));
+    }
+
+    @Test
+    void snapshotOuterEdgeKeepsStructuresCloserThanTheOldPaddedInnerEdge() {
+        double pad = 48.0;
+
+        assertTrue(SpyglassDistance.withinSnapshotOuterEdge(0.0, pad), "center distance 0 is kept");
+        assertTrue(SpyglassDistance.withinSnapshotOuterEdge(15.0, pad), "below the old 16 dropped");
+        assertTrue(SpyglassDistance.withinSnapshotOuterEdge(64.0, pad));
+        assertTrue(SpyglassDistance.withinSnapshotOuterEdge(1024.0 + pad, pad));
+        assertFalse(SpyglassDistance.withinSnapshotOuterEdge(1024.0 + pad + 0.01, pad));
+        assertFalse(SpyglassDistance.withinSnapshotOuterEdge(Double.NaN, pad));
+        assertThrows(IllegalArgumentException.class,
+                () -> SpyglassDistance.withinSnapshotOuterEdge(500.0, -1.0));
     }
 
     @Test

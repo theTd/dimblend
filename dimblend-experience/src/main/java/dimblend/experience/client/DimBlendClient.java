@@ -56,6 +56,9 @@ public final class DimBlendClient {
         MinimumSpeedSync.ACTIVE_RECEIVER.install(ClientMinimumSpeedState::accept);
         NicknameNetwork.SYNC_RECEIVER.install(payload -> ClientNicknames.replaceAll(payload.nicknames()));
         ExplorationNetwork.TIER_RECEIVER.install(payload -> ClientFarCurseTier.set(payload.tier()));
+        // 批次 1219：击杀信息全局广播的客户端收件人（缺 tacz_kill_feed 时 receive 自己静默丢弃）
+        dimblend.experience.compat.tacz.killfeed.KillFeedNetwork.BROADCAST_RECEIVER.install(
+                dimblend.experience.compat.tacz.client.TaczKillFeedClient::receive);
         if (ChassisEvents.available()) {
             ChassisSelection.installClientTrackRule(ChassisClientTrackRule::matches);
         }
@@ -155,6 +158,16 @@ public final class DimBlendClient {
         }
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(
                 dimblend.experience.compat.starlight.CrystalbornCatalystTooltips::onItemTooltip));
+        if (net.neoforged.fml.ModList.get().isLoaded("eternal_starlight")) {
+            // 合金炉自动模式：客户端状态缓存 + 覆盖层（按钮 / 幽灵过滤 / 拖拽涂抹），仅在 ES 在场时安装。
+            dimblend.experience.compat.starlight.alloyfurnace.network.AlloyFurnaceAutoPayloads.SYNC_RECEIVER
+                    .install(dimblend.experience.compat.starlight.alloyfurnace.client.AlloyFurnaceAutoClient::accept);
+            // B4：客户端菜单（furnace == null）解析自动模式 / 乐观更新幽灵过滤的钩子。
+            dimblend.experience.compat.starlight.alloyfurnace.AlloyFurnaceAutoService.installClientHooks(
+                    dimblend.experience.compat.starlight.alloyfurnace.client.AlloyFurnaceAutoClient::autoMode,
+                    dimblend.experience.compat.starlight.alloyfurnace.client.AlloyFurnaceAutoClient::setFilterLocal);
+            event.enqueueWork(dimblend.experience.compat.starlight.alloyfurnace.client.AlloyFurnaceAutoOverlay::register);
+        }
         // TACZ 弹匣余量 HUD：仅在 TACZ 在场时注册轮询。
         event.enqueueWork(() -> {
             if (net.neoforged.fml.ModList.get().isLoaded("tacz")) {
@@ -193,6 +206,9 @@ public final class DimBlendClient {
                     }
                     if (net.neoforged.fml.ModList.get().isLoaded("cold_sweat")) {
                         dimblend.experience.client.MultimeterHud.reset();
+                    }
+                    if (net.neoforged.fml.ModList.get().isLoaded("eternal_starlight")) {
+                        dimblend.experience.compat.starlight.alloyfurnace.client.AlloyFurnaceAutoClient.reset();
                     }
                     dimblend.experience.compat.connected.LinkedTransmitterDiagnostics.reset();
                     dimblend.experience.food.SolFoodClientState.clear();

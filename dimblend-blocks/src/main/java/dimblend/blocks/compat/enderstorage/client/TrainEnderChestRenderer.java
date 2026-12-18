@@ -31,9 +31,12 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.resources.ResourceLocation;
 
 /**
- * 列车末影物流箱方块实体渲染器：几何、开盖旋转、三色羊毛垫片、私有钻石锁、内部末地传送门深渊
+ * 列车末影物流箱方块实体渲染器：几何、开盖旋转、三色羊毛垫片、铁灰色锁扣、内部末地传送门深渊
  * 与悬浮珍珠均与 {@link RenderTileEnderChest} 一致，箱体贴图替换为物品保险库风格的
  * {@code dimblend_blocks:textures/entity/train_ender_chest.png}。
+ *
+ * <p>个人上锁已取消：渲染器只画单个铁灰色 {@code lock} 模型部件，不再按 owner 切换锁模型
+ * （贴图里 {@code lock} 的 UV 区域也已从金色重上色为铁灰色）。
  */
 public class TrainEnderChestRenderer implements BlockEntityRenderer<TrainEnderChestBlockEntity> {
 
@@ -49,14 +52,12 @@ public class TrainEnderChestRenderer implements BlockEntityRenderer<TrainEnderCh
     private final ModelPart bottom;
     private final ModelPart lid;
     private final ModelPart lock;
-    private final ModelPart diamondLock;
 
     public TrainEnderChestRenderer(@Nullable BlockEntityRendererProvider.Context context) {
         ModelPart chestRoot = RenderTileEnderChest.createChestLayer().bakeRoot();
         this.bottom = chestRoot.getChild("bottom");
         this.lid = chestRoot.getChild("lid");
         this.lock = chestRoot.getChild("lock");
-        this.diamondLock = chestRoot.getChild("diamond_lock");
     }
 
     @Override
@@ -86,14 +87,9 @@ public class TrainEnderChestRenderer implements BlockEntityRenderer<TrainEnderCh
         VertexConsumer chestCons = source.getBuffer(CHEST_TYPE);
         this.lid.xRot = lidAngle;
         this.lock.xRot = lidAngle;
-        this.diamondLock.xRot = lidAngle;
         this.lid.render(pose, chestCons, ccrs.brightness, ccrs.overlay);
         this.bottom.render(pose, chestCons, ccrs.brightness, ccrs.overlay);
-        if (freq.hasOwner()) {
-            this.diamondLock.render(pose, chestCons, ccrs.brightness, ccrs.overlay);
-        } else {
-            this.lock.render(pose, chestCons, ccrs.brightness, ccrs.overlay);
-        }
+        this.lock.render(pose, chestCons, ccrs.brightness, ccrs.overlay);
         pose.popPose();
 
         mat.translate(0.5, 0.0, 0.5);

@@ -87,7 +87,10 @@ public enum TuningOption {
     // 配方表只在数据包重载时重建，所以描述里钉死「修改后需 /reload 生效」，不热切换。
     SHEAR_PIN_RECIPES("shear_pin_recipes", 0.0D, "dimblend_craft"),
     // 批次 1218：钓鱼水域丰度提示/阻断开关（0/1，默认开）。同样只能追加在末尾，快照按 ordinal 逐位传值。
-    FISHING_ABUNDANCE("fishing_abundance", 1.0D, "");
+    FISHING_ABUNDANCE("fishing_abundance", 1.0D, ""),
+    // 批次 1219：击杀信息全局广播开关（0/1，默认开）。硬依赖是 TaCZ 本体（tacz，EntityKillByGunEvent 的来源）；
+    // tacz_kill_feed 只负责客户端排版/过滤，缺席时客户端静默不显示，故可用性只按 tacz 门控。同样只能追加在末尾。
+    KILL_FEED_GLOBAL("kill_feed_global", 1.0D, "tacz");
 
     /** Maximum UTF-8 character length for option identifiers on the tuning wire. */
     public static final int MAX_ID_LENGTH = 64;

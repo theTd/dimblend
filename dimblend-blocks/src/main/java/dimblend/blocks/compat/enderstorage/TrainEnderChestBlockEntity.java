@@ -2,6 +2,7 @@ package dimblend.blocks.compat.enderstorage;
 
 import org.jetbrains.annotations.Nullable;
 
+import codechicken.enderstorage.api.Frequency;
 import codechicken.enderstorage.config.EnderStorageConfig;
 import codechicken.enderstorage.manager.EnderStorageManager;
 import codechicken.enderstorage.storage.EnderItemStorage;
@@ -28,6 +29,10 @@ import net.neoforged.neoforge.items.wrapper.InvWrapper;
  * 列车末影物流箱方块实体：直接继承 {@link TileFrequencyOwner}（避免 {@code TileEnderChest}
  * 硬编码 {@code ENDER_CHEST_TILE}），完整复刻 {@code TileEnderChest} 的频率同步、四向朝向、
  * 开合盖动画与音效、容器打开、红石比较器输出以及 {@link IItemHandler} 自动化接口。
+ *
+ * <p><b>永不持有 owner（个人上锁已取消）</b>：{@link #setFreq}、{@link #loadAdditional} 与
+ * {@link #readFromPacket} 都经 {@link #publicFrequency} 把频率归一化为无 owner 的公开频道；
+ * 旧存档里带 owner 的列车箱读档后也落到公开频道。
  */
 public class TrainEnderChestBlockEntity extends TileFrequencyOwner {
 
@@ -99,6 +104,25 @@ public class TrainEnderChestBlockEntity extends TileFrequencyOwner {
         this.itemHandler = null;
     }
 
+    /**
+     * Every way a frequency enters a train ender chest (placement, Create mount unmount, commands,
+     * legacy saves) goes through here: an owner or owner name is stripped to the public channel.
+     */
+    @Override
+    public void setFreq(Frequency frequency) {
+        super.setFreq(publicFrequency(frequency));
+    }
+
+    /**
+     * Normalizes a frequency to the public channel ({@code withoutOwner()}) unless it is already
+     * public. Handles legacy saves that still carry an owner / owner name on a train ender chest.
+     */
+    static Frequency publicFrequency(Frequency frequency) {
+        return frequency.owner().isPresent() || frequency.ownerName().isPresent()
+                ? frequency.withoutOwner()
+                : frequency;
+    }
+
     @Override
     public void writeToPacket(MCDataOutput packet) {
         super.writeToPacket(packet);
@@ -108,6 +132,7 @@ public class TrainEnderChestBlockEntity extends TileFrequencyOwner {
     @Override
     public void readFromPacket(MCDataInput packet) {
         super.readFromPacket(packet);
+        this.frequency = publicFrequency(this.frequency);
         this.rotation = packet.readUByte() & 3;
     }
 
@@ -130,6 +155,8 @@ public class TrainEnderChestBlockEntity extends TileFrequencyOwner {
     @Override
     protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
+        // Legacy locked chests stored an owner on the frequency: normalize to the public channel.
+        this.frequency = publicFrequency(this.frequency);
         this.rotation = tag.getByte("rot") & 3;
     }
 

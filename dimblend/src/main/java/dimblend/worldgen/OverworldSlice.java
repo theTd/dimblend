@@ -12,6 +12,15 @@ public enum OverworldSlice {
      * Air, fluids, ores and structures are preserved.
      */
     SURFACE("surface", 0, -64, 320, false, false),
+    /**
+     * Underground lane keeps the lower half of the overworld depth: source Y −64..32 shifted up by
+     * 64 to target Y 0..96, with a bedrock floor and a ceiling seal. The bottom seal (y = −1) is
+     * always {@code Blocks.BEDROCK}. The top seal (y = 96) is 100% {@code dimblend:panshi} — never
+     * bedrock and never air, so the ceiling stays closed — and the solid blocks directly below it
+     * fade into panshi over the top five layers (y = 95..92 at 80% / 60% / 40% / 20%,
+     * coordinate-hash scatter like vanilla's nether-roof bedrock); below that (y ≤ 91) the lane is
+     * untouched. See {@link SlicedOverworldChunkGenerator#undergroundCeilingPanshiChance}.
+     */
     UNDERGROUND("underground", 64, -64, 32, true, true);
 
     public static final Codec<OverworldSlice> CODEC = Codec.STRING.xmap(OverworldSlice::byName, OverworldSlice::serializedName);

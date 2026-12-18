@@ -27,13 +27,13 @@ import org.joml.Matrix4f;
  * <p>Every level pass replaces the previous frame's hand-off, so a HUD layer can never read stale
  * matrices. While the player <b>is</b> scoping with a usable terrain fog, the saved selection is
  * checked against the live position first: it is dropped only when its saved union-bounds centre
- * truly left the {@code [64, 1024]} ring. Turning, zooming, an overlap that hides the mark or an
- * empty snapshot never reaches that check.
+ * truly passed the outer edge ({@code > 1024} blocks). Approaching the structure never clears it;
+ * turning, zooming, an overlap that hides the mark or an empty snapshot never reaches that check.
  *
  * <p>With the spyglass lowered the hand-off carries <b>only the saved selection</b>
  * ({@link MarkFrame#selectedOnly}): the player's marked structure stays on the normal HUD, and no
- * unmarked structure ever appears there. The selection is still pruned against the same ring, on
- * distance alone, so walking closer than 64 blocks or farther than 1024 blocks drops the mark.
+ * unmarked structure ever appears there. The selection is still pruned against the same outer edge,
+ * on distance alone, so only walking farther than 1024 blocks drops the mark.
  *
  * <p>External HUD markers from {@link HudWorldMarkers} are attached to every frame, scoping or not,
  * through {@link MarkFrame#attach}. They never pass through the structure selection or its display

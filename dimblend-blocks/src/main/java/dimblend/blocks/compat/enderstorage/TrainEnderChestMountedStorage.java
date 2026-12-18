@@ -31,6 +31,9 @@ import net.neoforged.neoforge.items.wrapper.InvWrapper;
 /**
  * 列车末影物流箱在 Create 动态装置上的挂载存储实现（对齐 {@code createenderstorage}，
  * 绑定 {@link TrainEnderItemStorage#TYPE} 通道）。
+ *
+ * <p>频率永远是不带 owner 的公开频道：{@link ChestData} 的紧凑构造器在声明与编解码往返时都会
+ * 剥掉旧动态装置 NBT 里遗留的 owner / ownerName。
  */
 public class TrainEnderChestMountedStorage extends MountedItemStorage {
 
@@ -39,6 +42,11 @@ public class TrainEnderChestMountedStorage extends MountedItemStorage {
                 Frequency.CODEC.fieldOf("chest_frequency").forGetter(ChestData::frequency),
                 Codec.INT.fieldOf("rotation").forGetter(ChestData::rotation))
                 .apply(inst, ChestData::new));
+
+        /** Train ender chests are always public: a legacy owner on {@code chest_frequency} is stripped. */
+        ChestData {
+            frequency = TrainEnderChestBlockEntity.publicFrequency(frequency);
+        }
     }
 
     public static final MapCodec<TrainEnderChestMountedStorage> CODEC =

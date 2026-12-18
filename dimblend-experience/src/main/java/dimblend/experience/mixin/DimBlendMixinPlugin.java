@@ -150,6 +150,12 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             return isLoaded("tacz")
                     && classPresent("com.tacz.guns.entity.EntityKineticBullet");
         }
+        // 批次 1219：击杀信息全局广播——全局开时抑制 tacz_kill_feed 的本地那条；两件套类都在场才启用
+        if (mixinClassName.endsWith(".compat.tacz.TaczKillFeedLocalSuppressMixin")) {
+            return isLoaded("tacz_kill_feed")
+                    && classPresent("com.samir.taczkillfeed.TaczKillFeed")
+                    && classPresent("com.samir.taczkillfeed.FeedState");
+        }
         if (mixinClassName.endsWith(".compat.toolbelt.ToolBeltConfigBackpackGuardMixin")) {
             return isLoaded("toolbelt")
                     && classPresent("dev.gigaherz.toolbelt.ConfigData");
@@ -301,6 +307,21 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.contains(".compat.tavern.")) {
             return isLoaded("kaleidoscope_tavern")
                     && classPresent("com.github.ysbbbbbb.kaleidoscopetavern.blockentity.brew.BarrelBlockEntity");
+        }
+        if (mixinClassName.contains(".compat.starlight.alloyfurnace.")) {
+            if (mixinClassName.endsWith(".AlloyFurnaceBlockEntityMixin")) {
+                return isLoaded("eternal_starlight")
+                        && classPresent("cn.leolezury.eternalstarlight.common.block.entity.AlloyFurnaceBlockEntity")
+                        && classPresent("cn.leolezury.eternalstarlight.common.block.AlloyFurnaceBlock");
+            }
+            if (mixinClassName.endsWith(".AlloyFurnaceMenuMixin")) {
+                return isLoaded("eternal_starlight")
+                        && classPresent("cn.leolezury.eternalstarlight.common.item.menu.AlloyFurnaceMenu");
+            }
+            if (mixinClassName.endsWith(".AlloyFurnaceScreenMixin")) {
+                return isLoaded("eternal_starlight")
+                        && classPresent("cn.leolezury.eternalstarlight.common.client.gui.screen.AlloyFurnaceScreen");
+            }
         }
         if (mixinClassName.endsWith(".compat.starlight.CrystalbornCatalystPlacementMixin")) {
             return isLoaded("eternal_starlight") && isLoaded("sable");
@@ -500,6 +521,11 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                     && isLoaded("jei")
                     && classPresent("com.simibubi.create.compat.jei.category.MysteriousItemConversionCategory")
                     && classPresent("com.simibubi.create.compat.jei.ConversionRecipe");
+        }
+        // 批次 1219：机械臂「预放置目标」修复 Layer B（客户端 tick 入口）；目标类只在 Create 在场时存在
+        if (mixinClassName.endsWith(".client.compat.create.ArmInteractionPointHandlerMixin")) {
+            return isLoaded("create")
+                    && classPresent("com.simibubi.create.content.kinetics.mechanicalArm.ArmInteractionPointHandler");
         }
         // ---- 2026-11-25 / 2026-12-12 批次新增门控（Slices 4 / 4B / 5 / 5B / 6 / 7C / F1 / F3） ----
         // BlockItem#place 禁令覆盖 Create 发电机、星辉水晶胎胚与 Voidscape 催熟机，只依赖原版 BlockItem + Sable。

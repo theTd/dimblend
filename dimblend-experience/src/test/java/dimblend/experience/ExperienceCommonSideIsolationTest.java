@@ -61,7 +61,27 @@ class ExperienceCommonSideIsolationTest {
                 "compat/cca/SableLargeConnectorRules.java",
                 "compat/yat/FoodBiteThirstHelper.java",
                 "compat/connected/LinkedTransmitterDebugSettings.java",
-                "compat/create/ItemDrainGrowthBoost.java");
+                "compat/create/ItemDrainGrowthBoost.java",
+                // Batch 1219: mechanical-arm pre-place rule (Layer B) + TaCZ kill-feed broadcast + gunshot attract
+                "compat/create/ArmPrePlaceTargetRules.java",
+                "compat/tacz/TaczGunshotAttractRules.java",
+                "compat/tacz/TaczGunshotMobAttract.java",
+                "compat/tacz/TaczGunshotSableBridge.java",
+                "compat/tacz/killfeed/KillFeedRules.java",
+                "compat/tacz/killfeed/KillFeedBroadcastPayload.java",
+                "compat/tacz/killfeed/KillFeedNetwork.java",
+                "compat/tacz/killfeed/TaczKillFeedGlobal.java",
+                // Batch 1219: Eternal Starlight alloy furnace auto mode (common rules/state/service/network);
+                // the client package under compat/starlight/alloyfurnace/client/ is client-only by design
+                "compat/starlight/alloyfurnace/AlloyFurnaceAutoRules.java",
+                "compat/starlight/alloyfurnace/AlloyFurnaceAutoAccess.java",
+                "compat/starlight/alloyfurnace/AlloyFurnaceMenuAutoAccess.java",
+                "compat/starlight/alloyfurnace/AlloyFurnaceItemHandler.java",
+                "compat/starlight/alloyfurnace/AlloyFurnaceAutoState.java",
+                "compat/starlight/alloyfurnace/AlloyFurnaceAutoService.java",
+                "compat/starlight/alloyfurnace/network/AlloyFurnaceAutoSyncPayload.java",
+                "compat/starlight/alloyfurnace/network/AlloyFurnaceFilterPayload.java",
+                "compat/starlight/alloyfurnace/network/AlloyFurnaceAutoPayloads.java");
         for (String relative : classes) {
             Path source = moduleRoot.resolve("src/main/java/dimblend/experience/" + relative);
             assertTrue(Files.exists(source), "Missing common class: " + source);

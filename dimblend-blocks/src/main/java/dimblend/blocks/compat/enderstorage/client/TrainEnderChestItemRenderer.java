@@ -13,7 +13,7 @@ import net.minecraft.world.item.ItemStack;
 
 /**
  * 列车末影物流箱物品 3D 渲染器：由 {@code models/item/train_ender_chest.json}
- * 经 {@code codechickenlib:class} 加载器反射无参构造，实时展示物品组件上的三色羊毛标记与钻石锁。
+ * 经 {@code codechickenlib:class} 加载器反射无参构造，实时展示物品组件上的三色羊毛标记与铁灰色锁扣。
  */
 public class TrainEnderChestItemRenderer implements IItemRenderer {
 

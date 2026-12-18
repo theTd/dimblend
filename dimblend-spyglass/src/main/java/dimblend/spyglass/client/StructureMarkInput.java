@@ -86,21 +86,21 @@ public final class StructureMarkInput {
     }
 
     /**
-     * A click may only pick something the ring would draw on this frame.
+     * A click may only pick something that is still inside the outer edge on this frame.
      *
      * <p>The marker frame can be up to {@link #MAX_FRAME_AGE_NANOS} old and a train moves the player
-     * while it is on screen, so a mark under the crosshair may already have left the
-     * {@code [64, 1024]} band. Selecting it would resurrect a mark the very next frame prunes, and
-     * would send the server a selection the player cannot actually see. Distance is measured from
-     * the projected <b>world</b> position, so a Sable sub-level rider is judged at the world point
-     * their plot is posed at.
+     * while it is on screen, so a mark under the crosshair may already be farther than
+     * {@code 1024} blocks. There is no inner edge: a structure beside or underneath the player can
+     * still be selected or un-selected by clicking it. Distance is measured from the projected
+     * <b>world</b> position, so a Sable sub-level rider is judged at the world point their plot is
+     * posed at.
      */
     private static boolean inRing(StructureSelection.Entry entry, Minecraft minecraft) {
         if (entry == null || minecraft.level == null || minecraft.player == null) {
             return false;
         }
         Vec3 world = SpyglassClientState.worldPosition(minecraft.level, minecraft.player.position());
-        return SpyglassDistance.inRange(entry.distanceTo(world.x, world.z));
+        return SpyglassDistance.withinOuterEdge(entry.distanceTo(world.x, world.z));
     }
 
     /** Forgets a held button, e.g. when the client drops its level mid-press. */

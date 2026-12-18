@@ -36,11 +36,13 @@ import net.neoforged.neoforge.network.registration.NetworkRegistry;
  *
  * <p>Fed from {@link dimblend.spyglass.net.SpyglassSnapshotHandlers} — common code never references
  * this class; {@link SpyglassClientSetup} installs {@link #apply} on the client. The server sends a
- * padded ring (see {@link dimblend.spyglass.structure.SpyglassDistance#inSnapshotRange}); this class
- * filters it down to the exact display range around the player's <b>live</b> position on every frame.
+ * padded outer edge (see {@link dimblend.spyglass.structure.SpyglassDistance#withinSnapshotOuterEdge});
+ * this class filters it down to the {@code <= 1024} outer edge around the player's <b>live</b>
+ * position on every frame.
  *
- * <p>The display ring is fixed at 64–1024 blocks. {@link SpyglassRevealState} still gates drawing:
- * while the eye is blind or in darkness, the ring is empty and nothing is drawn.
+ * <p>There is no inner edge: approaching a structure never hides its {@code ?}/{@code !} glyph.
+ * {@link SpyglassRevealState} still gates drawing: while the eye is blind or in darkness, the ring
+ * is empty and nothing is drawn.
  *
  * <p>All positions here are <b>world</b> positions: {@link WorldPositions#projectToWorld} is called
  * once per frame, so a player riding a Sable sub-level is measured from the world point the plot is
@@ -136,11 +138,11 @@ public final class SpyglassClientState {
     }
 
     /**
-     * Structures inside the exact display range of the player's live position and reveal distance,
-     * for the current frame. A structure is eligible when its union-bounds center is at most
-     * {@link SpyglassDistance#MAX_BLOCKS} away and its farthest footprint corner is at least the
-     * reveal distance away, i.e. at least part of it is past the fog. Callers must gate on
-     * {@link SpyglassScopeGate#isScoping} themselves.
+     * Structures inside the {@code <= 1024} outer edge of the player's live position and reveal
+     * distance, for the current frame. A structure is eligible when its union-bounds center is at
+     * most {@link SpyglassDistance#MAX_BLOCKS} away; there is no inner edge, so a structure the
+     * player approaches (even to {@code 0} blocks) keeps its {@code ?}/{@code !} glyph. Callers
+     * must gate on {@link SpyglassScopeGate#isScoping} themselves.
      *
      * <p>The mark publisher needs this list every frame, so the result is memoized on the frame
      * stamp, the snapshot identity, the live player position and the reveal distance.
@@ -188,7 +190,7 @@ public final class SpyglassClientState {
         } else {
             int playerBlockX = Mth.floor(playerX);
             visible = structures.stream()
-                    .filter(structure -> SpyglassDistance.inRange(
+                    .filter(structure -> SpyglassDistance.withinOuterEdge(
                             SpyglassDistance.horizontal(playerX, playerZ, structure)))
                     // Region rule, mirrored from the server: an outline from another rotating lane
                     // names a place the player cannot reach without the world rotating under them,

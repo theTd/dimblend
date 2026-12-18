@@ -19,14 +19,15 @@ import org.jetbrains.annotations.Nullable;
  *
  * <p>An entry stores the union bounds' <b>top-centre anchor</b> and its horizontal centre at
  * selection time. That saved world position is what the marker is projected from and what the
- * {@code [64, 1024]} ring is measured against, so a momentarily empty snapshot, a pan, a FOV
+ * {@code [0, 1024]} outer edge is measured against, so a momentarily empty snapshot, a pan, a FOV
  * change or a mark hidden by the overlap rule can never be mistaken for "the structure is gone".
  * The server-provided union bounds are stable, so the anchor does not drift.
  *
- * <p>{@link #pruneOutOfRange} is the only place that clears the selection by distance. A scoped
- * caller only runs it while the terrain fog is usable; with the spyglass lowered it runs on distance
- * alone, so the pinned mark disappears exactly when its structure leaves the ring. Lowering the
- * spyglass itself keeps the selection.
+ * <p>{@link #pruneOutOfRange} is the only place that clears the selection by distance. Only the
+ * outer edge ({@link SpyglassDistance#withinOuterEdge}, {@code > 1024} blocks) clears: approaching a
+ * structure — even standing on its centre or walking past it — never does. A scoped caller only runs
+ * it while the terrain fog is usable; with the spyglass lowered it runs on distance alone.
+ * Lowering the spyglass itself keeps the selection.
  *
  * <p>Client main thread only.
  */
@@ -95,18 +96,21 @@ final class StructureSelection {
     }
 
     /**
-     * Drops the selection when its saved centre really left the display ring.
+     * Drops the selection only when its saved centre really passed the outer edge ({@code > 1024}).
+     *
+     * <p>There is no inner edge: approaching the structure — down to {@code 0} blocks or walking past
+     * its centre — never clears the selection.
      *
      * <p>Scoped callers pass {@code false} when the terrain fog is unusable ({@code revealEnabled}
      * off): a fog disabled by water, lava, powder snow, blindness or darkness says nothing about the
      * structure's distance. With the spyglass lowered the saved mark is pinned to the HUD, so the
-     * publisher passes {@code true} and only the {@code [64, 1024]} ring can drop it.
+     * publisher passes {@code true} and only the {@code > 1024} outer edge can drop it.
      */
     static void pruneOutOfRange(double playerX, double playerZ, boolean pruneByDistance) {
         if (!pruneByDistance || selected == null) {
             return;
         }
-        if (!SpyglassDistance.inRange(selected.distanceTo(playerX, playerZ))) {
+        if (!SpyglassDistance.withinOuterEdge(selected.distanceTo(playerX, playerZ))) {
             selected = null;
         }
     }

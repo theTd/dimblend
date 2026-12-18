@@ -36,8 +36,11 @@ public final class TuningNetwork {
      * 8 s unattended-brake grace, 0 = immediate) and {@code shear_pin_recipes} (the shear-pin / overstress-clutch /
      * kinetic-bridge recipe switch, {@code /reload} territory). v38 appends {@code fishing_abundance}
      * (the fishing water-abundance action-bar/blocking switch, owned by experience's server config).
+     * v39 appends {@code kill_feed_global} (the global kill-feed broadcast switch, owned by
+     * experience's server config; available whenever {@code tacz} is installed, while the optional
+     * {@code tacz_kill_feed} mod only supplies the client-side formatting/filters).
      */
-    public static final String PROTOCOL_VERSION = "38";
+    public static final String PROTOCOL_VERSION = "39";
 
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {

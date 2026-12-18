@@ -220,8 +220,9 @@ final class SpyglassBatchLifecycle {
     }
 
     /**
-     * The subset of a stale chain that is still honest for the <b>current</b> ring: real starts
-     * whose union centre is inside {@code [64, 1024]} around the live position.
+     * The subset of a stale chain that is still honest for the <b>current</b> outer edge: real starts
+     * whose union centre is at most {@code 1024} blocks from the live position (no inner edge, so a
+     * structure the player has approached is kept).
      *
      * <p>A stale request must not wipe the client's valid snapshot with a snapshot built around an
      * old centre, and it must not keep predictions that were only made for a chunk the player can
@@ -234,7 +235,7 @@ final class SpyglassBatchLifecycle {
             if (outline.predicted()) {
                 continue;
             }
-            if (SpyglassDistance.inRange(SpyglassDistance.horizontal(liveX, liveZ, outline))) {
+            if (SpyglassDistance.withinOuterEdge(SpyglassDistance.horizontal(liveX, liveZ, outline))) {
                 kept.add(outline);
             }
         }

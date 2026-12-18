@@ -180,6 +180,8 @@
 		"compat.starlight.CrystalbornCatalystBlockEntityAccessor",
 		"compat.starlight.CrystalbornCatalystBlockEntityMixin",
 		"compat.starlight.CrystalbornCatalystPlacementMixin",
+		"compat.starlight.alloyfurnace.AlloyFurnaceBlockEntityMixin",
+		"compat.starlight.alloyfurnace.AlloyFurnaceMenuMixin",
 		"compat.accessories.AccessoriesScreenOpenSurvivalMixin",
 		"compat.yat.VoidicWellPurityMixin",
 		"compat.coldsweat.ThermolithBlockModeMixin",
@@ -448,6 +450,7 @@
 		"compat.lootjournal.LootJournalItemIconRenderMixin",
 		"compat.tacz.TaCzScopeStencilCleanupMixin",
 		"compat.tacz.TaczGunHudInspectMixin",
+		"compat.tacz.TaczKillFeedLocalSuppressMixin",
 		"compat.tacz.AmmoModGunRefitScreenMixin",
 		"compat.tacz.AmmoModClientAttachmentTooltipMixin",
 		"compat.tacz.AmmoModClientGunTooltipMixin",
@@ -537,6 +540,7 @@
 		"client.AdvancementsScreenDefaultTabMixin",
 		"client.AdvancementsScreenGuidePaginationMixin",
 		"client.compat.create.MysteriousItemConversionCategoryMixin",
+		"client.compat.create.ArmInteractionPointHandlerMixin",
 		"client.compat.tacz.PlayerModelTaczHandAlignMixin",
 		"compat.sable.SableCropClientPredictMixin",
 		"compat.sodiumdynamiclights.CuriosCharmDynamicLightMixin",
@@ -544,7 +548,8 @@
 		"client.SoundOptionsScreenGunshotMixin",
 		"client.TaczGunshotSoundEngineMixin",
 		"client.compat.tacz.TaczSoundPlayManagerGunshotMixin",
-		"client.AdvancementToastAccessor"
+		"client.AdvancementToastAccessor",
+		"compat.starlight.alloyfurnace.AlloyFurnaceScreenMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

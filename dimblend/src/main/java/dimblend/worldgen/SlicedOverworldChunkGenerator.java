@@ -57,6 +57,17 @@ public final class SlicedOverworldChunkGenerator extends ChunkGenerator {
     static final int SURFACE_PANSHI_FADE_TOP = 36;
     /** SplitMix64 salt mixed into {@link Mth#getSeed(int, int, int)} for the fade roll. */
     private static final long SURFACE_PANSHI_FADE_SALT = 0x9E3779B97F4A7C15L;
+
+    /**
+     * Underground-lane ceiling treatment: the top seal ({@code sealY = 96}) is 100% panshi (never
+     * bedrock, never air), and the solid blocks below it fade into panshi over this many layers,
+     * mimicking vanilla's nether-roof bedrock scatter: {@code sealY-1 = 80%}, {@code sealY-2 = 60%},
+     * {@code sealY-3 = 40%}, {@code sealY-4 = 20%}, below that 0%. The bottom seal ({@code y = -1})
+     * stays bedrock.
+     */
+    static final int UNDERGROUND_CEILING_PANSHI_DEPTH = 5;
+    /** SplitMix64 salt for the underground ceiling scatter; never shared with the surface fade. */
+    private static final long UNDERGROUND_CEILING_PANSHI_SALT = 0xD1B54A32D192ED03L;
     public static final MapCodec<SlicedOverworldChunkGenerator> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
             ChunkGenerator.CODEC.fieldOf("inner").forGetter(generator -> generator.inner),
             OverworldSlice.CODEC.fieldOf("slice").forGetter(generator -> generator.slice)
@@ -107,7 +118,64 @@ public final class SlicedOverworldChunkGenerator extends ChunkGenerator {
     }
 
     private static double surfacePanshiRoll(int x, int y, int z) {
-        long bits = Mth.getSeed(x, y, z) ^ SURFACE_PANSHI_FADE_SALT;
+        return splitMix64Roll(Mth.getSeed(x, y, z), SURFACE_PANSHI_FADE_SALT);
+    }
+
+    /**
+     * Chance that a block at {@code y} in the underground ceiling band becomes panshi:
+     * {@code 1.0} at {@code sealY}, then {@code 0.8 / 0.6 / 0.4 / 0.2} at {@code sealY-1..sealY-4},
+     * and {@code 0.0} for every other Y (vanilla nether-roof style five-layer downward fade).
+     */
+    static double undergroundCeilingPanshiChance(int y, int sealY) {
+        int depthBelowSeal = sealY - y;
+        if (depthBelowSeal < 0 || depthBelowSeal >= UNDERGROUND_CEILING_PANSHI_DEPTH) {
+            return 0.0;
+        }
+        return (UNDERGROUND_CEILING_PANSHI_DEPTH - depthBelowSeal) / (double) UNDERGROUND_CEILING_PANSHI_DEPTH;
+    }
+
+    /**
+     * Pure coordinate predicate for the underground ceiling scatter. {@code sealY} is always panshi
+     * (chance 1.0), the four layers below roll a deterministic SplitMix64 hash of {@code (x, y, z)}
+     * with a dedicated salt, and everything else is false. No {@code RandomState}, no shared random
+     * and no call-order dependence: blocks, the base column and every re-seal agree.
+     */
+    static boolean isUndergroundCeilingPanshiAt(int x, int y, int z, int sealY) {
+        double chance = undergroundCeilingPanshiChance(y, sealY);
+        if (chance >= 1.0) {
+            return true;
+        }
+        if (chance <= 0.0) {
+            return false;
+        }
+        return splitMix64Roll(Mth.getSeed(x, y, z), UNDERGROUND_CEILING_PANSHI_SALT) < chance;
+    }
+
+    /**
+     * 地下顶棚散落（y=92..95）的替换资格：非空气、非流体、没有方块实体、且能遮挡（实心）。
+     * 矿道里的火把、铁轨、蜘蛛网等非遮挡方块，以及箱子、刷怪笼等方块实体一律保留。
+     */
+    static boolean isUndergroundCeilingScatterEligible(BlockState current) {
+        return !current.isAir()
+                && current.getFluidState().isEmpty()
+                && !current.hasBlockEntity()
+                && current.canOcclude();
+    }
+
+    /**
+     * 地下顶棚散落带（sealY 下方 1..4 层，即 y=92..95）内的某个坐标是否把 {@code current} 换成磐石：
+     * 先卡带，再判替换资格（实心、非流体、无方块实体），最后过纯坐标哈希。
+     */
+    static boolean isUndergroundCeilingPanshiReplacement(int x, int y, int z, int sealY, BlockState current) {
+        return y < sealY
+                && y > sealY - UNDERGROUND_CEILING_PANSHI_DEPTH
+                && isUndergroundCeilingScatterEligible(current)
+                && isUndergroundCeilingPanshiAt(x, y, z, sealY);
+    }
+
+    /** SplitMix64 finalizer turning a position seed and a salt into a uniform roll in {@code [0, 1)}. */
+    private static double splitMix64Roll(long seed, long salt) {
+        long bits = seed ^ salt;
         bits ^= bits >>> 30;
         bits *= 0xbf58476d1ce4e5b9L;
         bits ^= bits >>> 27;
@@ -550,7 +618,20 @@ public final class SlicedOverworldChunkGenerator extends ChunkGenerator {
             int sealY
     ) {
         if (this.slice.isSealY(targetY)) {
+            // 地下 lane 顶封（sealY=96）整层磐石、不留基岩也不留空气（顶棚仍 100% 封闭，不透光漏雨）；
+            // 底封（y=-1）永远是基岩。
+            if (this.slice == OverworldSlice.UNDERGROUND && targetY == this.slice.sealY()) {
+                return panshiState();
+            }
             return bedrock;
+        }
+        // 地下 lane 顶封下方五层（92..95）仿原版下界顶部基岩的向下散落渐变：只把实心非流体方块
+        // 按纯坐标哈希换成磐石，空气/流体/结构保留；再往下（y<=91）不动。
+        // 结构保留的闸门收紧为 isUndergroundCeilingScatterEligible：无方块实体（箱子/刷怪笼）且
+        // 能遮挡（火把/铁轨/蜘蛛网等非实心方块不满足 canOcclude）才允许替换，矿道照明与轨道绝不被覆盖。
+        if (this.slice == OverworldSlice.UNDERGROUND
+                && isUndergroundCeilingPanshiReplacement(worldX, targetY, worldZ, this.slice.sealY(), current)) {
+            return panshiState();
         }
         // 地表 lane 的 Y32 以下恒磐石、Y33..35 按坐标哈希渐变（与 plugSurfaceSlice 共用
         // isSurfacePanshiAt）：残留的石头/深板岩收尾成磐石。只认这两种——安山岩绝不能匹配，

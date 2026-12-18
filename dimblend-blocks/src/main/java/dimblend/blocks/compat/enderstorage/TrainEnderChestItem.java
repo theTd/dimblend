@@ -2,6 +2,7 @@ package dimblend.blocks.compat.enderstorage;
 
 import java.util.List;
 
+import codechicken.enderstorage.api.Frequency;
 import codechicken.enderstorage.item.ItemEnderStorage;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
@@ -14,15 +15,21 @@ import net.minecraft.world.level.block.state.BlockState;
 /**
  * 列车末影物流箱物品：
  * <ul>
- *   <li>继承 {@link ItemEnderStorage} 完整保留频率组件读写与放置时频率写入 BE；</li>
+ *   <li>继承 {@link ItemEnderStorage} 保留频率组件读写与放置时频率写入 BE，但 {@link #getFreq}
+ *       始终剥掉 owner（个人上锁已取消，列车箱只有公开的三色频率）；</li>
  *   <li>在 {@link #canPlace} 双端拦截非 Sable 子层级的放置（零幽灵方块、零物品吞没）；</li>
- *   <li>在悬浮提示首行追加灰色描述「仅可在列车上使用」，随后展示原有的私有主人与三色频率。</li>
+ *   <li>在悬浮提示首行追加灰色描述「仅可在列车上使用」，随后展示三色频率；不再显示个人主人名。</li>
  * </ul>
  */
 public class TrainEnderChestItem extends ItemEnderStorage {
 
     public TrainEnderChestItem(Block block) {
         super(block);
+    }
+
+    @Override
+    public Frequency getFreq(ItemStack stack) {
+        return TrainEnderChestBlockEntity.publicFrequency(super.getFreq(stack));
     }
 
     @Override
@@ -35,6 +42,8 @@ public class TrainEnderChestItem extends ItemEnderStorage {
     public void appendHoverText(ItemStack stack, TooltipContext ctx, List<Component> tooltip, TooltipFlag flagIn) {
         tooltip.add(Component.translatable("block.dimblend_blocks.train_ender_chest.tooltip")
                 .withStyle(ChatFormatting.GRAY));
-        super.appendHoverText(stack, ctx, tooltip, flagIn);
+        // Do not delegate the hover text to the parent class: it would print the owner name of a
+        // legacy locked stack. Only the train description and the three colours are shown.
+        tooltip.add(getFreq(stack).getTooltip());
     }
 }

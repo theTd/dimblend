@@ -12,6 +12,9 @@ while using a spyglass. Structure metadata is read directly from existing region
 loading, generating, or modifying chunks.
 '''
 
+[[mixins]]
+config="${mod_id}.mixins.json"
+
 [[dependencies.${mod_id}]]
     modId="neoforge"
     type="required"

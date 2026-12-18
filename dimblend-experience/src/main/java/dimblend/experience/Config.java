@@ -481,6 +481,17 @@ public final class Config {
             .comment("钓鱼水域丰度：开启时落水显示十字五区块丰度百分比并在丰度耗尽时阻止咬钩；关闭只停提示与阻止，钓到鱼仍照常累计区块丰度")
             .define("fishingAbundance", true);
 
+    /**
+     * Global kill feed broadcast (batch 1219): when on and TaCZ ({@code tacz}) is installed,
+     * every gun kill is broadcast to all players on the server (not just those tracking the
+     * shooter) and each client shows its own local line only once (local copy suppressed).
+     * When off, upstream {@code tacz_kill_feed} keeps its original local-only behaviour.
+     * {@code tacz_kill_feed} is only the client-side formatter/filter source, not a hard requirement.
+     */
+    public static final ModConfigSpec.BooleanValue KILL_FEED_GLOBAL_ENABLED = BUILDER
+            .comment("击杀信息全局广播：开启（默认）且 TaCZ（tacz）在场时，枪杀信息向全服玩家广播，客户端只显示全局那一条；客户端排版展示依赖 tacz_kill_feed（可选），关闭则退回 tacz_kill_feed 原本的附近追踪可见")
+            .define("killFeedGlobal", true);
+
     static final ModConfigSpec SPEC = BUILDER.build();
 
     /**

@@ -1,7 +1,8 @@
 package dimblend.blocks.compat.enderstorage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -32,25 +33,44 @@ class TrainEnderChestMountedStorageTest {
     }
 
     @Test
-    void roundTripsColorsAndOwnerAcrossMountStorageReload() {
-        Frequency first = frequency(UUID.randomUUID(), "First");
-        Frequency second = frequency(UUID.randomUUID(), "First");
-        var privateChest = new TrainEnderChestMountedStorage.ChestData(first, 3);
-        var otherChest = new TrainEnderChestMountedStorage.ChestData(second, 1);
+    void stripsOwnerSoMountedStorageAlwaysUsesThePublicChannel() {
+        Frequency legacy = frequency(UUID.randomUUID(), "First");
+        var chest = new TrainEnderChestMountedStorage.ChestData(legacy, 3);
         var codec = TrainEnderChestMountedStorage.ChestData.CODEC.codec();
 
-        CompoundTag saved = (CompoundTag) codec.encodeStart(NbtOps.INSTANCE, privateChest).getOrThrow();
-        assertTrue(saved.getCompound("chest_frequency").contains("owner"));
+        CompoundTag saved = (CompoundTag) codec.encodeStart(NbtOps.INSTANCE, chest).getOrThrow();
+        assertFalse(saved.getCompound("chest_frequency").contains("owner"),
+                "an owner must never be persisted for a train ender chest");
+        assertFalse(saved.getCompound("chest_frequency").contains("owner_name"));
         var restored = codec.parse(NbtOps.INSTANCE, saved).getOrThrow();
-        var otherRestored = codec.parse(NbtOps.INSTANCE,
-                codec.encodeStart(NbtOps.INSTANCE, otherChest).getOrThrow()).getOrThrow();
 
-        assertEquals(privateChest, restored);
-        assertEquals(first.owner(), restored.frequency().owner());
-        // EnderStorageManager builds its channel key from Frequency.toString() plus storage type.
-        assertEquals(first.toString(), restored.frequency().toString());
-        assertEquals(first.toString(), frequency(first.owner().orElseThrow(), "Renamed").toString());
-        assertNotEquals(restored.frequency().toString(), otherRestored.frequency().toString());
+        Frequency expected = new Frequency(EnumColour.RED, EnumColour.BLUE, EnumColour.WHITE);
+        assertEquals(expected, chest.frequency(), "the constructor normalizes to the public channel");
+        assertEquals(expected, restored.frequency());
+        assertTrue(restored.frequency().owner().isEmpty());
+        assertTrue(restored.frequency().ownerName().isEmpty());
+        assertEquals(3, restored.rotation());
+        // EnderStorageManager builds its channel key from Frequency.toString(); owner-less only.
+        assertEquals(expected.toString(), restored.frequency().toString());
+        assertEquals(expected, TrainEnderChestBlockEntity.publicFrequency(legacy));
+    }
+
+    @Test
+    void stripsLegacyOwnerWhenDecodingMountedNbt() {
+        var codec = TrainEnderChestMountedStorage.ChestData.CODEC.codec();
+        Frequency legacy = frequency(UUID.randomUUID(), "Legacy");
+        CompoundTag frequencyTag =
+                (CompoundTag) Frequency.CODEC.encodeStart(NbtOps.INSTANCE, legacy).getOrThrow();
+        assertTrue(frequencyTag.contains("owner"), "fixture must actually carry a legacy owner");
+        CompoundTag saved = new CompoundTag();
+        saved.put("chest_frequency", frequencyTag);
+        saved.putInt("rotation", 2);
+
+        var restored = codec.parse(NbtOps.INSTANCE, saved).getOrThrow();
+        assertEquals(new Frequency(EnumColour.RED, EnumColour.BLUE, EnumColour.WHITE), restored.frequency());
+        assertTrue(restored.frequency().owner().isEmpty());
+        assertTrue(restored.frequency().ownerName().isEmpty());
+        assertEquals(2, restored.rotation());
     }
 
     @Test
@@ -68,6 +88,27 @@ class TrainEnderChestMountedStorageTest {
         assertEquals(new Frequency(EnumColour.RED, EnumColour.BLUE, EnumColour.WHITE), restored.frequency());
         assertEquals(2, restored.rotation());
         assertTrue(restored.frequency().owner().isEmpty());
+    }
+
+    @Test
+    void publicFrequencyStripsCompleteAndHalfCompleteOwnersOnly() {
+        Frequency publicFreq = new Frequency(EnumColour.RED, EnumColour.BLUE, EnumColour.WHITE);
+        assertSame(publicFreq, TrainEnderChestBlockEntity.publicFrequency(publicFreq),
+                "an already public frequency is returned untouched");
+
+        Frequency legacy = frequency(UUID.randomUUID(), "Legacy");
+        Frequency normalized = TrainEnderChestBlockEntity.publicFrequency(legacy);
+        assertEquals(publicFreq, normalized);
+        assertTrue(normalized.owner().isEmpty());
+        assertTrue(normalized.ownerName().isEmpty());
+
+        // A half-complete legacy frequency (uuid without name, or name without uuid) is stripped too.
+        Frequency uuidOnly = new Frequency(EnumColour.RED, EnumColour.BLUE, EnumColour.WHITE,
+                Optional.of(UUID.randomUUID()), Optional.empty());
+        assertEquals(publicFreq, TrainEnderChestBlockEntity.publicFrequency(uuidOnly));
+        Frequency nameOnly = new Frequency(EnumColour.RED, EnumColour.BLUE, EnumColour.WHITE,
+                Optional.empty(), Optional.of(Component.literal("Legacy")));
+        assertEquals(publicFreq, TrainEnderChestBlockEntity.publicFrequency(nameOnly));
     }
 
     private static Frequency frequency(UUID owner, String ownerName) {

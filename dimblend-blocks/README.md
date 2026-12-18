@@ -25,11 +25,15 @@ ModDevGradle 2.0.147 / Gradle 9.2.1，与 `dimblend`、`dimblend-craft`、
   与「点干燥面递归到岩浆格」的路径）。生存/冒险扣掉桶内水（回空桶，优先物品自定义合成
   剩余物），创造保留满水桶。先查 `getChunkNow` 再读方块状态，未加载区块不触碰。
 - E 板块·列车末影物流箱（`dimblend_blocks:train_ender_chest`，仅在 EnderStorage 在场时激活）——
-  复刻 `enderstorage:ender_chest` 全套功能（三枚独立色标垫片染色、钻石私频锁扣、27 格同频共享存储、
+  复刻 `enderstorage:ender_chest` 全套功能（三枚独立色标垫片染色、27 格同频共享存储、
   `IItemHandler` 与比较器信号、Create `MountedItemStorage` 兼容），箱体黑曜石部分替换为 Create
   物品保险库深蓝铆接钢板材质；默认采用独立 `StorageType("dimblend_train_item")` 列车专属通道（不与
   普通末影箱/末影袋串频），且仅允许放置在 Sable 子层级结构上（`BlockItem#canPlace` + `EntityPlaceEvent`
-  纵深防御）。
+  纵深防御）。**不提供个人上锁**：锁扣（subHit 4）不再消耗/退回钻石，也不写入 owner——`BlockTrainEnderChest`
+  覆写 `useItemOn` 只把锁扣直接交给正常开箱规则（`activate`），subHit 1..3 染色与开箱仍委托父类；BE 的
+  `setFreq`/`loadAdditional`/`readFromPacket`、物品 `getFreq`/tooltip、Create 挂载存储 `ChestData`
+  都会剥掉旧存档遗留的 owner，旧锁过的列车箱读档后落到公开频道；渲染器只画铁灰色 `lock` 部件（无
+  `diamondLock` 分支），`train_ender_chest.png` 的锁扣 UV 区（6×5）已从金色重上色为铁灰，箱体其余金色铆边保留。
 - M 板块·cable 木制/金属支架（`createpropulsion:cable`，仅在 Create + Create Propulsion 在场时激活）——
   只给直通形状（恰两条同轴连接）挂 `BracketType.SHAFT` 木制/金属支架：普通与潜行右键共用
   `RightClickBlock` 入口（点击面优先、视线反方向作后备、非创造扣件、换材质把旧支架返还背包），

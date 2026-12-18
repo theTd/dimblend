@@ -13,10 +13,10 @@ import java.util.List;
  * Fits the scanned outlines into the snapshot limits.
  *
  * <ul>
- *   <li>Distance is filtered against the padded snapshot ring, not the exact display ring: the
+ *   <li>Distance is filtered against the padded outer edge, not the legacy display ring: the
  *       client re-filters against its live position every frame, and a snapshot is reused while the
- *       player stays within the movement threshold ({@link SpyglassRefreshPolicy}). Both ends of the
- *       center-distance range are padded.</li>
+ *       player stays within the movement threshold ({@link SpyglassRefreshPolicy}). There is no
+ *       inner edge, so a structure the player approaches never drops out of the snapshot.</li>
  *   <li>A structure with more than {@link SpyglassSnapshotPayload#MAX_PIECES_PER_STRUCTURE} pieces
  *       keeps its largest-volume pieces instead of being dropped. The exact union bounds stay with
  *       the outline, so center and distance do not drift.</li>
@@ -31,7 +31,7 @@ final class SpyglassSnapshotLimiter {
         List<MeasuredOutline> inRange = new ArrayList<>();
         for (StructureOutline outline : outlines) {
             double centerDistance = SpyglassDistance.horizontal(playerX, playerZ, outline);
-            if (!SpyglassDistance.inSnapshotRange(
+            if (!SpyglassDistance.withinSnapshotOuterEdge(
                     centerDistance, SpyglassRefreshPolicy.SNAPSHOT_PAD_BLOCKS)) {
                 continue;
             }

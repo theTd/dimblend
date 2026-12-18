@@ -19,35 +19,43 @@ class SpyglassSnapshotLimiterTest {
     private static final StructureKey KEY = new StructureKey(ID, 0, 0);
 
     @Test
-    void filtersByThePaddedRingAndSortsByDistance() {
+    void filtersByThePaddedOuterEdgeAndSortsByDistance() {
         StructureOutline near = outlineAt(300, 0, 1);
         StructureOutline farther = outlineAt(700, 0, 1);
-        // The snapshot keeps the padded ring: inner 64 - 48 = 16, outer 1024 + 48 = 1072.
-        StructureOutline atPaddedInner = outlineAt(16, 0, 1);
-        StructureOutline belowPaddedInner = outlineAt(15, 0, 1);
-        StructureOutline beyondPadding = outlineAt(1080, 0, 1);
+        // The snapshot keeps the outer edge only: [0, 1024 + 48 = 1072]. Structures closer than the
+        // old 16-block padded inner edge stay in the snapshot.
+        StructureOutline atZero = outlineAt(0, 0, 1);
+        StructureOutline belowOldInner = outlineAt(15, 0, 1);
+        StructureOutline atOldInner = outlineAt(16, 0, 1);
+        // outlineAt(x) puts the union centre at x + 0.5: 1071 -> 1071.5 (inside), 1072 -> 1072.5 (out).
+        StructureOutline atPaddedOuter = outlineAt(1071, 0, 1);
+        StructureOutline beyondPadding = outlineAt(1072, 0, 1);
+        StructureOutline farBeyondPadding = outlineAt(1080, 0, 1);
 
         SpyglassSnapshotLimiter.LimitResult result = SpyglassSnapshotLimiter.limit(
                 0,
                 0,
-                List.of(farther, beyondPadding, near, belowPaddedInner, atPaddedInner));
+                List.of(farther, beyondPadding, farBeyondPadding, near, atZero, belowOldInner,
+                        atOldInner, atPaddedOuter));
 
-        assertEquals(List.of(atPaddedInner, near, farther), result.structures());
+        assertEquals(
+                List.of(atZero, belowOldInner, atOldInner, near, farther, atPaddedOuter),
+                result.structures());
     }
 
     @Test
     void keepsALongStructureWhoseCenterIsInRange() {
-        // A 400-block-long building: its center is 200 blocks away, inside [64, 1024].
+        // A 400-block-long building: its center is 200 blocks away, inside <= 1024.
         StructureOutline longHouse = StructureOutline.of(
                 KEY, List.of(new OutlineBox(0, 0, 0, 399, 10, 10)));
 
         assertEquals(1, SpyglassSnapshotLimiter.limit(0, 0, List.of(longHouse)).selected().size());
 
-        // The center is what counts now: a building that surrounds the player has center distance 0
-        // and is dropped even though its far corner leaves the ring.
+        // The center is what counts: a building that surrounds the player has center distance 0,
+        // which is inside the outer edge (no inner edge) and is kept.
         StructureOutline surroundsPlayer = StructureOutline.of(
                 KEY, List.of(new OutlineBox(-300, 0, -300, 300, 10, 300)));
-        assertEquals(0, SpyglassSnapshotLimiter.limit(0, 0, List.of(surroundsPlayer)).selected().size());
+        assertEquals(1, SpyglassSnapshotLimiter.limit(0, 0, List.of(surroundsPlayer)).selected().size());
     }
 
     @Test

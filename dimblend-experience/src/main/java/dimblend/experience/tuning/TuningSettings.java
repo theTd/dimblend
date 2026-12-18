@@ -36,6 +36,7 @@ public final class TuningSettings {
             case DEADMAN_GRACE_SECONDS -> Config.TRAIN_DEADMAN_GRACE_SECONDS.get();
             case SHEAR_PIN_RECIPES -> Config.SHEAR_PIN_RECIPES_ENABLED.get() ? 1.0D : 0.0D;
             case FISHING_ABUNDANCE -> Config.FISHING_ABUNDANCE_ENABLED.get() ? 1.0D : 0.0D;
+            case KILL_FEED_GLOBAL -> Config.KILL_FEED_GLOBAL_ENABLED.get() ? 1.0D : 0.0D;
             case BOGIE_ROLL_TORQUE -> available(option) ? SimurailTuningBridge.get() : option.defaultValue();
             case SOILING_MULTIPLIER -> available(option) ? CarwashTuningBridge.get() : option.defaultValue();
             case COUPLER_REDSTONE -> Config.COUPLER_REDSTONE.get() ? 0.0D : 1.0D;
@@ -150,6 +151,7 @@ public final class TuningSettings {
             case DEADMAN_GRACE_SECONDS -> Config.TRAIN_DEADMAN_GRACE_SECONDS.set(value);
             case SHEAR_PIN_RECIPES -> Config.SHEAR_PIN_RECIPES_ENABLED.set(enabled);
             case FISHING_ABUNDANCE -> Config.FISHING_ABUNDANCE_ENABLED.set(enabled);
+            case KILL_FEED_GLOBAL -> Config.KILL_FEED_GLOBAL_ENABLED.set(enabled);
             case COUPLER_REDSTONE -> Config.COUPLER_REDSTONE.set(!enabled);
             case COUPLER_SURVIVAL -> Config.ALLOW_SURVIVAL_COUPLER_INTERACTION.set(enabled);
             case LIMITED_WATER -> Config.LIMITED_WATER.set(enabled);
@@ -202,10 +204,29 @@ public final class TuningSettings {
         return Config.isLoaded() && Config.SHEAR_PIN_RECIPES_ENABLED.get();
     }
 
+    /**
+     * 击杀信息全局广播客户端/服务端共用的唯一判定入口（{@code forbid_clean_no_ghost} 之后
+     * 批次 1219 的新开关）。
+     *
+     * <p>服务端：读本端 server config 的真值。专用服务器客户端：{@code TUNING} 快照到达后
+     * {@code TuningClient.receive} 会把快照值经 {@link #applyExperience} 写进「同步下来的内存版
+     * server config」（{@code Config.remoteBacking()}），所以这里读到的就是服务器当前值；
+     * 断线时 {@code RemoteTuningSession} 会把基线还原。单机：两端同一份配置对象。</p>
+     *
+     * <p>注意 {@link #hasClientRuntimeValue} 故意<b>不</b>排除 {@code KILL_FEED_GLOBAL}：
+     * 本地抑制 mixin 与全局广播的客户端接收端都需要知道服务器此刻的开关。</p>
+     */
+    public static boolean isKillFeedGlobalEnabled() {
+        return Config.isLoaded() && Config.KILL_FEED_GLOBAL_ENABLED.get();
+    }
+
     /** Optional owners' SERVER values are shown in the panel from the snapshot itself. */
     public static boolean hasClientRuntimeValue(TuningOption option) {
         // KEEP_INVENTORY is a server game-rule projection and FISHING_ABUNDANCE only drives server-side
         // action-bar messages and bite blocking: a remote client must never write its own copy.
+        // KILL_FEED_GLOBAL is deliberately NOT excluded: a dedicated-server client must know the live
+        // switch (local kill-feed suppression + global broadcast receiver), so the snapshot applies it
+        // to the synced in-memory server config and RemoteTuningSession restores the baseline on logout.
         return !option.sable() && !option.dragonChase() && option != TuningOption.SOILING_MULTIPLIER
                 && option != TuningOption.BOGIE_ROLL_TORQUE && option != TuningOption.KEEP_INVENTORY
                 && option != TuningOption.FISHING_ABUNDANCE;

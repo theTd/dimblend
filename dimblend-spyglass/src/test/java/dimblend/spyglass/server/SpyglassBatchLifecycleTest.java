@@ -157,18 +157,39 @@ class SpyglassBatchLifecycleTest {
     }
 
     @Test
-    void aStaleChainOnlyKeepsRealInRingResults() {
+    void aStaleChainOnlyKeepsRealOutlinesInsideTheOuterEdge() {
         StructureKey near = new StructureKey(HOUSE, 0, 0);
+        StructureKey beside = new StructureKey(HOUSE, 1, 0);
         StructureKey far = new StructureKey(VILLAGE, 125, 0);
+        StructureOutline realBeside = real(beside, 0.0);
         StructureOutline realNear = real(near, 128.0);
         StructureOutline predictedNear = predicted(near, 128.0);
         StructureOutline realFar = real(far, 2000.0);
 
         List<StructureOutline> kept = SpyglassBatchLifecycle.realOutlinesForRing(
-                List.of(realNear, predictedNear, realFar), 0.0, 0.0);
+                List.of(realBeside, realNear, predictedNear, realFar), 0.0, 0.0);
 
-        assertEquals(List.of(realNear), kept,
-                "predictions and out-of-ring outlines must not be delivered for a stale centre");
+        assertEquals(List.of(realBeside, realNear), kept,
+                "predictions and structures past the outer edge must not be delivered; approaching keeps");
+    }
+
+    @Test
+    void aStaleChainKeepsARealOutlineAtTheCentreAndJustInsideTheOuterEdge() {
+        StructureKey onCentre = new StructureKey(HOUSE, 0, 1);
+        StructureKey inner = new StructureKey(HOUSE, 0, 2);
+        StructureKey edge = new StructureKey(HOUSE, 0, 3);
+        StructureKey pastEdge = new StructureKey(HOUSE, 0, 4);
+        StructureOutline atCentre = real(onCentre, 0.0);
+        StructureOutline belowOldInner = real(inner, 15.0);
+        // real(key, d) spans [d, d + 8], so its union centre is d + 4.5: 1019 -> 1023.5, 1020 -> 1024.5.
+        StructureOutline justInsideOuterEdge = real(edge, 1019.0);
+        StructureOutline justPastOuterEdge = real(pastEdge, 1020.0);
+
+        List<StructureOutline> kept = SpyglassBatchLifecycle.realOutlinesForRing(
+                List.of(atCentre, belowOldInner, justInsideOuterEdge, justPastOuterEdge), 0.0, 0.0);
+
+        assertEquals(List.of(atCentre, belowOldInner, justInsideOuterEdge), kept,
+                "only a centre distance truly past 1024 drops a real outline");
     }
 
     @Test

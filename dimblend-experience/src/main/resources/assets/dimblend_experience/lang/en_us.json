@@ -424,6 +424,8 @@
   "screen.dimblend_experience.tuning.shear_pin_recipes.description": "Default: off (none of the three items has any way to be obtained). On keeps all three recipes: the shear pin (create:cutting/shaft), the overstress clutch (dimblend_craft:overstress_clutch_from_deepsilver) and the kinetic bridge (create_connected:crafting/kinetics/kinetic_bridge). Off removes all three from the recipe table. Requires dimblend_craft. The recipe table is rebuilt only on a datapack reload, so this needs /reload (or a world reopen) to take effect; the panel never hot-swaps recipes.",
   "screen.dimblend_experience.tuning.fishing_abundance": "Fishing water abundance",
   "screen.dimblend_experience.tuning.fishing_abundance.description": "Default: on. When on, the action bar shows the current water abundance percentage when the bobber lands in water and whenever a fish is caught (landing chunk plus the 4 cardinal neighbor chunks, each capped at 4 points; cross sums 0-3 / 4-7 / 8-11 / 12-15 / 16-19 / >=20 map to 100% / 80% / 60% / 40% / 20% / 0%). The landing chunk is filled first until it reaches 4, then one random non-full neighbor receives the point; at a cross sum of 20 the bobber stays completely still, never bites and yields no loot. Turning this off hides the action bar message and stops blocking bites, but caught fish still record water abundance.",
+  "screen.dimblend_experience.tuning.kill_feed_global": "Global kill feed",
+  "screen.dimblend_experience.tuning.kill_feed_global.description": "Default: on. Requires TaCZ (tacz); client-side display uses tacz_kill_feed when present. When on, every gun kill is broadcast to all players on the server (no longer limited to players tracking the shooter) and each client shows the line once; when off, tacz_kill_feed keeps its original nearby-only range.",
   "screen.dimblend_experience.tuning.band_rift_visual": "Band rift visuals",
   "screen.dimblend_experience.tuning.band_rift_visual.description": "Default: on. This client only: turning it off stops drawing the far tableau, the red reverse film and the fog blend beyond the train wall, and stops the mirage requests sent for them. The physical wall and the warp gate stay untouched.",
   "screen.dimblend_experience.spyglass_sources.status.confirm_required": "Confirm the change in the panel to submit it as a batch",
@@ -896,5 +898,10 @@
   "jei.dimblend_experience.water_purity.badge.1": "R",
   "jei.dimblend_experience.water_purity.badge.2": "S",
   "jei.dimblend_experience.water_purity.badge.3": "P",
-  "tooltip.dimblend_experience.teapot.add_ingredient.dirty_water": "The teapot holds dirty water; no ingredients can be added"
+  "tooltip.dimblend_experience.teapot.add_ingredient.dirty_water": "The teapot holds dirty water; no ingredients can be added",
+  "container.eternal_starlight.alloy_furnace.auto": "Alloy Furnace (Recipe Setup Only)",
+  "gui.dimblend_experience.alloy_furnace.auto_mode.line1": "AUTO",
+  "gui.dimblend_experience.alloy_furnace.auto_mode.line2": "",
+  "gui.dimblend_experience.alloy_furnace.auto_mode.tooltip": "Click to enable auto mode (recipe setup only); cannot be turned off once enabled, reset by breaking the block",
+  "gui.dimblend_experience.alloy_furnace.ghost_filter.tooltip": "Auto input filter: %s"
 }

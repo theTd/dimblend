@@ -126,6 +126,8 @@
   "screen.dimblend_experience.tuning.shear_pin_recipes.description": "預設：關閉（三個物品都沒有取得途徑）。開啟後保留剪切銷（create:cutting/shaft）、過應力離合器（dimblend_craft:overstress_clutch_from_deepsilver）與動力橋接器（create_connected:crafting/kinetics/kinetic_bridge）三條配方；關閉則三條都從配方表移除。需要 dimblend_craft 在場。配方表只在資料包重載時重建：修改後需執行 /reload 生效（或重開存檔），面板不做熱切換。",
   "screen.dimblend_experience.tuning.fishing_abundance": "釣魚水域豐度",
   "screen.dimblend_experience.tuning.fishing_abundance.description": "預設：開啟。開啟後在浮標落水及每次釣到魚時於動作列顯示目前水域豐度百分比（中心 + 東西南北 4 鄰區塊，每區塊上限 4 點；十字總和 0-3 / 4-7 / 8-11 / 12-15 / 16-19 / ≥20 分別對應 100% / 80% / 60% / 40% / 20% / 0%）。落點區塊未滿 4 時優先加在落點，滿 4 後隨機等機率加到未滿的鄰區塊；總和達到 20 後浮標完全靜止、不再咬鉤且不產出任何物品。關閉後不顯示動作列提示也不再阻斷咬鉤，但釣到魚時仍會記錄水域豐度。",
+  "screen.dimblend_experience.tuning.kill_feed_global": "擊殺資訊全域播報",
+  "screen.dimblend_experience.tuning.kill_feed_global.description": "預設：開啟。需要 TaCZ（tacz）在場；用戶端排版顯示使用 tacz_kill_feed（選用）。開啟後槍械擊殺資訊會廣播給全服所有玩家（不再只限射擊者附近追蹤範圍內可見），每個用戶端只顯示一條；關閉後恢復 tacz_kill_feed 原本的附近可見範圍計算。",
   "screen.dimblend_experience.tuning.band_rift_visual": "隔牆視覺效果",
   "screen.dimblend_experience.tuning.band_rift_visual.description": "預設：開啟。僅本機生效；關閉後不再繪製列車隔牆外的遠景天幕、紅色反向薄膜與霧過渡，也不再為此傳送假景請求。物理牆與傳送門不受影響。",
   "screen.dimblend_experience.spyglass_sources.readonly": "伺服器端設定尚未載入",
@@ -527,5 +529,10 @@
   "jei.dimblend_experience.water_purity.badge.1": "生",
   "jei.dimblend_experience.water_purity.badge.2": "泉",
   "jei.dimblend_experience.water_purity.badge.3": "純",
-  "tooltip.dimblend_experience.teapot.add_ingredient.dirty_water": "壺裡是髒水，不能放入其他材料"
+  "tooltip.dimblend_experience.teapot.add_ingredient.dirty_water": "壺裡是髒水，不能放入其他材料",
+  "container.eternal_starlight.alloy_furnace.auto": "合金爐（僅設定配方）",
+  "gui.dimblend_experience.alloy_furnace.auto_mode.line1": "自動",
+  "gui.dimblend_experience.alloy_furnace.auto_mode.line2": "模式",
+  "gui.dimblend_experience.alloy_furnace.auto_mode.tooltip": "點擊開啟自動模式（僅設定配方）；開啟後不可關閉，破壞方塊後重置",
+  "gui.dimblend_experience.alloy_furnace.ghost_filter.tooltip": "自動輸入過濾：%s"
 }

@@ -92,22 +92,42 @@ class StructureSelectionTest {
     }
 
     @Test
-    void theSavedCentreIsTheDistanceBasisAndTheRingIsInclusive() {
+    void theSavedCentreIsTheDistanceBasisAndTheOuterEdgeIsTheOnlyDistanceClear() {
         StructureSelection.Entry entry = entry(VILLAGE, 3, 4, 300.0, 0.0, false);
 
         StructureSelection.toggle(entry);
-        StructureSelection.pruneOutOfRange(300.0 + 64.0, 0.0, true);
-        assertTrue(StructureSelection.isSelected(entry.key()), "64 is inside the ring");
+        StructureSelection.pruneOutOfRange(300.0 + 63.999, 0.0, true);
+        assertTrue(StructureSelection.isSelected(entry.key()),
+                "approaching inside the old 64 inner edge never clears");
+
+        StructureSelection.pruneOutOfRange(300.0 + 15.0, 0.0, true);
+        assertTrue(StructureSelection.isSelected(entry.key()),
+                "approaching inside the old 16 snapshot inner edge never clears");
+
+        StructureSelection.pruneOutOfRange(300.0, 0.0, true);
+        assertTrue(StructureSelection.isSelected(entry.key()), "0 blocks from the centre stays");
+
+        StructureSelection.pruneOutOfRange(300.0 - 50.0, 0.0, true);
+        assertTrue(StructureSelection.isSelected(entry.key()), "walking past the centre stays");
 
         StructureSelection.pruneOutOfRange(300.0 + 1024.0, 0.0, true);
-        assertTrue(StructureSelection.isSelected(entry.key()), "1024 is inside the ring");
+        assertTrue(StructureSelection.isSelected(entry.key()), "1024 is still inside");
 
-        StructureSelection.pruneOutOfRange(300.0 + 63.999, 0.0, true);
-        assertNull(StructureSelection.current(), "inside the inner edge clears");
-
-        StructureSelection.toggle(entry);
         StructureSelection.pruneOutOfRange(300.0 + 1024.001, 0.0, true);
         assertNull(StructureSelection.current(), "past the outer edge clears");
+    }
+
+    @Test
+    void approachingThenWalkingPastTheCentreNeverClearsTheSelection() {
+        StructureSelection.Entry entry = entry(VILLAGE, 3, 4, 300.0, 0.0, false);
+        StructureSelection.toggle(entry);
+
+        // Walk straight through the structure along +X: 1000 -> 364 -> 300 -> 236 -> 150 -> 0.
+        for (double playerX : new double[] {1000.0, 364.0, 300.0, 236.0, 150.0, 0.0, -200.0}) {
+            StructureSelection.pruneOutOfRange(playerX, 0.0, true);
+            assertTrue(StructureSelection.isSelected(entry.key()),
+                    "still selected at playerX=" + playerX);
+        }
     }
 
     @Test
