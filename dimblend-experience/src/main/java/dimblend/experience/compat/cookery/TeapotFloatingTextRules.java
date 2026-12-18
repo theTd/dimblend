@@ -21,6 +21,9 @@ public final class TeapotFloatingTextRules {
     public static final String FLUID_INGREDIENT_KEY =
             "tooltip.kaleidoscope_cookery.teapot.statue.fluid_ingredient";
 
+    /** Kaleidoscope Cookery 茶壶 {@code status == 2} 第二行「结果」（空结果显示「结果：空」）。 */
+    public static final String RESULT_KEY = "tooltip.kaleidoscope_cookery.teapot.statue.result";
+
     public static final String NONE_KEY = "tooltip.dimblend_experience.teapot.none";
     public static final String PURITY_KEY_PREFIX = "tooltip.dimblend_experience.teapot.purity.";
     public static final String FLUID_WITH_PURITY_KEY = "tooltip.dimblend_experience.teapot.fluid_with_purity";
@@ -30,6 +33,16 @@ public final class TeapotFloatingTextRules {
     /** 显示用纯度：未知/负数回退到 0（肮脏），超过 3 夹到 3。 */
     public static int displayPurity(int waterPurity) {
         return TeapotWaterBoilingRules.clampWaterPurity(waterPurity);
+    }
+
+    /**
+     * 纯水烧开中或烧开完成（{@code dimblend$isBoilingWater()} / {@code dimblend$isWaterBoiled()}）时
+     * 不显示「结果」第二行：空结果原本会显示「结果：空」，这里直接隐藏整行。烧开中一并在内，
+     * 关闭 KC 从 {@code status = 1} 切到 {@code status = 2} 时的一刻闪烁窗口（以及不跑 tick 尾部的
+     * 装置驱动场景），与 {@link TeapotWaterBoilingRules#shouldDropHotKettle} 口径一致。
+     */
+    public static boolean shouldHideResultLine(boolean waterBoiled, boolean boilingWater) {
+        return waterBoiled || boilingWater;
     }
 
     public static String purityLabelKey(int waterPurity) {

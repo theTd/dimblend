@@ -47,6 +47,8 @@ public final class DimBlendClient {
         ChassisNetwork.SCREEN_RECEIVER.install(ChassisScreen::apply);
         TuningNetwork.SNAPSHOT_RECEIVER.install(TuningClient::receive);
         TuningNetwork.PERF_REPORT_RECEIVER.install(TuningClient::receivePerfReport);
+        dimblend.experience.advancement.guide.GuideUnreadNetwork.SYNC_RECEIVER.install(
+                dimblend.experience.client.advancement.GuideUnreadHud::onSync);
         TrainDeadmanNetwork.LATCH_RECEIVER.install(payload -> ClientDeadmanLatch.set(payload.dim(), payload.carriages()));
         // 批次 1204：普通刹车持续声的 START/STOP 收件人（同一 registrar "3"）
         TrainDeadmanNetwork.BRAKE_SOUND_RECEIVER.install(TrainBrakeSoundClient::apply);
@@ -288,6 +290,10 @@ public final class DimBlendClient {
                     net.minecraft.resources.ResourceLocation.fromNamespaceAndPath(DimBlend.MODID, "multimeter_hud"),
                     dimblend.experience.client.MultimeterHud::render);
         }
+        // 批次 1218：第 1 页 Excel 指引成就常驻左上角 HUD（原版右上角 toast 由 GuideUnreadClient 取消）
+        event.registerAboveAll(
+                net.minecraft.resources.ResourceLocation.fromNamespaceAndPath(DimBlend.MODID, "guide_unread_hud"),
+                dimblend.experience.client.advancement.GuideUnreadHud::render);
     }
 
     private DimBlendClient() {

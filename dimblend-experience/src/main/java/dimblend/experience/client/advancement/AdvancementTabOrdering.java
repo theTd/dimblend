@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import net.minecraft.advancements.AdvancementHolder;
+import net.minecraft.advancements.AdvancementNode;
 import net.minecraft.resources.ResourceLocation;
 
 /**
@@ -32,19 +33,50 @@ public final class AdvancementTabOrdering {
     /** 固定挪到最后一页的 5 个根页签。 */
     public static final Set<ResourceLocation> PAGE_TWO_TABS = AdvancementPageLayout.PAGE_TWO_TABS;
 
-    /** 页签列表重排并预计算逻辑分页。 */
+    /**
+     * 页签列表重排（仅重排，绝不改写 {@link AdvancementPageLayout} 的预计算布局）。
+     *
+     * <p>本方法挂在 {@code AdvancementTree#addAll} 上，而 {@code addAll} 不只收到整包同步，
+     * 还会收到增量包（{@code reset=false}，例如玩家解锁成就后服务端补发 1~N 个新子进度，
+     * 其中往往不含任何根节点）。若在这里用「本批次的根」调用
+     * {@link AdvancementPageLayout#prepare}，空 roots 会把全量布局清空成空表，下一次打开
+     * 成就界面时所有页签都会退回 NeoForge 的 {@code index / 26} 朴素分页。布局只由
+     * {@code AdvancementsScreen#init} HEAD 与界面打开期间新根到达时按活体成就树的全部可见根
+     * 重建（见 {@link #prepareFromTreeRoots(Iterable)}）。</p>
+     */
     public static List<AdvancementHolder> reorderHolders(Collection<AdvancementHolder> holders) {
         if (holders == null || holders.isEmpty()) {
             return List.of();
         }
-        List<ResourceLocation> roots = new ArrayList<>();
-        for (AdvancementHolder holder : holders) {
-            if (holder.value().parent().isEmpty() && holder.value().display().isPresent()) {
-                roots.add(holder.id());
+        return reorder(holders, AdvancementHolder::id);
+    }
+
+    /**
+     * 从活体成就树收集「带 display 的根」的 id（无 display 的根不会创建页签）。
+     * 顺序即树的根插入序，逻辑页/槽位由 {@link AdvancementPageLayout#prepare} 内的
+     * {@link AdvancementPageLayout#orderTabs} 再定序。
+     */
+    public static List<ResourceLocation> displayRootIds(Iterable<AdvancementNode> roots) {
+        if (roots == null) {
+            return List.of();
+        }
+        List<ResourceLocation> ids = new ArrayList<>();
+        for (AdvancementNode node : roots) {
+            if (node != null && node.advancement().display().isPresent()) {
+                ids.add(node.holder().id());
             }
         }
-        AdvancementPageLayout.prepare(roots);
-        return reorder(holders, AdvancementHolder::id);
+        return List.copyOf(ids);
+    }
+
+    /**
+     * 用活体成就树的全部可见根重建 {@link AdvancementPageLayout#prepare} 布局，
+     * 返回参与布局的根 id 列表（供调用方计算 {@code maxPageFor}）。
+     */
+    public static List<ResourceLocation> prepareFromTreeRoots(Iterable<AdvancementNode> roots) {
+        List<ResourceLocation> ids = displayRootIds(roots);
+        AdvancementPageLayout.prepare(ids);
+        return ids;
     }
 
     /**

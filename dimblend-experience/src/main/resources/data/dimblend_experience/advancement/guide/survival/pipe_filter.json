@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/survival/root",
+  "parent": "dimblend_experience:guide/survival/train_water_intake",
   "display": {
     "icon": {
       "id": "yet_another_thirst:filter_frame"

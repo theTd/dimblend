@@ -24,8 +24,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * {@code Component.translatable("tooltip.kaleidoscope_cookery.teapot.statue.fluid_ingredient", fluidText, itemText, count)}，
  * 在 {@code status == 2} 分支调用 {@code Component.translatable("tooltip.kaleidoscope_cookery.teapot.statue.result", ...)}。
  * 两处都走同一个 {@code (String, Object[])} 静态重载，所以用 {@code @WrapOperation} 钉
- * {@code require = 2, allow = 2}，只在 key 为 {@code tooltip.kaleidoscope_cookery.teapot.statue.fluid_ingredient}
- * 时改写成 {@link TeapotFloatingTextRules#line2}；{@code status == 2}（结果：…）原样放行。</p>
+ * {@code require = 2, allow = 2}：key 为 {@code tooltip.kaleidoscope_cookery.teapot.statue.fluid_ingredient}
+ * 时改写成 {@link TeapotFloatingTextRules#line2}；key 为 {@code tooltip.kaleidoscope_cookery.teapot.statue.result}
+ * 且茶壶处于纯水烧开中或烧开完成态（{@link TeapotWaterBoilingAccess#dimblend$isWaterBoiled()} 或
+ * {@link TeapotWaterBoilingAccess#dimblend$isBoilingWater()}）时返回空串（不显示「结果」行），
+ * 其余（煮茶结果）原样放行。</p>
  *
  * <p>目标类与 {@code TeapotBlockEntity} 都不在编译期 classpath 上：{@code render} 的
  * {@code teapot} 形参用 {@code @Coerce Object} 接收并经 {@code @Share} 带给包装器，
@@ -64,6 +67,12 @@ public abstract class TeapotFloatingTextMixin {
                     fluidName,
                     teapot.dimblend$getWaterPurity(),
                     teapot.dimblend$getTeapotInput());
+        }
+        if (TeapotFloatingTextRules.RESULT_KEY.equals(key)
+                && sharedTeapot.get() instanceof TeapotWaterBoilingAccess teapot
+                && TeapotFloatingTextRules.shouldHideResultLine(
+                        teapot.dimblend$isWaterBoiled(), teapot.dimblend$isBoilingWater())) {
+            return Component.empty();
         }
         return original.call(key, args);
     }

@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/survival/root",
+  "parent": "dimblend_experience:guide/survival/plated_food",
   "display": {
     "icon": {
       "id": "solcarrot:food_book"

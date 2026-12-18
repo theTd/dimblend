@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/threats/root",
+  "parent": "dimblend_experience:guide/threats/starlight_threat",
   "display": {
     "icon": {
       "id": "eternal_starlight:aethersent_nugget"

@@ -38,7 +38,11 @@ public class DimBlendBlocksMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".compat.create.CreateCopycatObsidianHardnessMixin")
                 || mixinClassName.endsWith(".compat.create.CreateCopycatLoadRenderMixin")
                 || mixinClassName.endsWith(".client.GameRendererPullRingSwitchMixin")
-                || mixinClassName.endsWith(".compat.create.LinkHandlerPullRingSwitchMixin")) {
+                || mixinClassName.endsWith(".compat.create.LinkHandlerPullRingSwitchMixin")
+                || mixinClassName.endsWith(".compat.create.RedstoneLinkBlockEntityMiniTorchMixin")
+                || mixinClassName.endsWith(".compat.create.RedstoneLinkBlockMiniTorchMixin")
+                || mixinClassName.endsWith(".compat.create.BlockBehaviourMiniTorchDropsMixin")
+                || mixinClassName.endsWith(".compat.create.LinkRendererMiniTorchMixin")) {
             return isLoaded("create");
         }
         if (mixinClassName.endsWith(".compat.createpropulsion.FeCableBlockEntityMixin")) {

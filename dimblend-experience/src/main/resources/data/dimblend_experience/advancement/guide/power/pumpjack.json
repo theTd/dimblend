@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/power/root",
+  "parent": "dimblend_experience:guide/power/oil_scanner",
   "display": {
     "icon": {
       "id": "createdieselgenerators:pumpjack_head"

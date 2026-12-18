@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/regions/root",
+  "parent": "dimblend_experience:guide/regions/starlight_root",
   "display": {
     "icon": {
       "id": "eternal_starlight:oxidized_alloy_furnace"

@@ -52,6 +52,8 @@ class TeapotFloatingTextRulesTest {
     void keepsKaleidoscopeFloatingLineKeyAndDedicatedRuleKeys() {
         assertEquals("tooltip.kaleidoscope_cookery.teapot.statue.fluid_ingredient",
                 TeapotFloatingTextRules.FLUID_INGREDIENT_KEY);
+        assertEquals("tooltip.kaleidoscope_cookery.teapot.statue.result",
+                TeapotFloatingTextRules.RESULT_KEY);
         assertEquals("tooltip.dimblend_experience.teapot.none", TeapotFloatingTextRules.NONE_KEY);
         assertEquals("tooltip.dimblend_experience.teapot.purity.",
                 TeapotFloatingTextRules.PURITY_KEY_PREFIX);
@@ -213,6 +215,33 @@ class TeapotFloatingTextRulesTest {
             Object[] fluidArgs = translatable((Component) args[0]).getArgs();
             assertEquals(expected.get(purity), translatable((Component) fluidArgs[1]).getKey());
             assertEquals(TeapotFloatingTextRules.NONE_KEY, translatable((Component) args[1]).getKey());
+        }
+    }
+
+    @Test
+    void resultLineIsHiddenWhileBoilingOrOnceBoiled() {
+        assertTrue(TeapotFloatingTextRules.shouldHideResultLine(true, false),
+                "纯水烧开完成态应隐藏「结果」第二行");
+        assertTrue(TeapotFloatingTextRules.shouldHideResultLine(false, true),
+                "纯水烧开中（status 1 -> 2 切换/装置驱动窗口）也应隐藏「结果」第二行");
+        assertTrue(TeapotFloatingTextRules.shouldHideResultLine(true, true),
+                "烧开中且完成态同样隐藏");
+        assertFalse(TeapotFloatingTextRules.shouldHideResultLine(false, false),
+                "煮茶完成态的结果行原样保留");
+    }
+
+    @Test
+    void dirtyWaterRefusalMessageExistsInAllThreeLocales() throws IOException {
+        String key = "tooltip.dimblend_experience.teapot.add_ingredient.dirty_water";
+        Map<String, String> expected = Map.of(
+                "zh_cn", "壶里是脏水，不能放入其他材料",
+                "zh_tw", "壺裡是髒水，不能放入其他材料",
+                "en_us", "The teapot holds dirty water; no ingredients can be added");
+        for (Map.Entry<String, String> entry : expected.entrySet()) {
+            JsonObject lang = readLang(entry.getKey());
+            assertTrue(lang.has(key), entry.getKey() + ".json 缺少 " + key);
+            assertEquals(entry.getValue(), lang.get(key).getAsString(), entry.getKey() + " " + key);
+            assertFalse(lang.get(key).getAsString().contains("%s"), entry.getKey() + " " + key);
         }
     }
 

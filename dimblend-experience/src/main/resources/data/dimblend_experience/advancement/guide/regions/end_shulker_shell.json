@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/regions/root",
+  "parent": "dimblend_experience:guide/regions/end_stone_powder",
   "display": {
     "icon": {
       "id": "minecraft:shulker_shell"

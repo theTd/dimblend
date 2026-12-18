@@ -53,14 +53,40 @@ class SimurailSurvivalBogeyRulesTest {
     }
 
     @Test
-    void stressIsClampedToTheSameRangeTheScreenUses() {
+    void scrollRangeIsFortyNineIntegerStepsZeroThroughFortyEight() {
+        assertEquals(49, SimurailSurvivalBogeyRules.SCROLL_MAX_EXCLUSIVE);
+        assertEquals(48, SimurailSurvivalBogeyRules.SCROLL_MAX_EXCLUSIVE - 1);
+        for (int value = 0; value < SimurailSurvivalBogeyRules.SCROLL_MAX_EXCLUSIVE; value++) {
+            assertEquals((float) value, SimurailSurvivalBogeyRules.sanitizeStress(value), "value=" + value);
+        }
+        assertEquals(0.0F, SimurailSurvivalBogeyRules.sanitizeStress(48.0F - 48.0F));
+        assertEquals(48.0F, SimurailSurvivalBogeyRules.sanitizeStress(48.0F));
+    }
+
+    @Test
+    void stressSanitizeRoundsLegacyHalfStepsAndClampsToTheIntegerRange() {
         assertEquals(0.0F, SimurailSurvivalBogeyRules.sanitizeStress(0.0F));
         assertEquals(32.0F, SimurailSurvivalBogeyRules.sanitizeStress(32.0F));
-        assertEquals(48.0F, SimurailSurvivalBogeyRules.sanitizeStress(48.0F));
+        assertEquals(32.0F, SimurailSurvivalBogeyRules.sanitizeStress(32.4F));
+        assertEquals(33.0F, SimurailSurvivalBogeyRules.sanitizeStress(32.5F));
+        assertEquals(33.0F, SimurailSurvivalBogeyRules.sanitizeStress(32.99F));
+        assertEquals(1.0F, SimurailSurvivalBogeyRules.sanitizeStress(0.5F));
+        assertEquals(0.0F, SimurailSurvivalBogeyRules.sanitizeStress(0.4F));
+        assertEquals(47.0F, SimurailSurvivalBogeyRules.sanitizeStress(47.4F));
+        assertEquals(48.0F, SimurailSurvivalBogeyRules.sanitizeStress(47.5F));
+        assertEquals(48.0F, SimurailSurvivalBogeyRules.sanitizeStress(48.4F));
         assertEquals(48.0F, SimurailSurvivalBogeyRules.sanitizeStress(48.5F));
+        assertEquals(48.0F, SimurailSurvivalBogeyRules.sanitizeStress(1000.0F));
         assertEquals(0.0F, SimurailSurvivalBogeyRules.sanitizeStress(-1.0F));
-        assertEquals(97, SimurailSurvivalBogeyRules.SCROLL_MAX_EXCLUSIVE);
-        assertEquals(48.0F, (SimurailSurvivalBogeyRules.SCROLL_MAX_EXCLUSIVE - 1) * 0.5F);
+        assertEquals(0.0F, SimurailSurvivalBogeyRules.sanitizeStress(-0.5F));
+    }
+
+    @Test
+    void driveStrengthFormatShowsValueAndPerRpmStress() {
+        assertEquals("0 (0 per RPM)", SimurailSurvivalBogeyRules.formatDriveStrength(0));
+        assertEquals("1 (1 per RPM)", SimurailSurvivalBogeyRules.formatDriveStrength(1));
+        assertEquals("32 (32 per RPM)", SimurailSurvivalBogeyRules.formatDriveStrength(32));
+        assertEquals("48 (48 per RPM)", SimurailSurvivalBogeyRules.formatDriveStrength(48));
     }
 
     @Test

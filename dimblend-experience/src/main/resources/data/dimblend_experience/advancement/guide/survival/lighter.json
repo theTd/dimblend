@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/survival/root",
+  "parent": "dimblend_experience:guide/survival/flint_and_steel",
   "display": {
     "icon": {
       "id": "createdieselgenerators:lighter"

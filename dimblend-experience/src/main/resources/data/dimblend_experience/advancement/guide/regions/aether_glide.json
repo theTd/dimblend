@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/regions/root",
+  "parent": "dimblend_experience:guide/regions/aether_root",
   "display": {
     "icon": {
       "id": "aether:valkyrie_cape"

@@ -394,15 +394,37 @@ class TuningOptionTest {
     }
 
     @Test
+    void fishingAbundanceIsAnOnByDefaultCheckboxMirroringTheConfig() {
+        var option = TuningOption.FISHING_ABUNDANCE;
+        assertTrue(option.isCheckbox());
+        assertEquals("fishing_abundance", option.id());
+        assertEquals("", option.modId());
+        assertSame(TuningOption.Section.MAIN, option.section());
+        assertSame(TuningOption.Owner.EXPERIENCE, option.owner());
+        assertEquals(1.0D, option.defaultValue());
+        assertTrue(Config.FISHING_ABUNDANCE_ENABLED.getDefault());
+        assertTrue(option.isValid(0.0D));
+        assertTrue(option.isValid(1.0D));
+        for (double invalid : new double[] {0.5D, 2.0D, -1.0D}) {
+            assertFalse(option.isValid(invalid));
+        }
+        assertEquals("1", option.format(1.0D));
+        assertEquals("0", option.format(0.0D));
+        assertFalse(TuningSettings.hasClientRuntimeValue(option));
+    }
+
+    @Test
     void keepInventoryStaysAheadOfTheBatch1205TailAndMirrorsTheConfigDefault() {
         var option = TuningOption.KEEP_INVENTORY;
         // Appended at the end of its batch on purpose: the snapshot carries one value per ordinal,
         // so inserting an option anywhere else would shift every older option on the wire.
-        // Batch 1205's two additions sit after it, and nothing may ever be inserted in between.
+        // Batch 1205's two additions and batch 1218's fishing switch sit after it, and nothing
+        // may ever be inserted in between.
         int last = TuningOption.values().length - 1;
-        assertSame(TuningOption.SHEAR_PIN_RECIPES, TuningOption.values()[last]);
-        assertSame(TuningOption.DEADMAN_GRACE_SECONDS, TuningOption.values()[last - 1]);
-        assertSame(option, TuningOption.values()[last - 2]);
+        assertSame(TuningOption.FISHING_ABUNDANCE, TuningOption.values()[last]);
+        assertSame(TuningOption.SHEAR_PIN_RECIPES, TuningOption.values()[last - 1]);
+        assertSame(TuningOption.DEADMAN_GRACE_SECONDS, TuningOption.values()[last - 2]);
+        assertSame(option, TuningOption.values()[last - 3]);
         assertEquals("keep_inventory", option.id());
         assertTrue(option.isCheckbox());
         assertSame(TuningOption.Section.MAIN, option.section());

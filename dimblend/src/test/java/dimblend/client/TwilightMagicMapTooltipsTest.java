@@ -52,7 +52,7 @@ class TwilightMagicMapTooltipsTest {
         JsonObject lang = lang("zh_cn");
         assertEquals("绘制暮色区域内的地形",
                 lang.get("tooltip.dimblend.magic_map.twilight_terrain").getAsString());
-        assertEquals("暮色区域外 配合望远镜 定位建筑位置",
+        assertEquals("暮色区域外 绘制到访地形，配合望远镜定位建筑位置",
                 lang.get("tooltip.dimblend.magic_map.outside_spyglass").getAsString());
     }
 
@@ -61,7 +61,7 @@ class TwilightMagicMapTooltipsTest {
         JsonObject lang = lang("en_us");
         assertEquals("Maps terrain inside Twilight regions",
                 lang.get("tooltip.dimblend.magic_map.twilight_terrain").getAsString());
-        assertEquals("Outside Twilight, pair with a Spyglass to locate structures",
+        assertEquals("Outside Twilight: charts visited terrain and marks structures with spyglass",
                 lang.get("tooltip.dimblend.magic_map.outside_spyglass").getAsString());
     }
 

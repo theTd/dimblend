@@ -2,6 +2,7 @@ package dimblend.experience.compat.simurail;
 
 import dimblend.experience.Config;
 import dimblend.experience.ModSounds;
+import dimblend.experience.advancement.GuideAdvancements;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -38,9 +39,22 @@ public final class GlobalTrainSoundSender {
      */
     public static final float ENDER_VOLUME = 2.60F;
 
-    /** 一次末影刹车播报（1.0 音调、全服、无速度门）。 */
+    /**
+     * 一次末影刹车播报（1.0 音调、全服、无速度门）。
+     *
+     * <p>两条锁存路径（龙袭 {@code latchConsist} 与无人值守 8 s 死手锁存）最终都汇到这里：
+     * 任一锁存成功的一瞬间，同一维度所有在线玩家解锁指南「行进中坠下列车」
+     * （{@code guide/train/fall_off_train}，与声音配置是否开启无关）。</p>
+     */
     public static void playEnderBrake(ServerLevel level) {
+        if (level == null) {
+            return;
+        }
         broadcast(level, ModSounds.ENDER_BRAKE.getId(), ENDER_VOLUME, TrainSpeedGateMath.EMERGENCY_BRAKE_PITCH);
+        ResourceLocation fallOffTrain = GuideAdvancements.id("guide/train/fall_off_train");
+        for (ServerPlayer player : level.players()) {
+            GuideAdvancements.grant(player, fallOffTrain);
+        }
     }
 
     /**

@@ -89,5 +89,6 @@
 	"item.dimblend_blocks.recipe_filter.tooltip.more": "還有 %s 項",
 	"item.dimblend_blocks.recipe_filter.tooltip.variants": "%s 種可替代",
 	"item.dimblend_blocks.recipe_filter.read_only": "唯讀",
-	"dimblend_blocks.recipe_filter.title": "配方過濾器"
+	"dimblend_blocks.recipe_filter.title": "配方過濾器",
+	"item.dimblend_blocks.tooltip.redstone_link_not_gate": "手持紅石火把右鍵 改為非門接收模式"
 }

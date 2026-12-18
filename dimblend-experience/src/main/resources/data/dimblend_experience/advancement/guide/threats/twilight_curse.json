@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/threats/root",
+  "parent": "dimblend_experience:guide/threats/twilight_threat",
   "display": {
     "icon": {
       "id": "twilightforest:exanimate_essence"

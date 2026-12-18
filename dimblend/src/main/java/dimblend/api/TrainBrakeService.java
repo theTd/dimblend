@@ -39,6 +39,14 @@ public interface TrainBrakeService {
     default void playGlobalNormalBrakeSound(ServerLevel level) {
     }
 
+    /**
+     * A dragon breath segment was just laid onto the track (the End's ender-breath hazard).
+     * Implementations overload every consist currently bathed by the breath (ender brake latch)
+     * and unlock the guide card "Ender Brake" for the players in {@code level}.
+     */
+    default void onDragonBreathSpray(ServerLevel level) {
+    }
+
     TrainBrakeService NONE = new TrainBrakeService() {
         @Override
         public boolean latch(ServerLevel level, UUID carriage) {

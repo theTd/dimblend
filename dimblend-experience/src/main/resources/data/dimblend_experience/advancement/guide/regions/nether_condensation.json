@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/regions/root",
+  "parent": "dimblend_experience:guide/regions/nether_blaze",
   "display": {
     "icon": {
       "id": "dimblend_blocks:fragile_ice"

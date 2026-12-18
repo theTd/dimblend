@@ -1,23 +1,23 @@
 package dimblend.experience.compat.cookery;
 
 import javax.annotation.Nullable;
-import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.BlockStateProperties;
-import net.minecraft.world.level.block.state.properties.IntegerProperty;
-import net.minecraft.world.level.block.state.properties.Property;
 
 /**
- * Pure state-machine rules for boiling plain water inside Kaleidoscope Cookery's teapot into
+ * Pure state-machine rules for boiling plain water inside Kaleidoscope Cookery's teapot.
+ *
+ * <p>Plain water boiling reuses KC's native {@code status = 1 (烹煮中) -> 2 (已完成)} state
+ * machine so the floating status text, particles, sounds and boiling animation are identical to
+ * brewing tea. The teapot block is not replaced on completion: picking the teapot up (or breaking
+ * it, which routes through {@code getDrops()}) yields
  * {@code dimblend_experience:hot_kettle} (raw/spring water, purity 1 or 2) or
- * {@code dimblend_experience:muddy_hot_kettle} (dirty water, purity 0).
+ * {@code dimblend_experience:muddy_hot_kettle} (dirty water, purity 0).</p>
  */
 public final class TeapotWaterBoilingRules {
 
     /** 12 seconds total boil time at 20 ticks/s. */
     public static final int BOIL_TICKS = 240;
-    /** Matches {@code TeapotBlockEntity#tick}'s 23-tick status-0 cadence. */
+    /** Matches {@code TeapotBlockEntity#tick}'s 23-tick processing cadence. */
     public static final int TICK_INTERVAL = 23;
 
     public static final ResourceLocation WATER_FLUID_ID = ResourceLocation.withDefaultNamespace("water");
@@ -31,14 +31,12 @@ public final class TeapotWaterBoilingRules {
 
     public static final String TAG_WATER_PURITY = "DimBlendWaterPurity";
     public static final String TAG_BOILING_WATER = "DimBlendBoilingWater";
+    public static final String TAG_WATER_BOILED = "DimBlendWaterBoiled";
 
     public enum KettleOutcome {
         NONE,
         MUDDY_HOT_KETTLE,
         HOT_KETTLE
-    }
-
-    public record BoilStep(boolean boiling, int nextTick, KettleOutcome completed) {
     }
 
     public static boolean isWater(@Nullable ResourceLocation fluidId) {
@@ -56,8 +54,27 @@ public final class TeapotWaterBoilingRules {
         return Math.max(PURITY_DIRTY, Math.min(PURITY_PURIFIED, purity));
     }
 
+    /** Water whose purity is dirty ({@code 0}) or unknown ({@code -1}, falls back to dirty). */
+    public static boolean isDirtyWater(@Nullable ResourceLocation fluidId, int waterPurity) {
+        return isWater(fluidId) && waterPurity <= PURITY_DIRTY;
+    }
+
     /**
-     * Plain water boiling only runs when the teapot is idle ({@code status == 0}), holds
+     * Whether an ingredient insertion must be refused because the teapot holds dirty water.
+     * Only applies while idle with an empty ingredient slot and a non-empty held item; KC's own
+     * {@code status != 0} checks cover the boiling/finished states.
+     */
+    public static boolean shouldRefuseIngredientForDirtyWater(
+            int status,
+            @Nullable ResourceLocation fluidId,
+            boolean inputEmpty,
+            boolean itemEmpty,
+            int waterPurity) {
+        return status == 0 && inputEmpty && !itemEmpty && isDirtyWater(fluidId, waterPurity);
+    }
+
+    /**
+     * Plain water boiling only starts when the teapot is idle ({@code status == 0}), holds
      * {@code minecraft:water}, has no tea ingredient, sits on an active heat source, and has
      * water purity in {@code {0, 1, 2}} (already-purified {@code 3} does not boil again).
      */
@@ -83,63 +100,29 @@ public final class TeapotWaterBoilingRules {
         };
     }
 
-    /**
-     * Advances one 23-tick boiling interval. Pauses/resets if heat is lost, a tea ingredient is
-     * added, water is removed, or purity is already purified.
-     */
-    public static BoilStep step(
-            boolean currentlyBoiling,
-            int currentTick,
-            int status,
-            @Nullable ResourceLocation teaFluidId,
-            boolean inputEmpty,
-            boolean hasHeatSource,
-            int waterPurity) {
-        if (!canBoilWater(status, teaFluidId, inputEmpty, hasHeatSource, waterPurity)) {
-            if (currentlyBoiling) {
-                return new BoilStep(false, -1, KettleOutcome.NONE);
-            }
-            return new BoilStep(false, currentTick, KettleOutcome.NONE);
-        }
-        if (!currentlyBoiling) {
-            return new BoilStep(true, BOIL_TICKS, KettleOutcome.NONE);
-        }
-        int remaining = currentTick - TICK_INTERVAL;
-        if (remaining <= 0) {
-            return new BoilStep(false, -1, outcomeForPurity(waterPurity));
-        }
-        return new BoilStep(true, remaining, KettleOutcome.NONE);
+    /** Native KC advanced water boiling to {@code status == 2} this tick: mark the water boiled. */
+    public static boolean shouldCompleteWaterBoil(boolean boilingWater, int status, boolean inputEmpty) {
+        return boilingWater && status == 2 && inputEmpty;
     }
 
     /**
-     * Builds the replacement hot kettle block state preserving {@code FACING}, {@code WATERLOGGED},
-     * and {@code VARIANT} (0..2) from the teapot block state.
+     * Whether picking up / breaking the teapot should drop a hot kettle item instead of the
+     * teapot. Uses the stage flags together with {@code status == 2} so contraption-driven
+     * 1 -> 2 transitions (which skip the block entity's own tick tail) are covered too.
      */
-    @Nullable
-    public static BlockState buildKettleBlockState(BlockState teapotState, KettleOutcome outcome) {
-        HotKettleBlock block = switch (outcome) {
-            case HOT_KETTLE -> HotKettleBlocks.HOT_KETTLE.get();
-            case MUDDY_HOT_KETTLE -> HotKettleBlocks.MUDDY_HOT_KETTLE.get();
-            case NONE -> null;
-        };
-        if (block == null) {
-            return null;
-        }
-        BlockState state = block.defaultBlockState();
-        if (teapotState.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) {
-            Direction facing = teapotState.getValue(BlockStateProperties.HORIZONTAL_FACING);
-            state = state.setValue(HotKettleBlock.FACING, facing);
-        }
-        if (teapotState.hasProperty(BlockStateProperties.WATERLOGGED)) {
-            state = state.setValue(HotKettleBlock.WATERLOGGED, teapotState.getValue(BlockStateProperties.WATERLOGGED));
-        }
-        Property<?> variantProp = teapotState.getBlock().getStateDefinition().getProperty("variant");
-        if (variantProp instanceof IntegerProperty intProp && teapotState.hasProperty(intProp)) {
-            int variant = Math.max(HotKettleBlock.COMMON,
-                    Math.min(HotKettleBlock.CHAINED, teapotState.getValue(intProp)));
-            state = state.setValue(HotKettleBlock.VARIANT, variant);
-        }
-        return state;
+    public static boolean shouldDropHotKettle(
+            boolean boilingWater, boolean waterBoiled, int status, boolean inputEmpty) {
+        return (boilingWater || waterBoiled) && status == 2 && inputEmpty;
+    }
+
+    /** Legacy save migration: an old boiling-water teapot had {@code status == 0}. */
+    public static boolean shouldAdoptLegacyBoil(boolean boilingWater, int status) {
+        return boilingWater && status == 0;
+    }
+
+    /** Empty buckets / any fluid container must not extract liquid before the kettle is taken. */
+    public static boolean shouldBlockFluidRemoval(boolean boilingWater, boolean waterBoiled) {
+        return boilingWater || waterBoiled;
     }
 
     private TeapotWaterBoilingRules() {

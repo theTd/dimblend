@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/train/root",
+  "parent": "dimblend_experience:guide/train/train_bed",
   "display": {
     "icon": {
       "id": "railways:track_create_andesite_wide"

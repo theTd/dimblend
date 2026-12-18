@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/regions/root",
+  "parent": "dimblend_experience:guide/regions/nether_quartz",
   "display": {
     "icon": {
       "id": "minecraft:gold_nugget"

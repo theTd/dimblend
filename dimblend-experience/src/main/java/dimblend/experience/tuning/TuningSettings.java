@@ -35,6 +35,7 @@ public final class TuningSettings {
             case BRAKE_SIGNAL_CAP -> Config.TRAIN_BRAKE_SIGNAL_CAP.get();
             case DEADMAN_GRACE_SECONDS -> Config.TRAIN_DEADMAN_GRACE_SECONDS.get();
             case SHEAR_PIN_RECIPES -> Config.SHEAR_PIN_RECIPES_ENABLED.get() ? 1.0D : 0.0D;
+            case FISHING_ABUNDANCE -> Config.FISHING_ABUNDANCE_ENABLED.get() ? 1.0D : 0.0D;
             case BOGIE_ROLL_TORQUE -> available(option) ? SimurailTuningBridge.get() : option.defaultValue();
             case SOILING_MULTIPLIER -> available(option) ? CarwashTuningBridge.get() : option.defaultValue();
             case COUPLER_REDSTONE -> Config.COUPLER_REDSTONE.get() ? 0.0D : 1.0D;
@@ -148,6 +149,7 @@ public final class TuningSettings {
             case BRAKE_SIGNAL_CAP -> Config.TRAIN_BRAKE_SIGNAL_CAP.set((int) value);
             case DEADMAN_GRACE_SECONDS -> Config.TRAIN_DEADMAN_GRACE_SECONDS.set(value);
             case SHEAR_PIN_RECIPES -> Config.SHEAR_PIN_RECIPES_ENABLED.set(enabled);
+            case FISHING_ABUNDANCE -> Config.FISHING_ABUNDANCE_ENABLED.set(enabled);
             case COUPLER_REDSTONE -> Config.COUPLER_REDSTONE.set(!enabled);
             case COUPLER_SURVIVAL -> Config.ALLOW_SURVIVAL_COUPLER_INTERACTION.set(enabled);
             case LIMITED_WATER -> Config.LIMITED_WATER.set(enabled);
@@ -202,9 +204,11 @@ public final class TuningSettings {
 
     /** Optional owners' SERVER values are shown in the panel from the snapshot itself. */
     public static boolean hasClientRuntimeValue(TuningOption option) {
-        // KEEP_INVENTORY is a server game-rule projection: a remote client must never write its own copy.
+        // KEEP_INVENTORY is a server game-rule projection and FISHING_ABUNDANCE only drives server-side
+        // action-bar messages and bite blocking: a remote client must never write its own copy.
         return !option.sable() && !option.dragonChase() && option != TuningOption.SOILING_MULTIPLIER
-                && option != TuningOption.BOGIE_ROLL_TORQUE && option != TuningOption.KEEP_INVENTORY;
+                && option != TuningOption.BOGIE_ROLL_TORQUE && option != TuningOption.KEEP_INVENTORY
+                && option != TuningOption.FISHING_ABUNDANCE;
     }
 
     private TuningSettings() {

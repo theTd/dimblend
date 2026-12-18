@@ -6,8 +6,8 @@ import net.neoforged.neoforge.fluids.FluidStack;
 
 /**
  * Duck interface implemented by {@code TeapotBlockEntityWaterBoilingMixin} so external helpers
- * (such as {@code CookeryCopperTapSupport}) can pass water purity into a teapot without touching
- * mixin package internals.
+ * (such as {@code CookeryCopperTapSupport}) and the other teapot mixins can read/write water
+ * purity and boiling state without touching mixin package internals.
  */
 public interface TeapotWaterBoilingAccess {
 
@@ -18,6 +18,9 @@ public interface TeapotWaterBoilingAccess {
     void dimblend$setWaterPurityFromFluid(FluidStack stack);
 
     boolean dimblend$isBoilingWater();
+
+    /** Whether plain water finished boiling ({@code status == 2}) and awaits pickup as a kettle. */
+    boolean dimblend$isWaterBoiled();
 
     ResourceLocation dimblend$getTeapotFluidId();
 

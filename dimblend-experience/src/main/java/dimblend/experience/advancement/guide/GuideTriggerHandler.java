@@ -2,7 +2,9 @@ package dimblend.experience.advancement.guide;
 
 import dimblend.experience.advancement.GuideAdvancements;
 import dimblend.experience.reward.RewardWagonSites;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -12,6 +14,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
@@ -28,11 +31,14 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DirectionalBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.material.FluidState;
 import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.common.Tags;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import net.minecraft.world.phys.AABB;
@@ -631,9 +637,49 @@ public final class GuideTriggerHandler {
         if (id.equals("dimblend_blocks:train_ender_chest")) {
             grant(player, "train", "train_ender_chest");
         }
+        if (id.equals(GuideTriggerRules.DISPLAY_LINK_ID)) {
+            handleDisplayLinkPlaced(player, level, event.getPos(), event.getPlacedBlock());
+        }
         if (id.contains("crop")) {
             grant(player, "survival", "farming");
         }
+    }
+
+    /**
+     * 显示连接器摆放成功（CREATE 的二次点击 {@code useOn} 最终走 {@code BlockItem.place}，
+     * NeoForge 统一在 {@code CommonHooks.onPlaceItemIntoWorld} 触发 {@code EntityPlaceEvent}）。
+     */
+    private static void handleDisplayLinkPlaced(ServerPlayer player, ServerLevel level, BlockPos pos, BlockState placed) {
+        if (placed == null || !placed.hasProperty(DirectionalBlock.FACING)) {
+            return;
+        }
+        Direction facing = placed.getValue(DirectionalBlock.FACING);
+        BlockPos attachedPos = GuideTriggerRules.attachedPos(pos, facing);
+        if (!isLoaded(level, attachedPos)) {
+            return;
+        }
+        BlockState attachedState = level.getBlockState(attachedPos);
+        String attachedId = blockId(attachedState);
+        if (GuideTriggerRules.isPhysicsBogey(attachedId)) {
+            grant(player, "train", "traction_efficiency");
+        }
+        if (isStorageBlock(level, attachedPos, attachedState, facing)) {
+            grant(player, "train", "storage_capacity_check");
+        }
+    }
+
+    private static boolean isStorageBlock(ServerLevel level, BlockPos pos, BlockState state, Direction facing) {
+        if (GuideTriggerRules.isStorageBlockId(blockId(state))
+                || state.is(Tags.Blocks.CHESTS)
+                || state.is(Tags.Blocks.BARRELS)) {
+            return true;
+        }
+        BlockEntity blockEntity = level.getBlockEntity(pos);
+        if (blockEntity instanceof Container) {
+            return true;
+        }
+        return level.getCapability(Capabilities.ItemHandler.BLOCK, pos, state, blockEntity, facing) != null
+                || level.getCapability(Capabilities.ItemHandler.BLOCK, pos, state, blockEntity, null) != null;
     }
 
     private static boolean isCrop(String id) {
@@ -705,11 +751,17 @@ public final class GuideTriggerHandler {
         boolean voidCrystal = false;
         boolean portableEngine = false;
         boolean blueIce = false;
+        Set<String> carryAnimalCriteria = new HashSet<>();
+        Set<String> powerItemCards = new HashSet<>();
         for (ItemStack stack : player.getInventory().items) {
             if (stack.isEmpty()) continue;
             String id = itemId(stack);
             String ns = id.contains(":") ? id.substring(0, id.indexOf(':')) : "";
             String path = id.contains(":") ? id.substring(id.indexOf(':') + 1) : id;
+            String carryCriterion = GuideTriggerRules.carryAnimalCriterion(id);
+            if (carryCriterion != null) carryAnimalCriteria.add(carryCriterion);
+            String powerCard = GuideTriggerRules.powerItemCardSlug(id);
+            if (powerCard != null) powerItemCards.add(powerCard);
             if (path.contains("nvg")) nvg = true;
             if (id.equals("create:netherite_diving_helmet")) divingHelmet = true;
             if (id.equals("create:netherite_backtank")) divingBacktank = true;
@@ -735,6 +787,10 @@ public final class GuideTriggerHandler {
             String id = itemId(stack);
             String ns = id.contains(":") ? id.substring(0, id.indexOf(':')) : "";
             String path = id.contains(":") ? id.substring(id.indexOf(':') + 1) : id;
+            String carryCriterion = GuideTriggerRules.carryAnimalCriterion(id);
+            if (carryCriterion != null) carryAnimalCriteria.add(carryCriterion);
+            String powerCard = GuideTriggerRules.powerItemCardSlug(id);
+            if (powerCard != null) powerItemCards.add(powerCard);
             if (path.contains("nvg")) nvg = true;
             if (id.equals("aether:valkyrie_cape")) cape = true;
             if (ns.equals("aether") && path.endsWith("pendant")) pendant = true;
@@ -769,6 +825,14 @@ public final class GuideTriggerHandler {
         if (elytra) grantLane(player, lane, "regions", "end_elytra");
         if (voidCrystal) grantLane(player, lane, "regions", "void_crystallizer");
         if (portableEngine) grant(player, "power", "portable_engine");
+        for (String criterion : GuideTriggerRules.CARRY_ANIMAL_CRITERIA) {
+            if (carryAnimalCriteria.contains(criterion)) {
+                GuideAdvancements.awardCriterion(player, card("survival", "carry_animals"), criterion);
+            }
+        }
+        for (String slug : powerItemCards) {
+            grant(player, "power", slug);
+        }
         if (blueIce) {
             grant(player, "survival", "blue_ice");
             grantLane(player, lane, "threats", "underground_lava_flow");

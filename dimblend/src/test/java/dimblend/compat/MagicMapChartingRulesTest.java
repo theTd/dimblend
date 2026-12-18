@@ -9,6 +9,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.material.MapColor;
 import org.junit.jupiter.api.Test;
 
 class MagicMapChartingRulesTest {
@@ -25,8 +26,98 @@ class MagicMapChartingRulesTest {
         assertEquals(512, MagicMapChartingRules.REVEAL_RADIUS_BLOCKS);
         assertEquals(32, MagicMapChartingRules.REVEAL_RADIUS_PIXELS);
         assertEquals(1008, MagicMapChartingRules.DECORATION_LIMIT_BLOCKS);
-        assertEquals(0, MagicMapChartingRules.EXPLORED_NON_TWILIGHT_COLOR, "non-Twilight columns stay pure blank parchment");
+        assertEquals(0, MagicMapChartingRules.UNEXPLORED_PIXEL_COLOR,
+                "non-Twilight pixels start blank and are charted once their chunks are visited");
+        assertEquals(40, MagicMapChartingRules.NON_TWILIGHT_PIXEL_BUDGET);
         assertFalse(MagicMapChartingRules.REQUIRE_EXPLORED_FOR_BANNERS, "banners show without pixel exploration");
+    }
+
+    @Test
+    void blocksPerPixelFollowsVanillaMapScaleClampedToZeroThroughFour() {
+        assertEquals(1, MagicMapChartingRules.blocksPerPixel((byte) 0));
+        assertEquals(2, MagicMapChartingRules.blocksPerPixel((byte) 1));
+        assertEquals(4, MagicMapChartingRules.blocksPerPixel((byte) 2));
+        assertEquals(8, MagicMapChartingRules.blocksPerPixel((byte) 3));
+        assertEquals(16, MagicMapChartingRules.blocksPerPixel((byte) 4));
+        assertEquals(1, MagicMapChartingRules.blocksPerPixel((byte) -1));
+        assertEquals(16, MagicMapChartingRules.blocksPerPixel((byte) 9));
+    }
+
+    @Test
+    void scaledPixelGridGeneralisesViewerAndBlockCoordinates() {
+        int scale3 = MagicMapChartingRules.blocksPerPixel((byte) 3);
+        assertEquals(8, scale3);
+        assertEquals(1024, MagicMapChartingRules.pixelBlockCoordinate(64, CENTER, scale3));
+        assertEquals(512, MagicMapChartingRules.pixelBlockCoordinate(0, CENTER, scale3));
+        assertEquals(1528, MagicMapChartingRules.pixelBlockCoordinate(127, CENTER, scale3));
+
+        assertEquals(64, MagicMapChartingRules.viewerPixel(1024.0, CENTER, scale3));
+        assertEquals(65, MagicMapChartingRules.viewerPixel(1032.0, CENTER, scale3));
+        assertEquals(64, MagicMapChartingRules.viewerPixel(1031.0, CENTER, scale3));
+
+        // Two-arg overloads keep TF's scale-4 (16 blocks per pixel) geometry.
+        assertEquals(MagicMapChartingRules.pixelBlockCoordinate(64, CENTER),
+                MagicMapChartingRules.pixelBlockCoordinate(64, CENTER, 16));
+        assertEquals(MagicMapChartingRules.viewerPixel(1040.0, CENTER),
+                MagicMapChartingRules.viewerPixel(1040.0, CENTER, 16));
+    }
+
+    @Test
+    void waterBrightnessMatchesVanillaDepthAndParityRules() {
+        assertEquals(MapColor.Brightness.HIGH, MagicMapChartingRules.waterBrightness(0, 64, 64));
+        assertEquals(MapColor.Brightness.HIGH, MagicMapChartingRules.waterBrightness(0, 65, 64));
+        assertEquals(MapColor.Brightness.HIGH, MagicMapChartingRules.waterBrightness(3, 64, 64));
+        assertEquals(MapColor.Brightness.NORMAL, MagicMapChartingRules.waterBrightness(3, 65, 64));
+        assertEquals(MapColor.Brightness.HIGH, MagicMapChartingRules.waterBrightness(4, 64, 64));
+        assertEquals(MapColor.Brightness.NORMAL, MagicMapChartingRules.waterBrightness(4, 65, 64));
+        assertEquals(MapColor.Brightness.NORMAL, MagicMapChartingRules.waterBrightness(7, 64, 64));
+        assertEquals(MapColor.Brightness.LOW, MagicMapChartingRules.waterBrightness(7, 64, 65));
+        assertEquals(MapColor.Brightness.NORMAL, MagicMapChartingRules.waterBrightness(8, 64, 64));
+        assertEquals(MapColor.Brightness.LOW, MagicMapChartingRules.waterBrightness(8, 64, 65));
+        assertEquals(MapColor.Brightness.LOW, MagicMapChartingRules.waterBrightness(10, 64, 64));
+    }
+
+    @Test
+    void terrainBrightnessMatchesVanillaHeightGradientAndParityRules() {
+        // Flat ground at scale 4 (i=16): only the checkerboard nudge remains.
+        assertEquals(MapColor.Brightness.NORMAL, MagicMapChartingRules.terrainBrightness(64, 64, 64, 64, 16));
+        assertEquals(MapColor.Brightness.NORMAL, MagicMapChartingRules.terrainBrightness(64, 64, 65, 64, 16));
+
+        // Rise of 3 blocks at i=16: 0.6 +/- 0.2.
+        assertEquals(MapColor.Brightness.NORMAL, MagicMapChartingRules.terrainBrightness(67, 64, 64, 64, 16));
+        assertEquals(MapColor.Brightness.HIGH, MagicMapChartingRules.terrainBrightness(67, 64, 65, 64, 16));
+        assertEquals(MapColor.Brightness.HIGH, MagicMapChartingRules.terrainBrightness(67, 64, 64, 65, 16));
+
+        // Drop of 3 blocks at i=16: -0.6 +/- 0.2.
+        assertEquals(MapColor.Brightness.LOW, MagicMapChartingRules.terrainBrightness(61, 64, 64, 64, 16));
+        assertEquals(MapColor.Brightness.NORMAL, MagicMapChartingRules.terrainBrightness(61, 64, 65, 64, 16));
+
+        // Smaller scale amplifies the gradient: i=4 -> factor 0.5, i=8 -> factor 1/3.
+        assertEquals(MapColor.Brightness.HIGH, MagicMapChartingRules.terrainBrightness(66, 64, 64, 64, 4));
+        assertEquals(MapColor.Brightness.HIGH, MagicMapChartingRules.terrainBrightness(66, 64, 65, 64, 4));
+        assertEquals(MapColor.Brightness.NORMAL, MagicMapChartingRules.terrainBrightness(65, 64, 64, 64, 4));
+        assertEquals(MapColor.Brightness.HIGH, MagicMapChartingRules.terrainBrightness(65, 64, 65, 64, 4));
+        assertEquals(MapColor.Brightness.HIGH, MagicMapChartingRules.terrainBrightness(67, 64, 65, 64, 8));
+    }
+
+    @Test
+    void ceilingPseudoColorIsDeterministicDirtOrStoneWithNormalBrightness() {
+        byte dirt = MapColor.DIRT.getPackedId(MapColor.Brightness.NORMAL);
+        byte stone = MapColor.STONE.getPackedId(MapColor.Brightness.NORMAL);
+        assertEquals((byte) 41, dirt);
+        assertEquals((byte) 45, stone);
+
+        assertEquals(dirt, MagicMapChartingRules.ceilingPseudoColor(1024, 1024));
+        assertEquals(dirt, MagicMapChartingRules.ceilingPseudoColor(1040, 1040));
+        assertEquals(dirt, MagicMapChartingRules.ceilingPseudoColor(0, 0));
+        assertEquals(dirt, MagicMapChartingRules.ceilingPseudoColor(1008, 1008));
+        assertEquals(stone, MagicMapChartingRules.ceilingPseudoColor(0, 16));
+        assertEquals(stone, MagicMapChartingRules.ceilingPseudoColor(-16, 32));
+        assertEquals(stone, MagicMapChartingRules.ceilingPseudoColor(512, 768));
+        assertEquals(stone, MagicMapChartingRules.ceilingPseudoColor(128, 256));
+        assertEquals(stone, MagicMapChartingRules.ceilingPseudoColor(1024, 0));
+        assertEquals(MagicMapChartingRules.ceilingPseudoColor(512, 768),
+                MagicMapChartingRules.ceilingPseudoColor(512, 768));
     }
 
     @Test

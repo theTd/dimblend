@@ -6,8 +6,10 @@ public enum OverworldSlice {
     /**
      * Surface lane keeps the full overworld depth (source Y-64–320, offset 0).
      * No depth cut and no top/bottom bedrock seal; instead
-     * {@link SlicedOverworldChunkGenerator} replaces stone/deepslate below Y32
-     * with {@code dimblend:panshi}, preserving air, fluids, ores and structures.
+     * {@link SlicedOverworldChunkGenerator} replaces stone/deepslate with
+     * {@code dimblend:panshi}: always at or below Y32, a four-layer graded fade at
+     * Y33..35 (coordinate-hash probability 75%/50%/25%), plain stone again from Y36 up.
+     * Air, fluids, ores and structures are preserved.
      */
     SURFACE("surface", 0, -64, 320, false, false),
     UNDERGROUND("underground", 64, -64, 32, true, true);

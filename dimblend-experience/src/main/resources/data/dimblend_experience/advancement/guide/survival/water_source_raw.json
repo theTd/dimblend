@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/survival/root",
+  "parent": "dimblend_experience:guide/survival/water_source_dirty",
   "display": {
     "icon": {
       "id": "minecraft:stone"

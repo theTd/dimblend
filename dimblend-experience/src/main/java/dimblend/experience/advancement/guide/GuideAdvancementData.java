@@ -5,13 +5,13 @@ import java.util.Map;
 import net.minecraft.resources.ResourceLocation;
 
 /**
- * Generated catalog of the 5 Excel guide tabs (157 cards + 5 hidden roots).
+ * Generated catalog of the 5 Excel guide tabs (164 cards + 5 hidden roots).
  * <p>Coordinates are Excel row/column grid indices: x = col * 1.6, y = row * 1.4.</p>
  */
 public final class GuideAdvancementData {
     public static final float GRID_X_STEP = 1.6F;
     public static final float GRID_Y_STEP = 1.4F;
-    public static final int CARD_COUNT = 157;
+    public static final int CARD_COUNT = 164;
 
     public record Card(ResourceLocation id, String tab, String lane, int rowGroup, int colIndex,
                        String icon, String category) {
@@ -49,6 +49,7 @@ public final class GuideAdvancementData {
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/survival/farming"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/survival/farming"), "survival", null, 3, 0, "minecraft:iron_hoe", "survival:farming")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/survival/train_farming"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/survival/train_farming"), "survival", null, 3, 1, "create:item_drain", "survival:train_farming")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/survival/specialty_crop"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/survival/specialty_crop"), "survival", null, 3, 2, "kaleidoscope_cookery:rice_panicle", "survival:specialty_crop")),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/survival/carry_animals"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/survival/carry_animals"), "survival", null, 3, 3, "creatorsword:frogport_grapple", "survival:carry_animals")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/survival/flint_and_steel"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/survival/flint_and_steel"), "survival", null, 4, 0, "minecraft:flint_and_steel", "survival:flint_and_steel")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/survival/lighter"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/survival/lighter"), "survival", null, 4, 1, "createdieselgenerators:lighter", "survival:lighter")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/survival/lantern"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/survival/lantern"), "survival", null, 4, 2, "minecraft:lantern", "survival:lantern")),
@@ -131,15 +132,18 @@ public final class GuideAdvancementData {
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/creative_shaft"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/creative_shaft"), "train", null, 1, 2, "create:cogwheel", "train:creative_shaft")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/auto_coupler"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/auto_coupler"), "train", null, 1, 3, "simurail:automatic_coupler", "train:auto_coupler")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/steam_whistle"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/steam_whistle"), "train", null, 1, 4, "create:steam_whistle", "train:steam_whistle")),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/traction_efficiency"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/traction_efficiency"), "train", null, 1, 5, "create:display_link", "train:traction_efficiency")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_bed"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_bed"), "train", null, 2, 0, "minecraft:red_bed", "train:train_bed")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/safe_zone"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/safe_zone"), "train", null, 2, 1, "railways:track_create_andesite_wide", "train:safe_zone")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/seat"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/seat"), "train", null, 2, 2, "create:red_seat", "train:seat")),
-            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_ender_chest"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_ender_chest"), "train", null, 3, 0, "dimblend_blocks:train_ender_chest", "train:train_ender_chest")),
-            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_pressured_tube"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_pressured_tube"), "train", null, 3, 1, "dimblend_blocks:train_pressured_tube", "train:train_pressured_tube")),
-            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_electric_link"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_electric_link"), "train", null, 3, 2, "createaddition:large_connector", "train:train_electric_link")),
-            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_thermal"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_thermal"), "train", null, 3, 3, "cold_sweat:hearth", "train:train_thermal")),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/storage_capacity_check"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/storage_capacity_check"), "train", null, 3, 0, "create:item_vault", "train:storage_capacity_check")),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_ender_chest"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_ender_chest"), "train", null, 3, 1, "dimblend_blocks:train_ender_chest", "train:train_ender_chest")),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_pressured_tube"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_pressured_tube"), "train", null, 3, 2, "dimblend_blocks:train_pressured_tube", "train:train_pressured_tube")),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_electric_link"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_electric_link"), "train", null, 3, 3, "createaddition:large_connector", "train:train_electric_link")),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_thermal"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_thermal"), "train", null, 3, 4, "cold_sweat:hearth", "train:train_thermal")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/return_train"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/return_train"), "train", null, 4, 0, "minecraft:skeleton_skull", "train:return_train")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/safe_return_train"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/safe_return_train"), "train", null, 4, 1, "minecraft:end_portal_frame", "train:safe_return_train")),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/fall_off_train"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/fall_off_train"), "train", null, 4, 2, "minecraft:iron_boots", "train:fall_off_train")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/crank"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/crank"), "power", null, 0, 0, "create:hand_crank", "power:crank")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/water_wheel"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/water_wheel"), "power", null, 0, 1, "create:large_water_wheel", "power:water_wheel")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/windmill_bearing"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/windmill_bearing"), "power", null, 0, 2, "create:white_sail", "power:windmill_bearing")),
@@ -154,6 +158,8 @@ public final class GuideAdvancementData {
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/alternator"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/alternator"), "power", null, 3, 0, "createaddition:alternator", "power:alternator")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/electric_motor"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/electric_motor"), "power", null, 3, 1, "createaddition:electric_motor", "power:electric_motor")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/accumulator"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/accumulator"), "power", null, 3, 2, "createaddition:modular_accumulator", "power:accumulator")),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/airflow_propulsion"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/airflow_propulsion"), "power", null, 4, 0, "aeronautics:andesite_propeller", "power:airflow_propulsion")),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/rocket_power"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/rocket_power"), "power", null, 4, 1, "createpropulsion:thruster", "power:rocket_power")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/surface_threat"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/surface_threat"), "threats", "surface", 0, 0, "minecraft:grass_block", "threats:surface_threat")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/surface_temperature"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/surface_temperature"), "threats", "surface", 0, 1, "cold_sweat:thermometer", "threats:surface_temperature")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/surface_underground_part"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/surface_underground_part"), "threats", "surface", 0, 2, "dimblend:panshi", "threats:surface_underground_part")),
@@ -183,6 +189,7 @@ public final class GuideAdvancementData {
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_void"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_void"), "threats", "end", 7, 1, "minecraft:end_portal_frame", "threats:end_void")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_no_void_sea"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_no_void_sea"), "threats", "end", 7, 2, "simulated:physics_assembler", "threats:end_no_void_sea")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_dragon"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_dragon"), "threats", "end", 7, 3, "minecraft:dragon_head", "threats:end_dragon")),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_ender_brake"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_ender_brake"), "threats", "end", 7, 4, "minecraft:redstone_block", "threats:end_ender_brake")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/void_threat"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/void_threat"), "threats", "voidscape", 8, 0, "minecraft:barrier", "threats:void_threat")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/void_void"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/void_void"), "threats", "voidscape", 8, 1, "minecraft:end_portal_frame", "threats:void_void")),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/void_erosion"), new Card(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/void_erosion"), "threats", "voidscape", 8, 2, "voidscape:tendril", "threats:void_erosion"))
@@ -209,6 +216,7 @@ public final class GuideAdvancementData {
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/survival/farming"), new GridPos(0 * GRID_X_STEP, 3 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/survival/train_farming"), new GridPos(1 * GRID_X_STEP, 3 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/survival/specialty_crop"), new GridPos(2 * GRID_X_STEP, 3 * GRID_Y_STEP)),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/survival/carry_animals"), new GridPos(3 * GRID_X_STEP, 3 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/survival/flint_and_steel"), new GridPos(0 * GRID_X_STEP, 4 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/survival/lighter"), new GridPos(1 * GRID_X_STEP, 4 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/survival/lantern"), new GridPos(2 * GRID_X_STEP, 4 * GRID_Y_STEP)),
@@ -291,15 +299,18 @@ public final class GuideAdvancementData {
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/creative_shaft"), new GridPos(2 * GRID_X_STEP, 1 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/auto_coupler"), new GridPos(3 * GRID_X_STEP, 1 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/steam_whistle"), new GridPos(4 * GRID_X_STEP, 1 * GRID_Y_STEP)),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/traction_efficiency"), new GridPos(5 * GRID_X_STEP, 1 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_bed"), new GridPos(0 * GRID_X_STEP, 2 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/safe_zone"), new GridPos(1 * GRID_X_STEP, 2 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/seat"), new GridPos(2 * GRID_X_STEP, 2 * GRID_Y_STEP)),
-            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_ender_chest"), new GridPos(0 * GRID_X_STEP, 3 * GRID_Y_STEP)),
-            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_pressured_tube"), new GridPos(1 * GRID_X_STEP, 3 * GRID_Y_STEP)),
-            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_electric_link"), new GridPos(2 * GRID_X_STEP, 3 * GRID_Y_STEP)),
-            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_thermal"), new GridPos(3 * GRID_X_STEP, 3 * GRID_Y_STEP)),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/storage_capacity_check"), new GridPos(0 * GRID_X_STEP, 3 * GRID_Y_STEP)),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_ender_chest"), new GridPos(1 * GRID_X_STEP, 3 * GRID_Y_STEP)),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_pressured_tube"), new GridPos(2 * GRID_X_STEP, 3 * GRID_Y_STEP)),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_electric_link"), new GridPos(3 * GRID_X_STEP, 3 * GRID_Y_STEP)),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/train_thermal"), new GridPos(4 * GRID_X_STEP, 3 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/return_train"), new GridPos(0 * GRID_X_STEP, 4 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/safe_return_train"), new GridPos(1 * GRID_X_STEP, 4 * GRID_Y_STEP)),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/train/fall_off_train"), new GridPos(2 * GRID_X_STEP, 4 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/crank"), new GridPos(0 * GRID_X_STEP, 0 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/water_wheel"), new GridPos(1 * GRID_X_STEP, 0 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/windmill_bearing"), new GridPos(2 * GRID_X_STEP, 0 * GRID_Y_STEP)),
@@ -314,6 +325,8 @@ public final class GuideAdvancementData {
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/alternator"), new GridPos(0 * GRID_X_STEP, 3 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/electric_motor"), new GridPos(1 * GRID_X_STEP, 3 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/accumulator"), new GridPos(2 * GRID_X_STEP, 3 * GRID_Y_STEP)),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/airflow_propulsion"), new GridPos(0 * GRID_X_STEP, 4 * GRID_Y_STEP)),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/power/rocket_power"), new GridPos(1 * GRID_X_STEP, 4 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/surface_threat"), new GridPos(0 * GRID_X_STEP, 0 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/surface_temperature"), new GridPos(1 * GRID_X_STEP, 0 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/surface_underground_part"), new GridPos(2 * GRID_X_STEP, 0 * GRID_Y_STEP)),
@@ -343,6 +356,7 @@ public final class GuideAdvancementData {
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_void"), new GridPos(1 * GRID_X_STEP, 7 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_no_void_sea"), new GridPos(2 * GRID_X_STEP, 7 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_dragon"), new GridPos(3 * GRID_X_STEP, 7 * GRID_Y_STEP)),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_ender_brake"), new GridPos(4 * GRID_X_STEP, 7 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/void_threat"), new GridPos(0 * GRID_X_STEP, 8 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/void_void"), new GridPos(1 * GRID_X_STEP, 8 * GRID_Y_STEP)),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/void_erosion"), new GridPos(2 * GRID_X_STEP, 8 * GRID_Y_STEP))
@@ -356,11 +370,11 @@ public final class GuideAdvancementData {
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/twilight_threat"), List.of(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/twilight_curse"), ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/twilight_temperature"))),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/starlight_threat"), List.of(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/starlight_meteor"), ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/starlight_lava_factory"), ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/starlight_temperature"))),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/deeper_threat"), List.of(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/deeper_sensor"), ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/deeper_warden"))),
-            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_threat"), List.of(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_void"), ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_no_void_sea"), ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_dragon"))),
+            Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_threat"), List.of(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_void"), ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_no_void_sea"), ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_dragon"), ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_ender_brake"))),
             Map.entry(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/void_threat"), List.of(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/void_void"), ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/void_erosion")))
     );
 
-    public static final int THREAT_MEMBER_COUNT = 23;
+    public static final int THREAT_MEMBER_COUNT = 24;
 
     private GuideAdvancementData() {
     }

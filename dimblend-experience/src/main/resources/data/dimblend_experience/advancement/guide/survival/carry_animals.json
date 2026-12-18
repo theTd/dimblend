@@ -1,0 +1,35 @@
+{
+  "parent": "dimblend_experience:guide/survival/specialty_crop",
+  "display": {
+    "icon": {
+      "id": "creatorsword:frogport_grapple"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.survival.carry_animals.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.survival.carry_animals.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "frogport_grapple": {
+      "trigger": "minecraft:impossible"
+    },
+    "capture_box": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "frogport_grapple"
+    ],
+    [
+      "capture_box"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

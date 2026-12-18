@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/regions/root",
+  "parent": "dimblend_experience:guide/regions/underground_gold",
   "display": {
     "icon": {
       "id": "minecraft:lapis_lazuli"

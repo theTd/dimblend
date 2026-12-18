@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/power/root",
+  "parent": "dimblend_experience:guide/power/basic_burner",
   "display": {
     "icon": {
       "id": "create:blaze_burner"

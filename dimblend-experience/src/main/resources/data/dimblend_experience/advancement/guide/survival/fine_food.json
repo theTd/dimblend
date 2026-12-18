@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/survival/root",
+  "parent": "dimblend_experience:guide/survival/food",
   "display": {
     "icon": {
       "id": "kaleidoscope_chinesefood:yellow_croaker_soup"

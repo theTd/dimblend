@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/train/root",
+  "parent": "dimblend_experience:guide/train/safe_zone",
   "display": {
     "icon": {
       "id": "create:red_seat"

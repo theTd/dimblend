@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/regions/root",
+  "parent": "dimblend_experience:guide/regions/aether_glide",
   "display": {
     "icon": {
       "id": "aether:iron_pendant"

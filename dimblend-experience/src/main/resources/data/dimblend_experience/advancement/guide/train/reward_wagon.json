@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/train/root",
+  "parent": "dimblend_experience:guide/train/carriage_chassis",
   "display": {
     "icon": {
       "id": "minecraft:chest"

@@ -48,7 +48,7 @@ final class ChaseListener implements ChaseDragonListener {
         // right now keeps its accumulator and its unfired thresholds; the director retries on every
         // tick, so nothing is swallowed.
         if (data.nestId != null && data.unattendedSince == Long.MIN_VALUE) {
-            ChaseDirector.tryDispatchDragonActions(data, dragon, data.nestCenterX, now);
+            ChaseDirector.tryDispatchDragonActions(level, data, dragon, data.nestCenterX, now);
         }
         data.setDirty();
     }

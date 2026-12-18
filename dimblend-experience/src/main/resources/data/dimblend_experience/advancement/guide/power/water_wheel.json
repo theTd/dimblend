@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/power/root",
+  "parent": "dimblend_experience:guide/power/crank",
   "display": {
     "icon": {
       "id": "create:large_water_wheel"

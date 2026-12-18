@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/train/root",
+  "parent": "dimblend_experience:guide/train/train_ender_chest",
   "display": {
     "icon": {
       "id": "dimblend_blocks:train_pressured_tube"

@@ -8,6 +8,7 @@ import dimblend.api.BandTrainMarker;
 import dimblend.api.MinimumSpeedState;
 import dimblend.api.RegionLanes;
 import dimblend.api.RegionOverrides;
+import dimblend.api.TrainBrakeService;
 import dimblend.api.WarpGateColumns;
 import dimblend.dragonchase.DimBlendDragonChase;
 import dimblend.dragonchase.api.DragonChaseTuning;
@@ -638,7 +639,7 @@ public final class ChaseDirector {
 
         forceEndAhead(level, data, nestX, bandSize);
         if (dragonReady) {
-            tryDispatchDragonActions(data, dragon, nestX, now);
+            tryDispatchDragonActions(level, data, dragon, nestX, now);
         }
     }
 
@@ -1167,7 +1168,13 @@ public final class ChaseDirector {
         if (dragon == null || data.nestId == null) {
             return false;
         }
-        return breatheBehindNest(dragon, data.nestCenterX);
+        if (!breatheBehindNest(dragon, data.nestCenterX)) {
+            return false;
+        }
+        if (level != null) {
+            TrainBrakeService.get().onDragonBreathSpray(level);
+        }
+        return true;
     }
 
     /** {@code /dragonchase kill}: the kill branch without waiting for the last hit. */
@@ -1231,8 +1238,8 @@ public final class ChaseDirector {
      * the fireball accumulator simply waits. A refused action leaves its state untouched, so
      * nothing is lost.
      */
-    static void tryDispatchDragonActions(DragonChaseSavedData data, ChaseDragonHandle dragon, double nestX,
-            long now) {
+    static void tryDispatchDragonActions(ServerLevel level, DragonChaseSavedData data, ChaseDragonHandle dragon,
+            double nestX, long now) {
         if (!dragon.canStartChaseAction()) {
             return;
         }
@@ -1241,6 +1248,11 @@ public final class ChaseDirector {
         int index = ChaseMath.firstUnfiredThreshold(Math.min(fraction, data.showcaseQueuedBreathFraction),
                 data.breathFired);
         if (index >= 0 && breatheBehindNest(dragon, nestX)) {
+            // Breath was really laid down: unlock the guide card "Ender Brake" for the players of
+            // this level (the service also latches bathed consists through ChaseBreathZones).
+            if (level != null) {
+                TrainBrakeService.get().onDragonBreathSpray(level);
+            }
             data.breathFired[index] = true;
             if (ChaseMath.firstUnfiredThreshold(data.showcaseQueuedBreathFraction, data.breathFired) < 0) {
                 data.showcaseQueuedBreathFraction = 1.0D;

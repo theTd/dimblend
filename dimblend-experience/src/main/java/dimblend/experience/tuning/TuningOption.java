@@ -85,7 +85,9 @@ public enum TuningOption {
     DEADMAN_GRACE_SECONDS("deadman_grace_seconds", 8.0D, 0.0D, 30.0D, 1, "simurail", Section.MAIN),
     // 批次 1205 Item 28 / 批次 1207 Item 14：剪切销 / 过应力离合器 / 动力桥接器配方开关（0/1，默认关）。
     // 配方表只在数据包重载时重建，所以描述里钉死「修改后需 /reload 生效」，不热切换。
-    SHEAR_PIN_RECIPES("shear_pin_recipes", 0.0D, "dimblend_craft");
+    SHEAR_PIN_RECIPES("shear_pin_recipes", 0.0D, "dimblend_craft"),
+    // 批次 1218：钓鱼水域丰度提示/阻断开关（0/1，默认开）。同样只能追加在末尾，快照按 ordinal 逐位传值。
+    FISHING_ABUNDANCE("fishing_abundance", 1.0D, "");
 
     /** Maximum UTF-8 character length for option identifiers on the tuning wire. */
     public static final int MAX_ID_LENGTH = 64;

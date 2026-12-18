@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import dimblend.experience.compat.cookery.TeapotWaterBoilingRules.BoilStep;
 import dimblend.experience.compat.cookery.TeapotWaterBoilingRules.KettleOutcome;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
@@ -19,6 +18,9 @@ class TeapotWaterBoilingRulesTest {
     void constantsAndEligibilityMatchSpecification() {
         assertEquals(240, TeapotWaterBoilingRules.BOIL_TICKS);
         assertEquals(23, TeapotWaterBoilingRules.TICK_INTERVAL);
+        assertEquals("DimBlendWaterPurity", TeapotWaterBoilingRules.TAG_WATER_PURITY);
+        assertEquals("DimBlendBoilingWater", TeapotWaterBoilingRules.TAG_BOILING_WATER);
+        assertEquals("DimBlendWaterBoiled", TeapotWaterBoilingRules.TAG_WATER_BOILED);
 
         assertTrue(TeapotWaterBoilingRules.canBoilWater(0, WATER, true, true, 0));
         assertTrue(TeapotWaterBoilingRules.canBoilWater(0, WATER, true, true, 1));
@@ -47,57 +49,81 @@ class TeapotWaterBoilingRulesTest {
     }
 
     @Test
-    void fullBoilingLifecycleCompletesAfter240TicksOn23TickInterval() {
-        for (int purity = 0; purity <= 2; purity++) {
-            boolean boiling = false;
-            int tick = -1;
-            KettleOutcome outcome = KettleOutcome.NONE;
-            int intervals = 0;
-
-            while (outcome == KettleOutcome.NONE && intervals < 30) {
-                BoilStep step = TeapotWaterBoilingRules.step(boiling, tick, 0, WATER, true, true, purity);
-                boiling = step.boiling();
-                tick = step.nextTick();
-                outcome = step.completed();
-                intervals++;
-            }
-
-            // Interval 1 initializes to 240; 11 subsequent decrements of 23 cross <= 0 (12 total steps).
-            assertEquals(12, intervals, "purity " + purity);
-            assertFalse(boiling);
-            assertEquals(-1, tick);
-            assertEquals(purity == 0 ? KettleOutcome.MUDDY_HOT_KETTLE : KettleOutcome.HOT_KETTLE, outcome);
-        }
+    void dirtyWaterIsWaterWithPurityZeroOrUnknown() {
+        assertTrue(TeapotWaterBoilingRules.isDirtyWater(WATER, 0));
+        assertTrue(TeapotWaterBoilingRules.isDirtyWater(WATER, -1));
+        assertFalse(TeapotWaterBoilingRules.isDirtyWater(WATER, 1));
+        assertFalse(TeapotWaterBoilingRules.isDirtyWater(WATER, 2));
+        assertFalse(TeapotWaterBoilingRules.isDirtyWater(WATER, 3));
+        // Non-water fluids and empty/null are not "dirty water".
+        assertFalse(TeapotWaterBoilingRules.isDirtyWater(LAVA, 0));
+        assertFalse(TeapotWaterBoilingRules.isDirtyWater(EMPTY, 0));
+        assertFalse(TeapotWaterBoilingRules.isDirtyWater(null, 0));
     }
 
     @Test
-    void heatLossOrTeaIngredientResetsWaterBoilingWithoutDisturbingTeaTimer() {
-        // Start boiling
-        BoilStep started = TeapotWaterBoilingRules.step(false, -1, 0, WATER, true, true, 1);
-        assertTrue(started.boiling());
-        assertEquals(240, started.nextTick());
+    void dirtyWaterRefusesIngredientsOnlyWhenIdleEmptySlotAndHoldingItem() {
+        // Dirty (0) or unknown (-1) water + idle + empty slot + held item -> refuse.
+        assertTrue(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(0, WATER, true, false, 0));
+        assertTrue(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(0, WATER, true, false, -1));
 
-        // Advance one tick
-        BoilStep mid = TeapotWaterBoilingRules.step(started.boiling(), started.nextTick(), 0, WATER, true, true, 1);
-        assertTrue(mid.boiling());
-        assertEquals(217, mid.nextTick());
+        // Raw / spring / purified water -> allow.
+        assertFalse(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(0, WATER, true, false, 1));
+        assertFalse(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(0, WATER, true, false, 2));
+        assertFalse(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(0, WATER, true, false, 3));
 
-        // Heat lost -> resets boiling & tick
-        BoilStep cooled = TeapotWaterBoilingRules.step(mid.boiling(), mid.nextTick(), 0, WATER, true, false, 1);
-        assertFalse(cooled.boiling());
-        assertEquals(-1, cooled.nextTick());
-        assertEquals(KettleOutcome.NONE, cooled.completed());
+        // Non-water fluid -> allow.
+        assertFalse(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(0, LAVA, true, false, 0));
+        assertFalse(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(0, EMPTY, true, false, 0));
+        assertFalse(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(0, null, true, false, 0));
 
-        // Heat returns -> starts fresh from 240
-        BoilStep restarted = TeapotWaterBoilingRules.step(cooled.boiling(), cooled.nextTick(), 0, WATER, true, true, 1);
-        assertTrue(restarted.boiling());
-        assertEquals(240, restarted.nextTick());
+        // Empty hand, occupied slot, or non-idle status -> KC's own logic handles it.
+        assertFalse(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(0, WATER, true, true, 0));
+        assertFalse(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(0, WATER, false, false, 0));
+        assertFalse(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(1, WATER, true, false, 0));
+        assertFalse(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(2, WATER, true, false, 0));
+    }
 
-        // If not boiling water and tea ingredient has its own currentTick=200, step preserves currentTick untouched.
-        BoilStep teaUnchanged = TeapotWaterBoilingRules.step(false, 200, 0, WATER, false, true, 1);
-        assertFalse(teaUnchanged.boiling());
-        assertEquals(200, teaUnchanged.nextTick());
-        assertEquals(KettleOutcome.NONE, teaUnchanged.completed());
+    @Test
+    void nativeStatusTwoCompletesBoilingWaterOnce() {
+        assertTrue(TeapotWaterBoilingRules.shouldCompleteWaterBoil(true, 2, true));
+        assertFalse(TeapotWaterBoilingRules.shouldCompleteWaterBoil(true, 1, true));
+        assertFalse(TeapotWaterBoilingRules.shouldCompleteWaterBoil(false, 2, true));
+        assertFalse(TeapotWaterBoilingRules.shouldCompleteWaterBoil(true, 2, false));
+    }
+
+    @Test
+    void hotKettleDropsOnlyWhenBoilStageReachedStatusTwoWithEmptyInput() {
+        // Boiling stage flag, already at status 2 (contraption-driven transition) -> drops.
+        assertTrue(TeapotWaterBoilingRules.shouldDropHotKettle(true, false, 2, true));
+        // Boiled stage flag -> drops.
+        assertTrue(TeapotWaterBoilingRules.shouldDropHotKettle(false, true, 2, true));
+        assertTrue(TeapotWaterBoilingRules.shouldDropHotKettle(true, true, 2, true));
+
+        // Still processing, idle, tea result (no stage flag), or ingredients present -> native drops.
+        assertFalse(TeapotWaterBoilingRules.shouldDropHotKettle(true, false, 1, true));
+        assertFalse(TeapotWaterBoilingRules.shouldDropHotKettle(false, true, 1, true));
+        assertFalse(TeapotWaterBoilingRules.shouldDropHotKettle(true, false, 0, true));
+        assertFalse(TeapotWaterBoilingRules.shouldDropHotKettle(false, false, 2, true));
+        assertFalse(TeapotWaterBoilingRules.shouldDropHotKettle(false, true, 2, false));
+    }
+
+    @Test
+    void legacyBoilingSaveWithStatusZeroAdoptsNativeProcessingState() {
+        assertTrue(TeapotWaterBoilingRules.shouldAdoptLegacyBoil(true, 0));
+        // Already migrated / native boiling / finished -> no migration.
+        assertFalse(TeapotWaterBoilingRules.shouldAdoptLegacyBoil(true, 1));
+        assertFalse(TeapotWaterBoilingRules.shouldAdoptLegacyBoil(true, 2));
+        assertFalse(TeapotWaterBoilingRules.shouldAdoptLegacyBoil(false, 0));
+        assertFalse(TeapotWaterBoilingRules.shouldAdoptLegacyBoil(false, 1));
+    }
+
+    @Test
+    void fluidRemovalIsBlockedDuringBothBoilingAndBoiledStages() {
+        assertTrue(TeapotWaterBoilingRules.shouldBlockFluidRemoval(true, false));
+        assertTrue(TeapotWaterBoilingRules.shouldBlockFluidRemoval(false, true));
+        assertTrue(TeapotWaterBoilingRules.shouldBlockFluidRemoval(true, true));
+        assertFalse(TeapotWaterBoilingRules.shouldBlockFluidRemoval(false, false));
     }
 
     @Test

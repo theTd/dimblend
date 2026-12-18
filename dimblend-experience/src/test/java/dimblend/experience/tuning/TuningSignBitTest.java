@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 
 class TuningSignBitTest {
     @Test
-    void snapshotProtocolIsThirtySevenAfterTheBatch1205Options() {
+    void snapshotProtocolIsThirtyEightAfterTheBatch1218FishingOption() {
         // The snapshot carries one value per option, so the wire length changed when OBSERVER_BLAZE_RADIUS was
         // added (v28), when STATION_CARRIAGE_LIMIT was (v29), when the four radio knobs left for the
         // jukebox screen (v30), and when the eight Dragon Chase options arrived (v31); v32 only widened the
@@ -17,8 +17,9 @@ class TuningSignBitTest {
         // (batch 1204 moved the one-shot rule into TrainBrakeSoundState), and v36 appends the trailing
         // requestId plus registers the TuningBatchEditPayload: any client still speaking an older version
         // would mis-decode the tail of the snapshot and be rejected. v37 drops deadman_radius (it never had
-        // a reader) and appends deadman_grace_seconds + shear_pin_recipes at the tail.
-        assertEquals("37", TuningNetwork.PROTOCOL_VERSION);
+        // a reader) and appends deadman_grace_seconds + shear_pin_recipes at the tail. v38 appends
+        // fishing_abundance at the tail (batch 1218).
+        assertEquals("38", TuningNetwork.PROTOCOL_VERSION);
         assertNull(TuningOption.byId("brake_sound_speed_threshold"),
                 "the retired brake sound speed threshold must not come back on the wire");
         assertNull(TuningOption.byId("deadman_radius"),
@@ -37,6 +38,8 @@ class TuningSignBitTest {
                 "the unattended grace option still fits the availability mask");
         assertTrue(TuningOption.SHEAR_PIN_RECIPES.ordinal() < Long.SIZE,
                 "the shear-pin recipe switch still fits the availability mask");
+        assertTrue(TuningOption.FISHING_ABUNDANCE.ordinal() < Long.SIZE,
+                "the batch-1218 fishing abundance switch still fits the availability mask");
     }
 
     @Test

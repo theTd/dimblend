@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/power/root",
+  "parent": "dimblend_experience:guide/power/windmill_bearing",
   "display": {
     "icon": {
       "id": "simulated:red_portable_engine"

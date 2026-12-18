@@ -6,6 +6,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -17,8 +18,12 @@ import net.minecraft.world.phys.Vec3;
  * <ul>
  *   <li>In a Twilight column (a Twilight band of {@code dimblend:rotating}, or the native
  *       {@code twilightforest:twilight_forest} dimension) TF charts terrain and landmarks as before.
- *   <li>In a non-Twilight column the map stays pure blank parchment: no tint, no terrain color
- *       from foreign biomes, no landmark lookup, and no 262,144-biome eager sampling.
+ *   <li>In a non-Twilight column revealed pixels chart visited terrain exactly like the vanilla
+ *       map: the dominant {@link MapColor} of each pixel plus height-gradient / water-depth
+ *       shading. Only chunks already loaded ({@code ServerChunkCache#getChunkNow}) are sampled;
+ *       pixels whose chunks are not loaded stay {@link #UNEXPLORED_PIXEL_COLOR blank} and are
+ *       retried later. Each server tick samples at most {@link #NON_TWILIGHT_PIXEL_BUDGET} blank
+ *       non-Twilight pixels, and a charted pixel is kept (not redrawn).
  *   <li>Spyglass-measured structures become white banners on non-Twilight columns immediately
  *       (no pixel-exploration requirement), covering every measured banner inside +/-1008.
  * </ul>
@@ -43,8 +48,18 @@ public final class MagicMapChartingRules {
     /** Furthest block offset from the map center that {@code MapItemSavedData#addDecoration} keeps (63 * 16). */
     public static final int DECORATION_LIMIT_BLOCKS = (HALF_MAP_PIXELS - 1) * BLOCKS_PER_PIXEL;
 
-    /** Non-Twilight pixels stay pure blank parchment (0 = unexplored blank, no tint painted). */
-    public static final byte EXPLORED_NON_TWILIGHT_COLOR = 0;
+    /**
+     * A non-Twilight pixel still waiting to be charted (0 = transparent in {@code MapRenderer},
+     * so unexplored parchment shows through). Any non-zero packed color counts as charted.
+     */
+    public static final byte UNEXPLORED_PIXEL_COLOR = 0;
+
+    /**
+     * Maximum number of blank non-Twilight pixels sampled per server tick (each pixel scans at
+     * most one 16x16 column, plus a cached previous-row height scan). Keeps the work on the
+     * server thread bounded while a freshly revealed area fills in over a few seconds.
+     */
+    public static final int NON_TWILIGHT_PIXEL_BUDGET = 40;
 
     /** Spyglass banners show as soon as the map exists; pixel exploration is not required. */
     public static final boolean REQUIRE_EXPLORED_FOR_BANNERS = false;
@@ -109,11 +124,28 @@ public final class MagicMapChartingRules {
     }
 
     /**
-     * World block coordinate represented by pixel {@code pixel} on one axis: TF's
-     * {@code (centerX / 16 + xPixel - 64) * 16} landmark coordinate.
+     * Blocks covered by one map pixel for a vanilla map scale: {@code 1 << clamp(scale, 0, 4)}
+     * (scale 4 -> 16, scale 3 -> 8, scale 0 -> 1). Magic maps are normally scale 4; the
+     * {@code MagicMapItem#getCustomMapData} fallback may produce scale 3.
+     */
+    public static int blocksPerPixel(byte scale) {
+        return 1 << Math.max(0, Math.min(4, scale));
+    }
+
+    /**
+     * World block coordinate represented by pixel {@code pixel} on one axis using TF's scale-4
+     * formula {@code (centerX / 16 + xPixel - 64) * 16}.
      */
     public static int pixelBlockCoordinate(int pixel, int centerCoordinate) {
-        return (centerCoordinate / BLOCKS_PER_PIXEL + pixel - HALF_MAP_PIXELS) * BLOCKS_PER_PIXEL;
+        return pixelBlockCoordinate(pixel, centerCoordinate, BLOCKS_PER_PIXEL);
+    }
+
+    /**
+     * World block coordinate represented by pixel {@code pixel} on a map whose pixel grid is
+     * {@code blocksPerPixel} blocks wide: {@code (center / blocksPerPixel + pixel - 64) * blocksPerPixel}.
+     */
+    public static int pixelBlockCoordinate(int pixel, int centerCoordinate, int blocksPerPixel) {
+        return (centerCoordinate / blocksPerPixel + pixel - HALF_MAP_PIXELS) * blocksPerPixel;
     }
 
     /**
@@ -122,8 +154,60 @@ public final class MagicMapChartingRules {
      * int division), which is intentionally preserved so reveal patterns match TF pixel-for-pixel.
      */
     public static int viewerPixel(double worldCoordinate, int centerCoordinate) {
+        return viewerPixel(worldCoordinate, centerCoordinate, BLOCKS_PER_PIXEL);
+    }
+
+    /**
+     * Viewer pixel on a map whose pixel grid is {@code blocksPerPixel} blocks wide:
+     * {@code Mth.floor(worldX - centerX) / blocksPerPixel + 64} with truncating int division.
+     */
+    public static int viewerPixel(double worldCoordinate, int centerCoordinate, int blocksPerPixel) {
         int delta = (int) Math.floor(worldCoordinate - (double) centerCoordinate);
-        return delta / BLOCKS_PER_PIXEL + HALF_MAP_PIXELS;
+        return delta / blocksPerPixel + HALF_MAP_PIXELS;
+    }
+
+    /**
+     * Vanilla water brightness ({@code MapItem#update}): deeper water shifts
+     * HIGH -> NORMAL -> LOW, with a per-pixel checkerboard nudge.
+     */
+    public static MapColor.Brightness waterBrightness(int averageFluidDepth, int px, int pz) {
+        double d2 = averageFluidDepth * 0.1D + ((px + pz) & 1) * 0.2D;
+        if (d2 < 0.5D) {
+            return MapColor.Brightness.HIGH;
+        }
+        if (d2 > 0.9D) {
+            return MapColor.Brightness.LOW;
+        }
+        return MapColor.Brightness.NORMAL;
+    }
+
+    /**
+     * Vanilla terrain brightness ({@code MapItem#update}): compares the pixel's average surface
+     * height against the previous row's average, plus a per-pixel checkerboard nudge.
+     */
+    public static MapColor.Brightness terrainBrightness(
+            double currentRowAvg, double previousRowAvg, int px, int pz, int blocksPerPixel) {
+        double d3 = (currentRowAvg - previousRowAvg) * 4.0D / (blocksPerPixel + 4)
+                + (((px + pz) & 1) - 0.5D) * 0.4D;
+        if (d3 > 0.6D) {
+            return MapColor.Brightness.HIGH;
+        }
+        if (d3 < -0.6D) {
+            return MapColor.Brightness.LOW;
+        }
+        return MapColor.Brightness.NORMAL;
+    }
+
+    /**
+     * Vanilla ceiling-dimension (Nether) pseudo texture: a deterministic dirt/stone pattern
+     * derived from the pixel's world origin with exact wrapping {@code int} arithmetic, packed
+     * with NORMAL brightness (vanilla's ceiling branch always yields NORMAL).
+     */
+    public static byte ceilingPseudoColor(int pixelWorldX, int pixelWorldZ) {
+        int i3 = pixelWorldX + pixelWorldZ * 231871;
+        i3 = i3 * i3 * 31287121 + i3 * 11;
+        MapColor color = ((i3 >> 20) & 1) == 0 ? MapColor.DIRT : MapColor.STONE;
+        return color.getPackedId(MapColor.Brightness.NORMAL);
     }
 
     public static boolean pixelInMap(int px, int pz) {

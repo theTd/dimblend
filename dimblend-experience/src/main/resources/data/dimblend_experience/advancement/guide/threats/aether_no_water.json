@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/threats/root",
+  "parent": "dimblend_experience:guide/threats/aether_threat",
   "display": {
     "icon": {
       "id": "minecraft:water_bucket"

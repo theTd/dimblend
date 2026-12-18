@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/regions/root",
+  "parent": "dimblend_experience:guide/regions/surface_wood",
   "display": {
     "icon": {
       "id": "minecraft:pig_spawn_egg"

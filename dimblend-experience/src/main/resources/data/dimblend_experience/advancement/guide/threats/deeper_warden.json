@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/threats/root",
+  "parent": "dimblend_experience:guide/threats/deeper_sensor",
   "display": {
     "icon": {
       "id": "deeperdarker:heart_of_the_deep"

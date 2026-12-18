@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/power/root",
+  "parent": "dimblend_experience:guide/power/large_diesel_engine",
   "display": {
     "icon": {
       "id": "createdieselgenerators:oil_scanner"

@@ -4,16 +4,24 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
 
 /**
- * 茶壶「一份原料 = 4 个」的门槛规则（Item 4 / Item 5 的纯函数部分）：
- * 手持 1..3 个有效原料时必须静默拒绝（返回 false、不提示、不扣物品），
- * 其余情况（不足 1 个、>= 4 个、状态/流体/原料槽/配方任一不满足）一律放行给原逻辑。
+ * 茶壶投料门槛规则（纯函数部分）：
+ *
+ * <ul>
+ *   <li>脏水拒收材料：壶内是脏水（水且纯度 &lt;= 0，含未知 -1）时，空闲 + 原料槽空 + 手持任意物品
+ *       一律拒绝（走动作栏提示，优先于「数量不足静默拒绝」）。</li>
+ *   <li>「一份原料 = 4 个」：手持 1..3 个有效原料时必须静默拒绝（返回 false、不提示、不扣物品），
+ *       其余情况（不足 1 个、&gt;= 4 个、状态/流体/原料槽/配方任一不满足）一律放行给原逻辑。</li>
+ * </ul>
  */
 class TeapotIngredientRulesTest {
 
     private static final int REQUIRED = TeapotServingRules.ingredientCount();
+    private static final ResourceLocation WATER = ResourceLocation.withDefaultNamespace("water");
+    private static final ResourceLocation LAVA = ResourceLocation.withDefaultNamespace("lava");
 
     @Test
     void requiredCountIsFour() {
@@ -53,6 +61,32 @@ class TeapotIngredientRulesTest {
         }
         assertFalse(TeapotIngredientRules.shouldSilentlyRefuse(
                 0, false, true, false, 0, REQUIRED, true), "空手");
+    }
+
+    @Test
+    void dirtyWaterRefusesEveryHeldIngredientBeforeTheInsufficientCountRule() {
+        // 脏水（0）或未知回退（-1）+ 空闲 + 原料槽空 + 手上有物品：1..3 个与 >=4 个都拒绝（提示，不扣物品）。
+        for (int held : new int[] {1, 2, 3, 4, 12, 64}) {
+            assertTrue(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(0, WATER, true, false, 0),
+                    "脏水应拒绝 " + held + " 个原料");
+            assertTrue(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(0, WATER, true, false, -1),
+                    "未知纯度按脏水处理，应拒绝 " + held + " 个原料");
+        }
+        // 即使 1..3 个本来会命中「静默拒绝」，脏水分支也先发出提示并返回 false。
+        assertTrue(TeapotIngredientRules.shouldSilentlyRefuse(0, false, true, false, 2, REQUIRED, true));
+        assertTrue(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(0, WATER, true, false, 0));
+
+        // 干净水（生水/泉水/纯净）不由脏水规则拦截，仍交给原有规则。
+        assertFalse(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(0, WATER, true, false, 1));
+        assertFalse(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(0, WATER, true, false, 2));
+        assertFalse(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(0, WATER, true, false, 3));
+
+        // 非水茶汤、非空闲（烹煮中/已完成由原版 state_incorrect 拦）、已有原料、空手都不触发脏水分支。
+        assertFalse(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(0, LAVA, true, false, 0));
+        assertFalse(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(1, WATER, true, false, 0));
+        assertFalse(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(2, WATER, true, false, 0));
+        assertFalse(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(0, WATER, false, false, 0));
+        assertFalse(TeapotWaterBoilingRules.shouldRefuseIngredientForDirtyWater(0, WATER, true, true, 0));
     }
 
     @Test

@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/regions/root",
+  "parent": "dimblend_experience:guide/regions/end_suspicious_stone",
   "display": {
     "icon": {
       "id": "minecraft:elytra"

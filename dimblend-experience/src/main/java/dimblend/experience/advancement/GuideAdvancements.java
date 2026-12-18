@@ -39,6 +39,32 @@ public final class GuideAdvancements {
         return node != null && isGuideRoot(node.holder().id());
     }
 
+    /** 第 1 页 5 个 Excel 指引页签的 164 张卡片（不含 5 个根节点，也不含第 2/3 页 DBL 成就）。 */
+    public static boolean isGuideCard(@Nullable ResourceLocation id) {
+        return id != null
+                && MOD_ID.equals(id.getNamespace())
+                && id.getPath().startsWith(GUIDE_PREFIX)
+                && !id.getPath().endsWith("/root");
+    }
+
+    public static boolean isGuideCard(@Nullable AdvancementHolder holder) {
+        return holder != null && isGuideCard(holder.id());
+    }
+
+    /** 卡片所属页签名（survival/regions/train/power/threats）；非指南卡片返回 null。 */
+    @Nullable
+    public static String cardTabOf(@Nullable ResourceLocation cardId) {
+        if (!isGuideCard(cardId)) {
+            return null;
+        }
+        String path = cardId.getPath();
+        int slash = path.indexOf('/', GUIDE_PREFIX.length());
+        if (slash < 0) {
+            return null;
+        }
+        return path.substring(GUIDE_PREFIX.length(), slash);
+    }
+
     /** 节点属于任一指南页签（根或卡片）。 */
     public static boolean isInGuideTab(@Nullable AdvancementNode node) {
         if (node == null) {
@@ -48,9 +74,33 @@ public final class GuideAdvancements {
         return MOD_ID.equals(rootId.getNamespace()) && rootId.getPath().startsWith(GUIDE_PREFIX);
     }
 
-    /** 节点属于任意 DBL 或指南自定义页签（二者都用扁平网格、隐藏连线与根图标）。 */
+    /** 节点属于任意 DBL 或指南自定义页签（二者都用扁平网格、隐藏根图标）。 */
     public static boolean isCustomTab(@Nullable AdvancementNode node) {
         return DblAdvancements.isInTab(node) || isInGuideTab(node);
+    }
+
+    /** {@code AdvancementWidget.drawConnectivity} 的分流结果（纯函数，单测可直接断言）。 */
+    public enum ConnectivityRule {
+        /** DBL 散点页签：整棵树完全不画连线。 */
+        HIDE_ALL,
+        /** 指南页签第一列卡片：隐藏「隐藏根 → 卡片」这一段，但仍要递归画卡片子树的连线。 */
+        HIDE_ROOT_LINK_RECURSE,
+        /** 其它所有情况：原版 drawConnectivity 照常画。 */
+        VANILLA
+    }
+
+    /**
+     * 连线分流规则：DBL 散点页签保持无连线；指南页签里只有直连隐藏根（{@code guide/*\/root}）
+     * 的第一列卡片隐藏 root→卡片 那一段，其余父→子连线（含 regions 第二行分支的 L 形折线）全部交还原版。
+     */
+    public static ConnectivityRule connectivityRule(boolean dblTab, boolean guideTab, boolean parentIsGuideRoot) {
+        if (dblTab) {
+            return ConnectivityRule.HIDE_ALL;
+        }
+        if (guideTab && parentIsGuideRoot) {
+            return ConnectivityRule.HIDE_ROOT_LINK_RECURSE;
+        }
+        return ConnectivityRule.VANILLA;
     }
 
     /** 指南页签的页名（survival/regions/train/power/threats），非指南根返回 null。 */

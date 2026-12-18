@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/train/root",
+  "parent": "dimblend_experience:guide/train/throttle_adjust",
   "display": {
     "icon": {
       "id": "create:cogwheel"

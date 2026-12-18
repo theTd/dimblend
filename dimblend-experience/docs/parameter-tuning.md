@@ -14,7 +14,7 @@ saved once, and a failure rolls the whole batch back); **Cancel** or a second
 Esc discards the drafts. The status line counts unconfirmed changes. Missing
 optional mods leave their controls disabled.
 
-There are now 54 server-owned options (the bulk on the main page, the rest on
+There are now 55 server-owned options (the bulk on the main page, the rest on
 carwash, dragon chase, spyglass and Sable sub-pages) plus two client-only
 switches that never leave this machine: **sky time trace** and **band rift
 visuals** (`bandRiftVisual`, default on; the latter also lives in
@@ -60,6 +60,7 @@ visuals** (`bandRiftVisual`, default on; the latter also lives in
 | Dragon Chase: max damage per second | 2.0% | 0.5-10.0, step 0.5; share of the dragon's maximum health it can lose per second, the rest is discarded | dimblend_dragonchase |
 | Dragon Chase: nest minimum keep-away distance | 96 blocks | 32-256, step 8; minimum distance the nest car keeps ahead of the player train during a chase | dimblend_dragonchase |
 | Dragon Chase: reveal ahead End region | on | Checkbox; names a randomly drawn End region ahead as "End" on the HUD instead of "Unknown"; the fixed 32-33 scripted End regions and a chase-forced barren End are always named either way | dimblend_dragonchase |
+| Fishing water abundance | on | Checkbox; on shows the cross-chunk abundance percentage on the action bar when the bobber lands and after each fish caught, and blocks all bites when the landing chunk plus its 4 cardinal neighbors reach 20 points (each chunk caps at 4, filled center-first then a random non-full neighbor). Cross sums 0-3 / 4-7 / 8-11 / 12-15 / 16-19 / >=20 map to 100% / 80% / 60% / 40% / 20% / 0%. Off hides the message and stops blocking bites, but catches still record abundance. Sable plot grids are exempt | experience |
 
 ### Dragon Chase page
 
@@ -92,7 +93,7 @@ chunk reloads and vehicle assembly retain activation. Iris still disables this r
 
 The Sable page includes ten **experience-owned, server-authoritative** options.
 Edits persist in `serverconfig/dimblend_experience-server.toml` and broadcast to
-all clients through the tuning snapshot (protocol 37, 64-bit availability mask).
+all clients through the tuning snapshot (protocol 38, 64-bit availability mask).
 Option identifiers and snapshot acknowledgements use a shared UTF-8 wire limit of
 `TuningOption.MAX_ID_LENGTH = 64` characters.
 
@@ -372,7 +373,7 @@ Radio follows the same pattern through `dimblend.radio.api.RadioTuning` and its
 own `serverconfig/dimblend_radio-server.toml`. Its settings are heard on each
 client, so remote clients also apply the broadcast radio values in memory
 (NeoForge already sends the config at login). The snapshot carries one value
-per option, so each added or removed option bumps the protocol version (now `37`;
+per option, so each added or removed option bumps the protocol version (now `38`;
 the option and acknowledgement UTF-8 wire limit is 64 characters; see the
 performance checklist below). v35 removes the retired **Brake sound speed threshold**:
 batch 1204 replaced the one-shot speed gate with the consist-level 4 m/s start / 2 m/s
@@ -504,7 +505,7 @@ server's results are shown (same JVM); a client connected to a remote server
 also lists its own collector, heap and memory. The checklist keeps its own
 permission gate (level 2, independent of the now-open tuning panel) and travels
 on two extra payloads (`perf_check_request`, `perf_check_report`), which also
-bumped the tuning protocol version (now `37`, see above). The thresholds live in `PerfRules` and are unit-tested;
+bumped the tuning protocol version (now `38`, see above). The thresholds live in `PerfRules` and are unit-tested;
 `PerfChecklistTranslationsTest` checks both languages cover every step, advice
 and fix label.
 

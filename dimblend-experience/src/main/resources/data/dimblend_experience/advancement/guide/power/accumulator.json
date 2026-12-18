@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/power/root",
+  "parent": "dimblend_experience:guide/power/electric_motor",
   "display": {
     "icon": {
       "id": "createaddition:modular_accumulator"

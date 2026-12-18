@@ -421,7 +421,8 @@
 		"worldgen.EnvironmentScanGrapevineMixin",
 		"SolFoodItemUseMixin",
 		"SolFoodLivingEntityMixin",
-		"compat.cookery.FoodBiteBlockSolMixin"
+		"compat.cookery.FoodBiteBlockSolMixin",
+		"FishingHookAbundanceMixin"
 	],
 	"client": [
 		"advancement.client.AdvancementTabDblMixin",
@@ -542,7 +543,8 @@
 		"client.compat.aether.AetherInvisibilityKeyMixin",
 		"client.SoundOptionsScreenGunshotMixin",
 		"client.TaczGunshotSoundEngineMixin",
-		"client.compat.tacz.TaczSoundPlayManagerGunshotMixin"
+		"client.compat.tacz.TaczSoundPlayManagerGunshotMixin",
+		"client.AdvancementToastAccessor"
 	],
 	"injectors": {
 		"defaultRequire": 1

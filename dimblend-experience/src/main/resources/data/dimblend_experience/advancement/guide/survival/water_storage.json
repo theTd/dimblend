@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/survival/root",
+  "parent": "dimblend_experience:guide/survival/pipe_filter",
   "display": {
     "icon": {
       "id": "create:fluid_tank"

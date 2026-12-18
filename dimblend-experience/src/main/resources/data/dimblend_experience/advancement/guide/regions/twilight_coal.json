@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/regions/root",
+  "parent": "dimblend_experience:guide/regions/twilight_root",
   "display": {
     "icon": {
       "id": "minecraft:coal"

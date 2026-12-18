@@ -12,7 +12,9 @@ import java.awt.image.BufferedImage;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 
@@ -132,25 +134,50 @@ class PanshiContractTest {
         assertTrue(values.contains("dimblend:panshi"), "panshi must be an oil deposit block");
     }
 
-    /** 石头 16×16 底图上恰好 18 个原版基岩最深色像素 (34,34,34)。 */
+    /**
+     * 冷灰块状密岩（方案 C）：16×16 全不透明、4–6 个灰阶、无基岩级近黑散点、
+     * 亮度均值 100–120、标准差 12–20，且与石头的 4 个原色显著不同。
+     */
     @Test
-    void textureCarriesExactlyTheEighteenBedrockDarkPixels() throws Exception {
+    void textureIsDenseCoolGrayWithoutNearBlackSpeckles() throws Exception {
         BufferedImage image = ImageIO.read(
                 TestSourceTree.mainFile("resources/assets/dimblend/textures/block/panshi.png").toFile());
         assertEquals(16, image.getWidth(), "width");
         assertEquals(16, image.getHeight(), "height");
 
-        int dark = 0;
+        Set<Integer> vanillaStoneColors = Set.of(0x686868, 0x747474, 0x7F7F7F, 0x8F8F8F);
+        Set<Integer> colors = new HashSet<>();
+        int stoneColoredPixels = 0;
+        double sum = 0.0;
+        double sumSquares = 0.0;
         for (int y = 0; y < 16; y++) {
             for (int x = 0; x < 16; x++) {
-                int rgb = image.getRGB(x, y) & 0xFFFFFF;
-                int alpha = (image.getRGB(x, y) >>> 24) & 0xFF;
-                assertEquals(255, alpha, "pixel " + x + "," + y + " must be opaque");
-                if (rgb == 0x222222) {
-                    dark++;
+                int argb = image.getRGB(x, y);
+                assertEquals(255, (argb >>> 24) & 0xFF, "pixel " + x + "," + y + " must be opaque");
+                int rgb = argb & 0xFFFFFF;
+                colors.add(rgb);
+                if (vanillaStoneColors.contains(rgb)) {
+                    stoneColoredPixels++;
                 }
+                double luminance = 0.2126 * ((rgb >> 16) & 0xFF)
+                        + 0.7152 * ((rgb >> 8) & 0xFF)
+                        + 0.0722 * (rgb & 0xFF);
+                assertTrue(
+                        luminance >= 75.0,
+                        "pixel " + x + "," + y + " must not be a bedrock-dark speckle: " + luminance);
+                sum += luminance;
+                sumSquares += luminance * luminance;
             }
         }
-        assertEquals(18, dark, "exactly the 18 darkest bedrock pixels, no more, no less");
+        assertTrue(
+                colors.size() >= 4 && colors.size() <= 6,
+                "palette must keep 4–6 gray steps, was " + colors.size());
+        double mean = sum / 256.0;
+        double std = Math.sqrt(sumSquares / 256.0 - mean * mean);
+        assertTrue(mean >= 100.0 && mean <= 120.0, "mean luminance out of range: " + mean);
+        assertTrue(std >= 12.0 && std <= 20.0, "luminance std out of range: " + std);
+        assertTrue(
+                stoneColoredPixels <= 64,
+                "must differ significantly from vanilla stone, shared colors on " + stoneColoredPixels + "/256 pixels");
     }
 }

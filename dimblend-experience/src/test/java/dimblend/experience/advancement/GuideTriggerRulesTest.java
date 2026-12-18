@@ -10,6 +10,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dimblend.experience.advancement.guide.GuideAdvancementData;
+import dimblend.experience.advancement.guide.GuideTriggerRules;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -18,6 +19,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
 
@@ -67,6 +70,16 @@ class GuideTriggerRulesTest {
         assertEquals(Set.of("helmet", "backtank", "boots"), diving.getAsJsonObject("criteria").keySet());
         assertAllCriteriaRequired(diving, Set.of("helmet", "backtank", "boots"));
 
+        JsonObject carryAnimals = read("survival", "carry_animals");
+        assertEquals(Set.of("frogport_grapple", "capture_box"),
+                carryAnimals.getAsJsonObject("criteria").keySet(),
+                "carry_animals needs BOTH the grapple and the capture box");
+        assertAllCriteriaRequired(carryAnimals, Set.of("frogport_grapple", "capture_box"));
+        for (String key : carryAnimals.getAsJsonObject("criteria").keySet()) {
+            assertEquals("minecraft:impossible",
+                    carryAnimals.getAsJsonObject("criteria").getAsJsonObject(key).get("trigger").getAsString());
+        }
+
         for (String slug : List.of("surface_temperature", "aether_temperature",
                 "twilight_temperature", "starlight_temperature")) {
             JsonObject temperature = read("threats", slug);
@@ -106,7 +119,7 @@ class GuideTriggerRulesTest {
                     criteria.getAsJsonObject("impossible").get("trigger").getAsString());
             members += entry.getValue().size();
         }
-        assertEquals(23, members);
+        assertEquals(24, members);
     }
 
     @Test
@@ -117,7 +130,7 @@ class GuideTriggerRulesTest {
             assertTrue(Files.isRegularFile(DATA.resolve(card.tab()).resolve(slugOf(card.id()) + ".json")),
                     "missing json for " + card.id());
         }
-        assertEquals(157, seen.size());
+        assertEquals(164, seen.size());
         int regional = 0;
         int threats = 0;
         int survival = 0;
@@ -134,10 +147,10 @@ class GuideTriggerRulesTest {
             }
         }
         assertEquals(62, regional);
-        assertEquals(32, threats);
-        assertEquals(32, survival);
-        assertEquals(17, train);
-        assertEquals(14, power);
+        assertEquals(33, threats);
+        assertEquals(33, survival);
+        assertEquals(20, train);
+        assertEquals(16, power);
     }
 
     @Test
@@ -154,6 +167,195 @@ class GuideTriggerRulesTest {
         assertNull(GuideAdvancements.tabOf(DblAdvancements.ROOT_ID));
         assertEquals(5, GuideAdvancements.tabRoots().size());
         assertEquals(9, GuideAdvancements.threatRollup().size());
+    }
+
+    @Test
+    void carryAnimalsPureRuleMapsBothItemsToTheirCriteria() {
+        assertEquals(GuideTriggerRules.FROGPORT_GRAPPLE_CRITERION,
+                GuideTriggerRules.carryAnimalCriterion("creatorsword:frogport_grapple"));
+        assertEquals(GuideTriggerRules.CAPTURE_BOX_CRITERION,
+                GuideTriggerRules.carryAnimalCriterion("creatorsword:capture_box"));
+        assertNull(GuideTriggerRules.carryAnimalCriterion("minecraft:carrot"));
+        assertNull(GuideTriggerRules.carryAnimalCriterion(""));
+        assertEquals(List.of("frogport_grapple", "capture_box"), GuideTriggerRules.CARRY_ANIMAL_CRITERIA);
+    }
+
+    @Test
+    void displayLinkAttachedPosIsOppositeOfFacingAndBogeyStorageRulesMatch() {
+        // FACING points at the clicked face; the attached block sits on the opposite side.
+        assertEquals(new BlockPos(2, 2, 4),
+                GuideTriggerRules.attachedPos(new BlockPos(2, 3, 4), Direction.UP));
+        assertEquals(new BlockPos(2, 4, 4),
+                GuideTriggerRules.attachedPos(new BlockPos(2, 3, 4), Direction.DOWN));
+        assertEquals(new BlockPos(1, 3, 4),
+                GuideTriggerRules.attachedPos(new BlockPos(2, 3, 4), Direction.EAST));
+        assertEquals(new BlockPos(3, 3, 4),
+                GuideTriggerRules.attachedPos(new BlockPos(2, 3, 4), Direction.WEST));
+        assertEquals(new BlockPos(2, 3, 3),
+                GuideTriggerRules.attachedPos(new BlockPos(2, 3, 4), Direction.SOUTH));
+        assertEquals(new BlockPos(2, 3, 5),
+                GuideTriggerRules.attachedPos(new BlockPos(2, 3, 4), Direction.NORTH));
+
+        assertTrue(GuideTriggerRules.isPhysicsBogey("simurail:physics_bogey"),
+                "traction_efficiency needs a display link attached to a physics bogey");
+        assertFalse(GuideTriggerRules.isPhysicsBogey("create:item_vault"));
+        assertFalse(GuideTriggerRules.isPhysicsBogey(null));
+
+        for (String id : List.of("create:item_vault", "create_connected:item_silo",
+                "dimblend_blocks:train_ender_chest")) {
+            assertTrue(GuideTriggerRules.isStorageBlockId(id), "storage block " + id);
+        }
+        assertFalse(GuideTriggerRules.isStorageBlockId("simurail:physics_bogey"));
+        assertFalse(GuideTriggerRules.isStorageBlockId(null));
+        assertEquals(3, GuideTriggerRules.STORAGE_BLOCK_IDS.size());
+    }
+
+    @Test
+    void tractionEfficiencyAndStorageCheckCardsAreImpossibleAndWiredToDisplayLink() throws IOException {
+        JsonObject traction = read("train", "traction_efficiency");
+        assertEquals("minecraft:impossible", traction.getAsJsonObject("criteria")
+                .getAsJsonObject("impossible").get("trigger").getAsString());
+        assertEquals("create:display_link", traction.getAsJsonObject("display")
+                .getAsJsonObject("icon").get("id").getAsString());
+
+        JsonObject storage = read("train", "storage_capacity_check");
+        assertEquals("minecraft:impossible", storage.getAsJsonObject("criteria")
+                .getAsJsonObject("impossible").get("trigger").getAsString());
+        assertEquals("create:item_vault", storage.getAsJsonObject("display")
+                .getAsJsonObject("icon").get("id").getAsString());
+
+        String handler = readSource("src/main/java/dimblend/experience/advancement/guide/GuideTriggerHandler.java");
+        assertTrue(handler.contains("GuideTriggerRules.DISPLAY_LINK_ID"), "onPlace must catch display_link");
+        assertTrue(handler.contains("GuideTriggerRules.attachedPos(pos, facing)"),
+                "attached block is pos.relative(facing.getOpposite())");
+        assertTrue(handler.contains("GuideTriggerRules.isPhysicsBogey(attachedId)"),
+                "bogey check must use the pure helper");
+        assertTrue(handler.contains("GuideTriggerRules.isStorageBlockId(blockId(state))"));
+        assertTrue(handler.contains("Capabilities.ItemHandler.BLOCK"), "storage capability check");
+        assertTrue(handler.contains("Tags.Blocks.CHESTS") && handler.contains("Tags.Blocks.BARRELS"));
+        assertTrue(handler.contains("blockEntity instanceof Container"));
+    }
+
+    @Test
+    void powerItemCardsMapPropellerAndThruster() throws IOException {
+        assertEquals("airflow_propulsion",
+                GuideTriggerRules.powerItemCardSlug("aeronautics:andesite_propeller"));
+        assertEquals("rocket_power",
+                GuideTriggerRules.powerItemCardSlug("createpropulsion:thruster"));
+        assertNull(GuideTriggerRules.powerItemCardSlug("create:hand_crank"));
+        assertNull(GuideTriggerRules.powerItemCardSlug(null));
+
+        assertInventoryCriterion("power", "airflow_propulsion", "aeronautics:andesite_propeller");
+        assertInventoryCriterion("power", "rocket_power", "createpropulsion:thruster");
+        assertEquals("aeronautics:andesite_propeller", card("power", "airflow_propulsion").icon());
+        assertEquals("createpropulsion:thruster", card("power", "rocket_power").icon());
+
+        String handler = readSource("src/main/java/dimblend/experience/advancement/guide/GuideTriggerHandler.java");
+        assertTrue(handler.contains("GuideTriggerRules.powerItemCardSlug(id)"),
+                "checkInventory must map propeller/thruster through the pure rule");
+    }
+
+    @Test
+    void endEnderBrakeCardIsInEndThreatRollupAndGrantedFromServerPaths() throws IOException {
+        GuideAdvancementData.Card card = card("threats", "end_ender_brake");
+        assertEquals("end", card.lane());
+        assertEquals("minecraft:redstone_block", card.icon());
+        assertEquals("end", card("threats", "end_threat").lane());
+
+        ResourceLocation endEnderBrake = ResourceLocation.fromNamespaceAndPath(
+                "dimblend_experience", "guide/threats/end_ender_brake");
+        List<ResourceLocation> endRow = GuideAdvancementData.THREAT_ROLLUP.get(ResourceLocation.fromNamespaceAndPath(
+                "dimblend_experience", "guide/threats/end_threat"));
+        assertNotNull(endRow);
+        assertTrue(endRow.contains(endEnderBrake), "end_threat row must include end_ender_brake");
+        assertEquals(4, endRow.size());
+        assertEquals("minecraft:impossible", read("threats", "end_ender_brake").getAsJsonObject("criteria")
+                .getAsJsonObject("impossible").get("trigger").getAsString());
+
+        String service = readSource(
+                "src/main/java/dimblend/experience/compat/simurail/TrainBrakeServiceImpl.java");
+        assertTrue(service.contains("public void onDragonBreathSpray(ServerLevel level)"));
+        assertTrue(service.contains("guide/threats/end_ender_brake"));
+        assertTrue(service.contains("grantEnderBrakeCard(level);"),
+                "latch and breath spray both grant the card idempotently");
+        assertEquals(2, countOccurrences(service, "grantEnderBrakeCard(level);"),
+                "once from latch(), once from onDragonBreathSpray()");
+    }
+
+    @Test
+    void fallOffTrainIsImpossibleAndGrantedOnAnyEnderBrakeLatch() throws IOException {
+        GuideAdvancementData.Card card = card("train", "fall_off_train");
+        assertEquals("minecraft:iron_boots", card.icon());
+        assertEquals("minecraft:impossible", read("train", "fall_off_train").getAsJsonObject("criteria")
+                .getAsJsonObject("impossible").get("trigger").getAsString());
+
+        String sender = readSource(
+                "src/main/java/dimblend/experience/compat/simurail/GlobalTrainSoundSender.java");
+        assertTrue(sender.contains("guide/train/fall_off_train"),
+                "playEnderBrake is the single choke point for every ender brake latch");
+        assertTrue(sender.contains("for (ServerPlayer player : level.players())"),
+                "every player in the level unlocks the card");
+        assertTrue(sender.contains("GuideAdvancements.grant(player, fallOffTrain)"));
+        assertFalse(sender.contains("import dimblend.api."),
+                "the sender must stay loadable without the core mod");
+    }
+
+    @Test
+    void advancementWidgetConnectivityContract() throws IOException {
+        // Pure routing rule used by AdvancementWidgetDblMixin#dimblend$hideConnectivity.
+        assertEquals(GuideAdvancements.ConnectivityRule.HIDE_ALL,
+                GuideAdvancements.connectivityRule(true, false, false),
+                "DBL scatter tab never draws connectivity");
+        assertEquals(GuideAdvancements.ConnectivityRule.HIDE_ALL,
+                GuideAdvancements.connectivityRule(true, true, true),
+                "DBL tab stays hidden even if a stray flag says guide");
+        assertEquals(GuideAdvancements.ConnectivityRule.HIDE_ROOT_LINK_RECURSE,
+                GuideAdvancements.connectivityRule(false, true, true),
+                "guide col-0 cards hide only the root->card segment");
+        assertEquals(GuideAdvancements.ConnectivityRule.VANILLA,
+                GuideAdvancements.connectivityRule(false, true, false),
+                "guide cards whose parent is another card draw vanilla lines");
+        assertEquals(GuideAdvancements.ConnectivityRule.VANILLA,
+                GuideAdvancements.connectivityRule(false, false, false),
+                "vanilla advancement trees are untouched");
+
+        String mixin = readSource(
+                "src/main/java/dimblend/experience/mixin/advancement/client/AdvancementWidgetDblMixin.java");
+        assertTrue(mixin.contains("GuideAdvancements.connectivityRule("),
+                "the mixin must delegate to the pure rule");
+        assertTrue(mixin.contains("for (AdvancementWidget child : this.children)"),
+                "col-0 cards must still recurse into their children");
+        assertTrue(mixin.contains("child.drawConnectivity(graphics, x, y, shadow)"),
+                "otherwise col0->col1->... lines disappear");
+        assertTrue(mixin.contains("ci.cancel();"));
+
+        String tabMixin = readSource(
+                "src/main/java/dimblend/experience/mixin/advancement/client/AdvancementTabDblMixin.java");
+        assertTrue(tabMixin.contains("GuideAdvancements.placeNode(node)"),
+                "every guide node keeps its Excel grid position at depth > 1");
+        String visibility = readSource(
+                "src/main/java/dimblend/experience/mixin/advancement/AdvancementVisibilityEvaluatorMixin.java");
+        assertTrue(visibility.contains("node.root()") && visibility.contains("current.children()"),
+                "visibility walk is a non-recursive stack traversal from the root, depth unlimited");
+    }
+
+    private static int countOccurrences(String text, String needle) {
+        int count = 0;
+        int from = 0;
+        while (true) {
+            int at = text.indexOf(needle, from);
+            if (at < 0) {
+                return count;
+            }
+            count++;
+            from = at + needle.length();
+        }
+    }
+
+    private static String readSource(String moduleRelativePath) throws IOException {
+        Path path = moduleRoot().resolve(moduleRelativePath);
+        assertTrue(Files.exists(path), "missing source: " + path);
+        return Files.readString(path, StandardCharsets.UTF_8);
     }
 
     private static void assertInventoryCriterion(String tab, String slug, String itemId) throws IOException {

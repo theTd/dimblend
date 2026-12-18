@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/regions/root",
+  "parent": "dimblend_experience:guide/regions/end_shulker_shell",
   "display": {
     "icon": {
       "id": "minecraft:brush"

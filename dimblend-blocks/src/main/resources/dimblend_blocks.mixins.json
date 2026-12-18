@@ -8,15 +8,19 @@
 		"BucketItemLavaQuenchMixin",
 		"BlockPropertiesAccessor",
 		"compat.copycats.CopycatsObsidianHardnessMixin",
+		"compat.create.BlockBehaviourMiniTorchDropsMixin",
 		"compat.create.CreateCopycatObsidianHardnessMixin",
 		"compat.create.DumpPanelConfigurationMixin",
 		"compat.create.LinkHandlerPullRingSwitchMixin",
+		"compat.create.RedstoneLinkBlockEntityMiniTorchMixin",
+		"compat.create.RedstoneLinkBlockMiniTorchMixin",
 		"compat.createpropulsion.FeCableBlockEntityMixin",
 		"compat.createpropulsion.FeCableWrenchMixin",
 		"compat.createpropulsion.CableBlockOnRemoveMixin"
 	],
 	"client": [
 		"compat.create.CreateCopycatLoadRenderMixin",
+		"compat.create.LinkRendererMiniTorchMixin",
 		"client.GameRendererPullRingSwitchMixin",
 		"compat.copycats.CopycatsLoadRenderMixin"
 	],

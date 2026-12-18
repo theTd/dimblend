@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/threats/root",
+  "parent": "dimblend_experience:guide/threats/aether_no_drinking",
   "display": {
     "icon": {
       "id": "createdieselgenerators:crude_oil_bucket"

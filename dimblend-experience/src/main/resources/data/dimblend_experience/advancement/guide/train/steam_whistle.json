@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/train/root",
+  "parent": "dimblend_experience:guide/train/auto_coupler",
   "display": {
     "icon": {
       "id": "create:steam_whistle"

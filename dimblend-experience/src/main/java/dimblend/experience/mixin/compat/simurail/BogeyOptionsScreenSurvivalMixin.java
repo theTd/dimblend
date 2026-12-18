@@ -1,5 +1,6 @@
 package dimblend.experience.mixin.compat.simurail;
 
+import com.crystaelix.simurail.content.bogey.PhysicsBogeyOptions;
 import com.crystaelix.simurail.content.bogey.PhysicsBogeyOptionsScreen;
 import com.crystaelix.simurail.gui.SLabel;
 import com.simibubi.create.foundation.gui.widget.ScrollInput;
@@ -8,6 +9,7 @@ import dimblend.experience.compat.simurail.SimurailSurvivalBogeyRules;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -65,6 +67,11 @@ public abstract class BogeyOptionsScreenSurvivalMixin extends Screen {
     private SelectionScrollInput controlInput;
     @Shadow
     private SelectionScrollInput connectorInput;
+    @Shadow
+    private ScrollInput stressInput;
+    @Shadow
+    @Final
+    private PhysicsBogeyOptions options;
 
     protected BogeyOptionsScreenSurvivalMixin(Component title) {
         super(title);
@@ -74,6 +81,23 @@ public abstract class BogeyOptionsScreenSurvivalMixin extends Screen {
     @ModifyConstant(method = "init()V", constant = @Constant(intValue = 65), require = 1, allow = 1)
     private int dimblend$extendStressScrollRange(int original) {
         return SimurailSurvivalBogeyRules.SCROLL_MAX_EXCLUSIVE;
+    }
+
+    /**
+     * Both creative and survival use the integer 0..48 drive strength scale and the
+     * {@code 32 (32 per RPM)} label. {@code ScrollInput#setState} only clamps and rewrites
+     * the label (it does not invoke the callback), so setting the callback first is safe.
+     */
+    @Inject(method = "init", at = @At("TAIL"), require = 1, allow = 1)
+    private void dimblend$configureStressInput(CallbackInfo ci) {
+        if (stressInput == null) {
+            return;
+        }
+        stressInput.withRange(0, SimurailSurvivalBogeyRules.SCROLL_MAX_EXCLUSIVE);
+        stressInput.withShiftStep(4);
+        stressInput.format(i -> Component.literal(SimurailSurvivalBogeyRules.formatDriveStrength(i)));
+        stressInput.calling(i -> options.setStress(i));
+        stressInput.setState(Math.round(SimurailSurvivalBogeyRules.sanitizeStress(options.stress)));
     }
 
     @Inject(method = "init", at = @At("TAIL"), require = 1, allow = 1)

@@ -472,6 +472,15 @@ public final class Config {
                     + "需要 dimblend_craft 在场才有效果。修改后需执行 /reload 生效（不热切换）")
             .define("shearPinRecipes", false);
 
+    /**
+     * Fishing water abundance (batch 1218): when on, the landing chunk's 5-chunk cross
+     * percentage is shown in the action bar and a full cross blocks all bites. Fish
+     * catches always increment the chunk abundance even when this switch is off.
+     */
+    public static final ModConfigSpec.BooleanValue FISHING_ABUNDANCE_ENABLED = BUILDER
+            .comment("钓鱼水域丰度：开启时落水显示十字五区块丰度百分比并在丰度耗尽时阻止咬钩；关闭只停提示与阻止，钓到鱼仍照常累计区块丰度")
+            .define("fishingAbundance", true);
+
     static final ModConfigSpec SPEC = BUILDER.build();
 
     /**

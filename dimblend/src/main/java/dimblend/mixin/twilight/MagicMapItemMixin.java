@@ -15,11 +15,12 @@ import twilightforest.item.mapdata.TFMagicMapData;
 /**
  * Replaces {@link MagicMapItem#update} on the server with {@link MagicMapCharting}.
  *
- * <p>The original loop samples the whole 262,144-biome area eagerly and lets foreign biomes draw
- * a blank pixel; the replacement keeps TF's pixel-for-pixel terrain drawing inside Twilight
- * columns, paints non-Twilight columns with a uniform explored tint, and adds spyglass banners.
- * The original guard is mirrored here: when it would do nothing (client, wrong dimension, non-player
- * viewer) the injection returns without cancelling and TF's own no-op body runs.
+ * <p>The original loop samples the whole 262,144-biome area eagerly and only knows TF biome
+ * colors; the replacement keeps TF's pixel-for-pixel terrain drawing and landmarks inside
+ * Twilight columns, charts visited terrain (vanilla map algorithm on loaded chunks only) in
+ * non-Twilight columns, and adds spyglass banners. The original guard is mirrored here: when
+ * it would do nothing (client, wrong dimension, non-player viewer) the injection returns
+ * without cancelling and TF's own no-op body runs.
  */
 @Mixin(value = MagicMapItem.class, remap = false)
 public abstract class MagicMapItemMixin {

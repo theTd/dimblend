@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/regions/root",
+  "parent": "dimblend_experience:guide/regions/starlight_alloy_kiln",
   "display": {
     "icon": {
       "id": "eternal_starlight:golem_steel_ingot"

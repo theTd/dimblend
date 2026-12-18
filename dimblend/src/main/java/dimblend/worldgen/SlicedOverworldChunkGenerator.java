@@ -46,11 +46,17 @@ import dimblend.mixin.ProtoChunkTicksAccessor;
 
 public final class SlicedOverworldChunkGenerator extends ChunkGenerator {
     /**
-     * Surface-lane panshi plug: stone/deepslate strictly below this target Y
-     * becomes {@code dimblend:panshi}. Air, fluids, bedrock, ores and structures
-     * are preserved so caves stay walkable.
+     * Surface-lane panshi plug: at or below this target Y every stone/deepslate block
+     * becomes {@code dimblend:panshi}. Above it the conversion fades out linearly over
+     * {@link #SURFACE_PANSHI_BELOW_Y}+1 .. {@link #SURFACE_PANSHI_FADE_TOP}-1, like the
+     * vanilla deepslate vertical gradient; at or above the fade top it is plain stone again.
+     * Air, fluids, bedrock, ores and structures are preserved so caves stay walkable.
      */
     static final int SURFACE_PANSHI_BELOW_Y = 32;
+    /** Exclusive top of the four-layer panshi → stone fade band: y=33..35 are graded, y≥36 is stone. */
+    static final int SURFACE_PANSHI_FADE_TOP = 36;
+    /** SplitMix64 salt mixed into {@link Mth#getSeed(int, int, int)} for the fade roll. */
+    private static final long SURFACE_PANSHI_FADE_SALT = 0x9E3779B97F4A7C15L;
     public static final MapCodec<SlicedOverworldChunkGenerator> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
             ChunkGenerator.CODEC.fieldOf("inner").forGetter(generator -> generator.inner),
             OverworldSlice.CODEC.fieldOf("slice").forGetter(generator -> generator.slice)
@@ -76,6 +82,38 @@ public final class SlicedOverworldChunkGenerator extends ChunkGenerator {
 
     public OverworldSlice slice() {
         return this.slice;
+    }
+
+    /**
+     * Whether the surface lane places panshi at the given world coordinate.
+     *
+     * <p>Pure function of the coordinate: {@code y ≤ 32} is always panshi, {@code y ≥ 36} is
+     * always stone, and {@code y = 33..35} convert with probability
+     * {@code (36 − y) / 4} (0.75 / 0.50 / 0.25). All three generation call sites (plug,
+     * seal and base column) share this predicate so blocks and heightmaps can never disagree.
+     * It deliberately has no {@code RandomState} dependency: the decoration-time seal cannot
+     * reach one, and a call-order independent roll keeps results identical across threads,
+     * reloads and chunk order.
+     */
+    static boolean isSurfacePanshiAt(int x, int y, int z) {
+        if (y <= SURFACE_PANSHI_BELOW_Y) {
+            return true;
+        }
+        if (y >= SURFACE_PANSHI_FADE_TOP) {
+            return false;
+        }
+        double chance = (SURFACE_PANSHI_FADE_TOP - y) / (double) (SURFACE_PANSHI_FADE_TOP - SURFACE_PANSHI_BELOW_Y);
+        return surfacePanshiRoll(x, y, z) < chance;
+    }
+
+    private static double surfacePanshiRoll(int x, int y, int z) {
+        long bits = Mth.getSeed(x, y, z) ^ SURFACE_PANSHI_FADE_SALT;
+        bits ^= bits >>> 30;
+        bits *= 0xbf58476d1ce4e5b9L;
+        bits ^= bits >>> 27;
+        bits *= 0x94d049bb133111ebL;
+        bits ^= bits >>> 31;
+        return (bits >>> 11) * 0x1.0p-53;
     }
 
     @Override
@@ -233,7 +271,7 @@ public final class SlicedOverworldChunkGenerator extends ChunkGenerator {
             int targetY = minY + i;
             int sourceY = this.slice.toSourceY(targetY);
             BlockState state = this.slice.containsSourceY(sourceY) ? source.getBlock(sourceY) : air;
-            states[i] = this.sealedState(targetY, state, bedrock, air);
+            states[i] = this.sealedState(x, targetY, z, state, bedrock, air);
         }
         return new NoiseColumn(minY, states);
     }
@@ -413,9 +451,12 @@ public final class SlicedOverworldChunkGenerator extends ChunkGenerator {
     }
 
     /**
-     * Surface-lane panshi plug. Every {@code STONE}/{@code DEEPSLATE} strictly below
-     * {@link #SURFACE_PANSHI_BELOW_Y} becomes {@code dimblend:panshi} at the end of
-     * {@code applyCarvers}, i.e. before any feature of any chunk can run.
+     * Surface-lane panshi plug. Every {@code STONE}/{@code DEEPSLATE} at or below
+     * {@link #SURFACE_PANSHI_BELOW_Y}, plus the coordinate-hash fades in
+     * {@code Y33..35} up to {@link #SURFACE_PANSHI_FADE_TOP}, becomes {@code dimblend:panshi}
+     * at the end of {@code applyCarvers}, i.e. before any feature of any chunk can run.
+     * Which cells convert is decided by {@link #isSurfacePanshiAt(int, int, int)}, the same
+     * predicate the seal pass and base column use.
      *
      * <p>That is what lets {@link OrePileRules} tell the two kinds of igneous rock apart: mineral
      * piles (and the dirt / gravel / tuff blobs) get an extra panshi target and still place below
@@ -436,11 +477,16 @@ public final class SlicedOverworldChunkGenerator extends ChunkGenerator {
         int minX = chunk.getPos().getMinBlockX();
         int minZ = chunk.getPos().getMinBlockZ();
         int bottomY = Math.max(chunk.getMinBuildHeight(), this.slice.targetMinY());
-        int topY = Math.min(SURFACE_PANSHI_BELOW_Y, this.slice.targetMaxExclusiveY());
+        int topY = Math.min(SURFACE_PANSHI_FADE_TOP, this.slice.targetMaxExclusiveY());
         for (int lx = 0; lx < 16; lx++) {
+            int worldX = minX + lx;
             for (int lz = 0; lz < 16; lz++) {
+                int worldZ = minZ + lz;
                 for (int y = bottomY; y < topY; y++) {
-                    cursor.set(minX + lx, y, minZ + lz);
+                    if (!isSurfacePanshiAt(worldX, y, worldZ)) {
+                        continue;
+                    }
+                    cursor.set(worldX, y, worldZ);
                     BlockState current = chunk.getBlockState(cursor);
                     if (current.is(Blocks.STONE) || current.is(Blocks.DEEPSLATE)) {
                         chunk.setBlockState(cursor, panshi, false);
@@ -462,11 +508,14 @@ public final class SlicedOverworldChunkGenerator extends ChunkGenerator {
         int targetMaxExclusive = this.slice.targetMaxExclusiveY();
         int sealY = this.slice.sealY();
         for (int lx = 0; lx < 16; lx++) {
+            int worldX = minX + lx;
             for (int lz = 0; lz < 16; lz++) {
+                int worldZ = minZ + lz;
                 for (int y = minY; y <= maxY; y++) {
-                    cursor.set(minX + lx, y, minZ + lz);
+                    cursor.set(worldX, y, worldZ);
                     BlockState current = chunk.getBlockState(cursor);
-                    BlockState sealed = this.sealedState(y, current, bedrock, air, targetMin, targetMaxExclusive, sealY);
+                    BlockState sealed = this.sealedState(
+                            worldX, y, worldZ, current, bedrock, air, targetMin, targetMaxExclusive, sealY);
                     if (sealed != current) {
                         chunk.setBlockState(cursor, sealed, false);
                     }
@@ -475,9 +524,11 @@ public final class SlicedOverworldChunkGenerator extends ChunkGenerator {
         }
     }
 
-    private BlockState sealedState(int targetY, BlockState current, BlockState bedrock, BlockState air) {
+    private BlockState sealedState(int worldX, int targetY, int worldZ, BlockState current, BlockState bedrock, BlockState air) {
         return this.sealedState(
+                worldX,
                 targetY,
+                worldZ,
                 current,
                 bedrock,
                 air,
@@ -488,7 +539,9 @@ public final class SlicedOverworldChunkGenerator extends ChunkGenerator {
     }
 
     private BlockState sealedState(
+            int worldX,
             int targetY,
+            int worldZ,
             BlockState current,
             BlockState bedrock,
             BlockState air,
@@ -499,10 +552,11 @@ public final class SlicedOverworldChunkGenerator extends ChunkGenerator {
         if (this.slice.isSealY(targetY)) {
             return bedrock;
         }
-        // 地表 lane 的 y<32：残留的石头/深板岩收尾成磐石。只认这两种——安山岩绝不能匹配，
+        // 地表 lane 的 Y32 以下恒磐石、Y33..35 按坐标哈希渐变（与 plugSurfaceSlice 共用
+        // isSurfacePanshiAt）：残留的石头/深板岩收尾成磐石。只认这两种——安山岩绝不能匹配，
         // 否则矿石换出来的安山岩和天然安山岩都会被误杀；泥土/沙砾/凝灰岩同理必须留着。
         if (this.slice == OverworldSlice.SURFACE
-                && targetY < SURFACE_PANSHI_BELOW_Y
+                && isSurfacePanshiAt(worldX, targetY, worldZ)
                 && (current.is(Blocks.STONE) || current.is(Blocks.DEEPSLATE))) {
             return panshiState();
         }

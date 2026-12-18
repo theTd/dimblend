@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/power/root",
+  "parent": "dimblend_experience:guide/power/modular_diesel_engine",
   "display": {
     "icon": {
       "id": "createdieselgenerators:huge_diesel_engine"

@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/threats/root",
+  "parent": "dimblend_experience:guide/threats/nether_lava_sea",
   "display": {
     "icon": {
       "id": "minecraft:lava_bucket"

@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/train/root",
+  "parent": "dimblend_experience:guide/train/return_train",
   "display": {
     "icon": {
       "id": "minecraft:end_portal_frame"

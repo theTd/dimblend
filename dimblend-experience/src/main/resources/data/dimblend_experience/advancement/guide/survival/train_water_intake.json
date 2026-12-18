@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/survival/root",
+  "parent": "dimblend_experience:guide/survival/muddy_hot_kettle",
   "display": {
     "icon": {
       "id": "createfirefightingadd:water_intake"

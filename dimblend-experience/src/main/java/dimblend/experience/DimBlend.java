@@ -70,6 +70,8 @@ public class DimBlend {
     public DimBlend(IEventBus modEventBus, ModContainer modContainer) {
         // Register the commonSetup method for modloading
         dimblend.experience.compat.yat.WaterSourceAttachments.TYPES.register(modEventBus);
+        dimblend.experience.fishing.FishingAbundanceAttachments.TYPES.register(modEventBus);
+        dimblend.experience.advancement.guide.GuideUnreadAttachments.TYPES.register(modEventBus);
         modEventBus.addListener(this::commonSetup);
         modEventBus.addListener(DimBlend::onRegisterGameTests);
         // Batch 1212：虚空桶挂进原版工具页签，让 JEI 的物品集合包含它（Create 的
@@ -103,6 +105,8 @@ public class DimBlend {
         RegionalCocktailEvents.register(modEventBus);
         DblInventoryAdvancements.register();
         dimblend.experience.advancement.guide.GuideTriggerHandler.register();
+        dimblend.experience.fishing.FishingAbundanceEvents.register();
+        dimblend.experience.advancement.guide.GuideUnreadEvents.register();
         // Batch 1212：SOL 满饥饿度食物策略（服务端算 + 位图同步 + 3 个使用入口 mixin）
         dimblend.experience.food.SolFoodPolicyNetwork.register();
         // Batch 1212：「我怎么到这儿的？」地表基岩成就（每 20 tick；Sable/核心模组都在内部守卫）

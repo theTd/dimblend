@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/threats/root",
+  "parent": "dimblend_experience:guide/threats/surface_temperature",
   "display": {
     "icon": {
       "id": "dimblend:panshi"

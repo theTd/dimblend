@@ -3,8 +3,10 @@ package dimblend.experience.compat.simurail;
 import dimblend.api.TrainBrakeService;
 import dimblend.experience.Config;
 import dimblend.experience.ModSounds;
+import dimblend.experience.advancement.GuideAdvancements;
 import java.util.UUID;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
@@ -55,7 +57,33 @@ public final class TrainBrakeServiceImpl implements TrainBrakeService {
 
     @Override
     public boolean latch(ServerLevel level, UUID carriage) {
-        return TrainDeadmanBrake.latchConsist(level, carriage);
+        boolean latched = TrainDeadmanBrake.latchConsist(level, carriage);
+        if (latched) {
+            // The chase breath cloud calls latch() when the train crosses it: unlock the
+            // "Ender Brake" threat card for everyone in the level, idempotently.
+            grantEnderBrakeCard(level);
+        }
+        return latched;
+    }
+
+    /**
+     * The dragon finished a breath spray: the purple cloud is on the track. Every player in the
+     * level unlocks the guide threat card "Ender Brake" ({@code guide/threats/end_ender_brake});
+     * existing grants are a no-op.
+     */
+    @Override
+    public void onDragonBreathSpray(ServerLevel level) {
+        grantEnderBrakeCard(level);
+    }
+
+    private static void grantEnderBrakeCard(ServerLevel level) {
+        if (level == null) {
+            return;
+        }
+        ResourceLocation cardId = GuideAdvancements.id("guide/threats/end_ender_brake");
+        for (ServerPlayer player : level.players()) {
+            GuideAdvancements.grant(player, cardId);
+        }
     }
 
     @Override

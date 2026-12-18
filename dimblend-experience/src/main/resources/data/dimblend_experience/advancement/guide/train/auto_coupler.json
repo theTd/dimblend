@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/train/root",
+  "parent": "dimblend_experience:guide/train/creative_shaft",
   "display": {
     "icon": {
       "id": "simurail:automatic_coupler"

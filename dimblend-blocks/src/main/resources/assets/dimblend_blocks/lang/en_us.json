@@ -89,5 +89,6 @@
 	"item.dimblend_blocks.recipe_filter.tooltip.more": "%s more",
 	"item.dimblend_blocks.recipe_filter.tooltip.variants": "%s variants",
 	"item.dimblend_blocks.recipe_filter.read_only": "Read only",
-	"dimblend_blocks.recipe_filter.title": "Recipe Filter"
+	"dimblend_blocks.recipe_filter.title": "Recipe Filter",
+	"item.dimblend_blocks.tooltip.redstone_link_not_gate": "Right-click with Redstone Torch for NOT-gate receiver mode"
 }

@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/threats/root",
+  "parent": "dimblend_experience:guide/threats/underground_threat",
   "display": {
     "icon": {
       "id": "minecraft:bone"

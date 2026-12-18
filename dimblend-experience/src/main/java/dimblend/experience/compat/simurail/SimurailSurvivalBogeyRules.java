@@ -20,7 +20,8 @@ public final class SimurailSurvivalBogeyRules {
 
     public static final String LANG_SURVIVAL_STYLES = "dimblend_experience.bogey.survival_styles";
     public static final float MAX_STRESS = 48.0F;
-    public static final int SCROLL_MAX_EXCLUSIVE = (int) (MAX_STRESS * 2) + 1;
+    /** 0..48 整数共 49 档（ScrollInput 的 max 是开区间，故 +1）。 */
+    public static final int SCROLL_MAX_EXCLUSIVE = (int) MAX_STRESS + 1;
 
     /** 生存模式可选的转向架样式（来源：Railways 的 BogeyEntry id）。 */
     public static final ResourceLocation INVISIBLE = ResourceLocation.parse("railways:invisible");
@@ -46,12 +47,17 @@ public final class SimurailSurvivalBogeyRules {
         return unchanged || targetAllowed;
     }
 
-    /** 有限应力限制在 [0, 48]，非有限值归零。 */
+    /** 有限应力限制在 [0, 48] 的整数档，非有限值归零；旧存档的 .5 值四舍五入。 */
     public static float sanitizeStress(float incoming) {
         if (!Float.isFinite(incoming)) {
             return 0.0F;
         }
-        return Math.clamp(incoming, 0.0F, MAX_STRESS);
+        return Math.clamp((float) Math.round(incoming), 0.0F, MAX_STRESS);
+    }
+
+    /** 驱动强度滚轮显示文本，例如 {@code 32 (32 per RPM)}。 */
+    public static String formatDriveStrength(int strength) {
+        return strength + " (" + strength + " per RPM)";
     }
 
     private SimurailSurvivalBogeyRules() {

@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/survival/root",
+  "parent": "dimblend_experience:guide/survival/camera",
   "display": {
     "icon": {
       "id": "hardcore_nvg:nvg"

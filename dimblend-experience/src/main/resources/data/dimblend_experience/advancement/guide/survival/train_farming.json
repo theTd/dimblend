@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/survival/root",
+  "parent": "dimblend_experience:guide/survival/farming",
   "display": {
     "icon": {
       "id": "create:item_drain"

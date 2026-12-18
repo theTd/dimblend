@@ -1,18 +1,19 @@
 package dimblend.experience.mixin.compat.cookery;
 
+import com.google.common.collect.Lists;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Share;
 import com.llamalad7.mixinextras.sugar.ref.LocalIntRef;
+import dimblend.experience.compat.cookery.HotKettleBlocks;
 import dimblend.experience.compat.cookery.TeapotWaterBoilingAccess;
 import dimblend.experience.compat.cookery.TeapotWaterBoilingRules;
 import dimblend.experience.compat.cookery.TeapotWaterPurityBridge;
+import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
@@ -34,9 +35,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Tracks YAT water purity ({@code 0..3}) inside Kaleidoscope Cookery's {@code TeapotBlockEntity}
- * and boils plain water (purity {@code 0..2}, no tea ingredients, on an active heat source) into
- * {@code dimblend_experience:hot_kettle} or {@code dimblend_experience:muddy_hot_kettle} while
- * leaving all native tea recipes untouched.
+ * and boils plain water (purity {@code 0..2}, no tea ingredients, on an active heat source) by
+ * reusing KC's native {@code status = 1 (烹煮中) -> 2 (已完成)} state machine, leaving all native
+ * tea recipes untouched.
+ *
+ * <p>Two persistent stage flags disambiguate plain-water boiling from tea brewing:
+ * {@code dimblend$boilingWater} (stage BOILING, {@code status == 1}) and
+ * {@code dimblend$waterBoiled} (stage DONE, {@code status == 2}). The teapot block is never
+ * replaced; instead {@code getDrops()} returns {@code hot_kettle} / {@code muddy_hot_kettle} when
+ * the boiled teapot is picked up or broken.</p>
  */
 @Pseudo
 @Mixin(targets = "com.github.ysbbbbbb.kaleidoscopecookery.blockentity.kitchen.TeapotBlockEntity", remap = false)
@@ -63,8 +70,8 @@ public abstract class TeapotBlockEntityWaterBoilingMixin extends BlockEntity imp
     @Shadow
     public abstract ItemStack getInput();
 
-    @Shadow
-    private void onProcessingEffects(Level level) {
+    @Shadow(remap = false)
+    private void sendActionBarMessage(LivingEntity user, String key, Object... args) {
         throw new AssertionError();
     }
 
@@ -73,6 +80,9 @@ public abstract class TeapotBlockEntityWaterBoilingMixin extends BlockEntity imp
 
     @Unique
     private boolean dimblend$boilingWater = false;
+
+    @Unique
+    private boolean dimblend$waterBoiled = false;
 
     private TeapotBlockEntityWaterBoilingMixin(BlockEntityType<?> type, BlockPos pos, BlockState state) {
         super(type, pos, state);
@@ -87,17 +97,24 @@ public abstract class TeapotBlockEntityWaterBoilingMixin extends BlockEntity imp
     public void dimblend$setWaterPurity(int purity) {
         this.dimblend$waterPurity = TeapotWaterBoilingRules.clampStoredPurity(purity);
         this.dimblend$boilingWater = false;
+        this.dimblend$waterBoiled = false;
     }
 
     @Override
     public void dimblend$setWaterPurityFromFluid(FluidStack stack) {
         this.dimblend$waterPurity = TeapotWaterPurityBridge.extractFluidPurity(stack);
         this.dimblend$boilingWater = false;
+        this.dimblend$waterBoiled = false;
     }
 
     @Override
     public boolean dimblend$isBoilingWater() {
         return this.dimblend$boilingWater;
+    }
+
+    @Override
+    public boolean dimblend$isWaterBoiled() {
+        return this.dimblend$waterBoiled;
     }
 
     @Override
@@ -119,62 +136,102 @@ public abstract class TeapotBlockEntityWaterBoilingMixin extends BlockEntity imp
         }
     }
 
-    @Inject(method = "tick(Lnet/minecraft/world/level/Level;)V",
-            at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
+    /**
+     * Drives plain water boiling through KC's native status machine without cancelling the
+     * original {@code tick}: the HEAD injection only transitions the stage flags / {@code status}
+     * and KC's own {@code status == 1} branch (23-tick cadence, processing effects, countdown to
+     * {@code status == 2}) and {@code status == 2} branch (boiling animation + effects) do the rest.
+     */
+    @Inject(method = "tick(Lnet/minecraft/world/level/Level;)V", at = @At("HEAD"), require = 1, allow = 1)
     private void dimblend$tickPlainWaterBoiling(Level level, CallbackInfo ci) {
-        if (this.status != 0) {
-            if (this.dimblend$boilingWater) {
-                this.dimblend$boilingWater = false;
-            }
+        if (level == null || level.isClientSide) {
             return;
         }
-        long offset = level.getGameTime() + (long) this.worldPosition.hashCode();
-        if (Math.floorMod(offset, TeapotWaterBoilingRules.TICK_INTERVAL) != 0) {
-            return;
-        }
-        if (!this.input.isEmpty()) {
-            // Tea ingredients present: leave native tea recipe timing and execution untouched.
-            if (this.dimblend$boilingWater) {
-                this.dimblend$boilingWater = false;
-                this.dimblend$refreshState();
-            }
-            return;
-        }
-        boolean hasHeat = this.hasHeatSource(level);
-        TeapotWaterBoilingRules.BoilStep step = TeapotWaterBoilingRules.step(
-                this.dimblend$boilingWater,
-                this.currentTick,
-                this.status,
-                this.teaFluidId,
-                true,
-                hasHeat,
-                this.dimblend$waterPurity);
-        if (step.completed() != TeapotWaterBoilingRules.KettleOutcome.NONE) {
+        boolean boiling = this.dimblend$boilingWater;
+        boolean boiled = this.dimblend$waterBoiled;
+
+        // 1) Defensive guard: a water-boil stage with non-water fluid or ingredients is invalid.
+        if ((boiling || boiled)
+                && (!TeapotWaterBoilingRules.isWater(this.teaFluidId) || !this.input.isEmpty())) {
             this.dimblend$boilingWater = false;
+            this.dimblend$waterBoiled = false;
+            this.status = 0;
             this.currentTick = -1;
-            if (!level.isClientSide) {
-                BlockState oldState = level.getBlockState(this.worldPosition);
-                BlockState kettleState = TeapotWaterBoilingRules.buildKettleBlockState(oldState, step.completed());
-                if (kettleState != null) {
-                    level.playSound(null, this.worldPosition, SoundEvents.FIRE_EXTINGUISH,
-                            SoundSource.BLOCKS, 0.5f, 1.0f + level.random.nextFloat() * 0.2f);
-                    level.setBlock(this.worldPosition, kettleState, Block.UPDATE_ALL);
-                }
-            }
-            ci.cancel();
+            this.dimblend$refreshState();
             return;
         }
-        boolean changed = (step.boiling() != this.dimblend$boilingWater) || (step.nextTick() != this.currentTick);
-        this.dimblend$boilingWater = step.boiling();
-        this.currentTick = step.nextTick();
-        if (step.boiling()) {
-            this.onProcessingEffects(level);
+
+        // 2) Legacy save migration: an old boiling-water teapot kept status == 0.
+        if (TeapotWaterBoilingRules.shouldAdoptLegacyBoil(boiling, this.status)) {
+            this.status = 1;
+            if (this.currentTick <= 0) {
+                this.currentTick = TeapotWaterBoilingRules.BOIL_TICKS;
+            }
+            this.dimblend$refreshState();
+            return;
         }
-        if (changed) {
+
+        // 3) Start boiling plain water: enter KC's native "烹煮中" state.
+        if (!boiling && !boiled
+                && TeapotWaterBoilingRules.canBoilWater(
+                        this.status,
+                        this.teaFluidId,
+                        this.input.isEmpty(),
+                        this.hasHeatSource(level),
+                        this.dimblend$waterPurity)) {
+            this.status = 1;
+            this.currentTick = TeapotWaterBoilingRules.BOIL_TICKS;
+            this.dimblend$boilingWater = true;
             this.dimblend$refreshState();
         }
-        if (step.boiling()) {
-            ci.cancel();
+    }
+
+    /** KC's own tick advanced {@code status} from 1 to 2: switch the stage flag to DONE. */
+    @Inject(method = "tick(Lnet/minecraft/world/level/Level;)V", at = @At("TAIL"), require = 1, allow = 1)
+    private void dimblend$finishPlainWaterBoiling(Level level, CallbackInfo ci) {
+        if (level == null || level.isClientSide) {
+            return;
+        }
+        if (TeapotWaterBoilingRules.shouldCompleteWaterBoil(
+                this.dimblend$boilingWater, this.status, this.input.isEmpty())) {
+            this.dimblend$boilingWater = false;
+            this.dimblend$waterBoiled = true;
+            this.dimblend$refreshState();
+        }
+    }
+
+    /**
+     * Picking up / breaking a boiled teapot yields a hot kettle item instead of the empty-result
+     * teapot item. Uses the stage flags with {@code status == 2} so contraption-driven transitions
+     * (which do not run our tick tail) are covered too.
+     */
+    @Inject(method = "getDrops()Ljava/util/List;", at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
+    private void dimblend$dropHotKettleWhenWaterBoiled(CallbackInfoReturnable<List<ItemStack>> cir) {
+        if (!TeapotWaterBoilingRules.shouldDropHotKettle(
+                this.dimblend$boilingWater, this.dimblend$waterBoiled, this.status, this.input.isEmpty())) {
+            return;
+        }
+        TeapotWaterBoilingRules.KettleOutcome outcome =
+                TeapotWaterBoilingRules.outcomeForPurity(this.dimblend$waterPurity);
+        ItemStack kettle = switch (outcome) {
+            case MUDDY_HOT_KETTLE -> new ItemStack(HotKettleBlocks.MUDDY_HOT_KETTLE_ITEM.get());
+            case HOT_KETTLE -> new ItemStack(HotKettleBlocks.HOT_KETTLE_ITEM.get());
+            case NONE -> ItemStack.EMPTY;
+        };
+        if (!kettle.isEmpty()) {
+            cir.setReturnValue(Lists.newArrayList(kettle));
+        }
+    }
+
+    /** Before pickup, no empty bucket / empty fluid container may right-click liquid out. */
+    @Inject(method = "removeTeaFluid(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/item/ItemStack;)Z",
+            at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
+    private void dimblend$blockFluidRemovalWhileBoiling(
+            Level level, LivingEntity user, ItemStack itemStack, CallbackInfoReturnable<Boolean> cir) {
+        if (TeapotWaterBoilingRules.shouldBlockFluidRemoval(
+                this.dimblend$boilingWater, this.dimblend$waterBoiled)) {
+            this.sendActionBarMessage(user, "tooltip.kaleidoscope_cookery.teapot.take_tea_fluid.blocked");
+            cir.setReturnValue(false);
         }
     }
 
@@ -197,6 +254,7 @@ public abstract class TeapotBlockEntityWaterBoilingMixin extends BlockEntity imp
                 ? pendingPurity.get()
                 : TeapotWaterBoilingRules.PURITY_UNKNOWN;
         this.dimblend$boilingWater = false;
+        this.dimblend$waterBoiled = false;
     }
 
     @ModifyArg(
@@ -234,6 +292,7 @@ public abstract class TeapotBlockEntityWaterBoilingMixin extends BlockEntity imp
             Level level, LivingEntity user, ItemStack itemStack, CallbackInfoReturnable<Boolean> cir) {
         this.dimblend$waterPurity = TeapotWaterBoilingRules.PURITY_UNKNOWN;
         this.dimblend$boilingWater = false;
+        this.dimblend$waterBoiled = false;
     }
 
     @Inject(method = "addIngredient(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/item/ItemStack;)Z",
@@ -243,6 +302,7 @@ public abstract class TeapotBlockEntityWaterBoilingMixin extends BlockEntity imp
     private void dimblend$stopBoilingWhenIngredientAdded(
             Level level, LivingEntity user, ItemStack itemStack, CallbackInfoReturnable<Boolean> cir) {
         this.dimblend$boilingWater = false;
+        this.dimblend$waterBoiled = false;
     }
 
     @WrapOperation(
@@ -267,6 +327,9 @@ public abstract class TeapotBlockEntityWaterBoilingMixin extends BlockEntity imp
         if (this.dimblend$boilingWater) {
             tag.putBoolean(TeapotWaterBoilingRules.TAG_BOILING_WATER, true);
         }
+        if (this.dimblend$waterBoiled) {
+            tag.putBoolean(TeapotWaterBoilingRules.TAG_WATER_BOILED, true);
+        }
     }
 
     @Inject(method = "loadAdditional(Lnet/minecraft/nbt/CompoundTag;Lnet/minecraft/core/HolderLookup$Provider;)V",
@@ -281,5 +344,6 @@ public abstract class TeapotBlockEntityWaterBoilingMixin extends BlockEntity imp
             this.dimblend$waterPurity = TeapotWaterBoilingRules.PURITY_UNKNOWN;
         }
         this.dimblend$boilingWater = tag.getBoolean(TeapotWaterBoilingRules.TAG_BOILING_WATER);
+        this.dimblend$waterBoiled = tag.getBoolean(TeapotWaterBoilingRules.TAG_WATER_BOILED);
     }
 }

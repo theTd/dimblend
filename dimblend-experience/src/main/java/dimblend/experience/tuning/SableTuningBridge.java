@@ -35,7 +35,7 @@ final class SableTuningBridge {
                     DRAGON_CHASE_LOSE_DISTANCE, DRAGON_CHASE_MIN_SPEED_GROWTH_DISTANCE, DRAGON_CHASE_MIN_SPEED_CAP,
                     DRAGON_CHASE_FIREBALL_DAMAGE_THRESHOLD, DRAGON_CHASE_DAMAGE_CAP_PERCENT,
                     DRAGON_CHASE_KEEP_AWAY_DISTANCE, DRAGON_CHASE_REVEAL_END_REGION, KEEP_INVENTORY,
-                    DEADMAN_GRACE_SECONDS, SHEAR_PIN_RECIPES ->
+                    DEADMAN_GRACE_SECONDS, SHEAR_PIN_RECIPES, FISHING_ABUNDANCE ->
                     throw new IllegalArgumentException("Not a sable tuning option: " + option);
         };
     }
@@ -74,7 +74,7 @@ final class SableTuningBridge {
                     DRAGON_CHASE_LOSE_DISTANCE, DRAGON_CHASE_MIN_SPEED_GROWTH_DISTANCE, DRAGON_CHASE_MIN_SPEED_CAP,
                     DRAGON_CHASE_FIREBALL_DAMAGE_THRESHOLD, DRAGON_CHASE_DAMAGE_CAP_PERCENT,
                     DRAGON_CHASE_KEEP_AWAY_DISTANCE, DRAGON_CHASE_REVEAL_END_REGION,
-                    KEEP_INVENTORY, DEADMAN_GRACE_SECONDS, SHEAR_PIN_RECIPES ->
+                    KEEP_INVENTORY, DEADMAN_GRACE_SECONDS, SHEAR_PIN_RECIPES, FISHING_ABUNDANCE ->
                     throw new IllegalArgumentException("Not a sable tuning option: " + option);
         }
     }
