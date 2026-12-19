@@ -16,10 +16,10 @@
     "description": {
       "translate": "advancement.dimblend_experience.dbl.train_ender_chest.desc"
     },
-    "frame": "task",
+    "frame": "challenge",
     "show_toast": true,
     "announce_to_chat": true,
-    "hidden": false
+    "hidden": true
   },
   "criteria": {
     "has_item": {

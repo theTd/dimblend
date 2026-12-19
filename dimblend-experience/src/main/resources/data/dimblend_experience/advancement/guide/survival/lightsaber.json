@@ -1,0 +1,29 @@
+{
+  "parent": "dimblend_experience:guide/survival/firearm",
+  "display": {
+    "icon": {
+      "id": "create_sabers:brass_saber"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.survival.lightsaber.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.survival.lightsaber.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "impossible": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "impossible"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

@@ -83,10 +83,10 @@ class SimurailSurvivalBogeyRulesTest {
 
     @Test
     void driveStrengthFormatShowsValueAndPerRpmStress() {
-        assertEquals("0 (0 per RPM)", SimurailSurvivalBogeyRules.formatDriveStrength(0));
-        assertEquals("1 (1 per RPM)", SimurailSurvivalBogeyRules.formatDriveStrength(1));
-        assertEquals("32 (32 per RPM)", SimurailSurvivalBogeyRules.formatDriveStrength(32));
-        assertEquals("48 (48 per RPM)", SimurailSurvivalBogeyRules.formatDriveStrength(48));
+        assertEquals("0 per RPM", SimurailSurvivalBogeyRules.formatDriveStrength(0));
+        assertEquals("1 per RPM", SimurailSurvivalBogeyRules.formatDriveStrength(1));
+        assertEquals("32 per RPM", SimurailSurvivalBogeyRules.formatDriveStrength(32));
+        assertEquals("48 per RPM", SimurailSurvivalBogeyRules.formatDriveStrength(48));
     }
 
     @Test

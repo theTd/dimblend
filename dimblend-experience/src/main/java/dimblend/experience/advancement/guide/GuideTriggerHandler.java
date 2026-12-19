@@ -1,6 +1,11 @@
 package dimblend.experience.advancement.guide;
 
+import com.simibubi.create.content.kinetics.base.IRotate;
+import com.simibubi.create.content.kinetics.base.KineticBlock;
 import dimblend.experience.advancement.GuideAdvancements;
+import dimblend.experience.compat.create.observer.ObserverBlazeSwap;
+import dimblend.experience.compat.dndecor.FrontlightSpotlight;
+import dimblend.experience.compat.tacz.UnderwaterGunHands;
 import dimblend.experience.reward.RewardWagonSites;
 import java.util.HashSet;
 import java.util.List;
@@ -10,10 +15,14 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.ItemTags;
+import net.minecraft.tags.TagKey;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.effect.MobEffects;
@@ -21,11 +30,14 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.animal.Animal;
+import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.food.FoodProperties;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.DyeItem;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ClipContext;
@@ -37,6 +49,10 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.storage.loot.LootParams;
+import net.minecraft.world.level.storage.loot.LootTable;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.common.Tags;
 import net.neoforged.neoforge.fluids.FluidStack;
@@ -51,6 +67,7 @@ import net.neoforged.neoforge.event.entity.player.AdvancementEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.living.LivingEntityUseItemEvent;
+import net.neoforged.neoforge.event.entity.player.ItemFishedEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
@@ -67,6 +84,9 @@ import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 public final class GuideTriggerHandler {
     private static final int TICK_INTERVAL = 20;
     private static final int SCAN_INTERVAL = 100;
+    /** Simurail 的 {@code SimurailItemTags.CEE_WIRE_SPOOLS}：{@code electroenergetics:wire_spools}。 */
+    private static final TagKey<Item> WIRE_SPOOL_TAG =
+            TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("electroenergetics", "wire_spools"));
 
     private GuideTriggerHandler() {
     }
@@ -76,6 +96,9 @@ public final class GuideTriggerHandler {
         NeoForge.EVENT_BUS.addListener(GuideTriggerHandler::onItemUseFinish);
         NeoForge.EVENT_BUS.addListener(GuideTriggerHandler::onDamage);
         NeoForge.EVENT_BUS.addListener(GuideTriggerHandler::onDeath);
+        NeoForge.EVENT_BUS.addListener(GuideTriggerHandler::onLivingDeath);
+        NeoForge.EVENT_BUS.addListener(GuideTriggerHandler::onItemFished);
+        NeoForge.EVENT_BUS.addListener(GuideTriggerHandler::onLeftClickBlock);
         NeoForge.EVENT_BUS.addListener(GuideTriggerHandler::onRightClickBlock);
         NeoForge.EVENT_BUS.addListener(GuideTriggerHandler::onRightClickItem);
         NeoForge.EVENT_BUS.addListener(GuideTriggerHandler::onEntityInteract);
@@ -157,6 +180,12 @@ public final class GuideTriggerHandler {
                 default -> {
                 }
             }
+            if (GuideTriggerRules.travelLimitReached(pos.getZ())) {
+                grant(player, "survival", "travel_limit");
+            }
+            if (GuideTriggerRules.alwaysLoadedReached(pos.getZ())) {
+                grant(player, "train", "always_loaded");
+            }
             if ("nether".equals(lane) && pos.getY() >= 124) {
                 grantLane(player, lane, "regions", "nether_condensation");
             }
@@ -217,9 +246,6 @@ public final class GuideTriggerHandler {
         }
         if ("voidscape".equals(lane) && id.equals("createfirefightingadd:water_intake")) {
             grantLane(player, lane, "regions", "void_water_intake");
-        }
-        if (id.equals("simurail:physics_bogey")) {
-            // no-op: interaction event handles screen open
         }
         if (id.contains("hearth")) {
             grant(player, "train", "train_thermal");
@@ -533,6 +559,99 @@ public final class GuideTriggerHandler {
         }
     }
 
+    /**
+     * 生存「狩猎」：击杀者是服务端玩家、被杀的是生物，且满足 {@link GuideTriggerRules#huntingPrey}
+     * （非敌对、非 MONSTER 类别、战利品表会掉出带 FOOD 组件的物品）。
+     */
+    private static void onLivingDeath(LivingDeathEvent event) {
+        if (!(event.getEntity() instanceof Mob mob) || !(mob.level() instanceof ServerLevel level)) {
+            return;
+        }
+        if (!(event.getSource().getEntity() instanceof ServerPlayer player) || player.isSpectator()) {
+            return;
+        }
+        boolean isEnemy = mob instanceof Enemy;
+        boolean monster = mob.getType().getCategory() == MobCategory.MONSTER;
+        if (isEnemy || monster) {
+            return;
+        }
+        if (!GuideAdvancements.isPending(player, card("survival", "hunting"))) {
+            return;
+        }
+        if (GuideTriggerRules.huntingPrey(isEnemy, monster, dropsEdible(mob, level, player))) {
+            grant(player, "survival", "hunting");
+        }
+    }
+
+    /**
+     * 用生物自己的战利品表在服务端掷一次（固定种子 1L，只看有没有可食用物）：掉出任意带
+     * {@code DataComponents.FOOD} 的 {@code ItemStack} 即视为「会掉落可食用物」。
+     */
+    private static boolean dropsEdible(Mob mob, ServerLevel level, ServerPlayer killer) {
+        ResourceKey<LootTable> key = mob.getLootTable();
+        if (key == null) {
+            return false;
+        }
+        try {
+            LootTable table = level.getServer().reloadableRegistries().getLootTable(key);
+            if (table == LootTable.EMPTY) {
+                return false;
+            }
+            boolean[] edible = {false};
+            LootParams params = new LootParams.Builder(level)
+                    .withParameter(LootContextParams.THIS_ENTITY, mob)
+                    .withParameter(LootContextParams.ORIGIN, mob.position())
+                    .withParameter(LootContextParams.DAMAGE_SOURCE, mob.damageSources().playerAttack(killer))
+                    .withOptionalParameter(LootContextParams.ATTACKING_ENTITY, killer)
+                    .withOptionalParameter(LootContextParams.DIRECT_ATTACKING_ENTITY, killer)
+                    .withOptionalParameter(LootContextParams.LAST_DAMAGE_PLAYER, killer)
+                    .create(LootContextParamSets.ENTITY);
+            table.getRandomItems(params, 1L, stack -> {
+                if (stack.has(DataComponents.FOOD)) {
+                    edible[0] = true;
+                }
+            });
+            return edible[0];
+        } catch (RuntimeException missing) {
+            return false;
+        }
+    }
+
+    /** 生存「钓鱼」：用鱼竿钓起的战利品里含鱼类（{@code ItemTags.FISHES}）。 */
+    private static void onItemFished(ItemFishedEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player) || player.isSpectator()) {
+            return;
+        }
+        for (ItemStack drop : event.getDrops()) {
+            if (drop.is(ItemTags.FISHES)) {
+                grant(player, "survival", "fishing");
+                return;
+            }
+        }
+    }
+
+    /**
+     * 动力「玩家」：左键拍击（{@code START}）强制加载的 Sable 子世界，把它推到拍击能达到的最高速度
+     * （{@code SableAttackPushCapRules.MAX_PUSH_SPEED} = 1 m/s）。Sable 在左键 START 的客户端处理器
+     * 开头先发拍击包，服务端 {@code handleBlockBreakAction} 第一步就触发本事件，此时拍击冲量（与
+     * 核心模组的限速修正）已经写进子世界线速度。
+     */
+    private static void onLeftClickBlock(PlayerInteractEvent.LeftClickBlock event) {
+        if (event.getAction() != PlayerInteractEvent.LeftClickBlock.Action.START) {
+            return;
+        }
+        if (!(event.getEntity() instanceof ServerPlayer player) || player.isSpectator()
+                || !(event.getLevel() instanceof ServerLevel level)) {
+            return;
+        }
+        if (!GuideAdvancements.isPending(player, card("power", "player"))) {
+            return;
+        }
+        if (SableCompat.punchAtMaxSpeed(level, event.getPos())) {
+            grant(player, "power", "player");
+        }
+    }
+
     private static void onRightClickBlock(PlayerInteractEvent.RightClickBlock event) {
         if (!(event.getEntity() instanceof ServerPlayer player) || player.isSpectator()
                 || event.getHand() != InteractionHand.MAIN_HAND
@@ -561,11 +680,24 @@ public final class GuideTriggerHandler {
                 && SableCompat.onSubLevel(level, pos)) {
             grant(player, "survival", "train_farming");
         }
-        if (id.equals("simurail:physics_bogey")) {
+        if (id.equals(GuideTriggerRules.PHYSICS_BOGEY_ID)
+                && bogeyOpensPage(level, pos, state, player, held, heldId, event.getFace())) {
             grant(player, "train", "throttle_adjust");
         }
         if (id.equals("dimblend_blocks:creative_shaft") && heldId.equals("create:wrench")) {
             grant(player, "train", "creative_shaft");
+        }
+        if (GuideTriggerRules.isCamoSlab(id) && GuideTriggerRules.WRENCH_ID.equals(heldId)) {
+            grant(player, "train", "camo_slab");
+        }
+        // dndecor 前照灯的点亮由 FrontlightSpotlight（更早注册的 @EventBusSubscriber）在同一次
+        // RightClickBlock 里完成并会把 ENABLED 翻成 true，这里只按「对前照灯使用紫水晶」的入口条件判定。
+        if (GuideTriggerRules.isFrontlightId(id) && GuideTriggerRules.AMETHYST_SHARD_ID.equals(heldId)
+                && state.hasProperty(FrontlightSpotlight.ENABLED) && player.getAbilities().mayBuild) {
+            grant(player, "train", "train_searchlight");
+        }
+        if (held.is(Items.SPYGLASS) && blazeSwapCanEnter(level, pos, player, held)) {
+            grant(player, "train", "blaze_copilot");
         }
         if (id.equals("simurail:automatic_coupler") && heldId.equals("create:wrench")) {
             grant(player, "train", "auto_coupler");
@@ -589,6 +721,51 @@ public final class GuideTriggerHandler {
         if (!id.equals("minecraft:cake") && held.getItem() instanceof net.minecraft.world.item.BlockItem
                 && blockId(state).contains("cake")) {
             grant(player, "survival", "plated_food");
+        }
+    }
+
+    /**
+     * 列车「转向架调整页」空手右键审计：复刻 {@code PhysicsBogeyBlock.useItemOn} 与
+     * {@code ServerPlayerGameMode.useItemOn} 的放行条件，只有页面确实会打开的那次右键才授予。
+     *
+     * <p>手持扳手 / 转向连接器 / 线卷时转向架把交互让给物品（扳手走 {@code onWrenched}，线卷去接电）；
+     * 手持能朝点击面接轴的 Create 动力方块物品时让给物品（放轴）；原版 {@code flag1}（潜行且手里有
+     * 物品、两只手都不 sneak-bypass）会把整段方块使用跳过。三种情况都不会 {@code openMenu}。</p>
+     */
+    private static boolean bogeyOpensPage(ServerLevel level, BlockPos pos, BlockState state, ServerPlayer player,
+                                          ItemStack held, String heldId, Direction face) {
+        boolean wireSpool = held.is(WIRE_SPOOL_TAG);
+        if (GuideTriggerRules.bogeyToolSkipsPage(heldId, wireSpool)) {
+            return false;
+        }
+        boolean kineticItem = held.getItem() instanceof BlockItem blockItem
+                && blockItem.getBlock() instanceof KineticBlock;
+        boolean shafts = face != null && state.getBlock() instanceof IRotate rotate
+                && rotate.hasShaftTowards(level, pos, state, face);
+        if (GuideTriggerRules.bogeyShaftItemSkipsPage(kineticItem, shafts)) {
+            return false;
+        }
+        boolean mainBypass = player.getMainHandItem().doesSneakBypassUse(level, pos, player);
+        boolean offBypass = player.getOffhandItem().doesSneakBypassUse(level, pos, player);
+        boolean anyHandFilled = !player.getMainHandItem().isEmpty() || !player.getOffhandItem().isEmpty();
+        return GuideTriggerRules.bogeyUseBlockAllowed(player.isSecondaryUseActive(), anyHandFilled,
+                mainBypass, offBypass);
+    }
+
+    /**
+     * 列车「烈焰人副驾驶」：与 {@code ObserverBlazeInteraction} 共用 {@code ObserverBlazeSwap.canEnter}
+     * 入口条件（主手望远镜、可建造、非旁观、坐标是 Create 烈焰人炉且位于 Sable 载具上）。本监听器在
+     * 模组构造期先于 {@code ObserverBlazeInteraction} 注册，执行时炉子还没被换成观察者烈焰人；
+     * Create / Sable 任一缺席时 ObserverBlazeSwap 不可解析，这里先查 ModList 再兜底。
+     */
+    private static boolean blazeSwapCanEnter(ServerLevel level, BlockPos pos, ServerPlayer player, ItemStack held) {
+        if (!ModList.get().isLoaded("create") || !ModList.get().isLoaded("sable")) {
+            return false;
+        }
+        try {
+            return ObserverBlazeSwap.canEnter(level, pos, player, held);
+        } catch (Throwable missing) {
+            return false;
         }
     }
 
@@ -694,10 +871,19 @@ public final class GuideTriggerHandler {
 
     private static void onBreak(BlockEvent.BreakEvent event) {
         if (!(event.getPlayer() instanceof ServerPlayer player) || player.isSpectator()
-                || !(event.getLevel() instanceof ServerLevel)) {
+                || !(event.getLevel() instanceof ServerLevel level)) {
             return;
         }
         String id = blockId(event.getState());
+        ResourceLocation barren = card("threats", "mineral_barren");
+        if (GuideTriggerRules.isCopperOre(id) && "surface".equals(laneAt(player, level))
+                && GuideAdvancements.isPending(player, barren)) {
+            int mined = player.getData(GuideUnreadAttachments.COPPER_MINED.get()) + 1;
+            player.setData(GuideUnreadAttachments.COPPER_MINED.get(), mined);
+            if (GuideTriggerRules.copperOreTargetReached(mined)) {
+                grantLane(player, "surface", "threats", "mineral_barren");
+            }
+        }
         ResourceLocation specialty = card("survival", "specialty_crop");
         if (!GuideAdvancements.isPending(player, specialty)) {
             return;
@@ -740,12 +926,14 @@ public final class GuideTriggerHandler {
         boolean magicMap = false;
         boolean alloyKiln = false;
         boolean golemSteel = false;
+        boolean starlightCrate = false;
         boolean aethersent = false;
-        boolean oxidizedNugget = false;
         boolean endPowder = false;
         boolean shulkerShell = false;
         boolean elytra = false;
-        boolean voidCrystal = false;
+        boolean voidCore = false;
+        boolean lightsaber = false;
+        boolean firearm = false;
         boolean portableEngine = false;
         boolean blueIce = false;
         Set<String> carryAnimalCriteria = new HashSet<>();
@@ -769,13 +957,15 @@ public final class GuideTriggerHandler {
             if (ns.equals("tf_dnv") && path.contains("token")) coin = true;
             if (id.equals("twilightforest:magic_map")) magicMap = true;
             if (path.contains("alloy_kiln") || path.contains("alloy_furnace")) alloyKiln = true;
-            if (path.contains("golem_steel")) golemSteel = true;
+            if (path.contains("golem_steel") && !path.endsWith("_crate")) golemSteel = true;
+            if (id.equals("eternal_starlight:golem_steel_crate")) starlightCrate = true;
             if (id.equals("eternal_starlight:aethersent_nugget")) aethersent = true;
-            if (id.equals("eternal_starlight:oxidized_golem_steel_nugget")) oxidizedNugget = true;
             if (id.equals("aeronautics:end_stone_powder")) endPowder = true;
             if (id.equals("minecraft:shulker_shell")) shulkerShell = true;
             if (id.equals("minecraft:elytra")) elytra = true;
-            if (id.equals("voidscape:voidic_crystal")) voidCrystal = true;
+            if (id.equals("voidscape:machine_core")) voidCore = true;
+            if (GuideTriggerRules.isLightsaberId(id)) lightsaber = true;
+            if (UnderwaterGunHands.isGunItem(stack)) firearm = true;
             if (ns.equals("simulated") && path.endsWith("_portable_engine")) portableEngine = true;
             if (id.equals("minecraft:blue_ice")) blueIce = true;
         }
@@ -794,13 +984,15 @@ public final class GuideTriggerHandler {
             if (ns.equals("tf_dnv") && path.contains("token")) coin = true;
             if (id.equals("twilightforest:magic_map")) magicMap = true;
             if (path.contains("alloy_kiln") || path.contains("alloy_furnace")) alloyKiln = true;
-            if (path.contains("golem_steel")) golemSteel = true;
+            if (path.contains("golem_steel") && !path.endsWith("_crate")) golemSteel = true;
+            if (id.equals("eternal_starlight:golem_steel_crate")) starlightCrate = true;
             if (id.equals("eternal_starlight:aethersent_nugget")) aethersent = true;
-            if (id.equals("eternal_starlight:oxidized_golem_steel_nugget")) oxidizedNugget = true;
             if (id.equals("aeronautics:end_stone_powder")) endPowder = true;
             if (id.equals("minecraft:shulker_shell")) shulkerShell = true;
             if (id.equals("minecraft:elytra")) elytra = true;
-            if (id.equals("voidscape:voidic_crystal")) voidCrystal = true;
+            if (id.equals("voidscape:machine_core")) voidCore = true;
+            if (GuideTriggerRules.isLightsaberId(id)) lightsaber = true;
+            if (UnderwaterGunHands.isGunItem(stack)) firearm = true;
             if (ns.equals("simulated") && path.endsWith("_portable_engine")) portableEngine = true;
             if (id.equals("minecraft:blue_ice")) blueIce = true;
         }
@@ -815,12 +1007,14 @@ public final class GuideTriggerHandler {
         if (magicMap) grantLane(player, lane, "regions", "twilight_magic_map");
         if (alloyKiln) grantLane(player, lane, "regions", "starlight_alloy_kiln");
         if (golemSteel) grantLane(player, lane, "regions", "starlight_golem_steel");
+        if (starlightCrate) grantLane(player, lane, "regions", "starlight_crate");
         if (aethersent) grantLane(player, lane, "threats", "starlight_meteor");
-        if (oxidizedNugget) grantLane(player, lane, "threats", "starlight_lava_factory");
         if (endPowder) grantLane(player, lane, "regions", "end_stone_powder");
         if (shulkerShell) grantLane(player, lane, "regions", "end_shulker_shell");
         if (elytra) grantLane(player, lane, "regions", "end_elytra");
-        if (voidCrystal) grantLane(player, lane, "regions", "void_crystallizer");
+        if (voidCore) grantLane(player, lane, "regions", "void_crystallizer");
+        if (lightsaber) grant(player, "survival", "lightsaber");
+        if (firearm) grant(player, "survival", "firearm");
         if (portableEngine) grant(player, "power", "portable_engine");
         for (String criterion : GuideTriggerRules.CARRY_ANIMAL_CRITERIA) {
             if (carryAnimalCriteria.contains(criterion)) {
@@ -834,6 +1028,7 @@ public final class GuideTriggerHandler {
             grant(player, "survival", "blue_ice");
             grantLane(player, lane, "threats", "underground_lava_flow");
             grantLane(player, lane, "threats", "nether_lava_flow");
+            grantLane(player, lane, "threats", "nether_lava_unpredictable");
         }
         // Any food stack in inventory also lights the basic food card when consumed via
         // modded direct FoodData paths (blocks/feasts).
@@ -923,6 +1118,34 @@ public final class GuideTriggerHandler {
             }
             try {
                 return dev.ryanhcode.sable.Sable.HELPER.getContaining(level, pos) != null;
+            } catch (Throwable missing) {
+                return false;
+            }
+        }
+
+        /**
+         * 动力「玩家」：{@code pos} 所在的强制加载 Sable 子世界（{@code collectForceLoadedSubLevels}）
+         * 此刻的线速度是否正落在拍击上限 1 m/s 上。客户端在左键 START 处理器开头先发拍击包，服务端
+         * {@code ServerboundPunchSubLevelPacket.handle} 施加冲量（核心模组的限速修正随后把速度钳到
+         * 1 m/s），下一个包触发的 {@code LeftClickBlock} 立即读到该速度。
+         */
+        private static boolean punchAtMaxSpeed(ServerLevel level, BlockPos pos) {
+            if (!ModList.get().isLoaded("sable")) {
+                return false;
+            }
+            try {
+                if (!(dev.ryanhcode.sable.Sable.HELPER.getContaining(level, pos)
+                        instanceof dev.ryanhcode.sable.sublevel.ServerSubLevel sub)) {
+                    return false;
+                }
+                dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer container =
+                        dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(level);
+                if (container == null || !container.collectForceLoadedSubLevels().contains(sub)) {
+                    return false;
+                }
+                org.joml.Vector3d velocity = container.physicsSystem().getPipeline()
+                        .getLinearVelocity(sub, new org.joml.Vector3d());
+                return GuideTriggerRules.punchReachesSpeedCap(velocity.length());
             } catch (Throwable missing) {
                 return false;
             }

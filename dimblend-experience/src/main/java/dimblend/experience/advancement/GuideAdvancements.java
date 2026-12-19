@@ -39,7 +39,7 @@ public final class GuideAdvancements {
         return node != null && isGuideRoot(node.holder().id());
     }
 
-    /** 第 1 页 5 个 Excel 指引页签的 164 张卡片（不含 5 个根节点，也不含第 2/3 页 DBL 成就）。 */
+    /** 第 1 页 5 个 Excel 指引页签的 180 张卡片（不含 5 个根节点，也不含第 2/3 页 DBL 成就）。 */
     public static boolean isGuideCard(@Nullable ResourceLocation id) {
         return id != null
                 && MOD_ID.equals(id.getNamespace())

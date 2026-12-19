@@ -1,0 +1,29 @@
+{
+  "parent": "dimblend_experience:guide/survival/hunting",
+  "display": {
+    "icon": {
+      "id": "minecraft:fishing_rod"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.survival.fishing.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.survival.fishing.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "impossible": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "impossible"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

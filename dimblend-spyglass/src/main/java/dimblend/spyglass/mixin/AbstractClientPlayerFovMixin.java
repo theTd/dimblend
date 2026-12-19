@@ -24,9 +24,9 @@ import org.spongepowered.asm.mixin.injection.ModifyConstant;
 public abstract class AbstractClientPlayerFovMixin {
 
     /**
-     * Swaps the spyglass {@code 0.1F} return for the current zoom level's modifier: {@code 1.0F}
-     * (unzoomed default on raising the spyglass), {@code 0.55F} (first scroll) or {@code 0.1F}
-     * (vanilla native zoom).
+     * Swaps the spyglass {@code 0.1F} return for the current zoom level's modifier: {@code 0.55F}
+     * (50% zoom strength, default on raising the spyglass), {@code 0.325F} (75%) or {@code 0.10F}
+     * (100%, vanilla native zoom).
      */
     @ModifyConstant(
             method = "getFieldOfViewModifier()F",

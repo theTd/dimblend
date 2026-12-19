@@ -11,7 +11,6 @@ import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -525,85 +524,155 @@ class RecipeEditRulesTest {
         }
     }
 
-    // —— 2026-11-11 过载离合器加重深银锭 ——
+    // —— 2026-11-11 过载离合器加重深银锭 → 2026-12-20 批次 1220（R1-E-1）恢复原配方 ——
 
+    private static final ResourceLocation CC_OVERSTRESS_CLUTCH_RECIPE =
+            ResourceLocation.parse("create_connected:crafting/kinetics/overstress_clutch");
     private static final ResourceLocation CC_OVERSTRESS_CLUTCH =
             ResourceLocation.parse("create_connected:overstress_clutch");
-    private static final ResourceLocation DEEPSILVER_INGOT =
-            ResourceLocation.parse("eternal_starlight:deepsilver_ingot");
+    private static final ResourceLocation OLD_BUNDLED_CLUTCH_RECIPE =
+            ResourceLocation.parse("dimblend_craft:overstress_clutch_from_deepsilver");
 
     /**
-     * 需求（2026-11-11）：过载离合器的无序合成再加 2 个深银锭。
+     * 批次 1220（R1-E-1）：恢复过应力离合器原本的上游配方（4 材料无序合成）。
      *
-     * <p>无序合成没有槽位，只能整条重写；上游配方被
-     * {@code create_connected:feature_enabled} 条件包住，随包配方因此自带三条
-     * {@code neoforge:mod_loaded}——Create / Create Connected / Eternal Starlight
-     * 缺一则整条不加载，不会留下"要深银锭却没有深银锭"的死配方。</p>
+     * <p>2026-11-11 的规则曾按配方 ID 无条件删除
+     * {@code create_connected:crafting/kinetics/overstress_clutch} 并改由随包 6 材料配方
+     * {@code dimblend_craft:overstress_clutch_from_deepsilver} 供货。现在两条旧痕迹都必须消失：
+     * 规则表里不再有删除上游配方的 {@code DeleteByRecipeId}、也没有任何字段/网格改写碰它
+     * （否则被门控放行后仍会被改坏）；随包 6 材料配方资源文件已移除。</p>
+     *
+     * <p>「能否合成依然受 tune 限制」的语义由 {@link ShearPinRecipeGate} 承载：门控对象就是上游
+     * 配方 id，开关关闭（默认）时移除、开启时放行（见 {@link ShearPinRecipeGateTest}）。</p>
      */
     @Test
-    void overstressClutchReplacementAddsTwoDeepSilverIngots() throws Exception {
-        JsonObject recipe = packResource(
-                "data/dimblend_craft/recipe/overstress_clutch_from_deepsilver.json");
-        assertEquals("minecraft:crafting_shapeless", recipe.get("type").getAsString(),
-                "上游 overstress_clutch 是无序合成，替换配方必须同为 shapeless，"
-                        + "否则材料会被当成图案解析");
-
-        JsonArray ingredients = recipe.getAsJsonArray("ingredients");
-        assertEquals(6, ingredients.size(),
-                "原配方 4 个材料 + 深银锭 ×2 = 6；数量不对说明加重没落到配方里");
-        assertEquals(2, countItem(ingredients, DEEPSILVER_INGOT.toString()),
-                "深银锭必须恰好 2 个");
-        for (String original : List.of("create:andesite_casing", "create:shaft",
-                "create:iron_sheet", "create:electron_tube")) {
-            assertEquals(1, countItem(ingredients, original),
-                    "上游材料 " + original + " 必须保留且只出现一次");
-        }
-
-        JsonObject result = recipe.getAsJsonObject("result");
-        assertEquals(CC_OVERSTRESS_CLUTCH.toString(), result.get("id").getAsString(),
-                "产物必须是 create_connected:overstress_clutch");
-        assertEquals(1, result.get("count").getAsInt(), "产量沿用上游 1");
-
-        // 三个 mod_loaded 条件缺一不可：任何一个来源缺席时整条配方都不该加载。
-        Set<String> requiredMods = new HashSet<>();
-        for (JsonElement condition : recipe.getAsJsonArray("neoforge:conditions")) {
-            JsonObject object = condition.getAsJsonObject();
-            if ("neoforge:mod_loaded".equals(object.get("type").getAsString())) {
-                requiredMods.add(object.get("modid").getAsString());
+    void upstreamOverstressClutchRecipeIsRestoredAndNotDeletedByRules() throws Exception {
+        assertFalse(deliberatelyDeleted(RecipeEditRules.edits()).contains(CC_OVERSTRESS_CLUTCH_RECIPE),
+                "上游 create_connected:crafting/kinetics/overstress_clutch 不得再被无条件删除："
+                        + "原配方已恢复，能否合成改由 ShearPinRecipeGate 按 tune 开关门控");
+        assertNull(deleteRuleByLabel("过载离合器原配方（改由随包配方加重深银锭）"),
+                "2026-11-11 的「过载离合器原配方（改由随包配方加重深银锭）」删除规则必须已移除");
+        for (RecipeEdit edit : RecipeEditRules.edits()) {
+            if (edit instanceof RecipeEdit.FieldModify fields) {
+                assertFalse(fields.matchesId(CC_OVERSTRESS_CLUTCH_RECIPE),
+                        "规则「" + fields.label() + "」不得改写已恢复的上游过载离合器配方");
+            }
+            if (edit instanceof RecipeEdit.ModifyShapedGrid grid) {
+                assertFalse(grid.resultTargets().contains(CC_OVERSTRESS_CLUTCH)
+                                || grid.resultTargets().contains(CC_OVERSTRESS_CLUTCH_RECIPE),
+                        "规则「" + grid.label() + "」不得改写已恢复的上游过载离合器配方");
             }
         }
-        assertEquals(Set.of("create", "create_connected", "eternal_starlight"), requiredMods,
-                "随包替换配方必须同时要求 Create、Create Connected 与永恒星光，实际 " + requiredMods);
+        // 随包 6 材料配方文件已随协调者移除：类路径上不应再能读到它。
+        assertNull(RecipeEditRulesTest.class.getClassLoader().getResource(
+                        "data/dimblend_craft/recipe/overstress_clutch_from_deepsilver.json"),
+                "随包 6 材料配方 overstress_clutch_from_deepsilver.json 必须已移除，避免与上游原配方并存");
+        // 旧随包配方 id 不应再出现在任何规则里（删除规则、字段改写等）。
+        for (RecipeEdit edit : RecipeEditRules.edits()) {
+            if (edit instanceof RecipeEdit.DeleteByRecipeId delete) {
+                assertFalse(delete.recipeIds().contains(OLD_BUNDLED_CLUTCH_RECIPE),
+                        "规则「" + delete.label() + "」还在引用已移除的随包配方 " + OLD_BUNDLED_CLUTCH_RECIPE);
+            }
+        }
     }
+
+    // —— 2026-12-20 批次 1220（R1-E-2 / R1-E-3）：傀儡钢板条箱断源 / 弹簧铁棒 ——
+
+    private static final ResourceLocation GOLEM_STEEL_CRATE_RECIPE =
+            ResourceLocation.parse("eternal_starlight:golem_steel_crate");
+    private static final ResourceLocation SPRING_RECIPE = ResourceLocation.parse("simulated:spring");
+    private static final ResourceLocation IRON_ROD = ResourceLocation.parse("createaddition:iron_rod");
 
     /**
-     * 原配方必须被删掉，否则游戏里会同时存在两条产物相同的无序合成，
-     * 配方书与自动合成会按遍历序随机命中其中一条（材料要求时有时无）。
+     * 批次 1220（R1-E-2）：取消傀儡钢板条箱（{@code eternal_starlight:golem_steel_crate}）的合成配方。
+     *
+     * <p>全整合包（含嵌套 JAR）产出该物品的配方只有 eternalstarlight-0.9.0 的
+     * {@code data/eternal_starlight/recipe/golem_steel_crate.json}（crafting_shaped，
+     * pattern SGS/SCS/SGS），配方 id 即 {@code eternal_starlight:golem_steel_crate}。
+     * 需求只说「取消合成配方」，无 tune 说明 → 无条件硬删，不标防御性（mod 随包提供，未命中应 WARN）。</p>
      */
     @Test
-    void upstreamOverstressClutchRecipeIsRemovedSoOnlyOneRemains() {
-        RecipeEdit.DeleteByRecipeId rule = deleteRuleByLabel("过载离合器原配方（改由随包配方加重深银锭）");
-        assertNotNull(rule, "缺少删除 create_connected 原过载离合器配方的规则");
-        assertEquals(Set.of(ResourceLocation.parse("create_connected:crafting/kinetics/overstress_clutch")),
-                rule.recipeIds(), "只能删上游那一条配方，实际 " + rule.recipeIds());
-        assertTrue(rule.defensive(),
-                "该配方被 create_connected:feature_enabled 条件包住，feature 关闭时不加载，"
-                        + "未命中属预期，必须标防御性（否则日志刷假 WARN）");
-    }
-
-    /** 无序合成的材料计数（按 item 字段精确匹配）。 */
-    private static int countItem(JsonArray ingredients, String item) {
-        int found = 0;
-        for (JsonElement element : ingredients) {
-            if (!element.isJsonObject()) {
-                continue;
+    void golemSteelCrateCraftingRecipeIsDeletedById() {
+        RecipeEdit.DeleteByRecipeId rule = deleteRuleByLabel("傀儡钢板条箱合成配方");
+        assertNotNull(rule, "规则表中缺少「傀儡钢板条箱合成配方」删除规则");
+        assertEquals(Set.of(GOLEM_STEEL_CRATE_RECIPE), rule.recipeIds(),
+                "只按配方 ID 删 eternal_starlight:golem_steel_crate，实际 " + rule.recipeIds());
+        assertFalse(rule.defensive(), "永恒星光 0.9.0 随包提供该配方，非防御性规则（未命中必须 WARN）");
+        assertTrue(deliberatelyDeleted(RecipeEditRules.edits()).contains(GOLEM_STEEL_CRATE_RECIPE),
+                "删除规则必须挂在重载阶段规则集 edits() 里");
+        // 同一条配方不得再被字段/网格规则改写（删除 + 改写并存时改写规则永远空转）。
+        for (RecipeEdit edit : RecipeEditRules.edits()) {
+            if (edit instanceof RecipeEdit.FieldModify fields) {
+                assertFalse(fields.matchesId(GOLEM_STEEL_CRATE_RECIPE),
+                        "规则「" + fields.label() + "」还在改写被删除的傀儡钢板条箱配方");
             }
-            JsonElement value = element.getAsJsonObject().get("item");
-            if (value != null && item.equals(value.getAsString())) {
-                found++;
+            if (edit instanceof RecipeEdit.ModifyShapedGrid grid) {
+                assertFalse(grid.resultTargets().contains(GOLEM_STEEL_CRATE_RECIPE),
+                        "规则「" + grid.label() + "」还在改写被删除的傀儡钢板条箱配方");
             }
         }
-        return found;
+    }
+
+    /** simulated 1.3.0 嵌套 JAR 里 {@code data/simulated/recipe/spring.json} 的原始形状（字段与值逐字核对）。 */
+    private static final String SPRING_JSON = """
+            {
+              "type": "minecraft:crafting_shaped",
+              "category": "misc",
+              "pattern": ["S", "N", "S"],
+              "key": {
+                "S": {"item": "create:iron_sheet"},
+                "N": {"item": "minecraft:iron_nugget"}
+              },
+              "result": {"count": 2, "id": "simulated:spring"}
+            }
+            """;
+
+    /**
+     * 批次 1220（R1-E-3）：弹簧（{@code simulated:spring}）制作配方里的铁粒改铁棒。
+     *
+     * <p>只改 {@code key.N}：{@code minecraft:iron_nugget} → {@code createaddition:iron_rod}（铁棒），
+     * 并声明 {@code requiredItems} 注册表守卫（createaddition 是可选 mod）；pattern {@code S/N/S}、
+     * {@code key.S = create:iron_sheet} 与产物数量 2 全部原样。用生产 {@code RecipeJsonEditor.writePath}
+     * 把规则写进真实形状的 fixture，验证字段改写真的落在 N 位而不是别的符号上。</p>
+     */
+    @Test
+    void springRecipeReplacesIronNuggetWithIronRod() {
+        RecipeEdit.ModifyRecipeFields rule = fieldRuleById(SPRING_RECIPE);
+        assertNotNull(rule, "规则表中缺少 simulated:spring 的字段改写");
+        assertEquals("弹簧制作铁粒改铁棒", rule.label(), "规则名必须与需求一致");
+        assertEquals(Set.of(SPRING_RECIPE), rule.recipeIds(), "规则只能命中 simulated:spring 这一条配方");
+        assertEquals(Set.of("key.N"), rule.fieldEdits().keySet(),
+                "只改铁粒位 key.N，实际 " + rule.fieldEdits().keySet());
+        assertSingleItem(rule, "key.N", IRON_ROD);
+        assertEquals(Set.of(IRON_ROD), rule.requiredItems(),
+                "createaddition:iron_rod 是可选 mod 物品，必须声明为前置（缺 mod 时只跳过本规则）");
+
+        JsonObject before = json(SPRING_JSON).getAsJsonObject();
+        JsonObject after = applyFieldEdits(before, rule.fieldEdits());
+        assertEquals(before.getAsJsonArray("pattern"), after.getAsJsonArray("pattern"),
+                "pattern 必须保持 [\"S\", \"N\", \"S\"]");
+        assertEquals(List.of("S", "N", "S"),
+                List.of(after.getAsJsonArray("pattern").get(0).getAsString(),
+                        after.getAsJsonArray("pattern").get(1).getAsString(),
+                        after.getAsJsonArray("pattern").get(2).getAsString()));
+        assertEquals(List.of("create:iron_sheet", "createaddition:iron_rod", "create:iron_sheet"),
+                expandGrid(after), "S 仍是 create:iron_sheet，中间的 N 改成 createaddition:iron_rod");
+        assertEquals(before.getAsJsonObject("key").get("S"), after.getAsJsonObject("key").get("S"),
+                "key.S 未被改写");
+        assertEquals("create:iron_sheet", after.getAsJsonObject("key").getAsJsonObject("S").get("item").getAsString());
+        assertResultUnchanged(before, after);
+        assertEquals(2, after.getAsJsonObject("result").get("count").getAsInt(), "产物数量保持 2");
+        assertEquals("simulated:spring", after.getAsJsonObject("result").get("id").getAsString());
+
+        // 注册表守卫：createaddition:iron_rod 缺席时执行器只跳过本规则，不写 JSON。
+        List<RecipeEdit> edits = RecipeEditRules.edits();
+        assertEquals(rule, RecipeEditApplicator.matchingFieldModify(SPRING_RECIPE, edits, id -> true),
+                "铁棒在场时必须返回弹簧规则");
+        assertNull(RecipeEditApplicator.matchingFieldModify(SPRING_RECIPE, edits,
+                        id -> !id.equals(IRON_ROD)),
+                "缺 createaddition:iron_rod 时必须跳过弹簧规则、保留上游原配方");
+        assertNull(RecipeEditApplicator.matchingFieldModify(SPRING_RECIPE, edits, id -> false),
+                "物品注册表全空时同样只跳过，不得抛异常");
     }
 
     // —— 2026-11-11 EnderStorage 标准合成 ——

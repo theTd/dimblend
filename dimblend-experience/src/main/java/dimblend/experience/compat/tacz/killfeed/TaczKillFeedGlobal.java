@@ -5,6 +5,7 @@ import dimblend.experience.compat.sable.SableWorldPosition;
 import dimblend.experience.tuning.TuningSettings;
 import java.lang.reflect.Method;
 import java.util.function.Consumer;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
@@ -13,6 +14,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.LogicalSide;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.common.util.FakePlayer;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
@@ -96,9 +98,15 @@ public final class TaczKillFeedGlobal {
             Vec3 victimPos = SableWorldPosition.project(victimLevel, victim.position());
             int distance = Math.round((float) attackerPos.distanceTo(victimPos));
             boolean victimIsPlayer = victim instanceof Player;
+            // 哨戒机械臂的炮塔用假玩家名（Sentry_x_y_z / SentryC_n）作为攻击者，直接显示就是具体 id；
+            // 命中炮塔时攻击者槽位改发翻译键（由各客户端按自己语言渲染成“炮塔击杀”）。
+            Component attackerName = attacker.getDisplayName();
+            if (isSentryTurretAttacker(attacker)) {
+                attackerName = Component.translatable(KillFeedRules.TURRET_KILL_KEY);
+            }
             PacketDistributor.sendToAllPlayers(new KillFeedBroadcastPayload(
                     attacker.getUUID(),
-                    attacker.getDisplayName(),
+                    attackerName,
                     victim.getDisplayName(),
                     headshot,
                     gunId,
@@ -111,6 +119,17 @@ public final class TaczKillFeedGlobal {
                         t.toString());
             }
         }
+    }
+
+    /** 哨戒机械臂炮塔（方块炮塔或机械结构炮塔）的假玩家攻击者判定，口径见 {@link KillFeedRules}。 */
+    private static boolean isSentryTurretAttacker(LivingEntity attacker) {
+        String profileName = attacker instanceof Player player && player.getGameProfile() != null
+                ? player.getGameProfile().getName()
+                : null;
+        return KillFeedRules.isSentryTurretAttacker(
+                attacker.getClass().getName(),
+                attacker instanceof FakePlayer,
+                profileName);
     }
 
     private TaczKillFeedGlobal() {

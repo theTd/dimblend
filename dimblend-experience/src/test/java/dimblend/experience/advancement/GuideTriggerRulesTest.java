@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -119,7 +120,7 @@ class GuideTriggerRulesTest {
                     criteria.getAsJsonObject("impossible").get("trigger").getAsString());
             members += entry.getValue().size();
         }
-        assertEquals(24, members);
+        assertEquals(25, members);
     }
 
     @Test
@@ -130,7 +131,7 @@ class GuideTriggerRulesTest {
             assertTrue(Files.isRegularFile(DATA.resolve(card.tab()).resolve(slugOf(card.id()) + ".json")),
                     "missing json for " + card.id());
         }
-        assertEquals(164, seen.size());
+        assertEquals(180, seen.size());
         int regional = 0;
         int threats = 0;
         int survival = 0;
@@ -146,11 +147,12 @@ class GuideTriggerRulesTest {
                 default -> throw new AssertionError("unknown tab " + card.tab());
             }
         }
-        assertEquals(62, regional);
-        assertEquals(33, threats);
-        assertEquals(33, survival);
-        assertEquals(20, train);
-        assertEquals(16, power);
+        assertEquals(63, regional);
+        assertEquals(34, threats);
+        assertEquals(40, survival);
+        assertEquals(26, train);
+        assertEquals(17, power);
+        assertEquals(180, regional + threats + survival + train + power);
     }
 
     @Test
@@ -339,6 +341,290 @@ class GuideTriggerRulesTest {
                 "visibility walk is a non-recursive stack traversal from the root, depth unlimited");
     }
 
+    // ---- Excel (5) additions ---------------------------------------------------------
+
+    private record CardRow(String tab, String slug, String icon, String lane) {
+    }
+
+    @Test
+    void excel5NewServerGrantedCardsAreImpossibleWithRealIcons() throws IOException {
+        List<CardRow> rows = List.of(
+                new CardRow("survival", "hunting", "kaleidoscope_cookery:iron_kitchen_knife", null),
+                new CardRow("survival", "fishing", "minecraft:fishing_rod", null),
+                new CardRow("survival", "travel_limit", "minecraft:compass", null),
+                new CardRow("survival", "firearm", "tacz:modern_kinetic_gun", null),
+                new CardRow("survival", "lightsaber", "create_sabers:brass_saber", null),
+                new CardRow("regions", "starlight_crate", "eternal_starlight:golem_steel_crate", "starlight"),
+                new CardRow("train", "camo_slab", "dimblend_blocks:creative_clean_copycat_slab", null),
+                new CardRow("train", "train_searchlight", "dndecor:industrial_frontlight", null),
+                new CardRow("train", "blaze_copilot", "create:blaze_burner", null),
+                new CardRow("train", "always_loaded", "minecraft:nether_star", null),
+                new CardRow("power", "player", "create:brass_hand", null),
+                new CardRow("threats", "mineral_barren", "minecraft:raw_copper", "surface"),
+                new CardRow("threats", "nether_lava_unpredictable", "minecraft:lava_bucket", "nether"));
+        for (CardRow row : rows) {
+            GuideAdvancementData.Card c = card(row.tab(), row.slug());
+            assertEquals(row.icon(), c.icon(), row.slug() + " catalog icon");
+            assertEquals(row.lane(), c.lane(), row.slug() + " lane");
+            JsonObject json = read(row.tab(), row.slug());
+            assertEquals(row.icon(), json.getAsJsonObject("display").getAsJsonObject("icon")
+                    .get("id").getAsString(), row.slug() + " json icon");
+            JsonObject criteria = json.getAsJsonObject("criteria");
+            assertEquals(Set.of("impossible"), criteria.keySet(), row.slug() + " is server granted");
+            assertEquals("minecraft:impossible",
+                    criteria.getAsJsonObject("impossible").get("trigger").getAsString());
+            var requirements = json.getAsJsonArray("requirements");
+            assertEquals(1, requirements.size(), row.slug() + " requirements");
+            assertEquals("impossible", requirements.get(0).getAsJsonArray().get(0).getAsString());
+        }
+    }
+
+    @Test
+    void excel5NewItemCardsUseVanillaInventoryChangedCriteria() throws IOException {
+        assertInventoryCriterion("survival", "melee", "#minecraft:swords");
+        JsonElement bow = inventoryItems("survival", "bow_and_crossbow");
+        assertTrue(bow.isJsonArray(), "bow_and_crossbow lists both items in one HolderSet");
+        List<String> bowIds = new ArrayList<>();
+        bow.getAsJsonArray().forEach(e -> bowIds.add(e.getAsString()));
+        assertEquals(List.of("minecraft:bow", "minecraft:crossbow"), bowIds);
+        assertInventoryCriterion("train", "push_logistics", "dimblend_blocks:dump_funnel");
+        assertInventoryCriterion("train", "advanced_push_logistics", "dimblend_blocks:dump_gauge");
+
+        // One ItemPredicate whose HolderSet carries the OR (tags / lists), never several predicates.
+        for (String[] c : List.of(new String[]{"survival", "melee"}, new String[]{"survival", "bow_and_crossbow"},
+                new String[]{"train", "push_logistics"}, new String[]{"train", "advanced_push_logistics"})) {
+            JsonObject has = read(c[0], c[1]).getAsJsonObject("criteria").getAsJsonObject("has_item");
+            assertNotNull(has, c[1]);
+            var items = has.getAsJsonObject("conditions").getAsJsonArray("items");
+            assertEquals(1, items.size(), "single OR predicate: " + c[1]);
+            assertNotNull(items.get(0).getAsJsonObject().get("items"), c[1] + " items field");
+            var requirements = read(c[0], c[1]).getAsJsonArray("requirements");
+            assertEquals(1, requirements.size(), c[1]);
+            assertEquals("has_item", requirements.get(0).getAsJsonArray().get(0).getAsString(), c[1]);
+        }
+        assertEquals("minecraft:iron_sword", card("survival", "melee").icon());
+        assertEquals("minecraft:crossbow", card("survival", "bow_and_crossbow").icon());
+        assertEquals("dimblend_blocks:dump_funnel", card("train", "push_logistics").icon());
+        assertEquals("dimblend_blocks:dump_gauge", card("train", "advanced_push_logistics").icon());
+        assertNull(card("survival", "melee").lane());
+        assertNull(card("survival", "bow_and_crossbow").lane());
+        assertNull(card("train", "push_logistics").lane());
+        assertNull(card("train", "advanced_push_logistics").lane());
+    }
+
+    @Test
+    void excel5LocationRulesMatchExcelBoundaries() {
+        // 生存「远行限制」：走到 z ±256 以外（DepthCurse.BOUNDARY），只在旋转维度 lane != null 时评估。
+        assertFalse(GuideTriggerRules.travelLimitReached(-255));
+        assertFalse(GuideTriggerRules.travelLimitReached(255));
+        assertTrue(GuideTriggerRules.travelLimitReached(-256));
+        assertTrue(GuideTriggerRules.travelLimitReached(256));
+        assertTrue(GuideTriggerRules.travelLimitReached(1_500_000));
+        assertEquals(256, GuideTriggerRules.TRAVEL_LIMIT_Z);
+
+        // 列车「始终加载」：到达 Z ±320（Sable 子世界跟踪范围边缘）。
+        assertFalse(GuideTriggerRules.alwaysLoadedReached(-319));
+        assertFalse(GuideTriggerRules.alwaysLoadedReached(319));
+        assertTrue(GuideTriggerRules.alwaysLoadedReached(-320));
+        assertTrue(GuideTriggerRules.alwaysLoadedReached(320));
+        assertEquals(320, GuideTriggerRules.ALWAYS_LOADED_Z);
+
+        // 威胁「矿物贫瘠」：累计 64 块铜矿石，类型不限。
+        for (String id : List.of("minecraft:copper_ore", "minecraft:deepslate_copper_ore",
+                "create:zinc_ore_copper_ore", "mod:copper_ore")) {
+            assertTrue(GuideTriggerRules.isCopperOre(id), id);
+        }
+        assertFalse(GuideTriggerRules.isCopperOre("minecraft:raw_copper_block"));
+        assertFalse(GuideTriggerRules.isCopperOre("minecraft:copper_block"));
+        assertFalse(GuideTriggerRules.isCopperOre("minecraft:iron_ore"));
+        assertFalse(GuideTriggerRules.isCopperOre(""));
+        assertFalse(GuideTriggerRules.isCopperOre(null));
+        assertFalse(GuideTriggerRules.copperOreTargetReached(0));
+        assertFalse(GuideTriggerRules.copperOreTargetReached(63));
+        assertTrue(GuideTriggerRules.copperOreTargetReached(64));
+        assertTrue(GuideTriggerRules.copperOreTargetReached(65));
+        assertEquals(64, GuideTriggerRules.COPPER_ORE_TARGET);
+    }
+
+    @Test
+    void excel5ItemRulesCoverLightsaberCamoSlabAndFrontlight() {
+        // 光剑：create_sabers 命名空间的 *_saber
+        assertTrue(GuideTriggerRules.isLightsaberId("create_sabers:brass_saber"));
+        assertTrue(GuideTriggerRules.isLightsaberId("create_sabers:golden_saber"));
+        assertFalse(GuideTriggerRules.isLightsaberId("create_sabers:brass_saber_model"));
+        assertFalse(GuideTriggerRules.isLightsaberId("create_sabers:saber_blade"));
+        assertFalse(GuideTriggerRules.isLightsaberId("create_sabers:sabers"));
+        assertFalse(GuideTriggerRules.isLightsaberId("minecraft:iron_sword"));
+        assertFalse(GuideTriggerRules.isLightsaberId("other:brass_saber"));
+        assertFalse(GuideTriggerRules.isLightsaberId("create_sabers:"));
+        assertFalse(GuideTriggerRules.isLightsaberId(""));
+        assertFalse(GuideTriggerRules.isLightsaberId(null));
+
+        // 伪装台阶：两种创造模式伪装台阶（原版 + 洁净变体）
+        assertTrue(GuideTriggerRules.isCamoSlab("dimblend_blocks:creative_copycat_slab"));
+        assertTrue(GuideTriggerRules.isCamoSlab("dimblend_blocks:creative_clean_copycat_slab"));
+        assertFalse(GuideTriggerRules.isCamoSlab("create:copycat_step"));
+        assertFalse(GuideTriggerRules.isCamoSlab("dimblend_blocks:creative_shaft"));
+        assertFalse(GuideTriggerRules.isCamoSlab(null));
+
+        // 前照灯：dndecor 的 *_frontlight（工业、黄铜、锌、安山岩……）
+        assertTrue(GuideTriggerRules.isFrontlightId("dndecor:industrial_frontlight"));
+        assertTrue(GuideTriggerRules.isFrontlightId("dndecor:andesite_frontlight"));
+        assertTrue(GuideTriggerRules.isFrontlightId("dndecor:zinc_frontlight"));
+        assertFalse(GuideTriggerRules.isFrontlightId("dndecor:industrial_frontlight_bracket"));
+        assertFalse(GuideTriggerRules.isFrontlightId("create:industrial_frontlight"));
+        assertFalse(GuideTriggerRules.isFrontlightId("dndecor:frontlight"));
+        assertFalse(GuideTriggerRules.isFrontlightId(null));
+    }
+
+    @Test
+    void punchCapWindowOnlyMatchesTheClampedOneMetrePerSecondSpeed() {
+        assertEquals(1.0D, GuideTriggerRules.PUNCH_CAP_SPEED);
+        assertTrue(GuideTriggerRules.punchReachesSpeedCap(1.0D));
+        assertTrue(GuideTriggerRules.punchReachesSpeedCap(0.96D));
+        assertTrue(GuideTriggerRules.punchReachesSpeedCap(1.04D));
+        assertFalse(GuideTriggerRules.punchReachesSpeedCap(0.94D));
+        assertFalse(GuideTriggerRules.punchReachesSpeedCap(1.06D));
+        assertFalse(GuideTriggerRules.punchReachesSpeedCap(0.0D), "an unpunched / unmoved sub-level");
+        assertFalse(GuideTriggerRules.punchReachesSpeedCap(3.0D), "an already rolling train");
+        assertFalse(GuideTriggerRules.punchReachesSpeedCap(30.0D));
+        assertFalse(GuideTriggerRules.punchReachesSpeedCap(Double.NaN));
+        assertFalse(GuideTriggerRules.punchReachesSpeedCap(Double.POSITIVE_INFINITY));
+        assertFalse(GuideTriggerRules.punchReachesSpeedCap(Double.NEGATIVE_INFINITY));
+    }
+
+    @Test
+    void huntingPreyPureRuleRequiresNeutralNonMonsterEdibleDrops() {
+        assertTrue(GuideTriggerRules.huntingPrey(false, false, true), "cow / pig / sheep / chicken");
+        assertFalse(GuideTriggerRules.huntingPrey(true, false, true), "zombie / skeleton / creeper");
+        assertFalse(GuideTriggerRules.huntingPrey(false, true, true), "MONSTER category");
+        assertFalse(GuideTriggerRules.huntingPrey(false, false, false), "horse: nothing edible drops");
+        assertFalse(GuideTriggerRules.huntingPrey(true, true, false));
+    }
+
+    @Test
+    void bogeyPageGuardOnlyGrantsWhenTheMenuReallyOpens() {
+        // 潜行 + 手持物品且两手都不 sneak-bypass：原版 flag1 跳过整段 useBlock，页面打不开。
+        assertFalse(GuideTriggerRules.bogeyUseBlockAllowed(true, true, false, true), "sneak + dirt");
+        assertFalse(GuideTriggerRules.bogeyUseBlockAllowed(true, true, true, false));
+        assertTrue(GuideTriggerRules.bogeyUseBlockAllowed(false, true, false, true), "plain right click with dirt");
+        assertTrue(GuideTriggerRules.bogeyUseBlockAllowed(false, false, true, true), "empty hands");
+        assertTrue(GuideTriggerRules.bogeyUseBlockAllowed(true, false, true, true), "sneak + empty hands");
+        assertTrue(GuideTriggerRules.bogeyUseBlockAllowed(true, true, true, true), "both hands sneak-bypass");
+
+        assertTrue(GuideTriggerRules.bogeyToolSkipsPage("create:wrench", false));
+        assertTrue(GuideTriggerRules.bogeyToolSkipsPage("simurail:steering_connector", false));
+        assertTrue(GuideTriggerRules.bogeyToolSkipsPage("create:copper_wire_spool", true), "any wire spool item");
+        assertFalse(GuideTriggerRules.bogeyToolSkipsPage("minecraft:dirt", false));
+        assertFalse(GuideTriggerRules.bogeyToolSkipsPage("", false));
+        assertFalse(GuideTriggerRules.bogeyToolSkipsPage(null, false));
+
+        assertTrue(GuideTriggerRules.bogeyShaftItemSkipsPage(true, true));
+        assertFalse(GuideTriggerRules.bogeyShaftItemSkipsPage(true, false));
+        assertFalse(GuideTriggerRules.bogeyShaftItemSkipsPage(false, true));
+    }
+
+    @Test
+    void excel5HandlerHooksAreWired() throws IOException {
+        String handler = readSource("src/main/java/dimblend/experience/advancement/guide/GuideTriggerHandler.java");
+        for (String hook : List.of("GuideTriggerHandler::onLivingDeath", "GuideTriggerHandler::onItemFished",
+                "GuideTriggerHandler::onLeftClickBlock")) {
+            assertTrue(handler.contains("NeoForge.EVENT_BUS.addListener(" + hook + ");"), "missing listener " + hook);
+        }
+        // survival
+        assertTrue(handler.contains("GuideTriggerRules.isLightsaberId(id)"));
+        assertTrue(handler.contains("UnderwaterGunHands.isGunItem(stack)"));
+        assertTrue(handler.contains("GuideTriggerRules.travelLimitReached(pos.getZ())"));
+        assertTrue(handler.contains("GuideTriggerRules.alwaysLoadedReached(pos.getZ())"));
+        assertTrue(handler.contains("GuideTriggerRules.huntingPrey(isEnemy, monster, dropsEdible(mob, level, player))"));
+        assertTrue(handler.contains("LootContextParamSets.ENTITY"));
+        assertTrue(handler.contains("LootContextParams.DAMAGE_SOURCE"));
+        assertTrue(handler.contains("DataComponents.FOOD"));
+        assertTrue(handler.contains("drop.is(ItemTags.FISHES)"));
+        assertTrue(handler.contains("event.getDrops()"));
+        // regions / threats
+        assertTrue(handler.contains("\"eternal_starlight:golem_steel_crate\""));
+        assertTrue(handler.contains("!path.endsWith(\"_crate\")"), "the crate must not also light golem_steel");
+        assertTrue(handler.contains("\"voidscape:machine_core\""));
+        assertFalse(handler.contains("voidscape:voidic_crystal"), "void core icon moved to machine_core");
+        assertFalse(handler.contains("starlight_lava_factory"), "deleted card must not be granted");
+        assertFalse(handler.contains("oxidized_golem_steel_nugget"), "old lava factory trigger removed");
+        assertTrue(handler.contains("GuideTriggerRules.isCopperOre(id)"));
+        assertTrue(handler.contains("GuideUnreadAttachments.COPPER_MINED"));
+        assertTrue(handler.contains("GuideTriggerRules.copperOreTargetReached(mined)"));
+        assertTrue(handler.contains("grantLane(player, lane, \"threats\", \"nether_lava_unpredictable\")"));
+        // train
+        assertTrue(handler.contains("GuideTriggerRules.isCamoSlab(id) && GuideTriggerRules.WRENCH_ID.equals(heldId)"));
+        assertTrue(handler.contains("GuideTriggerRules.isFrontlightId(id) && GuideTriggerRules.AMETHYST_SHARD_ID.equals(heldId)"));
+        assertTrue(handler.contains("FrontlightSpotlight.ENABLED"));
+        assertTrue(handler.contains("ObserverBlazeSwap.canEnter(level, pos, player, held)"));
+        assertTrue(handler.contains("ModList.get().isLoaded(\"sable\")"));
+        // power
+        assertTrue(handler.contains("PlayerInteractEvent.LeftClickBlock.Action.START"));
+        assertTrue(handler.contains("SableCompat.punchAtMaxSpeed(level, event.getPos())"));
+        assertTrue(handler.contains("GuideTriggerRules.punchReachesSpeedCap(velocity.length())"));
+        assertTrue(handler.contains("collectForceLoadedSubLevels().contains(sub)"));
+
+        // The bogey page card must go through the empty-hand / tool guard instead of a bare id match.
+        assertTrue(handler.contains("if (id.equals(GuideTriggerRules.PHYSICS_BOGEY_ID)"));
+        assertTrue(handler.contains("bogeyOpensPage(level, pos, state, player, held, heldId, event.getFace())"));
+        assertTrue(handler.contains("held.is(WIRE_SPOOL_TAG)"));
+        assertTrue(handler.contains("ResourceLocation.fromNamespaceAndPath(\"electroenergetics\", \"wire_spools\")"));
+        assertTrue(handler.contains("GuideTriggerRules.bogeyToolSkipsPage(heldId, wireSpool)"));
+        assertTrue(handler.contains("GuideTriggerRules.bogeyShaftItemSkipsPage(kineticItem, shafts)"));
+        assertTrue(handler.contains("rotate.hasShaftTowards(level, pos, state, face)"));
+        assertTrue(handler.contains("GuideTriggerRules.bogeyUseBlockAllowed(player.isSecondaryUseActive(), anyHandFilled,"));
+        assertTrue(handler.contains("doesSneakBypassUse(level, pos, player)"));
+        assertEquals(1, countOccurrences(handler, "grant(player, \"train\", \"throttle_adjust\")"),
+                "throttle_adjust has exactly one grant site (the guarded bogey page)");
+        assertFalse(handler.contains("if (id.equals(\"simurail:physics_bogey\"))"),
+                "the old unguarded any-hand bogey grant is gone");
+    }
+
+    @Test
+    void excel5DescriptionsMatchImplementation() throws IOException {
+        JsonObject zhCn = readLang("zh_cn");
+        JsonObject zhTw = readLang("zh_tw");
+        JsonObject enUs = readLang("en_us");
+        String camo = "advancement.dimblend_experience.guide.train.camo_slab.desc";
+        assertEquals("空手右击未贴材质的台阶使其隐形 扳手右击恢复可见或撕掉材质", zhCn.get(camo).getAsString());
+        assertEquals("空手右擊未貼材質的半磚使其隱形 扳手右擊恢復可見或撕掉材質", zhTw.get(camo).getAsString());
+        assertFalse(zhCn.get(camo).getAsString().contains("拆除"), "wrench does not dismantle the slab");
+        assertTrue(enUs.get(camo).getAsString().contains("wrench"));
+
+        String brakeTitle = "advancement.dimblend_experience.guide.threats.end_ender_brake.title";
+        String brakeDesc = "advancement.dimblend_experience.guide.threats.end_ender_brake.desc";
+        assertEquals("龙息（过载动力系统）", zhCn.get(brakeTitle).getAsString());
+        String desc = zhCn.get(brakeDesc).getAsString();
+        assertTrue(desc.contains("末影龙"), "granted when the dragon breathes");
+        assertTrue(desc.contains("全员获得"));
+        assertTrue(desc.contains("强制刹停"), "train brakes at full strength");
+        assertTrue(desc.contains("过载"), "powertrain is overloaded");
+        assertTrue(desc.contains("红石信号"), "cleared by a redstone signal change");
+        assertFalse(desc.contains("断开车架动力轴"), "old Excel advice replaced by the real implementation");
+        assertTrue(enUs.get(brakeDesc).getAsString().contains("overloaded"));
+
+        // Excel (5) wording changes
+        assertEquals("来一杯 区域特调", zhCn.get("advancement.dimblend_experience.guide.survival.regional_cocktail.title").getAsString());
+        assertEquals("带上 保险箱图腾", zhCn.get("advancement.dimblend_experience.guide.survival.safe_totem.title").getAsString());
+        assertEquals("虚空核心", zhCn.get("advancement.dimblend_experience.guide.regions.void_crystallizer.title").getAsString());
+        assertEquals("死亡", zhCn.get("advancement.dimblend_experience.guide.train.return_train.title").getAsString());
+        assertEquals("折跃返回列车", zhCn.get("advancement.dimblend_experience.guide.train.safe_return_train.title").getAsString());
+        assertEquals("先过滤 才能拿去用", zhCn.get("advancement.dimblend_experience.guide.survival.pipe_filter.desc").getAsString());
+        assertEquals("电力物品双储蓄", zhCn.get("advancement.dimblend_experience.guide.regions.end_shulker_shell.desc").getAsString());
+        assertEquals("显示器现可直接读取库存 并提供更多显示选择",
+                zhCn.get("advancement.dimblend_experience.guide.train.storage_capacity_check.desc").getAsString());
+        assertEquals("可靠的列车间物流 原理嘛 不重要",
+                zhCn.get("advancement.dimblend_experience.guide.train.train_ender_chest.desc").getAsString());
+        assertEquals("当心 岩浆会破坏列车",
+                zhCn.get("advancement.dimblend_experience.guide.threats.underground_lava_flow.desc").getAsString());
+        assertEquals("会有大量流经轨道的岩浆 慢行",
+                zhCn.get("advancement.dimblend_experience.guide.threats.nether_lava_flow.desc").getAsString());
+        // Excel (5) removed card's lang keys are gone
+        assertFalse(zhCn.has("advancement.dimblend_experience.guide.threats.starlight_lava_factory.title"));
+        assertFalse(zhCn.has("advancement.dimblend_experience.guide.threats.starlight_lava_factory.desc"));
+    }
+
     private static int countOccurrences(String text, String needle) {
         int count = 0;
         int from = 0;
@@ -365,6 +651,15 @@ class GuideTriggerRulesTest {
         assertEquals("minecraft:inventory_changed", has.get("trigger").getAsString());
         assertEquals(itemId, has.getAsJsonObject("conditions").getAsJsonArray("items")
                 .get(0).getAsJsonObject().get("items").getAsString());
+    }
+
+    private static JsonElement inventoryItems(String tab, String slug) throws IOException {
+        JsonObject criteria = read(tab, slug).getAsJsonObject("criteria");
+        JsonObject has = criteria.getAsJsonObject("has_item");
+        assertNotNull(has, slug + " must have has_item criterion");
+        assertEquals("minecraft:inventory_changed", has.get("trigger").getAsString());
+        return has.getAsJsonObject("conditions").getAsJsonArray("items")
+                .get(0).getAsJsonObject().get("items");
     }
 
     private static void assertAllCriteriaRequired(JsonObject json, Set<String> keys) {

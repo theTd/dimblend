@@ -90,7 +90,7 @@
 > 重新计满，不会刚挂上就被误刹。末影龙龙息幕墙的末影刹车（`latchConsist`）不受宽限影响。
 > 面板快照协议 "36"→"37"（新项只追加在末尾，ordinal 顺序不可插入）。②新增开关
 > `shearPinRecipes`（默认关）：开启后保留剪切销 `create:cutting/shaft` 与过应力离合器
-> `dimblend_craft:overstress_clutch_from_deepsilver` 两条配方，关闭则两条都移除（两个物品没有
+> `create_connected:crafting/kinetics/overstress_clutch` 两条配方，关闭则两条都移除（两个物品没有
 > 其它获取途径）。`dimblend_craft` 无编译依赖，经反射读 `TuningSettings.isShearPinRecipesEnabled()`
 > 决定是否重载；配方表只在数据包重载时重建，故该开关 **修改后需 /reload 生效**，面板不做
 > 运行时热切换或配方包广播（用户拍板的 Option 3）。
@@ -1156,7 +1156,7 @@
 | itemDrainPipeRefill | N3（分液池管道补水：放开 forbidInsertion + 追加 UP 面流体接口，关闭恢复原版） | true |
 | itemDrainNetherEvaporation | N6（下界群系分液池蒸干存水，只蒸水；Sable 载具按世界位置判群系） | true |
 | itemDrainNetherEvaporationMbPerSecond | N6 配套（mB/秒，0–1500，默认 50；每 10 tick 结算，余数跨拍累加） | 50 |
-| shearPinRecipes | Item 28 + 1207 Item 14（剪切销/过应力离合器/动力桥接器配方开关，默认关；由 dimblend_craft 反射读 `TuningSettings.isShearPinRecipesEnabled()`，**修改后需 /reload 生效**） | false |
+| shearPinRecipes | Item 28 + 1207 Item 14（剪切销 `create:cutting/shaft` / 过应力离合器 `create_connected:crafting/kinetics/overstress_clutch` / 动力桥接器 `create_connected:crafting/kinetics/kinetic_bridge` 配方开关，默认关；由 dimblend_craft 反射读 `TuningSettings.isShearPinRecipesEnabled()`，**修改后需 /reload 生效**） | false |
 | observerBlazeRadius | G12（观察者烈焰人标记岩浆探测半径，16–64 格，默认 32；/dbx 面板可调，需 sableHeadlight 与 sableHeadlightLavaHighlight 同开） | 32 |
 | rotatingDimensionId | A1–A6 作用域维度 id | "dimblend:rotating" |
 

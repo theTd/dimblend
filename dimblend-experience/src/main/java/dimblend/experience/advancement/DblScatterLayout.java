@@ -14,8 +14,8 @@ import net.minecraft.resources.ResourceLocation;
  * DBL 成就树的散点格子布局（纯几何，无任何客户端类依赖，单测可直接跑）。
  *
  * <p>每个格子是一个成就单位 = 28×27 px，因此只要 {@code (gx, gy)} 互不相同，图标就绝不会重叠。
- * 两个环带互不相交（内环 1.0–3.1、外环 4.0–7.2），既保证层次感，也天然保证
- * 跨环不重叠；外环向中心收拢，让整团成就更紧凑地聚在 {@code (0,0)} 周围。</p>
+ * 19 个子项不再分环，全部散在同一条环带上（半径 1.4–6.2，不占 {@code (0,0)}），中心留给 root；
+ * 环带向中心收拢，让整团成就紧凑地聚在 {@code (0,0)} 周围。</p>
  *
  * <p>{@link #computeLayout(Collection, long)} 对同一组 id 与同一个 seed 完全确定：
  * 先按 id 字符串排序，再用 {@link Random} 打乱候选格，最后贪心取互相间隔足够远的格子，
@@ -25,17 +25,49 @@ public final class DblScatterLayout {
     public record GridPos(int x, int y) {
     }
 
-    public static final double INNER_MIN_RADIUS = 1.0D;
-    public static final double INNER_MAX_RADIUS = 3.1D;
-    public static final double OUTER_MIN_RADIUS = 4.0D;
-    public static final double OUTER_MAX_RADIUS = 7.2D;
+    public static final double MIN_RADIUS = 1.4D;
+    public static final double MAX_RADIUS = 6.2D;
+    public static final double MIN_SPACING = 2.1D;
+
+    /** 单个成就瓦片的像素尺寸（与 {@code AdvancementWidget} 的 x*28 / y*27 落点一致）。 */
+    public static final int TILE_WIDTH = 28;
+    public static final int TILE_HEIGHT = 27;
+    /** 原版 {@code AdvancementTab} 内容视口 234×113。 */
+    public static final int VIEW_WIDTH = 234;
+    public static final int VIEW_HEIGHT = 113;
+    /** 首次打开时把格子原点 (0,0) 放到视口中心所需的 scrollX / scrollY。 */
+    public static final double CENTER_SCROLL_X = VIEW_WIDTH / 2.0D;
+    public static final double CENTER_SCROLL_Y = VIEW_HEIGHT / 2.0D;
 
     private static final double RADIUS_EPSILON = 1.0E-9D;
-    private static final double INNER_MIN_SPACING = 2.0D;
-    private static final double OUTER_MIN_SPACING = 2.4D;
 
-    private static final List<GridPos> INNER_CELLS = ringCells(INNER_MIN_RADIUS, INNER_MAX_RADIUS);
-    private static final List<GridPos> OUTER_CELLS = ringCells(OUTER_MIN_RADIUS, OUTER_MAX_RADIUS);
+    private static final List<GridPos> CELLS = ringCells(MIN_RADIUS, MAX_RADIUS);
+
+    /**
+     * 整条环带的固定像素外接框（世界坐标，原点 = 格子 (0,0) 的瓦片左上角）：
+     * 全部候选格瓦片的并集，不随当前已解锁子项的多少变化，供客户端滚动钳制使用。
+     */
+    public static final int CONTENT_MIN_X;
+    public static final int CONTENT_MAX_X;
+    public static final int CONTENT_MIN_Y;
+    public static final int CONTENT_MAX_Y;
+
+    static {
+        int minX = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE;
+        int minY = Integer.MAX_VALUE;
+        int maxY = Integer.MIN_VALUE;
+        for (GridPos cell : CELLS) {
+            minX = Math.min(minX, cell.x());
+            maxX = Math.max(maxX, cell.x());
+            minY = Math.min(minY, cell.y());
+            maxY = Math.max(maxY, cell.y());
+        }
+        CONTENT_MIN_X = minX * TILE_WIDTH;
+        CONTENT_MAX_X = maxX * TILE_WIDTH + TILE_WIDTH;
+        CONTENT_MIN_Y = minY * TILE_HEIGHT;
+        CONTENT_MAX_Y = maxY * TILE_HEIGHT + TILE_HEIGHT;
+    }
 
     private DblScatterLayout() {
     }
@@ -43,65 +75,53 @@ public final class DblScatterLayout {
     public static Map<ResourceLocation, GridPos> computeLayout(Collection<ResourceLocation> childIds, long seed) {
         List<ResourceLocation> sorted = new ArrayList<>(childIds);
         sorted.sort(Comparator.comparing(ResourceLocation::toString));
+        if (sorted.isEmpty()) {
+            return Collections.emptyMap();
+        }
 
         Random random = new Random(seed);
+        List<GridPos> candidates = new ArrayList<>(CELLS);
+        Collections.shuffle(candidates, random);
+        List<GridPos> picked = pickSpread(candidates, sorted.size(), MIN_SPACING);
         Map<ResourceLocation, GridPos> layout = new LinkedHashMap<>(sorted.size() * 2);
-        for (DblAdvancements.Tier tier : DblAdvancements.Tier.values()) {
-            List<ResourceLocation> tierIds = new ArrayList<>();
-            for (ResourceLocation id : sorted) {
-                if (DblAdvancements.tierOf(id) == tier) {
-                    tierIds.add(id);
-                }
-            }
-            if (tierIds.isEmpty()) {
-                continue;
-            }
-            List<GridPos> candidates = new ArrayList<>(cellsFor(tier));
-            Collections.shuffle(candidates, random);
-            List<GridPos> picked = pickSpread(candidates, tierIds.size(), spacingFor(tier));
-            for (int i = 0; i < tierIds.size(); i++) {
-                layout.put(tierIds.get(i), picked.get(i));
-            }
+        for (int i = 0; i < sorted.size(); i++) {
+            layout.put(sorted.get(i), picked.get(i));
         }
         return Collections.unmodifiableMap(layout);
     }
 
-    /** 该环带的全部候选格子，顺序固定（先按 y 再按 x），便于复现。 */
-    public static List<GridPos> cellsFor(DblAdvancements.Tier tier) {
-        return switch (tier) {
-            case INNER -> INNER_CELLS;
-            case OUTER -> OUTER_CELLS;
-        };
-    }
-
-    public static double minRadius(DblAdvancements.Tier tier) {
-        return switch (tier) {
-            case INNER -> INNER_MIN_RADIUS;
-            case OUTER -> OUTER_MIN_RADIUS;
-        };
-    }
-
-    public static double maxRadius(DblAdvancements.Tier tier) {
-        return switch (tier) {
-            case INNER -> INNER_MAX_RADIUS;
-            case OUTER -> OUTER_MAX_RADIUS;
-        };
+    /** 环带的全部候选格子，顺序固定（先按 y 再按 x），便于复现。 */
+    public static List<GridPos> cells() {
+        return CELLS;
     }
 
     public static double radius(GridPos pos) {
         return Math.sqrt((double) pos.x() * pos.x() + (double) pos.y() * pos.y());
     }
 
-    public static boolean inBand(DblAdvancements.Tier tier, GridPos pos) {
+    public static boolean inBand(GridPos pos) {
         double radius = radius(pos);
-        return radius >= minRadius(tier) - RADIUS_EPSILON && radius <= maxRadius(tier) + RADIUS_EPSILON;
+        return radius >= MIN_RADIUS - RADIUS_EPSILON && radius <= MAX_RADIUS + RADIUS_EPSILON;
     }
 
-    private static double spacingFor(DblAdvancements.Tier tier) {
-        return switch (tier) {
-            case INNER -> INNER_MIN_SPACING;
-            case OUTER -> OUTER_MIN_SPACING;
-        };
+    /** 固定外接框允许的最小 scrollX：拖动到最右端时外接框右缘正好贴住视口右缘。 */
+    public static double minScrollX() {
+        return VIEW_WIDTH - (double) CONTENT_MAX_X;
+    }
+
+    /** 固定外接框允许的最大 scrollX：拖动到最左端时外接框左缘正好贴住视口左缘。 */
+    public static double maxScrollX() {
+        return -(double) CONTENT_MIN_X;
+    }
+
+    /** 固定外接框允许的最小 scrollY：拖动到最下端时外接框下缘正好贴住视口下缘。 */
+    public static double minScrollY() {
+        return VIEW_HEIGHT - (double) CONTENT_MAX_Y;
+    }
+
+    /** 固定外接框允许的最大 scrollY：拖动到最上端时外接框上缘正好贴住视口上缘。 */
+    public static double maxScrollY() {
+        return -(double) CONTENT_MIN_Y;
     }
 
     private static List<GridPos> ringCells(double minRadius, double maxRadius) {

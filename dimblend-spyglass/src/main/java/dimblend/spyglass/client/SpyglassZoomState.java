@@ -3,22 +3,22 @@ package dimblend.spyglass.client;
 /**
  * Three-step scroll zoom for the spyglass, with the matching mouse-turn compensation.
  *
- * <p>Raising the spyglass always starts at level {@link #L0} ({@code 1.0F}): the field of view stays
- * the configured one — the spyglass gives no magnification until the player scrolls. Each forward
- * scroll steps one level up ({@code 0 -> 1 -> 2}, clamped at {@link #MAX_LEVEL}); each backward
- * scroll steps one level down (clamped at {@code 0}). The level resets to {@code 0} whenever the
- * player is no longer scoping and on logout, so the next raise starts unzoomed again.
+ * <p>Raising the spyglass always starts at level {@link #L0} ({@code 0.55F}, 50% zoom strength):
+ * the spyglass already magnifies by half the vanilla amount. Each forward scroll steps one level up
+ * ({@code 0 -> 1 -> 2}, clamped at {@link #MAX_LEVEL}); each backward scroll steps one level down
+ * (clamped at {@code 0}). The level resets to {@code 0} whenever the player is no longer scoping
+ * and on logout, so the next raise starts at 50% again.
  *
  * <ul>
  *   <li>{@link #LEVEL_MODIFIER}: the value returned in place of vanilla's {@code 0.1F} spyglass FOV
- *       modifier ({@code AbstractClientPlayer#getFieldOfViewModifier}). L1 {@code 0.55F} is the
- *       arithmetic midpoint between {@code 1.0} and {@code 0.1} and is almost exactly a 2x true
- *       angular zoom ({@code tan(35°)/tan(0.55 * 35°) = 2.005x}); L2 {@code 0.10F} is vanilla's
- *       native spyglass zoom.</li>
+ *       modifier ({@code AbstractClientPlayer#getFieldOfViewModifier}). The three levels are a
+ *       linear 50% / 75% / 100% of vanilla zoom strength: L0 {@code 0.55F} (50%), L1 {@code 0.325F}
+ *       (75%) and L2 {@code 0.10F} (100%, vanilla's native spyglass zoom).</li>
  *   <li>{@link #LEVEL_SENSITIVITY_FACTOR}: while scoping, vanilla multiplies mouse turning by
  *       {@code d3 = (0.6 s + 0.2)^3} instead of the normal {@code d4 = 8 d3}, i.e. 1/8 speed. The
- *       factor is the target turn speed relative to normal: L0 {@code 1.0} (feels exactly like not
- *       scoping), L1 {@code 0.5} (half speed), L2 {@code 0.125} (vanilla spyglass 1/8 speed).</li>
+ *       factor is the target turn speed relative to normal, smoothly halving per level: L0
+ *       {@code 0.5} (half speed), L1 {@code 0.25} (quarter speed), L2 {@code 0.125} (vanilla
+ *       spyglass 1/8 speed).</li>
  *   <li>{@link #compensatedMouseSensitivity}: feeds {@code CalculatePlayerTurnEvent} a raw
  *       sensitivity {@code s'} whose {@code d3'} equals {@code factor * d4}. Solved in double
  *       precision: with {@code d2 = 0.6 s + 0.2}, {@code d2Target = d2 * cbrt(8 * factor)},
@@ -28,14 +28,14 @@ package dimblend.spyglass.client;
  * <p>Pure state and math, no Minecraft classes: unit-tested directly. Client main thread only.
  */
 public final class SpyglassZoomState {
-    /** Highest zoom level (vanilla spyglass zoom). */
+    /** Highest zoom level (100% zoom strength, vanilla spyglass zoom). */
     public static final int MAX_LEVEL = 2;
 
-    /** FOV modifier per level, substituted for vanilla's {@code 0.1F} spyglass return. */
-    public static final float[] LEVEL_MODIFIER = {1.0F, 0.55F, 0.1F};
+    /** FOV modifier per level, substituted for vanilla's {@code 0.1F} spyglass return (50% / 75% / 100% zoom strength). */
+    public static final float[] LEVEL_MODIFIER = {0.55F, 0.325F, 0.10F};
 
-    /** Target turn speed per level relative to normal (unscoped) mouse speed. */
-    public static final double[] LEVEL_SENSITIVITY_FACTOR = {1.0D, 0.5D, 0.125D};
+    /** Target turn speed per level relative to normal (unscoped) mouse speed (0.5x / 0.25x / 0.125x). */
+    public static final double[] LEVEL_SENSITIVITY_FACTOR = {0.5D, 0.25D, 0.125D};
 
     private static int level;
 
@@ -49,7 +49,7 @@ public final class SpyglassZoomState {
         level = clamp(newLevel);
     }
 
-    /** Returns to the unzoomed default (level 0). */
+    /** Returns to the default zoom level (level 0, 50% zoom strength). */
     public static void reset() {
         level = 0;
     }

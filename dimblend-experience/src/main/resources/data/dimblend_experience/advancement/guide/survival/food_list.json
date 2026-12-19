@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/survival/plated_food",
+  "parent": "dimblend_experience:guide/survival/travel_limit",
   "display": {
     "icon": {
       "id": "solcarrot:food_book"

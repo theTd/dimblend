@@ -398,7 +398,6 @@ public final class AlloyFurnaceAutoService {
     /** 把同一座合金炉的自动模式状态发给所有正打开它菜单的玩家。 */
     public static void broadcastSync(ServerLevel level, AlloyFurnaceBlockEntity be) {
         AlloyFurnaceAutoAccess access = (AlloyFurnaceAutoAccess) (Object) be;
-        List<ItemStack> filters = Arrays.asList(access.dimblend$copyFilters());
         BlockPos pos = be.getBlockPos();
         for (ServerPlayer player : level.players()) {
             if (!(player.containerMenu instanceof AlloyFurnaceMenu menu)) {
@@ -406,10 +405,28 @@ public final class AlloyFurnaceAutoService {
             }
             AlloyFurnaceAutoAccess menuFurnace = ((AlloyFurnaceMenuAutoAccess) menu).dimblend$getAutoFurnace();
             if (menuFurnace == access) {
-                PacketDistributor.sendToPlayer(player, new AlloyFurnaceAutoSyncPayload(pos, menu.containerId,
-                        access.dimblend$isAutoMode(), filters));
+                PacketDistributor.sendToPlayer(player, syncPayload(access, pos, menu.containerId));
             }
         }
+    }
+
+    /**
+     * 方块实体 tick 检测到 {@code stopped} / 暂停燃料 / 自动模式变化后调用：状态变化即推给所有
+     * 正打开该界面的玩家，保证挂机等待进入/退出停机时 UI 蓝色燃料条与 BER 蓝焰实时切换。
+     */
+    public static void broadcastStateChange(Level level, AlloyFurnaceBlockEntity be) {
+        if (level instanceof ServerLevel serverLevel) {
+            broadcastSync(serverLevel, be);
+        }
+    }
+
+    private static AlloyFurnaceAutoSyncPayload syncPayload(AlloyFurnaceAutoAccess access, BlockPos pos,
+            int containerId) {
+        AlloyFurnaceAutoSyncPayload.FuelPause pause = new AlloyFurnaceAutoSyncPayload.FuelPause(
+                access.dimblend$isStopped(), access.dimblend$getPausedLitTicks(),
+                access.dimblend$getPausedTotalLitTicks());
+        return new AlloyFurnaceAutoSyncPayload(pos, containerId, access.dimblend$isAutoMode(), pause,
+                Arrays.asList(access.dimblend$copyFilters()));
     }
 
     public static void onContainerOpen(PlayerContainerEvent.Open event) {
@@ -424,8 +441,7 @@ public final class AlloyFurnaceAutoService {
             return;
         }
         AlloyFurnaceBlockEntity be = (AlloyFurnaceBlockEntity) (Object) furnace;
-        PacketDistributor.sendToPlayer(player, new AlloyFurnaceAutoSyncPayload(be.getBlockPos(), menu.containerId,
-                furnace.dimblend$isAutoMode(), Arrays.asList(furnace.dimblend$copyFilters())));
+        PacketDistributor.sendToPlayer(player, syncPayload(furnace, be.getBlockPos(), menu.containerId));
     }
 
     public static void handleFilterPacket(ServerPlayer player, AlloyFurnaceFilterPayload payload) {

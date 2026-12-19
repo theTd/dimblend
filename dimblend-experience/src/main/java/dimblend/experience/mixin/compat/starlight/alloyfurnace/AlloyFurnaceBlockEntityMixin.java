@@ -83,6 +83,19 @@ public abstract class AlloyFurnaceBlockEntityMixin implements AlloyFurnaceAutoAc
     @Unique
     private boolean dimblend$tickOldStopped;
 
+    // 批次 1220：跨 tick 记录暂停燃料快照，停机/暂停燃料变化时同步给客户端（BER 蓝焰 + UI 蓝色燃料条）。
+    @Unique
+    private int dimblend$tickOldPausedLit;
+
+    @Unique
+    private int dimblend$tickOldPausedTotal;
+
+    @Unique
+    private boolean dimblend$pauseStateChanged() {
+        return this.dimblend$auto.pausedLitTicks() != this.dimblend$tickOldPausedLit
+                || this.dimblend$auto.pausedTotalLitTicks() != this.dimblend$tickOldPausedTotal;
+    }
+
     @Unique
     private ItemStack[] dimblend$filterArray() {
         ItemStack[] filters = this.dimblend$filters;
@@ -164,6 +177,21 @@ public abstract class AlloyFurnaceBlockEntityMixin implements AlloyFurnaceAutoAc
     }
 
     @Override
+    public boolean dimblend$isStopped() {
+        return this.dimblend$auto.isStopped();
+    }
+
+    @Override
+    public int dimblend$getPausedLitTicks() {
+        return this.dimblend$auto.pausedLitTicks();
+    }
+
+    @Override
+    public int dimblend$getPausedTotalLitTicks() {
+        return this.dimblend$auto.pausedTotalLitTicks();
+    }
+
+    @Override
     public boolean dimblend$tryEnableAutoMode() {
         return this.dimblend$auto.tryEnableAutoMode();
     }
@@ -217,14 +245,21 @@ public abstract class AlloyFurnaceBlockEntityMixin implements AlloyFurnaceAutoAc
         AlloyFurnaceBlockEntityMixin self = (AlloyFurnaceBlockEntityMixin) (Object) entity;
         self.dimblend$tickOldLit = self.litTicks;
         self.dimblend$tickOldStopped = self.dimblend$auto.isStopped();
+        self.dimblend$tickOldPausedLit = self.dimblend$auto.pausedLitTicks();
+        self.dimblend$tickOldPausedTotal = self.dimblend$auto.pausedTotalLitTicks();
         self.dimblend$auto.onTickHead(self);
         // NB-3：tick HEAD 里恢复暂停燃料（0 → >0）或停机状态翻转时，补发方块更新与 setChanged，
         // 让客户端点燃贴图与区块脏状态保持一致（ES 原版只在自身检测到 lit 变化时同步）。
         boolean resumed = self.dimblend$tickOldLit <= 0 && self.litTicks > 0;
         boolean stoppedChanged = self.dimblend$auto.isStopped() != self.dimblend$tickOldStopped;
-        if (resumed || stoppedChanged) {
+        boolean pauseChanged = self.dimblend$pauseStateChanged();
+        if (resumed || stoppedChanged || pauseChanged) {
             level.sendBlockUpdated(pos, state, state, 3);
             entity.setChanged();
+        }
+        // 批次 1220：进入/退出停机或暂停燃料变化时，立即向打开界面的玩家重推同步包。
+        if (stoppedChanged || pauseChanged) {
+            AlloyFurnaceAutoService.broadcastStateChange(level, entity);
         }
     }
 
@@ -239,10 +274,16 @@ public abstract class AlloyFurnaceBlockEntityMixin implements AlloyFurnaceAutoAc
         self.dimblend$auto.onTickReturn(self);
         // NB-3：tick RETURN 里刚进入停机（或 lit 是否点燃的布尔态翻转）时补发方块更新与 setChanged。
         boolean becameStopped = !self.dimblend$tickOldStopped && self.dimblend$auto.isStopped();
+        boolean stoppedChanged = self.dimblend$auto.isStopped() != self.dimblend$tickOldStopped;
+        boolean pauseChanged = self.dimblend$pauseStateChanged();
         boolean litFlipped = (self.dimblend$tickOldLit > 0) != (self.litTicks > 0);
-        if (becameStopped || litFlipped) {
+        if (becameStopped || stoppedChanged || pauseChanged || litFlipped) {
             level.sendBlockUpdated(pos, state, state, 3);
             entity.setChanged();
+        }
+        // 批次 1220：进入停机 / 暂停燃料更新后立即重推同步包，界面与 BER 无需等下次开窗。
+        if (stoppedChanged || pauseChanged) {
+            AlloyFurnaceAutoService.broadcastStateChange(level, entity);
         }
     }
 

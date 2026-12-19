@@ -115,6 +115,11 @@ public class DimBlend {
         }
         // Batch 1212：SOL 满饥饿度食物策略（服务端算 + 位图同步 + 3 个使用入口 mixin）
         dimblend.experience.food.SolFoodPolicyNetwork.register();
+        // 批次 1220 R3-C：mcd_d_nether 装饰植物仅精准采集掉落（31 个植物 id，无精准采集一律清空掉落）
+        if (ModList.get().isLoaded("mcd_d_nether")) {
+            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
+                    dimblend.experience.compat.mcddnether.McdNetherSilkOnlyDrops::onBlockDrops);
+        }
         // Batch 1212：「我怎么到这儿的？」地表基岩成就（每 20 tick；Sable/核心模组都在内部守卫）
         dimblend.experience.advancement.DblSurfaceBedrockAdvancement.register();
         if (ModList.get().isLoaded("dimblend_blocks")) {
@@ -310,6 +315,11 @@ public class DimBlend {
         }
         if (ModList.get().isLoaded("create") && ModList.get().isLoaded("hardcore_nvg")) {
             event.enqueueWork(dimblend.experience.compat.create.NvgGogglesCompat::register);
+        }
+        // 批次 1220 R3-B：军刀台应力影响 64 SU/RPM（256 RPM = 16384 SU）。必须在注册表冻结后的
+        // setup 阶段按方块 id 取 create_sabers:saber_table 再登记进 Create 的 BlockStressValues.IMPACTS。
+        if (ModList.get().isLoaded("create_sabers") && ModList.get().isLoaded("create")) {
+            event.enqueueWork(dimblend.experience.compat.createsabers.SaberTableStressRegistration::register);
         }
     }
 

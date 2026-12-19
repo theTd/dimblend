@@ -54,7 +54,7 @@ public final class Batch1207RecipeGameTests {
                 "create_connected:kinetic_bridge")) {
             stack(item);
         }
-        for (String id : List.of("create:cutting/shaft", "dimblend_craft:overstress_clutch_from_deepsilver",
+        for (String id : List.of("create:cutting/shaft", "create_connected:crafting/kinetics/overstress_clutch",
                 "create_connected:crafting/kinetics/kinetic_bridge")) {
             helper.assertTrue(helper.getLevel().getRecipeManager().byKey(ResourceLocation.parse(id)).isEmpty(),
                     "default-off recipe gate must remove " + id);

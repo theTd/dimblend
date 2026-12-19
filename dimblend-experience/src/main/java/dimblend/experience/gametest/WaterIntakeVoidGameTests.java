@@ -157,7 +157,8 @@ public final class WaterIntakeVoidGameTests {
 
     /**
      * 开口管道必须被识别为合法端点：管内入压 256 且能看到流体从抽水机侧进入；
-     * 同时（YAT 在场）开口空气格必须保持干燥，并记录脏水管道拒绝位（不被布压绕过白名单）。
+     * 同时开口空气格必须保持干燥（批次 1220 / Q5：开口端排任何水一律当空创造储罐销毁，
+     * 不再记脏水拒绝，{@code blockedWaterFaces() == 0}）。
      */
     @GameTest(template = TEMPLATE, templateNamespace = NS, timeoutTicks = 140)
     public static void voidIntakePressurizesOpenEndedPipe(GameTestHelper helper) {
@@ -187,12 +188,12 @@ public final class WaterIntakeVoidGameTests {
                             "an open-ended pipe must show fluid entering from the intake");
                     BlockState openEndState = level.getBlockState(openEndPos);
                     helper.assertTrue(openEndState.is(Blocks.AIR),
-                            "YAT dirty-water routing must keep the open pipe end dry, got " + openEndState);
+                            "the open pipe end must stay dry (water is voided, no water block placed), got " + openEndState);
                     helper.assertTrue(pipe instanceof PipeWaterStatus,
                             "the fluid pipe behaviour must expose dirty-water status");
                     int blocked = ((PipeWaterStatus) pipe).dimblend$blockedWaterFaces();
-                    helper.assertTrue(blocked != 0,
-                            "the open pipe end must record a dirty-water rejection, mask=" + blocked);
+                    helper.assertTrue(blocked == 0,
+                            "the open pipe end must never record a dirty-water rejection, mask=" + blocked);
                 })
                 .thenExecute(helper::succeed);
     }

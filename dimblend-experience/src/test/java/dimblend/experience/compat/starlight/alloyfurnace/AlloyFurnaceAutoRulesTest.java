@@ -964,4 +964,35 @@ class AlloyFurnaceAutoRulesTest {
         assertEquals(40, state.pausedLitTicks());
         assertEquals(60, state.pausedTotalLitTicks());
     }
+
+    @Test
+    void coolingBlueFuelProgressKeepsPausedPercentageOnlyWhenAutoStoppedWithPausedFuel() {
+        assertEquals(0.0F, AlloyFurnaceAutoRules.coolingBlueFuelProgress(false, true, 40, 60), 1e-6F,
+                "manual mode never draws blue");
+        assertEquals(0.0F, AlloyFurnaceAutoRules.coolingBlueFuelProgress(true, false, 40, 60), 1e-6F,
+                "auto mode without stopped keeps the vanilla orange bar");
+        assertEquals(0.0F, AlloyFurnaceAutoRules.coolingBlueFuelProgress(true, true, 0, 0), 1e-6F,
+                "stopped without paused fuel has nothing to tint");
+        assertEquals(0.0F, AlloyFurnaceAutoRules.coolingBlueFuelProgress(true, true, 40, 0), 1e-6F,
+                "zero total must not divide by zero");
+        assertEquals(40.0F / 60.0F, AlloyFurnaceAutoRules.coolingBlueFuelProgress(true, true, 40, 60), 1e-6F,
+                "stopped keeps the pre-stop percentage");
+        assertEquals(1.0F, AlloyFurnaceAutoRules.coolingBlueFuelProgress(true, true, 70, 60), 1e-6F,
+                "ratio is clamped to 1");
+
+        // 状态机联动：进入停机后暂停槽里的燃料百分比直接驱动蓝条进度。
+        AlloyFurnaceAutoState state = enabledState();
+        FakeFurnace furnace = new FakeFurnace();
+        furnace.coolant = true;
+        furnace.recipeReady = true;
+        furnace.lit = 40;
+        furnace.totalLit = 60;
+        state.enterStopped(furnace);
+        assertTrue(state.isStopped());
+        assertEquals(40.0F / 60.0F, AlloyFurnaceAutoRules.coolingBlueFuelProgress(state.isAutoMode(),
+                state.isStopped(), state.pausedLitTicks(), state.pausedTotalLitTicks()), 1e-6F);
+        assertTrue(AlloyFurnaceAutoRules.coolingBlueFuelProgress(state.isAutoMode(), state.isStopped(),
+                state.pausedLitTicks(), state.pausedTotalLitTicks()) > 0.0F,
+                "auto + stopped + paused fuel must produce a blue bar progress");
+    }
 }

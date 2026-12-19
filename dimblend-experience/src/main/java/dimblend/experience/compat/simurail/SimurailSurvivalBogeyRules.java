@@ -55,9 +55,9 @@ public final class SimurailSurvivalBogeyRules {
         return Math.clamp((float) Math.round(incoming), 0.0F, MAX_STRESS);
     }
 
-    /** 驱动强度滚轮显示文本，例如 {@code 32 (32 per RPM)}。 */
+    /** 驱动强度滚轮显示文本，例如 {@code 32 per RPM}。 */
     public static String formatDriveStrength(int strength) {
-        return strength + " (" + strength + " per RPM)";
+        return strength + " per RPM";
     }
 
     private SimurailSurvivalBogeyRules() {

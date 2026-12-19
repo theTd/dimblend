@@ -1,6 +1,9 @@
 package dimblend.purge;
 
-/** Current travel protection along X. Offline anchors only protect terrain. */
+/**
+ * Online travel window along X used for Sable force-load ticket decisions. Offline logout anchors
+ * still protect terrain and Sable holding storage from purge, while allowing idle tickets to unload.
+ */
 record SableTravelWindow(int[] centers, int keepChunks) {
     boolean intersects(int poseChunkX, int minChunkX, int maxChunkX) {
         if (this.centers.length == 0) {

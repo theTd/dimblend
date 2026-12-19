@@ -32,17 +32,17 @@ class SpyglassZoomStateTest {
     void threeLevelsHaveTheDesignedModifiersAndSensitivityFactors() {
         assertEquals(2, SpyglassZoomState.MAX_LEVEL);
         assertEquals(3, SpyglassZoomState.LEVEL_MODIFIER.length);
-        assertEquals(1.0F, SpyglassZoomState.modifierForLevel(0), 0.0F, "L0 is unzoomed (1.0x)");
-        assertEquals(0.55F, SpyglassZoomState.modifierForLevel(1), 0.0F, "L1 is the mid zoom");
-        assertEquals(0.1F, SpyglassZoomState.modifierForLevel(2), 0.0F, "L2 is vanilla native zoom");
-        assertEquals(1.0D, SpyglassZoomState.sensitivityFactorForLevel(0), 0.0D);
-        assertEquals(0.5D, SpyglassZoomState.sensitivityFactorForLevel(1), 0.0D);
+        assertEquals(0.55F, SpyglassZoomState.modifierForLevel(0), 0.0F, "L0 is 50% zoom strength");
+        assertEquals(0.325F, SpyglassZoomState.modifierForLevel(1), 0.0F, "L1 is 75% zoom strength");
+        assertEquals(0.1F, SpyglassZoomState.modifierForLevel(2), 0.0F, "L2 is 100% (vanilla native zoom)");
+        assertEquals(0.5D, SpyglassZoomState.sensitivityFactorForLevel(0), 0.0D);
+        assertEquals(0.25D, SpyglassZoomState.sensitivityFactorForLevel(1), 0.0D);
         assertEquals(0.125D, SpyglassZoomState.sensitivityFactorForLevel(2), 0.0D);
     }
 
     @Test
-    void levelAccessorsClampAndResetReturnsToTheUnzoomedDefault() {
-        assertEquals(0, SpyglassZoomState.level(), "starts unzoomed");
+    void levelAccessorsClampAndResetReturnsToTheDefaultFiftyPercentLevel() {
+        assertEquals(0, SpyglassZoomState.level(), "starts at L0 (50% zoom)");
         SpyglassZoomState.setLevel(2);
         assertEquals(2, SpyglassZoomState.level());
         SpyglassZoomState.setLevel(99);
@@ -53,9 +53,9 @@ class SpyglassZoomStateTest {
         SpyglassZoomState.reset();
         assertEquals(0, SpyglassZoomState.level());
 
-        assertEquals(1.0F, SpyglassZoomState.modifierForLevel(-1), 0.0F, "low levels clamp to L0");
+        assertEquals(0.55F, SpyglassZoomState.modifierForLevel(-1), 0.0F, "low levels clamp to L0");
         assertEquals(0.1F, SpyglassZoomState.modifierForLevel(7), 0.0F, "high levels clamp to L2");
-        assertEquals(1.0D, SpyglassZoomState.sensitivityFactorForLevel(-1), 0.0D);
+        assertEquals(0.5D, SpyglassZoomState.sensitivityFactorForLevel(-1), 0.0D);
         assertEquals(0.125D, SpyglassZoomState.sensitivityFactorForLevel(7), 0.0D);
     }
 
@@ -108,16 +108,16 @@ class SpyglassZoomStateTest {
 
     @Test
     void levelZeroCompensationMatchesTheKnownClosedForm() {
-        // L0: d3' == d4 -> d2' = 2 d2 -> s' = 2 s + 1/3.
+        // L0: F = 0.5 -> cbrt(4) * d2.
         for (double raw : new double[] {0.0, 0.1, 0.5, 1.0}) {
-            assertEquals(2.0 * raw + 1.0 / 3.0,
-                    SpyglassZoomState.compensatedMouseSensitivity(raw, 0), 1e-12);
+            double expectedL0 = ((raw * 0.6 + 0.2) * Math.cbrt(4.0) - 0.2) / 0.6;
+            assertEquals(expectedL0, SpyglassZoomState.compensatedMouseSensitivity(raw, 0), 1e-12);
+            // L1: F = 0.25 -> cbrt(2) * d2.
+            double expectedL1 = ((raw * 0.6 + 0.2) * Math.cbrt(2.0) - 0.2) / 0.6;
+            assertEquals(expectedL1, SpyglassZoomState.compensatedMouseSensitivity(raw, 1), 1e-12);
         }
-        // L1: F = 0.5 -> cbrt(4) * d2.
-        double raw = 0.5;
-        double expected = ((raw * 0.6 + 0.2) * Math.cbrt(4.0) - 0.2) / 0.6;
-        assertEquals(expected, SpyglassZoomState.compensatedMouseSensitivity(raw, 1), 1e-12);
         // Out-of-range levels clamp: -1 behaves as L0, 99 as L2 (raw).
+        double raw = 0.5;
         assertEquals(SpyglassZoomState.compensatedMouseSensitivity(raw, 0),
                 SpyglassZoomState.compensatedMouseSensitivity(raw, -1), 0.0);
         assertEquals(raw, SpyglassZoomState.compensatedMouseSensitivity(raw, 99), 0.0);

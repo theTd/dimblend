@@ -21,13 +21,13 @@ import net.neoforged.neoforge.client.event.InputEvent;
  *       switch items and lower the spyglass).</li>
  *   <li><b>Mouse turn sensitivity</b> ({@code CalculatePlayerTurnEvent}): vanilla's scoping branch
  *       turns 1/8 as fast as normal. Below {@link SpyglassZoomState#MAX_LEVEL} the raw sensitivity
- *       is replaced by {@link SpyglassZoomState#compensatedMouseSensitivity} so L0 turns at normal
- *       speed, L1 at half speed and L2 at vanilla's 1/8 speed. The cinematic camera branch already
- *       uses the normal speed and is left alone.</li>
+ *       is replaced by {@link SpyglassZoomState#compensatedMouseSensitivity} so L0 turns at half
+ *       speed, L1 at quarter speed and L2 at vanilla's 1/8 speed. The cinematic camera branch
+ *       already uses the normal speed and is left alone.</li>
  * </ul>
  *
  * <p>The zoom level is reset to 0 on every client tick that is not spent scoping (so each raise of
- * the spyglass starts unzoomed) and on logout.
+ * the spyglass starts at the default 50% zoom) and on logout.
  *
  * <p>Scoping here is checked without {@code options.hideGui}: vanilla's scoped FOV
  * ({@code AbstractClientPlayer#getFieldOfViewModifier}, first person + {@code isScoping()}) and

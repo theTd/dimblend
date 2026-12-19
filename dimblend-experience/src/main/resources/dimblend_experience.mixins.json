@@ -189,6 +189,7 @@
 		"compat.coldsweat.ThermolithBlockEntityModeMixin",
 		"compat.coldsweat.ThermolithBlockEntityAccessor",
 		"compat.createsabers.SaberMeleeBlockSoundMixin",
+		"compat.createsabers.SaberTableBlockEntityMixin",
 		"compat.dirtywater.GenericItemEmptyingDirtyWaterMixin",
 		"compat.toolbelt.ToolBeltConfigBackpackGuardMixin",
 		"compat.sophisticated.StorageContainerMenuSyncMixin",
@@ -282,7 +283,6 @@
 		"compat.yat.CopperTapWaterloggedPurityMixin",
 		"compat.yat.DispenseWaterPurityMixin",
 		"compat.yat.DrinkByHandFilterMixin",
-		"compat.yat.DirtyWaterAdvancementMixin",
 		"compat.yat.FluidDrainingBehaviourPurityMixin",
 		"compat.yat.GutterDrainerPurityMixin",
 		"compat.yat.GutterOutletPurityMixin",
@@ -365,6 +365,7 @@
 		"compat.water.IntakeGogglesWaterMixin",
 		"compat.water.IntakeTransferWaterMixin",
 		"compat.water.InventoryHooksWaterMixin",
+		"compat.water.OpenEndedPipeWaterVoidMixin",
 		"compat.water.PackagerWaterMixin",
 		"compat.water.PipeBehaviourWaterMixin",
 		"compat.water.PipeGogglesWaterMixin",
@@ -482,6 +483,7 @@
 		"compat.cdg.CdgHugeEngineStressBreakdownMixin",
 		"compat.create.stockkeeper.DollStockKeeperRequestScreenMixin",
 		"compat.create.stockkeeperrequest.StockKeeperRequestScreenDraftAndAddressMixin",
+		"compat.create.stockkeeperrequest.StockKeeperRequestScreenCtrlStepMixin",
 		"compat.simurail.PhysicsBogeyTrackSoundMixin",
 		"compat.simurail.PhysicsBogeyWideGaugeParticleMixin",
 		"compat.simurail.PhysicsBogeyDeadmanParticleMixin",
@@ -549,7 +551,8 @@
 		"client.TaczGunshotSoundEngineMixin",
 		"client.compat.tacz.TaczSoundPlayManagerGunshotMixin",
 		"client.AdvancementToastAccessor",
-		"compat.starlight.alloyfurnace.AlloyFurnaceScreenMixin"
+		"compat.starlight.alloyfurnace.AlloyFurnaceScreenMixin",
+		"compat.starlight.alloyfurnace.AlloyFurnaceRendererMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

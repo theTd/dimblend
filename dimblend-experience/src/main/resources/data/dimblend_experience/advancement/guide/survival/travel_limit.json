@@ -1,14 +1,14 @@
 {
-  "parent": "dimblend_experience:guide/threats/starlight_meteor",
+  "parent": "dimblend_experience:guide/survival/root",
   "display": {
     "icon": {
-      "id": "eternal_starlight:oxidized_golem_steel_nugget"
+      "id": "minecraft:compass"
     },
     "title": {
-      "translate": "advancement.dimblend_experience.guide.threats.starlight_lava_factory.title"
+      "translate": "advancement.dimblend_experience.guide.survival.travel_limit.title"
     },
     "description": {
-      "translate": "advancement.dimblend_experience.guide.threats.starlight_lava_factory.desc"
+      "translate": "advancement.dimblend_experience.guide.survival.travel_limit.desc"
     },
     "frame": "task",
     "show_toast": true,

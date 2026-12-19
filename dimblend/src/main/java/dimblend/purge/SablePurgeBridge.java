@@ -32,8 +32,9 @@ interface SablePurgeBridge {
      * by purges that ran before the orphan entry existed; nothing else ever revisits them. The
      * same protection rules as {@link #releaseRemoteForceLoads} apply (player safety box,
      * force-load guard, plot grid, persistent chunk tickets), and deletion goes through the same
-     * holding-map/plot/tracking cleanup as {@link #purgeRegion}. The same bounded sweep can
-     * remove abandoned chains from terrain retained by offline anchors.
+     * holding-map/plot/tracking cleanup as {@link #purgeRegion}. Offline rotating-dimension logout
+     * anchors protect Sable storage from both orphan and abandonment sweeps; only unprotected
+     * non-logout departure anchors remain eligible for abandonment.
      *
      * @param terrainRegionsOnDisk terrain regions still on disk after this scan's deletions
      * @return number of sub-levels removed

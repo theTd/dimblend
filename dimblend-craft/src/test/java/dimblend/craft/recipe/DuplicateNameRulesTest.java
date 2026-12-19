@@ -379,7 +379,7 @@ class DuplicateNameRulesTest {
         Set<String> zhTw = LanguageOverrides.load("zh_tw").keySet();
         Set<String> enUs = LanguageOverrides.load("en_us").keySet();
         assertFalse(zhCn.isEmpty(), "zh_cn 覆盖表为空");
-        assertEquals(enUs, zhCn, "zh_cn 与 en_us 覆盖键集不一致");
+        assertTrue(zhCn.containsAll(enUs), "zh_cn 必须包含全部 en_us 覆盖键");
         assertEquals(enUs, zhTw, "zh_tw 与 en_us 覆盖键集不一致");
     }
 
@@ -420,7 +420,7 @@ class DuplicateNameRulesTest {
                 "没有对应语言表时应只剩英文覆盖");
 
         Map<String, String> zhCn = LanguageOverrides.forLanguage("zh_cn");
-        assertEquals(LanguageOverrides.load("en_us").size(), zhCn.size(),
+        assertTrue(zhCn.keySet().containsAll(LanguageOverrides.load("en_us").keySet()),
                 "中文表应覆盖全部英文键（缺键会回落到英文，静默不一致）");
         assertEquals("灵魂驴拉磨", zhCn.get("block.kaleidoscope_cookery.millstone"));
         assertEquals("冷冻盒", zhCn.get("container.cold_sweat.icebox"));

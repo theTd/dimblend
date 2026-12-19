@@ -185,6 +185,18 @@ public final class AlloyFurnaceAutoRules {
         return -1;
     }
 
+    /**
+     * 自动模式停机冷却期间，界面左下角燃料指示保持停机前百分比（{@code pausedLitTicks / pausedTotalLitTicks}）
+     * 并改画蓝色。仅在自动模式已开启、已停机且存在暂停燃料时生效；否则返回 0 表示照常画原版橙色/不画。
+     */
+    public static float coolingBlueFuelProgress(boolean autoMode, boolean stopped, int pausedLitTicks,
+            int pausedTotalLitTicks) {
+        if (!autoMode || !stopped || pausedLitTicks <= 0 || pausedTotalLitTicks <= 0) {
+            return 0.0F;
+        }
+        return Math.min(1.0F, (float) pausedLitTicks / (float) pausedTotalLitTicks);
+    }
+
     /** 3×3 网格在 GUI 内的槽位左上角 X（相对 leftPos）。 */
     public static int gridLocalX(int gridSlot) {
         return GRID_ORIGIN_X + SLOT_PITCH * (gridSlot % 3);

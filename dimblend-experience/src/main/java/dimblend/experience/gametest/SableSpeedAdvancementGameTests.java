@@ -81,7 +81,7 @@ public final class SableSpeedAdvancementGameTests {
         helper.assertTrue(display != null, "the challenge must carry a display section");
         helper.assertTrue(display.getType() == AdvancementType.CHALLENGE,
                 "the frame must be challenge (史诗类成就), got " + display.getType());
-        helper.assertTrue(!display.isHidden(), "the challenge must be visible before unlocking");
+        helper.assertTrue(display.isHidden(), "the challenge must be hidden until unlocked");
         helper.assertTrue(holder.value().criteria().containsKey(SableSpeedAdvancement.CRITERION_KEY),
                 "the loaded advancement must declare the " + SableSpeedAdvancement.CRITERION_KEY + " criterion");
 

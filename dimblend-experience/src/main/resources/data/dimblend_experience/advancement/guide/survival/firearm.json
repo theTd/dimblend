@@ -1,0 +1,34 @@
+{
+  "parent": "dimblend_experience:guide/survival/bow_and_crossbow",
+  "display": {
+    "icon": {
+      "id": "tacz:modern_kinetic_gun",
+      "components": {
+        "minecraft:custom_data": {
+          "GunId": "tacz:glock_17"
+        }
+      }
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.survival.firearm.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.survival.firearm.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "impossible": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "impossible"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

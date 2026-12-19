@@ -28,13 +28,13 @@ class GuideAdvancementDataTest {
     private static final String NS = "dimblend_experience:";
 
     @Test
-    void all169AdvancementsExistAndCatalogMatchesFiles() throws IOException {
+    void all185AdvancementsExistAndCatalogMatchesFiles() throws IOException {
         Path root = dataDir();
         List<Path> files;
         try (Stream<Path> walk = Files.walk(root)) {
             files = walk.filter(p -> p.toString().endsWith(".json")).toList();
         }
-        assertEquals(169, files.size(), "164 cards + 5 roots");
+        assertEquals(185, files.size(), "180 cards + 5 roots");
         int roots = 0;
         int cards = 0;
         for (Path file : files) {
@@ -67,17 +67,20 @@ class GuideAdvancementDataTest {
             }
         }
         assertEquals(5, roots);
-        assertEquals(164, cards);
-        assertEquals(164, GuideAdvancementData.CARD_COUNT);
-        assertEquals(164, GuideAdvancementData.CARDS.size());
+        assertEquals(180, cards);
+        assertEquals(180, GuideAdvancementData.CARD_COUNT);
+        assertEquals(180, GuideAdvancementData.CARDS.size());
         assertEquals(5, GuideAdvancementData.TAB_ROOTS.size());
     }
 
     /**
      * Strict tree-parent contract (Excel topology): col 0 hangs off the tab root; a card with a
-     * left neighbour hangs off that neighbour; the 5 regions second-row starts (no left neighbour)
-     * hang off the dimension {@code *_root} directly above them. Every chain is acyclic, stays in
-     * its own tab and reaches {@code guide/<tab>/root}.
+     * left neighbour (nearest one in the same row) hangs off that neighbour; a card without any
+     * left neighbour hangs off the top card (col 0) directly above it: the 5 regions second-row
+     * starts go to their dimension {@code *_root}, and {@code train/train_ender_chest} goes to
+     * {@code train/train_bed} (row 3 col 0 was vacated when Excel (5) moved
+     * {@code storage_capacity_check} down to row 4). Every chain is acyclic, stays in its own
+     * tab and reaches {@code guide/<tab>/root}.
      */
     @Test
     void everyCardFollowsTheExcelTreeParentContract() {
@@ -101,19 +104,28 @@ class GuideAdvancementDataTest {
                             || GuideAdvancementData.CARDS.containsKey(ResourceLocation.parse(parent)),
                     "parent does not exist: " + parent);
 
+            boolean hasLeftNeighbour = false;
+            for (int col = card.colIndex() - 1; col >= 0; col--) {
+                if (byPosition.containsKey(card.tab() + ":" + card.rowGroup() + ":" + col)) {
+                    hasLeftNeighbour = true;
+                    break;
+                }
+            }
             if (card.colIndex() == 0) {
                 assertEquals(tabRoot, parent, "col 0 must hang off the tab root: " + card.id());
-            } else if (!byPosition.containsKey(card.tab() + ":" + card.rowGroup() + ":" + (card.colIndex() - 1))) {
+            } else if (!hasLeftNeighbour) {
                 secondRowStarts++;
                 GuideAdvancementData.Card above = byPosition.get(card.tab() + ":" + (card.rowGroup() - 1) + ":0");
-                assertNotNull(above, "second-row start without dimension root above: " + card.id());
-                assertNotNull(above.lane(), "second-row start parent must be a dimension root: " + above.id());
-                assertEquals(above.id().toString(), parent, "second-row start parent: " + card.id());
+                assertNotNull(above, "second-row start without row head above: " + card.id());
+                String aboveId = above.id().toString();
+                assertTrue(above.lane() != null || aboveId.equals(NS + "guide/train/train_bed"),
+                        "second-row start parent must be the dimension root or train_bed above: " + aboveId);
+                assertEquals(aboveId, parent, "second-row start parent: " + card.id());
             }
         }
-        // The 5 regions branches: surface_wood, underground_spring, nether_blaze,
-        // twilight_coin, starlight_alloy_kiln.
-        assertEquals(5, secondRowStarts, "exactly 5 second-row starts (regions branches)");
+        // 5 regions branches (surface_wood, underground_spring, nether_blaze, twilight_coin,
+        // starlight_alloy_kiln) + train_ender_chest after storage_capacity_check moved to row 4.
+        assertEquals(6, secondRowStarts, "exactly 6 second-row starts (5 regions branches + train_ender_chest)");
 
         // Every card's chain reaches its tab root without cycles.
         for (ResourceLocation id : GuideAdvancementData.CARDS.keySet()) {
@@ -135,13 +147,15 @@ class GuideAdvancementDataTest {
         if (card.colIndex() == 0) {
             return NS + "guide/" + card.tab() + "/root";
         }
-        GuideAdvancementData.Card left = cardAt(card.tab(), card.rowGroup(), card.colIndex() - 1);
-        if (left != null) {
-            return left.id().toString();
+        for (int col = card.colIndex() - 1; col >= 0; col--) {
+            GuideAdvancementData.Card left = cardAt(card.tab(), card.rowGroup(), col);
+            if (left != null) {
+                return left.id().toString();
+            }
         }
-        // regions second row: the dimension root sits at (rowGroup - 1, colIndex 0).
+        // No left neighbour at all: hang off the top card (rowGroup - 1, colIndex 0) above.
         GuideAdvancementData.Card above = cardAt(card.tab(), card.rowGroup() - 1, 0);
-        if (above != null && above.lane() != null) {
+        if (above != null && (above.lane() != null || above.id().toString().equals(NS + "guide/train/train_bed"))) {
             return above.id().toString();
         }
         return null;
@@ -185,7 +199,7 @@ class GuideAdvancementDataTest {
                 assertFalse(containsCjk(enUs.get(key)), "English contains CJK: " + key);
             }
         }
-        assertEquals(338, keys, "169 advancements * 2 keys");
+        assertEquals(370, keys, "185 advancements * 2 keys");
     }
 
     @Test
@@ -201,26 +215,59 @@ class GuideAdvancementDataTest {
             assertTrue(usedPerTab.computeIfAbsent(card.tab(), k -> new HashSet<>()).add(key),
                     "layout overlap in " + card.tab() + " at " + key + " (" + card.id() + ")");
         }
-        assertEquals(164, GuideAdvancementData.GRID.size());
+        assertEquals(180, GuideAdvancementData.GRID.size());
     }
 
     @Test
-    void trainRow3ShiftedRightByOneColumn() {
-        assertCard("guide/train/storage_capacity_check", "train", 3, 0, null);
+    void trainRowsFollowExcel5Layout() {
+        assertCard("guide/train/train_bed", "train", 2, 0, null);
         assertCard("guide/train/train_ender_chest", "train", 3, 1, null);
         assertCard("guide/train/train_pressured_tube", "train", 3, 2, null);
         assertCard("guide/train/train_electric_link", "train", 3, 3, null);
         assertCard("guide/train/train_thermal", "train", 3, 4, null);
         assertCard("guide/train/traction_efficiency", "train", 1, 5, null);
-        assertCard("guide/train/fall_off_train", "train", 4, 2, null);
+        assertCard("guide/train/camo_slab", "train", 1, 6, null);
+        assertCard("guide/train/storage_capacity_check", "train", 4, 0, null);
+        assertCard("guide/train/push_logistics", "train", 4, 1, null);
+        assertCard("guide/train/advanced_push_logistics", "train", 4, 2, null);
+        assertCard("guide/train/return_train", "train", 5, 0, null);
+        assertCard("guide/train/safe_return_train", "train", 5, 1, null);
+        assertCard("guide/train/fall_off_train", "train", 5, 2, null);
+        assertCard("guide/train/always_loaded", "train", 6, 0, null);
     }
 
     @Test
-    void sevenNewCardsSitAtTheirExcelCoordinates() {
+    void excel5NewCardsSitAtTheirExcelCoordinates() {
+        // survival
+        assertCard("guide/survival/hunting", "survival", 0, 3, null);
+        assertCard("guide/survival/fishing", "survival", 0, 4, null);
+        assertCard("guide/survival/travel_limit", "survival", 6, 0, null);
+        assertCard("guide/survival/melee", "survival", 7, 0, null);
+        assertCard("guide/survival/bow_and_crossbow", "survival", 7, 1, null);
+        assertCard("guide/survival/firearm", "survival", 7, 2, null);
+        assertCard("guide/survival/lightsaber", "survival", 7, 3, null);
+        // regions
+        assertCard("guide/regions/starlight_crate", "regions", 10, 3, "starlight");
+        // train
+        assertCard("guide/train/train_searchlight", "train", 2, 3, null);
+        assertCard("guide/train/blaze_copilot", "train", 2, 4, null);
+        // power
+        assertCard("guide/power/player", "power", 5, 0, null);
+        // threats
+        assertCard("guide/threats/mineral_barren", "threats", 0, 3, "surface");
+        assertCard("guide/threats/nether_lava_unpredictable", "threats", 2, 3, "nether");
+        // Excel (5) moved cards
+        assertCard("guide/survival/food_list", "survival", 6, 1, null);
+        assertCard("guide/survival/regional_cocktail", "survival", 6, 2, null);
+        assertCard("guide/survival/safe_totem", "survival", 6, 3, null);
+        // Excel (5) kept cards that pin the pre-existing coordinates.
         assertCard("guide/survival/carry_animals", "survival", 3, 3, null);
         assertCard("guide/power/airflow_propulsion", "power", 4, 0, null);
         assertCard("guide/power/rocket_power", "power", 4, 1, null);
         assertCard("guide/threats/end_ender_brake", "threats", 7, 4, "end");
+        // Excel (5) removed card: threats (5,2) starlight_lava_factory is gone from the catalog.
+        assertFalse(GuideAdvancementData.CARDS.containsKey(ResourceLocation.fromNamespaceAndPath(
+                "dimblend_experience", "guide/threats/starlight_lava_factory")));
     }
 
     private static void assertCard(String path, String tab, int row, int col, String lane) {
@@ -234,7 +281,7 @@ class GuideAdvancementDataTest {
     }
 
     @Test
-    void threatsRollupCoversAllNineRowsAnd24Members() {
+    void threatsRollupCoversAllNineRowsAnd25Members() {
         Map<ResourceLocation, List<ResourceLocation>> rollup = GuideAdvancementData.THREAT_ROLLUP;
         assertEquals(9, rollup.size(), "9 个威胁行组长");
         List<ResourceLocation> allMembers = new ArrayList<>();
@@ -253,19 +300,31 @@ class GuideAdvancementDataTest {
                 allMembers.add(member);
             }
         }
-        assertEquals(24, allMembers.size(), "24 张威胁组员卡");
-        assertEquals(24, GuideAdvancementData.THREAT_MEMBER_COUNT);
+        assertEquals(25, allMembers.size(), "25 张威胁组员卡");
+        assertEquals(25, GuideAdvancementData.THREAT_MEMBER_COUNT);
         assertTrue(rollup.get(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_threat"))
                         .contains(ResourceLocation.fromNamespaceAndPath("dimblend_experience",
                                 "guide/threats/end_ender_brake")),
                 "end_threat row must include end_ender_brake");
+        assertTrue(rollup.get(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/surface_threat"))
+                        .contains(ResourceLocation.fromNamespaceAndPath("dimblend_experience",
+                                "guide/threats/mineral_barren")),
+                "surface_threat row must include mineral_barren");
+        assertTrue(rollup.get(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/nether_threat"))
+                        .contains(ResourceLocation.fromNamespaceAndPath("dimblend_experience",
+                                "guide/threats/nether_lava_unpredictable")),
+                "nether_threat row must include nether_lava_unpredictable");
+        assertFalse(rollup.get(ResourceLocation.fromNamespaceAndPath("dimblend_experience",
+                        "guide/threats/starlight_threat")).contains(ResourceLocation.fromNamespaceAndPath(
+                                "dimblend_experience", "guide/threats/starlight_lava_factory")),
+                "starlight_threat row must no longer list the deleted starlight_lava_factory");
         Set<ResourceLocation> threatCards = new HashSet<>();
         for (GuideAdvancementData.Card c : GuideAdvancementData.CARDS.values()) {
             if (c.tab().equals("threats")) {
                 threatCards.add(c.id());
             }
         }
-        assertEquals(33, threatCards.size());
+        assertEquals(34, threatCards.size());
         threatCards.removeAll(rollup.keySet());
         assertEquals(new HashSet<>(allMembers), threatCards, "除 9 个组长外全是组员");
     }

@@ -2,7 +2,7 @@
   "parent": "dimblend_experience:guide/regions/void_root",
   "display": {
     "icon": {
-      "id": "voidscape:voidic_crystal"
+      "id": "voidscape:machine_core"
     },
     "title": {
       "translate": "advancement.dimblend_experience.guide.regions.void_crystallizer.title"

@@ -14,6 +14,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.crafting.Ingredient;
+import net.minecraft.world.item.crafting.Recipe;
+import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -27,13 +29,27 @@ import net.minecraft.world.level.block.state.BlockState;
  *       根坐标口径（右键上半格时返回下半格）；</li>
  *   <li>{@code GunSmithTableBlockEntity#getId()} → {@code ResourceLocation} —— 放置时写进方块实体的
  *       <b>索引 id</b>（{@code tacz:attachment_workbench} / {@code tacz:gun_smith_table}）；</li>
- *   <li>{@code TimelessAPI#getCommonBlockIndex(ResourceLocation)} → {@code Optional<CommonBlockIndex>}；</li>
+ *   <li>{@code TimelessAPI#getCommonBlockIndex(ResourceLocation)} → {@code Optional<CommonBlockIndex>}；
+ *       {@code TimelessAPI#getAllCommonBlockIndex()} → 索引 id 到 {@code CommonBlockIndex} 的映射；</li>
  *   <li>{@code CommonBlockIndex#getPojo()} → {@code BlockIndexPOJO}（{@code getName()} 是翻译键，
  *       {@code getId()} 是<b>方块</b> id）；{@code #getData()} → {@code BlockData#getTabs()} →
  *       {@code TabConfig#id()}；{@code #getFilter()} → {@code RecipeFilter#contains(ResourceLocation)}；</li>
- *   <li>{@code TimelessAPI#getAllRecipes()} → {@code Map<ResourceLocation, GunSmithTableRecipe>}，
- *       配方侧 {@code getInputs()} / {@code getIngredient()}、{@code getTab()}。</li>
+ *   <li>配方侧 {@code GunSmithTableRecipe#getInputs()} → {@code GunSmithTableIngredient#getIngredient()}、
+ *       {@code #getTab()} → 该配件所属页签 id。</li>
  * </ul>
+ *
+ * <p><b>配方来源（2026-12-20 批次 1220 / R2-E 修复）：</b>旧实现反射调用 {@code TimelessAPI} 的
+ * 全量配方表方法（已弃用），但 TaCZ 1.1.8-hotfix-r1 里它是恒返回 {@code Map.of()} 的空桩
+ * （{@code javap -p -c} 核实：方法体只有 {@code invokestatic Map.of; areturn}），
+ * 采集结果永远为空 → {@code RecipeFilterData.isEmpty()} → 提示「这个站点没有可采集的配方」。
+ * 真实配方只存在于服务端 {@code RecipeManager}：{@code GunSmithTableRecipe} 的 {@code RecipeType}
+ * 与 {@code RecipeSerializer} 注册 id 都是 {@code tacz:gun_smith_table_crafting}（含自定义枪包的
+ * 数据包配方）。所以改为遍历 {@code ServerLevel#getRecipeManager().getRecipes()}，
+ * 用 {@link RecipeFilterWorkstations#matchesRecipe} 按类型/序列化器 id 筛选，
+ * 再按这台方块的 {@code RecipeFilter} 与 {@code tabs} 过滤。</p>
+ *
+ * <p><b>无世界上下文路径：</b>{@code capture(ResourceLocation)} / {@code titleKey(ResourceLocation)}
+ * 只读索引里的翻译键，不碰 {@code RecipeManager}（那时没有 {@code ServerLevel}，也拿不到配方表）。</p>
  *
  * <p><b>为什么必须读方块实体的 id，而不是拿方块 id 去比对索引。</b>配件台与枪械台用的是同一个
  * 方块类（{@code GunSmithTableBlockC}）甚至同一个方块 id 的摆放物，索引 id 只在方块实体里
@@ -60,9 +76,20 @@ final class TaczWorkbenchFilters {
     private static final ResourceLocation GUN_SMITH_INDEX = ResourceLocation.parse("tacz:gun_smith_table");
 
     /**
+     * TaCZ 配方的 RecipeType / RecipeSerializer 注册 id（1.1.8-hotfix-r1 两者同名，
+     * {@code ModRecipe.GUN_SMITH_TABLE_CRAFTING} / {@code GUN_SMITH_TABLE_RECIPE_SERIALIZER}）。
+     * {@link RecipeFilterWorkstations#matchesRecipe} 两条路都会查，写一个 id 即可。
+     */
+    static final ResourceLocation TACZ_RECIPE_TYPE = ResourceLocation.parse("tacz:gun_smith_table_crafting");
+
+    /** 传给 {@link RecipeFilterWorkstations#matchesRecipe} 的目标集合。 */
+    static final Set<ResourceLocation> TACZ_RECIPE_TYPES = Set.of(TACZ_RECIPE_TYPE);
+
+    /**
      * 采集这台 TaCZ 方块的素材。
      *
-     * @param level   触发采集的世界（读根方块实体）；{@code null} 表示没有世界上下文
+     * @param level   触发采集的世界（读根方块实体与 {@code RecipeManager}）；{@code null} 表示没有世界上下文，
+     *                此时只读索引里的翻译键、不碰配方表
      * @param pos     玩家右键的那一格，可能是两格高桌子的上半格；{@code null} 表示没有世界上下文
      * @param blockId 方块 id（{@code tacz:workbench_c}）
      * @return {@code null} = TaCZ 不在场 / 版本对不上（当作不认识这个站点）；
@@ -86,17 +113,30 @@ final class TaczWorkbenchFilters {
             if (index == null) {
                 return null;
             }
-            return collect(api, index);
+            return collect(level, index);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
             // TaCZ 不在场 / 版本对不上：当作"不认识这个站点"，不采集、不崩
             return null;
         }
     }
 
-    /** 没有世界上下文时的采集（只看方块 id）：先按方块 id 找索引。 */
+    /**
+     * 没有世界上下文时的采集（只看方块 id）：先按方块 id 找索引，只带出翻译键。
+     * 没有 {@code ServerLevel} 就读不到 {@code RecipeManager}，这里不碰配方表。
+     */
     @Nullable
     static Capture capture(ResourceLocation blockId) {
         return capture(null, null, blockId);
+    }
+
+    /**
+     * 只取这台 TaCZ 方块的标题翻译键（{@code RecipeFilterWorkstations.titleKey(blockId)} 的无世界路径）。
+     * TaCZ 不在场 / 找不到索引时返回空串（调用方回退到方块自己的名字）。
+     */
+    static String titleKey(ResourceLocation blockId) {
+        Capture capture = capture(blockId);
+        return capture == null || capture.kind() != RecipeFilterWorkstations.Kind.MANUAL
+                ? "" : capture.titleKey();
     }
 
     /** 这台方块的索引 id，读根方块实体；根坐标/实体 id 都读不到时返回 {@code null}。 */
@@ -166,29 +206,83 @@ final class TaczWorkbenchFilters {
         return null;
     }
 
-    private static Capture collect(Class<?> api, Object index) throws ReflectiveOperationException {
+    /**
+     * 读索引里的翻译键 / 页签 / 过滤器，再从服务端配方表采集材料。
+     *
+     * <p>{@code level == null}（无世界上下文）时只读翻译键就返回：不碰 {@code RecipeManager}，
+     * 调用方（{@code titleKey}）只用 {@code titleKey}。</p>
+     */
+    private static Capture collect(@Nullable ServerLevel level, Object index) throws ReflectiveOperationException {
         String titleKey = readTitleKey(index);
+        if (level == null) {
+            return new Capture(RecipeFilterWorkstations.Kind.MANUAL, titleKey, List.of());
+        }
         Set<ResourceLocation> tabs = readTabs(index);
         Object filter = index.getClass().getMethod("getFilter").invoke(index);
         Method contains = filter == null ? null
                 : filter.getClass().getMethod("contains", ResourceLocation.class);
+        List<Ingredient> ingredients = collectRecipes(level.getRecipeManager().getRecipes(),
+                TACZ_RECIPE_TYPES, filter, contains, tabs);
+        return new Capture(RecipeFilterWorkstations.Kind.MANUAL, titleKey, ingredients);
+    }
 
-        @SuppressWarnings("unchecked")
-        Map<ResourceLocation, Object> recipes = (Map<ResourceLocation, Object>) api
-                .getMethod("getAllRecipes").invoke(null);
+    /**
+     * 从配方表里筛出属于这台 TaCZ 方块的配方并收集材料（包级可见，单测直接注入伪配方表）。
+     *
+     * <p>筛选口径与 TaCZ 自己的配件台界面一致：配方类型/序列化器是
+     * {@code tacz:gun_smith_table_crafting}，配方 id 被 {@code filter.contains(id)} 放行
+     * （{@code filter == null} 时不过滤），且 {@code recipe.getTab()} 落在 {@code tabs} 里
+     * （{@code tabs} 为空表示不限页签）。</p>
+     *
+     * @param recipes     配方表（生产为 {@code level.getRecipeManager().getRecipes()}）
+     * @param wantedTypes 目标配方类型/序列化器 id 集合（生产固定为 {@link #TACZ_RECIPE_TYPES}）
+     * @param filter      TaCZ 的 {@code RecipeFilter} 实例，可为 {@code null}
+     * @param contains    {@code RecipeFilter#contains(ResourceLocation)}，可为 {@code null}
+     * @param tabs        这台方块允许的页签 id（空集 = 不限）
+     */
+    static List<Ingredient> collectRecipes(Iterable<RecipeHolder<?>> recipes, Set<ResourceLocation> wantedTypes,
+            @Nullable Object filter, @Nullable Method contains, Set<ResourceLocation> tabs)
+            throws ReflectiveOperationException {
         List<Ingredient> ingredients = new ArrayList<>();
-        for (Map.Entry<ResourceLocation, Object> entry : recipes.entrySet()) {
-            if (contains != null && !Boolean.TRUE.equals(contains.invoke(filter, entry.getKey()))) {
+        for (RecipeHolder<?> holder : recipes) {
+            if (holder == null) {
                 continue;
             }
-            Object recipe = entry.getValue();
-            ResourceLocation tab = (ResourceLocation) recipe.getClass().getMethod("getTab").invoke(recipe);
-            if (!tabs.isEmpty() && (tab == null || !tabs.contains(tab))) {
+            Recipe<?> recipe = holder.value();
+            if (recipe == null || !RecipeFilterWorkstations.matchesRecipe(recipe, wantedTypes)) {
+                continue;
+            }
+            if (!passesFilter(filter, contains, holder.id())) {
+                continue;
+            }
+            // tabs 为空 = 不限页签：连 getTab() 都不反射（对没有 getTab() 的其它配方类型也安全）。
+            if (!tabs.isEmpty() && !tabAllows(tabs, tabOf(recipe))) {
                 continue;
             }
             collectInputs(recipe, ingredients);
         }
-        return new Capture(RecipeFilterWorkstations.Kind.MANUAL, titleKey, ingredients);
+        return ingredients;
+    }
+
+    /** 配方 id 是否被这台方块的 {@code RecipeFilter} 放行；{@code filter}/{@code contains} 缺失时一律放行。 */
+    static boolean passesFilter(@Nullable Object filter, @Nullable Method contains, ResourceLocation recipeId)
+            throws ReflectiveOperationException {
+        if (filter == null || contains == null) {
+            return true;
+        }
+        return Boolean.TRUE.equals(contains.invoke(filter, recipeId));
+    }
+
+    /** 页签判定：{@code tabs} 为空 = 不限；否则配方的 {@code getTab()} 必须非空且落在 {@code tabs} 里。 */
+    static boolean tabAllows(Set<ResourceLocation> tabs, @Nullable ResourceLocation tab) {
+        return tabs.isEmpty() || (tab != null && tabs.contains(tab));
+    }
+
+    /** 反射 {@code GunSmithTableRecipe#getTab()}（字节码即 {@code this.result.getGroup()}）。 */
+    @Nullable
+    private static ResourceLocation tabOf(Recipe<?> recipe) throws ReflectiveOperationException {
+        Object tab = recipe.getClass().getMethod("getTab").invoke(recipe);
+        return tab instanceof ResourceLocation location ? location : null;
     }
 
     private static String readTitleKey(Object index) throws ReflectiveOperationException {
@@ -220,6 +314,7 @@ final class TaczWorkbenchFilters {
         return tabs;
     }
 
+    /** 反射 {@code getInputs()} → 逐项 {@code getIngredient()}，非空 {@link Ingredient} 收入。 */
     private static void collectInputs(Object recipe, List<Ingredient> out) throws ReflectiveOperationException {
         Object raw = recipe.getClass().getMethod("getInputs").invoke(recipe);
         if (!(raw instanceof List<?> inputs)) {

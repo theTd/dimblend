@@ -72,8 +72,8 @@ class LanguageOverridesTest {
         assertFalse(zhTw.isEmpty(), "zh_tw.json 解析失败（缺文件、JSON 非法或资源路径变了）");
         assertFalse(en.isEmpty(), "en_us.json 解析失败（缺文件、JSON 非法或资源路径变了）");
         assertEquals(199, en.size(), "覆盖表应为 149 基线键 + 50 新键 = 199（2026-12-17 补齐水质四档）");
-        // 语义是「先铺英文、再叠当前语言」：键集一致才不会出现某种语言漏改名。
-        assertEquals(en.keySet(), zhCn.keySet(), "zh_cn 与 en_us 的键集必须一致");
+        // 语义是「先铺英文、再叠当前语言」：zh_cn 为全量汉化超集，必须包含全部 en_us 基线键。
+        assertTrue(zhCn.keySet().containsAll(en.keySet()), "zh_cn 必须包含全部 en_us 基线键");
         assertEquals(en.keySet(), zhTw.keySet(), "zh_tw 与 en_us 的键集必须一致");
         for (Map<String, String> table : List.of(zhCn, zhTw, en)) {
             for (Map.Entry<String, String> entry : table.entrySet()) {

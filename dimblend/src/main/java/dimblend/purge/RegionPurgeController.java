@@ -18,6 +18,7 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -37,6 +38,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.level.chunk.storage.EntityStorage;
 import net.minecraft.world.level.chunk.storage.IOWorker;
 import net.minecraft.world.level.entity.EntityPersistentStorage;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModList;
@@ -56,9 +58,11 @@ import org.slf4j.Logger;
  * <p>A region is deleted only when, for {@code idleSeconds} of consecutive scans:
  * <ul>
  *   <li>every keep center is more than the effective keep distance away along X. Keep centers are
- *       the persisted last known X of every player who has been in the dimension
- *       ({@link RegionPurgeAnchors}: live position while inside, departure point while logged out
- *       or in another dimension);</li>
+ *       the persisted positions in {@link RegionPurgeAnchors}: live position while inside,
+ *       permanently protected logout spot while logged out in the rotating dimension (protecting
+ *       both terrain and Sable storage even if the player never returns, while still allowing
+ *       2-3 bogey force-load tickets to hibernate), and temporary departure spot while an online
+ *       player visits another dimension;</li>
  *   <li>no chunk of it has a holder, a pending unload, a ticket (forced chunks, Sable, Create and
  *       every other ticket source included) or entity state in memory;</li>
  *   <li>it is outside Sable's plot grid (sub-level storage, not terrain);</li>
@@ -84,6 +88,7 @@ public final class RegionPurgeController {
             int idleSeconds,
             int scanIntervalSeconds,
             int keepCenters,
+            int offlineProtectedCenters,
             int regionsOnDisk,
             int busyRegions,
             int counting,
@@ -102,8 +107,10 @@ public final class RegionPurgeController {
             lines.add(String.format(Locale.ROOT, "purge  %s (%s)  keep=%dch (effective %dch)  idle=%ds  scan=%ds",
                     this.enabled ? "on" : "off", this.state, this.keepChunks, this.effectiveKeepChunks,
                     this.idleSeconds, this.scanIntervalSeconds));
-            lines.add(String.format(Locale.ROOT, "scan   regions=%d  busy=%d  counting=%d  deleting=%d  centers=%d",
-                    this.regionsOnDisk, this.busyRegions, this.counting, this.inFlight, this.keepCenters));
+            lines.add(String.format(Locale.ROOT,
+                    "scan   regions=%d  busy=%d  counting=%d  deleting=%d  centers=%d (offline=%d)",
+                    this.regionsOnDisk, this.busyRegions, this.counting, this.inFlight,
+                    this.keepCenters, this.offlineProtectedCenters));
             lines.add(String.format(Locale.ROOT, "total  regions=%d  empty=%d  files=%d  freed=%s  deferred=%d  failed=%d",
                     this.regionsDeleted, this.headerOnlyRemoved, this.filesDeleted, humanBytes(this.bytesFreed),
                     this.deferred, this.failed));
@@ -142,6 +149,7 @@ public final class RegionPurgeController {
     private int lastRegionsOnDisk;
     private int lastBusyRegions;
     private int lastKeepCenters;
+    private int lastOfflineProtectedCenters;
     private long regionsDeleted;
     private long headerOnlyRemoved;
     private long filesDeleted;
@@ -230,27 +238,75 @@ public final class RegionPurgeController {
         this.lastRegionsOnDisk = 0;
         this.lastBusyRegions = 0;
         this.lastKeepCenters = 0;
+        this.lastOfflineProtectedCenters = 0;
     }
 
-    /** Pins the exact spot a player logs out at; scans only sample every few seconds. */
-    @SubscribeEvent
-    public void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+    /**
+     * Syncs a returning player's anchor after login spawn handling (e.g. {@code CoopPlayerSpawning}
+     * at HIGH priority). Logging in inside the rotating dimension refreshes their live anchor;
+     * logging in elsewhere releases any stale offline rotating anchor.
+     */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
-            ServerLevel level = player.serverLevel();
-            ServerLevel rotating = level.getServer().getLevel(DimBlendRegistries.ROTATING_LEVEL);
-            if (level == rotating) {
-                recordIfInRotating(player);
-            } else if (rotating != null) {
-                RegionPurgeAnchors.get(rotating).refreshExisting(player.getUUID(), System.currentTimeMillis());
-            }
+            syncPlayerPresence(player, false);
         }
     }
 
-    /** Pins the departure point before the player leaves through a portal or a teleport. */
+    /**
+     * Pins the exact projected spot a player logs out at when in the rotating dimension, keeping
+     * terrain and Sable storage permanently protected until they relog and leave. Logging out in
+     * another dimension releases any temporary departure anchor.
+     */
+    @SubscribeEvent
+    public void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            syncPlayerPresence(player, true);
+        }
+    }
+
+    /**
+     * Pins a temporary departure anchor before an online player leaves the rotating dimension
+     * through a portal or teleport, keeping their return spot intact while they stay online.
+     */
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public void onTravelToDimension(EntityTravelToDimensionEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player
+                && DimBlendRegistries.ROTATING_LEVEL.equals(player.serverLevel().dimension())
+                && !DimBlendRegistries.ROTATING_LEVEL.equals(event.getDimension())) {
+            applyDimensionDeparture(
+                    RegionPurgeAnchors.get(player.serverLevel()),
+                    player.getUUID(),
+                    projectedChunkX(player),
+                    System.currentTimeMillis());
+        }
+    }
+
+    /** Immediately records a live anchor upon arriving in the rotating dimension. */
+    @SubscribeEvent
+    public void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player
+                && DimBlendRegistries.ROTATING_LEVEL.equals(event.getTo())
+                && DimBlendRegistries.ROTATING_LEVEL.equals(player.serverLevel().dimension())) {
+            applyPlayerPresence(
+                    RegionPurgeAnchors.get(player.serverLevel()),
+                    player.getUUID(),
+                    true,
+                    projectedChunkX(player),
+                    false,
+                    System.currentTimeMillis());
+        }
+    }
+
+    /**
+     * Death respawn does not fire {@link EntityTravelToDimensionEvent}. Respawning in the rotating
+     * dimension moves the anchor to the new respawn spot immediately; respawning in another
+     * dimension releases any old rotating anchor.
+     */
+    @SubscribeEvent
+    public void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
-            recordIfInRotating(player);
+            syncPlayerPresence(player, false);
         }
     }
 
@@ -279,6 +335,7 @@ public final class RegionPurgeController {
                 RegionPurgeConfig.IDLE_SECONDS.get(),
                 RegionPurgeConfig.SCAN_INTERVAL_SECONDS.get(),
                 this.lastKeepCenters,
+                this.lastOfflineProtectedCenters,
                 this.lastRegionsOnDisk,
                 this.lastBusyRegions,
                 this.planner.tracked(),
@@ -390,6 +447,8 @@ public final class RegionPurgeController {
         }
         int[] centers = keepCenters(level, extraKeepChunkX);
         this.lastKeepCenters = centers.length;
+        this.lastOfflineProtectedCenters = RegionPurgeAnchors.get(level)
+                .offlineProtectedChunkXs(onlinePlayers(level)).length;
         this.lastRegionsOnDisk = largestFile.size();
         // Same tick as the delete submissions below: nothing can load the region in between.
         LongSet busy = busyRegions(level);
@@ -599,24 +658,36 @@ public final class RegionPurgeController {
         int[] live = new int[level.players().size() + (extraKeepChunkX.isPresent() ? 1 : 0)];
         int index = 0;
         for (ServerPlayer player : level.players()) {
-            live[index++] = projectedChunkX(player);
+            OptionalInt chunkX = projectedChunkX(player);
+            if (chunkX.isPresent()) {
+                live[index++] = chunkX.getAsInt();
+            }
         }
         if (extraKeepChunkX.isPresent()) {
-            live[index] = extraKeepChunkX.getAsInt();
+            live[index++] = extraKeepChunkX.getAsInt();
         }
-        return live;
+        return index == live.length ? live : Arrays.copyOf(live, index);
     }
 
     private SableAbandonment abandonmentProtection(ServerLevel level, OptionalInt extraKeepChunkX) {
+        Set<UUID> online = onlinePlayers(level);
+        RegionPurgeAnchors anchors = RegionPurgeAnchors.get(level);
+        LongSet busy = busyRegions(level);
+        return new SableAbandonment(
+                effectiveKeepChunks(level.getServer()),
+                travelCenters(level, extraKeepChunkX),
+                anchors.offlineProtectedChunkXs(online),
+                anchors.offlineAbandonableChunkXs(online),
+                key -> busy.contains(key) || this.inFlight.contains(key) || this.retryAfter.containsKey(key)
+                        || inSablePlotGrid(level, key) || this.structureRegions.test(key));
+    }
+
+    private static Set<UUID> onlinePlayers(ServerLevel level) {
         Set<UUID> online = new HashSet<>();
         for (ServerPlayer player : level.getServer().getPlayerList().getPlayers()) {
             online.add(player.getUUID());
         }
-        LongSet busy = busyRegions(level);
-        return new SableAbandonment(effectiveKeepChunks(level.getServer()), travelCenters(level, extraKeepChunkX),
-                RegionPurgeAnchors.get(level).offlineChunkXs(online),
-                key -> busy.contains(key) || this.inFlight.contains(key) || this.retryAfter.containsKey(key)
-                        || inSablePlotGrid(level, key) || this.structureRegions.test(key));
+        return online;
     }
 
     private void onDeleted(
@@ -692,16 +763,65 @@ public final class RegionPurgeController {
         return null;
     }
 
-    private static void recordIfInRotating(ServerPlayer player) {
+    private static void syncPlayerPresence(ServerPlayer player, boolean isLogout) {
         ServerLevel level = player.serverLevel();
-        if (level.dimension() == DimBlendRegistries.ROTATING_LEVEL) {
-            RegionPurgeAnchors.get(level).record(player.getUUID(), projectedChunkX(player));
+        ServerLevel rotating = level.getServer().getLevel(DimBlendRegistries.ROTATING_LEVEL);
+        if (rotating == null) {
+            return;
+        }
+        boolean inRotating = level == rotating;
+        applyPlayerPresence(
+                RegionPurgeAnchors.get(rotating),
+                player.getUUID(),
+                inRotating,
+                inRotating ? projectedChunkX(player) : OptionalInt.empty(),
+                isLogout,
+                System.currentTimeMillis());
+    }
+
+    static void applyPlayerPresence(
+            RegionPurgeAnchors anchors,
+            UUID player,
+            boolean inRotatingLevel,
+            OptionalInt projectedChunkX,
+            boolean isLogout,
+            long nowMillis) {
+        if (inRotatingLevel) {
+            if (projectedChunkX.isPresent()) {
+                if (isLogout) {
+                    anchors.recordOfflineLogout(player, projectedChunkX.getAsInt(), nowMillis);
+                } else {
+                    anchors.record(player, projectedChunkX.getAsInt(), nowMillis);
+                }
+            } else if (isLogout) {
+                anchors.markOfflineProtectedIfPresent(player, nowMillis);
+            }
+        } else {
+            anchors.remove(player);
         }
     }
 
-    private static int projectedChunkX(ServerPlayer player) {
-        double worldX = SableCompanion.INSTANCE.projectOutOfSubLevel(player.serverLevel(), player.position()).x;
-        return Mth.floor(worldX) >> 4;
+    static void applyDimensionDeparture(
+            RegionPurgeAnchors anchors,
+            UUID player,
+            OptionalInt projectedChunkX,
+            long nowMillis) {
+        if (projectedChunkX.isPresent()) {
+            anchors.recordDeparture(player, projectedChunkX.getAsInt(), nowMillis);
+        } else {
+            anchors.markDepartureIfPresent(player, nowMillis);
+        }
+    }
+
+    private static OptionalInt projectedChunkX(ServerPlayer player) {
+        ServerLevel level = player.serverLevel();
+        Vec3 worldPos = SableCompanion.INSTANCE.projectOutOfSubLevel(level, player.position());
+        int chunkX = Mth.floor(worldPos.x) >> 4;
+        int chunkZ = Mth.floor(worldPos.z) >> 4;
+        if (SableCompanion.INSTANCE.isInPlotGrid(level, chunkX, chunkZ)) {
+            return OptionalInt.empty();
+        }
+        return OptionalInt.of(chunkX);
     }
 
     private static List<Store> stores(ServerLevel level) {
@@ -757,13 +877,12 @@ public final class RegionPurgeController {
         RegionPurgeAnchors anchors = RegionPurgeAnchors.get(level);
         long now = System.currentTimeMillis();
         for (ServerPlayer player : level.players()) {
-            anchors.record(player.getUUID(), projectedChunkX(player), now);
+            projectedChunkX(player).ifPresent(chunkX -> anchors.record(player.getUUID(), chunkX, now));
         }
         int expiryDays = RegionPurgeConfig.OFFLINE_ANCHOR_EXPIRY_DAYS.get();
         if (expiryDays > 0) {
-            Set<UUID> online = new HashSet<>();
+            Set<UUID> online = onlinePlayers(level);
             for (ServerPlayer player : level.getServer().getPlayerList().getPlayers()) {
-                online.add(player.getUUID());
                 if (player.serverLevel() != level) {
                     anchors.refreshExisting(player.getUUID(), now);
                 }

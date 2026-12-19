@@ -11,7 +11,8 @@ import net.minecraft.resources.ResourceLocation;
 
 /**
  * 剪切销 / 过载离合器 / 动力桥接器配方门控的纯逻辑自检（2026-12-05 批次需求 28，
- * 2026-12-07 批次需求 14 并入第三项；口径 {@code apply_on_reload_only}）。
+ * 2026-12-07 批次需求 14 并入第三项，2026-12-20 批次 1220 第二项改指上游原配方 id；
+ * 口径 {@code apply_on_reload_only}）。
  *
  * <p>生产代码只在服务器启动与 {@code /reload} 时按开关裁剪配方表，判断全部收在
  * {@link ShearPinRecipeGate#shouldRemove} 这个纯函数里：开关为 true 一律保留；为 false 时只删
@@ -26,7 +27,7 @@ class ShearPinRecipeGateTest {
     private static final ResourceLocation SHEAR_PIN_CUTTING =
             ResourceLocation.parse("create:cutting/shaft");
     private static final ResourceLocation OVERSTRESS_CLUTCH =
-            ResourceLocation.parse("dimblend_craft:overstress_clutch_from_deepsilver");
+            ResourceLocation.parse("create_connected:crafting/kinetics/overstress_clutch");
     private static final ResourceLocation KINETIC_BRIDGE =
             ResourceLocation.parse("create_connected:crafting/kinetics/kinetic_bridge");
 
@@ -106,16 +107,17 @@ class ShearPinRecipeGateTest {
     }
 
     /**
-     * 别的配方一律不碰：包括 Create 自己的 {@code create:cutting/andesite_alloy} 与上游离合器原配方
-     * （后者仍由 {@code RecipeEditRules.edits()} 无条件删除，不归门控管）。
+     * 别的配方一律不碰：包括 Create 自己的 {@code create:cutting/andesite_alloy} 与已经移除的
+     * 随包配方 {@code dimblend_craft:overstress_clutch_from_deepsilver}（批次 1220 恢复上游原配方后
+     * 门控对象改为上游那条 —— 见上方的过载离合器用例 —— 旧随包 id 不再归门控管）。
      */
     @Test
     void unrelatedRecipesAreNeverRemoved() {
         assertFalse(ShearPinRecipeGate.shouldRemove(
                 ResourceLocation.parse("create:cutting/andesite_alloy"), SHAFT, CUTTING_TYPE, false));
         assertFalse(ShearPinRecipeGate.shouldRemove(
-                ResourceLocation.parse("create_connected:crafting/kinetics/overstress_clutch"),
-                CLUTCH, CRAFTING_TYPE, false), "上游那条由 RecipeEditRules.edits() 无条件删除，不归门控管");
+                ResourceLocation.parse("dimblend_craft:overstress_clutch_from_deepsilver"),
+                CLUTCH, CRAFTING_TYPE, false), "随包 6 材料配方已移除，不再是门控目标");
         assertFalse(ShearPinRecipeGate.shouldRemove(
                 ResourceLocation.parse("create:cutting/dark_oak_log"),
                 ResourceLocation.parse("minecraft:dark_oak_planks"), CUTTING_TYPE, false));
@@ -123,6 +125,23 @@ class ShearPinRecipeGateTest {
                 ResourceLocation.parse("create_connected:crafting/kinetics/kinetic_bridge"),
                 ResourceLocation.parse("create_connected:kinetic_battery"), CRAFTING_TYPE, false),
                 "同命名空间的动力电池配方不归门控管");
+    }
+
+    /**
+     * 批次 1220（R1-E-1）：门控对象是上游 {@code create_connected:crafting/kinetics/overstress_clutch}。
+     * 开关关闭（默认）时由门控移除、开启时放行；且它不再出现在 {@code RecipeEditRules.edits()} 的
+     * 无条件删除规则里（否则开关打开也拿不回配方）。
+     */
+    @Test
+    void overstressClutchGateUsesTheUpstreamRecipeId() {
+        assertEquals(OVERSTRESS_CLUTCH, ShearPinRecipeGate.OVERSTRESS_CLUTCH_ID,
+                "门控的过载离合器配方 id 必须是上游那条，而不是已移除的随包配方");
+        assertEquals(OVERSTRESS_CLUTCH, ShearPinRecipeGate.TARGETS.get(1).recipeId(),
+                "TARGETS 第二项必须指向上游配方 id");
+        assertTrue(ShearPinRecipeGate.shouldRemove(OVERSTRESS_CLUTCH, CLUTCH, CRAFTING_TYPE, false),
+                "shearPinRecipes=false 时上游原配方必须被门控移除");
+        assertFalse(ShearPinRecipeGate.shouldRemove(OVERSTRESS_CLUTCH, CLUTCH, CRAFTING_TYPE, true),
+                "shearPinRecipes=true 时必须放行上游原配方");
     }
 
     /** 目标集合就是这三条，不能被顺手加第四条（门控一旦扩大范围会连带删掉别的物品来源）。 */

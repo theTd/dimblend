@@ -1,5 +1,6 @@
 package dimblend.experience.compat.tacz.killfeed;
 
+import java.util.regex.Pattern;
 import javax.annotation.Nullable;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
@@ -36,6 +37,40 @@ public final class KillFeedRules {
     public static final String WEAPON_SUFFIX = "]";
     public static final String DISTANCE_PREFIX = "  ";
     public static final String DISTANCE_SUFFIX = "m";
+
+    /** 哨戒机械臂炮塔击杀时替换攻击者名字的翻译键（三语 lang 同键）。 */
+    public static final String TURRET_KILL_KEY = "killfeed.dimblend_experience.turret_kill";
+    /** 哨戒机械臂 mod 的包前缀（方块炮塔与机械结构炮塔都出自这里）。 */
+    public static final String SENTRY_PACKAGE_PREFIX = "euphy.upo.sentrymechanicalarm.";
+    /** 方块炮塔使用的假玩家实现类全名。 */
+    public static final String SENTRY_ROBUST_FAKE_PLAYER =
+            "euphy.upo.sentrymechanicalarm.util.SentryFakePlayer$RobustFakePlayer";
+    /** 方块炮塔假玩家名：{@code Sentry_<x>_<y>_<z>}（坐标可为负）。 */
+    private static final Pattern SENTRY_BLOCK_TURRET_NAME = Pattern.compile("^Sentry_-?\\d+_-?\\d+_-?\\d+$");
+    /** 机械结构（contraption）炮塔假玩家名：{@code SentryC_<n>}。 */
+    private static final Pattern SENTRY_CONTRAPTION_TURRET_NAME = Pattern.compile("^SentryC_\\d+$");
+
+    /**
+     * 判定枪杀攻击者是否为哨戒机械臂（{@code sentrymechanicalarm} 1.3.6）的炮塔。
+     *
+     * <p>两条独立依据（任一命中即可）：① 类名属于哨戒机械臂包
+     * （{@code euphy.upo.sentrymechanicalarm.}，含方块炮塔的
+     * {@code SentryFakePlayer$RobustFakePlayer}）；② 是假玩家且 GameProfile 名符合
+     * {@code Sentry_<x>_<y>_<z>} 或 {@code SentryC_<n>}（防 mod 内部类改名）。普通玩家名不可能
+     * 命中这两条正则，且真实玩家不是 {@code FakePlayer}，不会误判。</p>
+     */
+    public static boolean isSentryTurretAttacker(@Nullable String className, boolean isFakePlayer,
+            @Nullable String profileName) {
+        if (className != null
+                && (className.equals(SENTRY_ROBUST_FAKE_PLAYER) || className.startsWith(SENTRY_PACKAGE_PREFIX))) {
+            return true;
+        }
+        if (!isFakePlayer || profileName == null) {
+            return false;
+        }
+        return SENTRY_BLOCK_TURRET_NAME.matcher(profileName).matches()
+                || SENTRY_CONTRAPTION_TURRET_NAME.matcher(profileName).matches();
+    }
 
     /** 上游 {@code KillFeedLogic.accept} 的两条过滤：玩家击杀看 showPlayerKills，其它看 showMobKills。 */
     public static boolean shouldShow(boolean victimIsPlayer, boolean showPlayerKills, boolean showMobKills) {

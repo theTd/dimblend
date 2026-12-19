@@ -75,7 +75,7 @@ class RegionSableProtectionTest {
         var entry = new RegionSablePurger.HoldingEntry(tail, tailData, null,
                 new SubLevelHoldingChunk(new ChunkPos(0, 0)), false);
         var entries = Map.of(tail, entry);
-        var live = new SableAbandonment(0, new int[]{10}, new int[]{0}, key -> false);
+        var live = new SableAbandonment(0, new int[]{10}, new int[0], new int[]{0}, key -> false);
         var abandonment = new SableAbandonment.Scan(LongSet.of(region), 1, () -> live);
         for (Set<UUID> recorded : List.of(Set.<UUID>of(), Set.of(root))) {
             var protection = new SableStructureProtection.View(key -> false, recorded);
@@ -128,6 +128,100 @@ class RegionSableProtectionTest {
                 "a missing linked car must retain its previously known region");
         var filtered = RegionSablePurger.storedMember(tailData, key -> key == RegionPurgePlanner.key(2, 0));
         assertTrue(filtered.regions().isEmpty());
+    }
+
+    @Test
+    void offlineLogoutAnchorProtectsUnloadedTwoBogeyTrainAcrossEverySableSweepPath() {
+        int keep = 96;
+        UUID offlineA = UUID.randomUUID();
+        UUID offlineB = UUID.randomUUID();
+        UUID onlineC = UUID.randomUUID();
+        var anchors = new RegionPurgeAnchors();
+        anchors.recordOfflineLogout(offlineA, 512, 1L);
+        anchors.recordOfflineLogout(offlineB, 520, 1L);
+        anchors.record(onlineC, 0, 1L);
+
+        UUID carId = UUID.randomUUID();
+        long region16 = RegionPurgePlanner.key(16, 0); // blocks 8192..8703 (chunkX 512..543)
+        var carData = stored(carId, 8200.0, List.of(), SableStructureProtectionRulesTest.tagWithBogeys(2));
+        var carEntry = new RegionSablePurger.HoldingEntry(
+                carId, carData, null, new SubLevelHoldingChunk(new ChunkPos(512, 0)), false);
+        var entries = Map.of(carId, carEntry);
+        var noStructureProtection = new SableStructureProtection.View(key -> false, Set.of());
+
+        java.util.function.LongPredicate protectedRegion = key ->
+                RegionPurgePlanner.nearestCenterDistance(RegionPurgePlanner.keyX(key), anchors.chunkXs()) <= keep;
+        var live = new SableAbandonment(
+                keep,
+                new int[] {0},
+                anchors.offlineProtectedChunkXs(Set.of(onlineC)),
+                anchors.offlineAbandonableChunkXs(Set.of(onlineC)),
+                key -> false);
+        var abandonment = new SableAbandonment.Scan(LongSet.of(region16), 4, () -> live);
+
+        // 1. Abandonment sweep with terrain present and another player online at 0 -> MUST NOT purge.
+        assertTrue(RegionSablePurger.selectHoldingEntries(null, entries, id -> false, LongSet.of(region16),
+                new Long2ObjectOpenHashMap<>(), key -> false, protectedRegion, abandonment, live,
+                16, noStructureProtection).entries().isEmpty());
+
+        // 2. Orphan sweep even if terrain .mca is missing on disk -> MUST NOT purge while protected.
+        assertTrue(RegionSablePurger.selectHoldingEntries(null, entries, id -> false, LongSet.of(),
+                new Long2ObjectOpenHashMap<>(), key -> false, protectedRegion, abandonment, null,
+                16, noStructureProtection).entries().isEmpty());
+
+        // 3. Coupled chain spanning an eligible purged region and the offline-protected region -> MUST NOT purge.
+        UUID outerCarId = UUID.randomUUID();
+        var outerCarData = stored(outerCarId, 6150.0, List.of(carId), SableStructureProtectionRulesTest.tagWithBogeys(2));
+        var innerCoupledData = stored(carId, 8200.0, List.of(outerCarId), SableStructureProtectionRulesTest.tagWithBogeys(2));
+        var coupledEntries = Map.of(
+                outerCarId, new RegionSablePurger.HoldingEntry(
+                        outerCarId, outerCarData, null, new SubLevelHoldingChunk(new ChunkPos(384, 0)), false),
+                carId, new RegionSablePurger.HoldingEntry(
+                        carId, innerCoupledData, null, new SubLevelHoldingChunk(new ChunkPos(512, 0)), false));
+        assertTrue(RegionSablePurger.selectEntriesForPurge(coupledEntries, id -> false, 12, 0,
+                LongSet.of(region16), protectedRegion, noStructureProtection).isEmpty());
+
+        // 4. Scenario F: A relogs and moves far away, B remains offline -> STILL protected by B!
+        anchors.record(offlineA, 1024, 2L);
+        var liveAfterALeft = new SableAbandonment(
+                keep,
+                new int[] {0, 1024},
+                anchors.offlineProtectedChunkXs(Set.of(onlineC, offlineA)),
+                anchors.offlineAbandonableChunkXs(Set.of(onlineC, offlineA)),
+                key -> false);
+        assertTrue(RegionSablePurger.selectHoldingEntries(null, entries, id -> false, LongSet.of(region16),
+                new Long2ObjectOpenHashMap<>(), key -> false, protectedRegion,
+                new SableAbandonment.Scan(LongSet.of(region16), 4, () -> liveAfterALeft), liveAfterALeft,
+                16, noStructureProtection).entries().isEmpty());
+        assertTrue(RegionSablePurger.selectEntriesForPurge(entries, id -> false, 16, 0,
+                LongSet.of(), protectedRegion, noStructureProtection).isEmpty());
+
+        // 5. After B also relogs and leaves (respawn/logout in Overworld), region 16 is purgeable.
+        anchors.remove(offlineB);
+        var selectedAfterBothLeft = RegionSablePurger.selectEntriesForPurge(
+                entries, id -> false, 16, 0, LongSet.of(), protectedRegion, noStructureProtection);
+        assertEquals(Set.of(carEntry), selectedAfterBothLeft);
+    }
+
+    @Test
+    void orphanSweepAlsoProtectsCarriageWhoseBoundsOverlapOfflineProtectedRegion() {
+        int keep = 96;
+        long protectedRegion16 = RegionPurgePlanner.key(16, 0); // blocks 8192..8703
+        UUID carId = UUID.randomUUID();
+        // Pose sits in region 15 (x=8190), outside protectedRegion16, but bounds extend across x=8192 into region 16.
+        Pose3d pose = new Pose3d();
+        pose.position().set(8190.0, 0.0, 10.0);
+        var data = new SubLevelData(carId, new BoundingBox3d(8188.0, 0.0, 10.0, 8196.0, 4.0, 14.0),
+                pose, List.of(), SableStructureProtectionRulesTest.tagWithBogeys(2));
+        var entry = new RegionSablePurger.HoldingEntry(
+                carId, data, null, new SubLevelHoldingChunk(new ChunkPos(511, 0)), false);
+        var noStructureProtection = new SableStructureProtection.View(key -> false, Set.of());
+        var live = new SableAbandonment(keep, new int[] {0}, new int[] {512}, new int[0], key -> false);
+        var abandonment = new SableAbandonment.Scan(LongSet.of(), 0, () -> live);
+
+        assertTrue(RegionSablePurger.selectHoldingEntries(null, Map.of(carId, entry), id -> false,
+                LongSet.of(), new Long2ObjectOpenHashMap<>(), key -> false,
+                key -> key == protectedRegion16, abandonment, null, 16, noStructureProtection).entries().isEmpty());
     }
 
     private static ListTag entities(CompoundTag tag) {

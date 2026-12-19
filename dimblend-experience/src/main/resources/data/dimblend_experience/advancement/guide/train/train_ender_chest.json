@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/train/storage_capacity_check",
+  "parent": "dimblend_experience:guide/train/train_bed",
   "display": {
     "icon": {
       "id": "dimblend_blocks:train_ender_chest"

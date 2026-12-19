@@ -210,6 +210,80 @@ class KillFeedRulesTest {
     }
 
     @Test
+    void sentryTurretAttackersAreRecognisedByClassOrFakeProfileName() {
+        assertTrue(KillFeedRules.isSentryTurretAttacker(
+                "euphy.upo.sentrymechanicalarm.util.SentryFakePlayer$RobustFakePlayer", true, "Sentry_12_64_-33"));
+        assertTrue(KillFeedRules.isSentryTurretAttacker(
+                "euphy.upo.sentrymechanicalarm.util.SentryFakePlayer$RobustFakePlayer", false, "anything"),
+                "RobustFakePlayer class name alone identifies a block turret");
+        assertTrue(KillFeedRules.isSentryTurretAttacker(
+                "euphy.upo.sentrymechanicalarm.content.SentryArmBlockEntity", false, null),
+                "any class in the sentry package counts as a turret attacker");
+        assertTrue(KillFeedRules.isSentryTurretAttacker("other.mod.FakePlayer", true, "Sentry_12_64_-33"));
+        assertTrue(KillFeedRules.isSentryTurretAttacker("other.mod.FakePlayer", true, "SentryC_9876"),
+                "contraption turrets use the SentryC_ counter name");
+        assertTrue(KillFeedRules.isSentryTurretAttacker("other.mod.FakePlayer", true, "Sentry_-1_0_2"));
+
+        assertFalse(KillFeedRules.isSentryTurretAttacker("net.minecraft.world.entity.player.Player", false, "Steve"),
+                "ordinary players must never be mistaken for turrets");
+        assertFalse(KillFeedRules.isSentryTurretAttacker("other.mod.FakePlayer", true, "Steve"));
+        assertFalse(KillFeedRules.isSentryTurretAttacker("other.mod.FakePlayer", true, "Sentry_12_64"),
+                "three coordinates are required");
+        assertFalse(KillFeedRules.isSentryTurretAttacker("other.mod.FakePlayer", true, "SentryC_abc"));
+        assertFalse(KillFeedRules.isSentryTurretAttacker("other.mod.FakePlayer", true, "SentryC_"));
+        assertFalse(KillFeedRules.isSentryTurretAttacker("other.mod.FakePlayer", false, "Sentry_12_64_-33"),
+                "the profile-name fallback only applies to fake players");
+        assertFalse(KillFeedRules.isSentryTurretAttacker("euphy.upo.sentrymechanicalarm2.Other", true, "Bob"),
+                "the package prefix must end at the package boundary");
+        assertFalse(KillFeedRules.isSentryTurretAttacker(null, false, null));
+        assertFalse(KillFeedRules.isSentryTurretAttacker(null, true, null));
+    }
+
+    @Test
+    void turretKillReplacesOnlyTheAttackerSlotAndKeepsUpstreamLayout() {
+        MutableComponent line = KillFeedRules.buildLine(
+                Component.translatable(KillFeedRules.TURRET_KILL_KEY), false, Component.literal("Zombie"),
+                false, true, Component.literal("AK-47"), true, 23, true);
+        // Headless has no language table loaded, so the translatable renders as its key; the
+        // client resolves the same key from the lang files to "炮塔击杀" / "炮塔擊殺" / "Turret Kill".
+        assertEquals("killfeed.dimblend_experience.turret_kill  >  Zombie  [AK-47]  23m", line.getString());
+        assertEquals(ChatFormatting.WHITE.getColor(), line.getStyle().getColor().getValue());
+        assertEquals(6, line.getSiblings().size(), "turret kills keep the exact upstream segments");
+
+        MutableComponent resolved = KillFeedRules.buildLine(
+                Component.literal("炮塔击杀"), false, Component.literal("Zombie"),
+                false, true, Component.literal("AK-47"), true, 23, true);
+        assertEquals("炮塔击杀  >  Zombie  [AK-47]  23m", resolved.getString());
+    }
+
+    @Test
+    void taczKillFeedGlobalBroadcastsTheTurretTranslationKey() throws Exception {
+        String source = dimblend.experience.audit.MixinSourceContractSupport.readSource(
+                "src/main/java/dimblend/experience/compat/tacz/killfeed/TaczKillFeedGlobal.java");
+        assertTrue(source.contains("Component.translatable(KillFeedRules.TURRET_KILL_KEY)"),
+                "turret kills must broadcast the translatable key, not a pre-rendered server string");
+        assertTrue(source.contains("attacker instanceof FakePlayer"),
+                "the fake-player flag must come from NeoForge FakePlayer");
+        assertTrue(source.contains("player.getGameProfile().getName()"),
+                "the profile-name fallback must read the attacker GameProfile name");
+    }
+
+    @Test
+    void turretKillLangKeyExistsInAllThreeLocales() throws Exception {
+        String zhCn = dimblend.experience.audit.MixinSourceContractSupport.readSource(
+                "src/main/resources/assets/dimblend_experience/lang/zh_cn.json");
+        String zhTw = dimblend.experience.audit.MixinSourceContractSupport.readSource(
+                "src/main/resources/assets/dimblend_experience/lang/zh_tw.json");
+        String enUs = dimblend.experience.audit.MixinSourceContractSupport.readSource(
+                "src/main/resources/assets/dimblend_experience/lang/en_us.json");
+        String key = "\"killfeed.dimblend_experience.turret_kill\"";
+        assertTrue(zhCn.contains(key + ": \"炮塔击杀\""), "zh_cn value");
+        assertTrue(zhTw.contains(key + ": \"炮塔擊殺\""), "zh_tw value");
+        assertTrue(enUs.contains(key + ": \"Turret Kill\""), "en_us value");
+        assertFalse(enUs.contains("炮塔"), "en_us.json must stay free of CJK");
+    }
+
+    @Test
     void broadcastDistanceProjectsSableSubLevelPositionsToWorldSpace() throws Exception {
         // Sable 子层级（列车车厢）里的实体坐标在 level 内是 ~20480000 量级的子层级坐标，
         // 直接 distanceTo 会广播出几千万米的假距离；两方位置都必须先经 SableWorldPosition.project。

@@ -5,10 +5,11 @@ import dimblend.experience.advancement.DblAdvancements;
 import dimblend.experience.advancement.DblRootJsonFallback;
 import dimblend.experience.mixin.PlayerListProbeDataAccessor;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.advancements.AdvancementHolder;
+import net.minecraft.advancements.AdvancementType;
+import net.minecraft.advancements.DisplayInfo;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -48,14 +49,14 @@ public final class DblAdvancementsGameTests {
         Set<ResourceLocation> visible = firstSyncedAdvancements(helper.getLevel());
         helper.assertTrue(visible.contains(root.id()), "an unearned DBL root must still be visible");
 
-        for (ResourceLocation id : List.of(DblAdvancements.NOPE_WATER, DblAdvancements.NOPE_COBBLE,
-                DblAdvancements.BACK_TO_THE_FUTURE, DblAdvancements.LIGHTSABER_COLLECTION,
-                DblAdvancements.THREE_IN_ONE)) {
+        for (ResourceLocation id : DblAdvancements.ALL_CHILDREN) {
             AdvancementHolder holder = requireAdvancement(helper, manager, id);
             helper.assertTrue(holder.value().parent().filter(root.id()::equals).isPresent(),
                     id + " must be a direct child of the DBL root");
-            helper.assertTrue(!holder.value().display().orElseThrow().isHidden(), id + " must have hidden=false");
-            helper.assertTrue(visible.contains(id), id + " must be visible before being earned");
+            DisplayInfo childDisplay = holder.value().display().orElseThrow();
+            helper.assertTrue(childDisplay.isHidden(), id + " must have hidden=true (解锁前隐藏)");
+            helper.assertTrue(childDisplay.getType() == AdvancementType.CHALLENGE, id + " must be a challenge");
+            helper.assertTrue(!visible.contains(id), id + " must stay hidden until it is earned");
         }
         helper.succeed();
     }

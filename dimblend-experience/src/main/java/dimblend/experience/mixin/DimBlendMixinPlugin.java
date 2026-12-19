@@ -62,6 +62,13 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             return isLoaded("create_sabers")
                     && classPresent("leroidesafk.createsabers.item.SaberBlockState");
         }
+        // 军刀台最低 256 RPM 门槛与护目镜提示（批次 1220 R3-B）：目标 BE 继承 Create 的
+        // KineticBlockEntity（mixin 类也 extends 它），故必须 create_sabers 与 create 同时在场，
+        // 且按目标类字节码存在性放行（版本挪包/改名时不启动即崩）。
+        if (mixinClassName.endsWith(".compat.createsabers.SaberTableBlockEntityMixin")) {
+            return isLoaded("create_sabers") && isLoaded("create")
+                    && classPresent("leroidesafk.createsabers.block.SaberTableBlockEntity");
+        }
         if (mixinClassName.endsWith(".compat.create.CreateIceMovementMixin")) {
             return isLoaded("create")
                     && classPresent("com.simibubi.create.impl.contraption.BlockMovementChecksImpl");
@@ -322,6 +329,12 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                 return isLoaded("eternal_starlight")
                         && classPresent("cn.leolezury.eternalstarlight.common.client.gui.screen.AlloyFurnaceScreen");
             }
+            // 批次 1220：停机冷却蓝焰 BER（客户端）——目标类与内部模型类都按字节码存在性过滤。
+            if (mixinClassName.endsWith(".AlloyFurnaceRendererMixin")) {
+                return isLoaded("eternal_starlight")
+                        && classPresent("cn.leolezury.eternalstarlight.common.client.renderer.blockentity.AlloyFurnaceRenderer")
+                        && classPresent("cn.leolezury.eternalstarlight.common.client.renderer.blockentity.AlloyFurnaceRenderer$AlloyFurnaceModel");
+            }
         }
         if (mixinClassName.endsWith(".compat.starlight.CrystalbornCatalystPlacementMixin")) {
             return isLoaded("eternal_starlight") && isLoaded("sable");
@@ -406,7 +419,8 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".compat.simurail.PhysicsBogeyChaseBrakeMarkerMixin")) {
             return isLoaded("simurail") && isLoaded("dimblend");
         }
-        if (mixinClassName.endsWith(".compat.create.stockkeeperrequest.StockKeeperRequestScreenDraftAndAddressMixin")) {
+        if (mixinClassName.endsWith(".compat.create.stockkeeperrequest.StockKeeperRequestScreenDraftAndAddressMixin")
+                || mixinClassName.endsWith(".compat.create.stockkeeperrequest.StockKeeperRequestScreenCtrlStepMixin")) {
             return isLoaded("create")
                     && classPresent("com.simibubi.create.content.logistics.stockTicker.StockKeeperRequestScreen");
         }
@@ -743,9 +757,6 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                 || mixinClassName.endsWith(".compat.yat.WaterPurityDrinkFilterMixin")) {
             return isLoaded("yet_another_thirst");
         }
-        if (mixinClassName.endsWith(".compat.yat.DirtyWaterAdvancementMixin")) {
-            return isLoaded("yet_another_thirst") && classPresent(targetClassName);
-        }
         if (mixinClassName.endsWith(".compat.disenchantingtable.DisenchantmentHelperCurseMixin")) {
             return isLoaded("disenchanting_table")
                     && classPresent("neoforge.com.cursee.disenchanting_table.core.util.DisenchantmentHelper");
@@ -836,6 +847,13 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                 return classPresent("com.tacz.guns.client.tooltip.ClientGunTooltip");
             }
             return true;
+        }
+        // 批次 1220（Q5）：开口端管道向世界排任何水（净水 + 脏水）一律直接销毁——只依赖 Create，
+        // 不依赖 YAT（所以必须排在下面 .compat.water. 兜底组之前）；目标为内层 handler，字符串门控。
+        if (mixinClassName.endsWith(".compat.water.OpenEndedPipeWaterVoidMixin")) {
+            return isLoaded("create")
+                    && classPresent("com.simibubi.create.content.fluids.OpenEndedPipe")
+                    && classPresent("com.simibubi.create.content.fluids.OpenEndedPipe$OpenEndFluidHandler");
         }
         // 消防水带的脏水直推闸门/护目镜文案（Slice 1）：目标为 Create: Fire Fighting Add 的水带方块实体，
         // 除 YAT 与 Create 外还必须有 addon 本身；addon 改名或版本不带该类时按字节码存在性跳过。

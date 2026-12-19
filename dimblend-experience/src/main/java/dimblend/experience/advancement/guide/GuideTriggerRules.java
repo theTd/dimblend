@@ -23,9 +23,27 @@ public final class GuideTriggerRules {
     public static final String CAPTURE_BOX_ID = "creatorsword:capture_box";
     public static final String ANDESITE_PROPELLER_ID = "aeronautics:andesite_propeller";
     public static final String THRUSTER_ID = "createpropulsion:thruster";
+    public static final String WRENCH_ID = "create:wrench";
+    public static final String STEERING_CONNECTOR_ID = "simurail:steering_connector";
+    public static final String AMETHYST_SHARD_ID = "minecraft:amethyst_shard";
+    public static final String CREATIVE_COPYCAT_SLAB_ID = "dimblend_blocks:creative_copycat_slab";
+    public static final String CREATIVE_CLEAN_COPYCAT_SLAB_ID = "dimblend_blocks:creative_clean_copycat_slab";
+    public static final String LIGHTSABER_NAMESPACE = "create_sabers";
+    public static final String FRONTLIGHT_NAMESPACE = "dndecor";
 
     public static final String FROGPORT_GRAPPLE_CRITERION = "frogport_grapple";
     public static final String CAPTURE_BOX_CRITERION = "capture_box";
+
+    /** 威胁「矿物贫瘠」（地表）：累计挖掘的铜矿石数量目标。 */
+    public static final int COPPER_ORE_TARGET = 64;
+    /** 生存「远行限制」：|z| 到达旋转维度边界（{@code DepthCurse.BOUNDARY}）即触发。 */
+    public static final int TRAVEL_LIMIT_Z = 256;
+    /** 列车「始终加载」：|z| 到达 Sable 子世界跟踪范围边缘（320 格）即触发。 */
+    public static final int ALWAYS_LOADED_Z = 320;
+    /** 拍击把 Sable 子世界推到 {@code SableAttackPushCapRules.MAX_PUSH_SPEED}（1 m/s）时的线速度。 */
+    public static final double PUNCH_CAP_SPEED = 1.0D;
+    /** 拍击包与左键 START 包之间若隔了一个物理 tick，允许的阻尼/重力损耗（5%）。 */
+    public static final double PUNCH_CAP_TOLERANCE = 0.05D;
 
     /** 显式列出的储存方块 id（Container / ItemHandler 能力在运行期另外判定）。 */
     public static final Set<String> STORAGE_BLOCK_IDS = Set.of(
@@ -74,5 +92,98 @@ public final class GuideTriggerRules {
             return "rocket_power";
         }
         return null;
+    }
+
+    /** 生存「远行限制」：只有旋转维度带 lane，走出 |z| ≥ 256 就离开铁轨的庇护。 */
+    public static boolean travelLimitReached(int z) {
+        return Math.abs(z) >= TRAVEL_LIMIT_Z;
+    }
+
+    /** 列车「始终加载」：到达旋转维度 |z| ≥ 320。 */
+    public static boolean alwaysLoadedReached(int z) {
+        return Math.abs(z) >= ALWAYS_LOADED_Z;
+    }
+
+    /** 威胁「矿物贫瘠」计数：id 含 {@code copper_ore} 的方块都算（原版与各 mod 的铜矿，类型不限）。 */
+    public static boolean isCopperOre(@Nullable String blockId) {
+        return blockId != null && blockId.contains("copper_ore");
+    }
+
+    public static boolean copperOreTargetReached(int mined) {
+        return mined >= COPPER_ORE_TARGET;
+    }
+
+    /** 创造光剑（Create Sabers）：命名空间 {@code create_sabers}，路径以 {@code _saber} 结尾。 */
+    public static boolean isLightsaberId(@Nullable String itemId) {
+        return namespace(itemId).equals(LIGHTSABER_NAMESPACE) && path(itemId).endsWith("_saber");
+    }
+
+    /** 列车「用砖块装饰车架」：两种创造模式伪装台阶（原版与洁净变体）。 */
+    public static boolean isCamoSlab(@Nullable String blockId) {
+        return CREATIVE_COPYCAT_SLAB_ID.equals(blockId) || CREATIVE_CLEAN_COPYCAT_SLAB_ID.equals(blockId);
+    }
+
+    /** dndecor 的前照灯家族（工业前照灯等），可被紫水晶点亮。 */
+    public static boolean isFrontlightId(@Nullable String blockId) {
+        return namespace(blockId).equals(FRONTLIGHT_NAMESPACE) && path(blockId).endsWith("_frontlight");
+    }
+
+    /**
+     * 拍击后的线速度是否正落在「拍击上限 1 m/s」上：{@code SableAttackPushCapRules} 把慢速车
+     * 被拍后的速度钳到正好 {@link #PUNCH_CAP_SPEED}；已在行驶的车速度远高于此窗，不会误判。
+     */
+    public static boolean punchReachesSpeedCap(double speed) {
+        return Double.isFinite(speed) && Math.abs(speed - PUNCH_CAP_SPEED) <= PUNCH_CAP_TOLERANCE;
+    }
+
+    /** 生存「狩猎」：被杀的是非敌对、非 MONSTER 类别且战利品里会掉出食物（含 FOOD 组件）的生物。 */
+    public static boolean huntingPrey(boolean isEnemy, boolean isMonsterCategory, boolean dropsEdible) {
+        return !isEnemy && !isMonsterCategory && dropsEdible;
+    }
+
+    /**
+     * {@code PhysicsBogeyBlock.useItemOn} 把交互让给物品、不打开转向架页面的手持：
+     * 扳手、转向连接器、线卷（tag {@code electroenergetics:wire_spools}）。
+     */
+    public static boolean bogeyToolSkipsPage(@Nullable String itemId, boolean wireSpool) {
+        return WRENCH_ID.equals(itemId) || STEERING_CONNECTOR_ID.equals(itemId) || wireSpool;
+    }
+
+    /**
+     * 手持能朝点击面接轴的 Create 动力方块（齿轮/传动杆等）时，转向架同样把交互让给物品（放轴），
+     * 不打开页面。
+     */
+    public static boolean bogeyShaftItemSkipsPage(boolean kineticBlockItem, boolean hasShaftTowards) {
+        return kineticBlockItem && hasShaftTowards;
+    }
+
+    /**
+     * 原版 {@code ServerPlayerGameMode.useItemOn} 的 {@code flag1}：潜行且手里有物品、且两只手都不
+     * sneak-bypass 时整段方块使用（{@code useItemOn}/{@code useWithoutItem}）被跳过，页面打不开。
+     * {@code mainSneakBypass}/{@code offSneakBypass} 传 {@code ItemStack.doesSneakBypassUse} 的结果
+     * （空手栈恒为 true）。
+     */
+    public static boolean bogeyUseBlockAllowed(boolean sneaking, boolean anyHandFilled,
+                                               boolean mainSneakBypass, boolean offSneakBypass) {
+        if (!sneaking || !anyHandFilled) {
+            return true;
+        }
+        return mainSneakBypass && offSneakBypass;
+    }
+
+    private static String namespace(@Nullable String id) {
+        if (id == null) {
+            return "";
+        }
+        int colon = id.indexOf(':');
+        return colon < 0 ? "" : id.substring(0, colon);
+    }
+
+    private static String path(@Nullable String id) {
+        if (id == null) {
+            return "";
+        }
+        int colon = id.indexOf(':');
+        return colon < 0 ? id : id.substring(colon + 1);
     }
 }

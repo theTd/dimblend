@@ -67,6 +67,9 @@ class ExperienceCommonSideIsolationTest {
                 "compat/tacz/TaczGunshotAttractRules.java",
                 "compat/tacz/TaczGunshotMobAttract.java",
                 "compat/tacz/TaczGunshotSableBridge.java",
+                // Batch 1220: ammo loudness formula + recipe index (common; tooltip lives in compat/tacz/client)
+                "compat/tacz/TaczAmmoLoudnessRules.java",
+                "compat/tacz/TaczAmmoLoudnessRegistry.java",
                 "compat/tacz/killfeed/KillFeedRules.java",
                 "compat/tacz/killfeed/KillFeedBroadcastPayload.java",
                 "compat/tacz/killfeed/KillFeedNetwork.java",

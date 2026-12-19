@@ -9,6 +9,15 @@ public interface AlloyFurnaceAutoAccess extends AlloyFurnaceAutoState.Furnace {
 
     boolean dimblend$isAutoMode();
 
+    /** 自动模式下是否处于停机冷却（{@code stopped}）状态：BER 蓝焰与 UI 蓝色燃料条据此切换。 */
+    boolean dimblend$isStopped();
+
+    /** 停机时暂停的剩余燃烧 tick（同步到客户端用于蓝色燃料条与 BER 判定）。 */
+    int dimblend$getPausedLitTicks();
+
+    /** 停机时暂停的总燃烧 tick。 */
+    int dimblend$getPausedTotalLitTicks();
+
     /** 单向开启自动模式；已开启返回 false。 */
     boolean dimblend$tryEnableAutoMode();
 

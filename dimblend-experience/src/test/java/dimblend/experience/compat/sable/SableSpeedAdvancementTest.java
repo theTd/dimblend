@@ -72,7 +72,7 @@ class SableSpeedAdvancementTest {
         JsonObject display = root.getAsJsonObject("display");
         assertNotNull(display, "display section is required for the DBL challenge");
         assertEquals("challenge", display.get("frame").getAsString(), "史诗类成就 = challenge frame");
-        assertFalse(display.get("hidden").getAsBoolean(), "the advancement is visible before unlocking");
+        assertTrue(display.get("hidden").getAsBoolean(), "the advancement is hidden until unlocked");
         assertTrue(display.get("show_toast").getAsBoolean(), "unlocking must show a toast");
         assertTrue(display.get("announce_to_chat").getAsBoolean(), "unlocking must announce in chat");
         assertEquals("advancement.dimblend_experience.dbl.back_to_the_future.title",

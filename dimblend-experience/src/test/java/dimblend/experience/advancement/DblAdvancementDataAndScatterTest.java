@@ -28,16 +28,21 @@ import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
 
 /**
- * Slice D1 的数据与散点契约：27 份成就 JSON、26 个 id 的两环分区、54 个语言键、
- * 以及 200 个 seed 下的散点布局。
+ * DBL 专属成就的数据与散点契约：20 份 JSON（1 root + 19 个 hidden challenge 子项）、
+ * 40 个语言键、单一外圈环带在 200 个 seed 下的布局，以及固定外接框的滚动钳制区间。
  */
 class DblAdvancementDataAndScatterTest {
 
     private static final String RESOURCE_DIR = "data/dimblend_experience/advancement/dbl";
     private static final String LANG_ZH = "assets/dimblend_experience/lang/zh_cn.json";
     private static final String LANG_EN = "assets/dimblend_experience/lang/en_us.json";
-    private static final int EXPECTED_LANG_KEYS = 54;
+    private static final int EXPECTED_CHILD_COUNT = 19;
+    /** 20 份 JSON（root + 19 子项）× 2（title + desc）。 */
+    private static final int EXPECTED_LANG_KEYS = 40;
     private static final int SEED_SAMPLES = 200;
+    private static final List<String> REMOVED_SLUGS = List.of(
+            "push_logistics_1", "push_logistics_2", "train_and_fluids", "can_i",
+            "crispy_no_taste", "regional_special", "filter_it");
 
     private static final Set<String> OPTIONAL_ICON_MODS = Set.of(
             "dimblend_blocks", "kaleidoscope_tavern", "yet_another_thirst", "create", "camerapture",
@@ -48,7 +53,7 @@ class DblAdvancementDataAndScatterTest {
             "kaleidoscope_cookery", "dimblend_carwash");
 
     @Test
-    void twentySevenAdvancementFilesMatchDeclaredTree() throws IOException {
+    void twentyAdvancementFilesMatchDeclaredTree() throws IOException {
         List<Path> files;
         try (Stream<Path> stream = Files.list(advancementDir())) {
             files = stream
@@ -57,7 +62,7 @@ class DblAdvancementDataAndScatterTest {
                     .sorted()
                     .toList();
         }
-        assertEquals(27, files.size(), "DBL 成就树必须恰好 27 份 JSON（1 root + 26 子项）");
+        assertEquals(20, files.size(), "DBL 成就树必须恰好 20 份 JSON（1 root + 19 子项）");
 
         Set<String> actual = new TreeSet<>();
         for (Path file : files) {
@@ -69,7 +74,7 @@ class DblAdvancementDataAndScatterTest {
         for (ResourceLocation id : DblAdvancements.ALL_CHILDREN) {
             expected.add(fileNameOf(id));
         }
-        assertEquals(expected, actual, "JSON 文件必须与 DblAdvancements 的 26 个 id 一一对应");
+        assertEquals(expected, actual, "JSON 文件必须与 DblAdvancements 的 19 个 id 一一对应");
     }
 
     @Test
@@ -86,7 +91,7 @@ class DblAdvancementDataAndScatterTest {
         assertEquals("advancement.dimblend_experience.dbl.root.desc",
                 display.getAsJsonObject("description").get("translate").getAsString());
         assertEquals("task", display.get("frame").getAsString());
-        assertTrue(display.get("hidden").getAsBoolean(), "root 必须 hidden");
+        assertTrue(display.get("hidden").getAsBoolean(), "root 必须 hidden（页签常显由 mixin 放行）");
         assertFalse(display.get("show_toast").getAsBoolean(), "root 不弹 toast");
         assertFalse(display.get("announce_to_chat").getAsBoolean(), "root 不播报");
         assertFalse(root.has("parent"), "root 不能有 parent");
@@ -98,7 +103,7 @@ class DblAdvancementDataAndScatterTest {
     }
 
     @Test
-    void everyChildIsVisibleTaskOrChallengeWithRealCriteria() throws IOException {
+    void everyChildIsHiddenChallengeWithRealCriteria() throws IOException {
         for (ResourceLocation id : DblAdvancements.ALL_CHILDREN) {
             String path = RESOURCE_DIR + "/" + fileNameOf(id) + ".json";
             JsonObject json = readJson(path);
@@ -108,12 +113,11 @@ class DblAdvancementDataAndScatterTest {
 
             JsonObject display = json.getAsJsonObject("display");
             assertNotNull(display, path + " 缺 display");
-            assertFalse(display.get("hidden").getAsBoolean(), path + " 必须 hidden=false");
+            assertTrue(display.get("hidden").getAsBoolean(), path + " 必须 hidden=true（未解锁不显示）");
+            assertEquals("challenge", display.get("frame").getAsString(),
+                    path + " 必须是 challenge（史诗类成就）");
             assertTrue(display.get("show_toast").getAsBoolean(), path + " 必须显示 toast");
             assertTrue(display.get("announce_to_chat").getAsBoolean(), path + " 必须播报");
-            String expectedFrame = DblAdvancements.tierOf(id) == DblAdvancements.Tier.OUTER
-                    ? "challenge" : "task";
-            assertEquals(expectedFrame, display.get("frame").getAsString(), path + " 的 frame 与层次不符");
             assertTrue(display.getAsJsonObject("title").get("translate").getAsString()
                             .startsWith("advancement.dimblend_experience.dbl."),
                     path + " 的标题键必须在本模组命名空间下");
@@ -143,27 +147,27 @@ class DblAdvancementDataAndScatterTest {
     }
 
     @Test
-    void tierPartitionCoversAllTwentySixChildrenExactlyOnce() {
-        assertEquals(10, DblAdvancements.INNER.size(), "内环固定 10 项");
-        assertEquals(16, DblAdvancements.OUTER.size(), "外环固定 16 项");
-        assertEquals(26, DblAdvancements.ALL_CHILDREN.size(), "子项总数固定 26");
-        assertEquals(26, DblAdvancements.INNER.size() + DblAdvancements.OUTER.size());
+    void childrenSetCoversNineteenSurvivingAchievementsExactlyOnce() {
+        assertEquals(EXPECTED_CHILD_COUNT, DblAdvancements.ALL_CHILDREN.size(), "子项总数固定 19");
 
-        Set<ResourceLocation> union = new LinkedHashSet<>();
-        union.addAll(DblAdvancements.INNER);
-        union.addAll(DblAdvancements.OUTER);
-        assertEquals(26, union.size(), "两个环带之间不允许重复 id");
-        assertEquals(DblAdvancements.ALL_CHILDREN, union);
+        Set<ResourceLocation> distinct = new LinkedHashSet<>(DblAdvancements.ALL_CHILDREN);
+        assertEquals(EXPECTED_CHILD_COUNT, distinct.size(), "子项集合里不允许重复 id");
 
-        assertEquals(DblAdvancements.Tier.INNER, DblAdvancements.tierOf(DblAdvancements.PUSH_LOGISTICS_1));
-        assertEquals(DblAdvancements.Tier.OUTER, DblAdvancements.tierOf(DblAdvancements.LIGHTSABER_COLLECTION));
-        assertEquals(DblAdvancements.Tier.OUTER, DblAdvancements.tierOf(DblAdvancements.HOW_DID_I_GET_HERE));
-        assertEquals(DblAdvancements.Tier.OUTER,
-                DblAdvancements.tierOf(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "dbl/not_registered")),
-                "未登记的 id 默认按外环处理");
+        // 3 项本模组玩法 + 16 项原外环挑战都在；7 项已删子项不再登记。
+        for (ResourceLocation kept : List.of(
+                DblAdvancements.TRAIN_ENDER_CHEST, DblAdvancements.THREE_IN_ONE, DblAdvancements.ATLAS_CREATION,
+                DblAdvancements.BACK_TO_THE_FUTURE, DblAdvancements.LIGHTSABER_COLLECTION,
+                DblAdvancements.HOW_DID_I_GET_HERE)) {
+            assertTrue(DblAdvancements.ALL_CHILDREN.contains(kept), "存活子项缺失：" + kept);
+        }
+        for (String removed : REMOVED_SLUGS) {
+            assertFalse(DblAdvancements.ALL_CHILDREN.contains(DblAdvancements.child(removed)),
+                    "已删子项不该再登记：" + removed);
+        }
 
         assertTrue(DblAdvancements.isRoot(DblAdvancements.ROOT_ID));
-        assertFalse(DblAdvancements.isRoot(DblAdvancements.PUSH_LOGISTICS_1));
+        assertFalse(DblAdvancements.isRoot(DblAdvancements.BACK_TO_THE_FUTURE));
+        assertFalse(DblAdvancements.isRoot(DblAdvancements.child("push_logistics_1")));
         assertFalse(DblAdvancements.isRoot((ResourceLocation) null));
         assertFalse(DblAdvancements.isRoot((AdvancementNode) null));
         assertFalse(DblAdvancements.isInTab(null));
@@ -179,12 +183,12 @@ class DblAdvancementDataAndScatterTest {
 
         JsonObject zh = readJson(LANG_ZH);
         JsonObject en = readJson(LANG_EN);
-        assertEquals(EXPECTED_LANG_KEYS, referenced.size(), "27 份 JSON 引用的语言键数量固定");
+        assertEquals(EXPECTED_LANG_KEYS, referenced.size(), "20 份 JSON 引用的语言键数量固定为 40");
         assertEquals(referenced, dblLanguageKeys(zh), "zh_cn 的 DBL 文案必须与 JSON 引用一一对应");
         assertEquals(referenced, dblLanguageKeys(en), "en_us 的 DBL 文案必须与 JSON 引用一一对应");
 
         Map<String, String> expectedZh = expectedChinese();
-        assertEquals(EXPECTED_LANG_KEYS, expectedZh.size(), "expectedChinese 必须覆盖全部 54 个引用键");
+        assertEquals(EXPECTED_LANG_KEYS, expectedZh.size(), "expectedChinese 必须覆盖全部 40 个引用键");
         for (Map.Entry<String, String> entry : expectedZh.entrySet()) {
             assertTrue(zh.has(entry.getKey()), "zh_cn 缺 " + entry.getKey());
             assertEquals(entry.getValue(), zh.get(entry.getKey()).getAsString(), entry.getKey() + " 中文文案不一致");
@@ -195,11 +199,13 @@ class DblAdvancementDataAndScatterTest {
             assertFalse(containsCjk(english), "en_us 的 " + key + " 还残留中文：" + english);
         }
         assertEquals("DBL Exclusive", en.get("advancement.dimblend_experience.dbl.root.title").getAsString());
-        assertEquals("Filter It?", en.get("advancement.dimblend_experience.dbl.filter_it.title").getAsString());
-        assertFalse(en.has("advancement.dimblend_experience.dbl.different.title"),
-                "removed 'different' achievements must not leave dangling English keys");
-        assertFalse(en.has("advancement.dimblend_experience.dbl.different.desc"),
-                "removed 'different' achievements must not leave dangling English keys");
+        assertEquals("Three in One", en.get("advancement.dimblend_experience.dbl.three_in_one.title").getAsString());
+        for (String removed : REMOVED_SLUGS) {
+            String title = "advancement.dimblend_experience.dbl." + removed + ".title";
+            String desc = "advancement.dimblend_experience.dbl." + removed + ".desc";
+            assertFalse(zh.has(title) || zh.has(desc), "zh_cn 还残留已删子项文案：" + removed);
+            assertFalse(en.has(title) || en.has(desc), "en_us 还残留已删子项文案：" + removed);
+        }
     }
 
     private static Set<String> dblLanguageKeys(JsonObject lang) {
@@ -213,24 +219,20 @@ class DblAdvancementDataAndScatterTest {
     }
 
     @Test
-    void scatterLayoutKeepsRingsSeparatedAndVariesBySeed() {
+    void scatterLayoutUsesSingleOuterRingAndVariesBySeed() {
         List<ResourceLocation> children = new ArrayList<>(DblAdvancements.ALL_CHILDREN);
-        assertTrue(DblScatterLayout.maxRadius(DblAdvancements.Tier.INNER)
-                        < DblScatterLayout.minRadius(DblAdvancements.Tier.OUTER),
-                "两环带必须分离，外环向中心收拢但不侵入内环");
-
-        for (DblAdvancements.Tier tier : DblAdvancements.Tier.values()) {
-            long needed = children.stream().filter(id -> DblAdvancements.tierOf(id) == tier).count();
-            assertTrue(DblScatterLayout.cellsFor(tier).size() >= needed,
-                    tier + " 环带候选格不够：" + DblScatterLayout.cellsFor(tier).size() + " < " + needed);
-        }
+        assertEquals(EXPECTED_CHILD_COUNT, children.size());
+        assertTrue(DblScatterLayout.cells().size() >= children.size(),
+                "单层环带候选格不够：" + DblScatterLayout.cells().size() + " < " + children.size());
+        assertTrue(DblScatterLayout.MIN_RADIUS > 0.0D, "环带必须跨过 root 占据的中心小圆");
+        assertTrue(DblScatterLayout.MAX_RADIUS > DblScatterLayout.MIN_RADIUS);
 
         Set<Map<ResourceLocation, DblScatterLayout.GridPos>> distinctLayouts = new HashSet<>();
         for (long seed = 0; seed < SEED_SAMPLES; seed++) {
             Map<ResourceLocation, DblScatterLayout.GridPos> layout = DblScatterLayout.computeLayout(children, seed);
             String label = "seed=" + seed;
 
-            assertEquals(26, layout.size(), label + " 必须给 26 个子项都分配到格子");
+            assertEquals(EXPECTED_CHILD_COUNT, layout.size(), label + " 必须给 19 个子项都分配到格子");
             assertEquals(new HashSet<>(children), new HashSet<>(layout.keySet()), label + " 丢 id 或多 id");
 
             Set<DblScatterLayout.GridPos> occupied = new HashSet<>();
@@ -238,13 +240,12 @@ class DblAdvancementDataAndScatterTest {
                 DblScatterLayout.GridPos pos = entry.getValue();
                 assertTrue(occupied.add(pos), label + " 位置重复：" + pos + " (" + entry.getKey() + ")");
                 assertFalse(pos.x() == 0 && pos.y() == 0, label + " 不能占用中心 (0,0)");
-                DblAdvancements.Tier tier = DblAdvancements.tierOf(entry.getKey());
-                assertTrue(DblScatterLayout.inBand(tier, pos),
-                        label + " " + entry.getKey() + " 落在 " + tier + " 环带之外：" + pos
+                assertTrue(DblScatterLayout.inBand(pos),
+                        label + " " + entry.getKey() + " 落在环带之外：" + pos
                                 + " r=" + DblScatterLayout.radius(pos));
-                assertTrue(DblScatterLayout.radius(pos) >= DblScatterLayout.minRadius(tier),
+                assertTrue(DblScatterLayout.radius(pos) >= DblScatterLayout.MIN_RADIUS,
                         label + " " + entry.getKey() + " 半径过小");
-                assertTrue(DblScatterLayout.radius(pos) <= DblScatterLayout.maxRadius(tier),
+                assertTrue(DblScatterLayout.radius(pos) <= DblScatterLayout.MAX_RADIUS,
                         label + " " + entry.getKey() + " 半径过大");
             }
 
@@ -253,6 +254,39 @@ class DblAdvancementDataAndScatterTest {
             distinctLayouts.add(layout);
         }
         assertTrue(distinctLayouts.size() > 1, "不同 seed 必须产生不同布局（每次开界面都换）");
+    }
+
+    @Test
+    void scrollBoundsComeFromFixedRingBoundingBox() {
+        // 固定外接框覆盖全部候选格瓦片（28×27，自左上角向右下延伸）。
+        for (DblScatterLayout.GridPos cell : DblScatterLayout.cells()) {
+            int left = cell.x() * DblScatterLayout.TILE_WIDTH;
+            int right = left + DblScatterLayout.TILE_WIDTH;
+            int top = cell.y() * DblScatterLayout.TILE_HEIGHT;
+            int bottom = top + DblScatterLayout.TILE_HEIGHT;
+            assertTrue(left >= DblScatterLayout.CONTENT_MIN_X && right <= DblScatterLayout.CONTENT_MAX_X,
+                    "格 " + cell + " 超出外接框 X 范围");
+            assertTrue(top >= DblScatterLayout.CONTENT_MIN_Y && bottom <= DblScatterLayout.CONTENT_MAX_Y,
+                    "格 " + cell + " 超出外接框 Y 范围");
+        }
+        // 外接框必须比 234×113 视口大，玩家才拖得动；首次居中的 (117, 56) 必须落在钳制区间内。
+        assertTrue(DblScatterLayout.CONTENT_MAX_X - DblScatterLayout.CONTENT_MIN_X > DblScatterLayout.VIEW_WIDTH);
+        assertTrue(DblScatterLayout.CONTENT_MAX_Y - DblScatterLayout.CONTENT_MIN_Y > DblScatterLayout.VIEW_HEIGHT);
+        assertEquals(117.0D, DblScatterLayout.CENTER_SCROLL_X);
+        assertEquals(56.5D, DblScatterLayout.CENTER_SCROLL_Y);
+        assertEquals(DblScatterLayout.VIEW_WIDTH / 2.0D, DblScatterLayout.CENTER_SCROLL_X);
+        assertEquals(DblScatterLayout.VIEW_HEIGHT / 2.0D, DblScatterLayout.CENTER_SCROLL_Y);
+        assertTrue(DblScatterLayout.minScrollX() <= DblScatterLayout.CENTER_SCROLL_X
+                && DblScatterLayout.CENTER_SCROLL_X <= DblScatterLayout.maxScrollX(),
+                "居中 scrollX 必须落在固定外接框的钳制区间内");
+        assertTrue(DblScatterLayout.minScrollY() <= DblScatterLayout.CENTER_SCROLL_Y
+                && DblScatterLayout.CENTER_SCROLL_Y <= DblScatterLayout.maxScrollY(),
+                "居中 scrollY 必须落在固定外接框的钳制区间内");
+        // 钳制区间常数 = 视口边缘贴住外接框边缘（不依赖当前可见成就的 minX/maxX）。
+        assertEquals(DblScatterLayout.VIEW_WIDTH - DblScatterLayout.CONTENT_MAX_X, DblScatterLayout.minScrollX());
+        assertEquals(-DblScatterLayout.CONTENT_MIN_X, DblScatterLayout.maxScrollX());
+        assertEquals(DblScatterLayout.VIEW_HEIGHT - DblScatterLayout.CONTENT_MAX_Y, DblScatterLayout.minScrollY());
+        assertEquals(-DblScatterLayout.CONTENT_MIN_Y, DblScatterLayout.maxScrollY());
     }
 
     // ------------------------------------------------------------------
@@ -370,26 +404,12 @@ class DblAdvancementDataAndScatterTest {
         return Map.ofEntries(
                 Map.entry("advancement.dimblend_experience.dbl.root.title", "DBL 专属成就"),
                 Map.entry("advancement.dimblend_experience.dbl.root.desc", "这里记着 DBL 的各种奇怪操作"),
-                Map.entry("advancement.dimblend_experience.dbl.push_logistics_1.title", "初探推式物流"),
-                Map.entry("advancement.dimblend_experience.dbl.push_logistics_1.desc", "解锁炸服潜力"),
-                Map.entry("advancement.dimblend_experience.dbl.push_logistics_2.title", "再探推式物流"),
-                Map.entry("advancement.dimblend_experience.dbl.push_logistics_2.desc", "倾家荡产就在一瞬间"),
                 Map.entry("advancement.dimblend_experience.dbl.train_ender_chest.title", "列车 安德 切斯特"),
                 Map.entry("advancement.dimblend_experience.dbl.train_ender_chest.desc", "因为弹射板还是不太可靠 所以我们有了这个"),
-                Map.entry("advancement.dimblend_experience.dbl.train_and_fluids.title", "列车与流体"),
-                Map.entry("advancement.dimblend_experience.dbl.train_and_fluids.desc", "因为加压了 所以小心编辑"),
-                Map.entry("advancement.dimblend_experience.dbl.can_i.title", "我能吗？"),
-                Map.entry("advancement.dimblend_experience.dbl.can_i.desc", "我一直想做一次这个！"),
-                Map.entry("advancement.dimblend_experience.dbl.crispy_no_taste.title", "咔嘣脆 没滋味"),
-                Map.entry("advancement.dimblend_experience.dbl.crispy_no_taste.desc", "一切都是为了禁掉无限水"),
                 Map.entry("advancement.dimblend_experience.dbl.three_in_one.title", "三合一"),
                 Map.entry("advancement.dimblend_experience.dbl.three_in_one.desc", "省地儿"),
                 Map.entry("advancement.dimblend_experience.dbl.atlas_creation.title", "来自阿特拉斯的造物"),
                 Map.entry("advancement.dimblend_experience.dbl.atlas_creation.desc", "能质转换"),
-                Map.entry("advancement.dimblend_experience.dbl.regional_special.title", "区域特调"),
-                Map.entry("advancement.dimblend_experience.dbl.regional_special.desc", "至新的区域和未知的未来（一次一杯）叮—"),
-                Map.entry("advancement.dimblend_experience.dbl.filter_it.title", "过滤一下？"),
-                Map.entry("advancement.dimblend_experience.dbl.filter_it.desc", "JEI 搜索 \"滤芯\""),
                 Map.entry("advancement.dimblend_experience.dbl.back_to_the_future.title", "回到未来"),
                 Map.entry("advancement.dimblend_experience.dbl.back_to_the_future.desc", "当这宝贝达到88英里每小时……"),
                 Map.entry("advancement.dimblend_experience.dbl.nope_water.title", "nope"),

@@ -32,11 +32,12 @@ import dimblend.craft.DimblendCraft;
  *       {@code create_connected}（Create 自己的 {@code create:cutting/andesite_alloy} 才是「安山合金 → 6 轴」，
  *       今天不撞 ID，但为了防未来撞车，删除前<b>同时校验</b>配方类型为 {@code create:cutting}、产物为
  *       {@code create_connected:shear_pin}）；</li>
- *   <li>{@code dimblend_craft:overstress_clutch_from_deepsilver} —— 本仓随包的无序合成
- *       （{@code src/main/resources/data/dimblend_craft/recipe/overstress_clutch_from_deepsilver.json}），
- *       删除前校验产物为 {@code create_connected:overstress_clutch}。上游那条
- *       {@code create_connected:crafting/kinetics/overstress_clutch} 早已被
- *       {@link RecipeEditRules#edits()} 无条件删除，所以这两条就是两个物品的全部获取途径。</li>
+ *   <li>{@code create_connected:crafting/kinetics/overstress_clutch} —— 上游 create_connected 1.2.2 的
+ *       原版无序合成（安山机壳 + 传动杆 + 铁板 + 电子管 =&gt; 1）。2026-12-20 批次 1220（R1-E-1）
+ *       恢复原配方后，{@link RecipeEditRules#edits()} 不再无条件删除它，改由本门控与另外两项共用
+ *       {@code shearPinRecipes} 开关：删除前校验产物为 {@code create_connected:overstress_clutch}。
+ *       上游配方外层有 {@code create_connected:feature_enabled} 条件，若其配置把
+ *       {@code overstress_clutch} 关掉则配方本就不存在，门控静默跳过（{@code present = 0}）。</li>
  *   <li>{@code create_connected:crafting/kinetics/kinetic_bridge} —— 2026-12-07（需求 14）从
  *       {@link RecipeEditRules#edits()} 的「无条件按产物删除」迁入本门控，与另外两项共用
  *       {@code shearPinRecipes} 开关；删除前校验产物为 {@code create_connected:kinetic_bridge}。
@@ -57,7 +58,7 @@ public final class ShearPinRecipeGate {
     /** 本需求的三个目标配方与三个产物（校验用；顺序只影响日志）。 */
     static final ResourceLocation SHEAR_PIN_CUTTING_ID = ResourceLocation.parse("create:cutting/shaft");
     static final ResourceLocation OVERSTRESS_CLUTCH_ID =
-            ResourceLocation.parse("dimblend_craft:overstress_clutch_from_deepsilver");
+            ResourceLocation.parse("create_connected:crafting/kinetics/overstress_clutch");
     static final ResourceLocation KINETIC_BRIDGE_ID =
             ResourceLocation.parse("create_connected:crafting/kinetics/kinetic_bridge");
     static final ResourceLocation SHEAR_PIN_ITEM_ID = ResourceLocation.parse("create_connected:shear_pin");

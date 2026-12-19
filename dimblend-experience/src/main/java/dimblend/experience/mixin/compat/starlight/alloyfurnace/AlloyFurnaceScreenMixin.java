@@ -5,12 +5,14 @@ import cn.leolezury.eternalstarlight.common.item.menu.AlloyFurnaceMenu;
 import dimblend.experience.compat.starlight.alloyfurnace.AlloyFurnaceAutoRules;
 import dimblend.experience.compat.starlight.alloyfurnace.client.AlloyFurnaceAutoButton;
 import dimblend.experience.compat.starlight.alloyfurnace.client.AlloyFurnaceAutoClient;
+import dimblend.experience.compat.starlight.alloyfurnace.client.AlloyFurnaceAutoClientVisuals;
 import dimblend.experience.compat.starlight.alloyfurnace.client.AlloyFurnaceAutoOverlay;
 import dimblend.experience.compat.starlight.alloyfurnace.client.AlloyFurnaceAutoScreenAccess;
 import javax.annotation.Nullable;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import org.spongepowered.asm.mixin.Mixin;
@@ -92,6 +94,23 @@ public abstract class AlloyFurnaceScreenMixin extends AbstractContainerScreen<Al
         guiGraphics.renderTooltip(this.font,
                 Component.translatable(AlloyFurnaceAutoRules.GUI_GHOST_TOOLTIP_KEY, filter.getHoverName()),
                 mouseX, mouseY);
+    }
+
+    /**
+     * 自动模式停机冷却期间，把左下角燃料指示按暂停前的百分比改画成冰蓝 sprite：
+     * 在 ES {@code renderBg} 末尾（原版橙色 1px 残影之后）同位置叠画，退出停机的下一帧自动恢复原版橙色。
+     */
+    @Inject(method = "renderBg(Lnet/minecraft/client/gui/GuiGraphics;FII)V", at = @At("TAIL"), remap = false,
+            require = 1, allow = 1)
+    private void dimblend$renderCoolingBlueFuel(GuiGraphics guiGraphics, float partialTick, int mouseX, int mouseY,
+            CallbackInfo ci) {
+        float progress = AlloyFurnaceAutoClient.coolingBlueFuelProgress(this.menu.containerId);
+        if (progress <= 0.0F) {
+            return;
+        }
+        int litProgress = Mth.ceil(progress * 13.0F) + 1;
+        guiGraphics.blitSprite(AlloyFurnaceAutoClientVisuals.BLUE_LIT_PROGRESS_SPRITE, 14, 14, 0, 14 - litProgress,
+                this.leftPos + 10, this.topPos + 50 - litProgress, 14, litProgress);
     }
 
     @Override

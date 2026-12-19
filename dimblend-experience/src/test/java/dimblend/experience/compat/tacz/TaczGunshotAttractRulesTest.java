@@ -6,21 +6,32 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dimblend.experience.compat.tacz.TaczGunshotAttractRules.Action;
+import dimblend.experience.compat.tacz.TaczGunshotAttractRules.MobKind;
 import org.junit.jupiter.api.Test;
 
 /**
- * Pure rules of the TaCZ gunshot mob attraction (batch 1219): radius derivation / clamping, inner
- * aggro ring, cooldown + per-tick budget gates, target-override eligibility and the per-mob action
- * decision. No world, no entities, no TaCZ classes needed.
+ * Pure rules of the batch-1220 TaCZ gunshot mob reaction (Q8 = neutral_priority_safe_passive):
+ * neutral-priority classification, neutral anger eligibility, passive scatter gate, hostile
+ * attraction action decision, cooldown + per-tick budget gates. No world, no entities, no TaCZ classes.
  */
 class TaczGunshotAttractRulesTest {
 
+    /** 代表性生物的三分类入参（与调用方 instanceof 结果一一对应）。 */
+    private static MobKind classOf(boolean neutral, boolean enemy, boolean pathfinder, boolean alive, boolean noAi,
+                                   boolean boss, boolean baby, boolean tame, boolean playerGolem, boolean villager) {
+        return TaczGunshotAttractRules.classify(neutral, enemy, pathfinder, alive, noAi, boss, baby,
+                tame, playerGolem, villager);
+    }
+
+    private static MobKind healthy(boolean neutral, boolean enemy, boolean pathfinder) {
+        return classOf(neutral, enemy, pathfinder, true, false, false, false, false, false, false);
+    }
+
     @Test
     void constantsMatchTheAgreedBudget() {
-        assertEquals(64.0D, TaczGunshotAttractRules.DEFAULT_SOUND_DISTANCE);
-        assertEquals(16.0D, TaczGunshotAttractRules.SILENCED_FALLBACK_DISTANCE);
-        assertEquals(8.0D, TaczGunshotAttractRules.MIN_ATTRACT_RADIUS);
-        assertEquals(96.0D, TaczGunshotAttractRules.MAX_ATTRACT_RADIUS);
+        assertEquals(128.0D, TaczGunshotAttractRules.MAX_ATTRACT_RADIUS);
+        assertEquals(TaczAmmoLoudnessRules.MAX_LOUDNESS_RADIUS, TaczGunshotAttractRules.MAX_ATTRACT_RADIUS);
+        assertEquals(128.0D, TaczGunshotAttractRules.NEUTRAL_AGGRO_SEARCH_RADIUS);
         assertEquals(0.40D, TaczGunshotAttractRules.INNER_AGGRO_RATIO);
         assertEquals(24.0D, TaczGunshotAttractRules.INNER_AGGRO_MAX_RADIUS);
         assertEquals(10L, TaczGunshotAttractRules.SHOOTER_COOLDOWN_TICKS);
@@ -28,53 +39,135 @@ class TaczGunshotAttractRulesTest {
         assertEquals(4, TaczGunshotAttractRules.MAX_SCANS_PER_TICK);
         assertEquals(16, TaczGunshotAttractRules.MAX_MOBS_PER_SCAN);
         assertEquals(1.15D, TaczGunshotAttractRules.INVESTIGATE_SPEED);
+        assertEquals(1.35D, TaczGunshotAttractRules.PASSIVE_FLEE_SPEED);
+        assertEquals(8, TaczGunshotAttractRules.PASSIVE_FLEE_HORIZONTAL);
+        assertEquals(4, TaczGunshotAttractRules.PASSIVE_FLEE_VERTICAL);
+        assertEquals(8.0D, TaczGunshotAttractRules.PASSIVE_FLEE_FALLBACK_DISTANCE);
+        assertNotNull(MobKind.valueOf("NEUTRAL"));
+        assertNotNull(MobKind.valueOf("HOSTILE"));
+        assertNotNull(MobKind.valueOf("PASSIVE"));
+        assertNotNull(MobKind.valueOf("IGNORED"));
         assertNotNull(Action.valueOf("AGGRO"));
         assertNotNull(Action.valueOf("INVESTIGATE"));
         assertNotNull(Action.valueOf("SKIP"));
     }
 
+    // ------------------------------------------------------------------
+    // Q8 三分类：中立优先于敌对
+    // ------------------------------------------------------------------
+
     @Test
-    void clampRadiusBoundsAndTreatsNaNAsTheFloor() {
-        assertEquals(64.0D, TaczGunshotAttractRules.clampRadius(64.0D));
-        assertEquals(8.0D, TaczGunshotAttractRules.clampRadius(8.0D));
-        assertEquals(96.0D, TaczGunshotAttractRules.clampRadius(96.0D));
-        assertEquals(8.0D, TaczGunshotAttractRules.clampRadius(0.0D));
-        assertEquals(8.0D, TaczGunshotAttractRules.clampRadius(-30.0D));
-        assertEquals(96.0D, TaczGunshotAttractRules.clampRadius(1000.0D));
-        assertEquals(8.0D, TaczGunshotAttractRules.clampRadius(Double.NaN));
-        assertEquals(96.0D, TaczGunshotAttractRules.clampRadius(Double.POSITIVE_INFINITY));
-        assertEquals(8.0D, TaczGunshotAttractRules.clampRadius(Double.NEGATIVE_INFINITY));
+    void endermanAndZombifiedPiglinAreNeutralNotHostile() {
+        // 末影人（EnderMan extends Monster）+ 僵尸猪灵（ZombifiedPiglin extends Zombie）都是 Enemy + NeutralMob。
+        assertEquals(MobKind.NEUTRAL, healthy(true, true, true), "末影人/僵尸猪灵：中立优先于敌对");
+        // 普通敌对怪（僵尸/蜘蛛/苦力怕/猪灵）不是 NeutralMob → HOSTILE。
+        assertEquals(MobKind.HOSTILE, healthy(false, true, true), "zombie/spider");
+        // 其余 4 个原版 NeutralMob 实现类：蜜蜂/北极熊/狼/铁傀儡。
+        assertEquals(MobKind.NEUTRAL, healthy(true, false, true), "bee / polar bear / wolf / iron golem");
+        // 不实现 NeutralMob 的常见易混生物：蜘蛛/猪灵都归敌对吸引，不是中立。
+        assertEquals(MobKind.HOSTILE, healthy(false, true, true), "piglin / spider are NOT NeutralMob");
     }
 
     @Test
-    void resolveRadiusUsesTaczSoundDistanceFirstThenFallsBackBySilencer() {
-        // TaCZ already folds attachments into soundDistance: default 64, silenced guns ~16.
-        assertEquals(64.0D, TaczGunshotAttractRules.resolveRadius(64, false));
-        assertEquals(16.0D, TaczGunshotAttractRules.resolveRadius(16, true));
-        // Clamp still applies to whatever TaCZ reports.
-        assertEquals(96.0D, TaczGunshotAttractRules.resolveRadius(512, false));
-        assertEquals(8.0D, TaczGunshotAttractRules.resolveRadius(4, true));
-        // Unavailable / non-positive soundDistance: fall back on the silenced flag.
-        assertEquals(64.0D, TaczGunshotAttractRules.resolveRadius(0, false));
-        assertEquals(16.0D, TaczGunshotAttractRules.resolveRadius(0, true));
-        assertEquals(64.0D, TaczGunshotAttractRules.resolveRadius(-1, false));
-        assertEquals(16.0D, TaczGunshotAttractRules.resolveRadius(-1, true));
+    void hostileClassificationExcludesBabyBossNoAiAndDeadMobs() {
+        assertEquals(MobKind.IGNORED, classOf(false, true, true, true, false, false, true, false, false, false),
+                "baby zombie: hostile babies are not attracted");
+        assertEquals(MobKind.IGNORED, classOf(false, true, true, true, false, true, false, false, false, false),
+                "boss (wither/warden): ignored");
+        assertEquals(MobKind.IGNORED, classOf(false, true, true, true, true, false, false, false, false, false),
+                "NoAI: ignored");
+        assertEquals(MobKind.IGNORED, classOf(false, true, true, false, false, false, false, false, false, false),
+                "dead: ignored");
+        // 中立生物即使幼年/死亡也归 NEUTRAL / IGNORED（幼年资格由 canAngerNeutral 另行排除）。
+        assertEquals(MobKind.NEUTRAL, classOf(true, true, true, true, false, false, true, false, false, false),
+                "baby neutral stays NEUTRAL (excluded by canAngerNeutral)");
+        assertEquals(MobKind.IGNORED, classOf(true, true, true, false, false, false, false, false, false, false),
+                "dead enderman is ignored");
     }
+
+    @Test
+    void passiveClassificationExcludesTamedPetsVillagersAndPlayerIronGolems() {
+        // 牛/羊/猪/鸡/兔/鱼/蝙蝠：非 Enemy 非 NeutralMob 的 PathfinderMob → PASSIVE（幼年也可逃）。
+        assertEquals(MobKind.PASSIVE, healthy(false, false, true), "cow / sheep / pig / chicken");
+        assertEquals(MobKind.PASSIVE, classOf(false, false, true, true, false, false, true, false, false, false),
+                "baby cow still flees");
+        // 已驯服宠物（TamableAnimal#isTame：狼/猫/鹦鹉）不驱散。
+        assertEquals(MobKind.IGNORED, classOf(false, false, true, true, false, false, false, true, false, false),
+                "tamed pet (cat/parrot) is not scattered");
+        // 已驯服的狼：先归 NEUTRAL，但其 tame 标志让 canAngerNeutral 也返回 false。
+        assertEquals(MobKind.NEUTRAL, classOf(true, false, true, true, false, false, false, true, false, false),
+                "tamed wolf is NeutralMob");
+        // 村民/流浪商人（AbstractVillager）不驱散。
+        assertEquals(MobKind.IGNORED, classOf(false, false, true, true, false, false, false, false, false, true),
+                "villager is not scattered");
+        // 玩家建造的铁傀儡：NeutralMob 且 isPlayerCreated → 不激怒。
+        assertEquals(MobKind.NEUTRAL, classOf(true, false, true, true, false, false, false, false, true, false),
+                "player-built iron golem is NeutralMob");
+        // 非 PathfinderMob（末影龙等）→ IGNORED。
+        assertEquals(MobKind.IGNORED, classOf(false, false, false, true, false, false, false, false, false, false));
+        // Boss / NoAI / 死亡 → IGNORED。
+        assertEquals(MobKind.IGNORED, classOf(false, false, true, true, false, true, false, false, false, false));
+        assertEquals(MobKind.IGNORED, classOf(false, false, true, true, true, false, false, false, false, false));
+        assertEquals(MobKind.IGNORED, classOf(false, false, true, false, false, false, false, false, false, false));
+    }
+
+    @Test
+    void canAngerNeutralRequiresHealthyIdleUntamedNonPlayerGolemNeutral() {
+        assertTrue(TaczGunshotAttractRules.canAngerNeutral(true, false, false, false, false, false),
+                "wild wolf / bee / polar bear / village iron golem");
+        assertFalse(TaczGunshotAttractRules.canAngerNeutral(false, false, false, false, false, false), "dead");
+        assertFalse(TaczGunshotAttractRules.canAngerNeutral(true, true, false, false, false, false), "NoAI");
+        assertFalse(TaczGunshotAttractRules.canAngerNeutral(true, false, true, false, false, false), "baby");
+        assertFalse(TaczGunshotAttractRules.canAngerNeutral(true, false, false, true, false, false),
+                "already hostile (getTarget != null or isAngryAt)");
+        assertFalse(TaczGunshotAttractRules.canAngerNeutral(true, false, false, false, true, false), "tamed wolf");
+        assertFalse(TaczGunshotAttractRules.canAngerNeutral(true, false, false, false, false, true),
+                "player-built iron golem");
+    }
+
+    @Test
+    void neutralSearchRadiusIsOneHundredTwentyEightBlocksInclusive() {
+        assertTrue(TaczGunshotAttractRules.withinNeutralSearchRadius(0.0D));
+        assertTrue(TaczGunshotAttractRules.withinNeutralSearchRadius(64.0D));
+        assertTrue(TaczGunshotAttractRules.withinNeutralSearchRadius(128.0D));
+        assertFalse(TaczGunshotAttractRules.withinNeutralSearchRadius(128.0001D));
+        assertFalse(TaczGunshotAttractRules.withinNeutralSearchRadius(-1.0D));
+        assertFalse(TaczGunshotAttractRules.withinNeutralSearchRadius(Double.NaN));
+    }
+
+    @Test
+    void passiveScatterGateUsesTheEffectiveRadius() {
+        assertTrue(TaczGunshotAttractRules.shouldScatter(0.0D, 43.0D));
+        assertTrue(TaczGunshotAttractRules.shouldScatter(43.0D, 43.0D), "boundary inclusive");
+        assertFalse(TaczGunshotAttractRules.shouldScatter(43.1D, 43.0D));
+        assertTrue(TaczGunshotAttractRules.shouldScatter(128.0D, 128.0D));
+        assertFalse(TaczGunshotAttractRules.shouldScatter(128.1D, 128.0D));
+        assertFalse(TaczGunshotAttractRules.shouldScatter(1.0D, 0.0D));
+        assertFalse(TaczGunshotAttractRules.shouldScatter(-0.1D, 43.0D));
+        assertFalse(TaczGunshotAttractRules.shouldScatter(Double.NaN, 43.0D));
+    }
+
+    // ------------------------------------------------------------------
+    // 敌对吸引：沿用 1219 的内圈锁定 / 外圈调查
+    // ------------------------------------------------------------------
 
     @Test
     void innerAggroRadiusIsFortyPercentCappedAtTwentyFour() {
         // 64 -> min(25.6, 24) = 24
         assertEquals(24.0D, TaczGunshotAttractRules.innerAggroRadius(64.0D), 1.0E-9D);
-        // 16 (silenced) -> 6.4
+        // 16 -> 6.4
         assertEquals(6.4D, TaczGunshotAttractRules.innerAggroRadius(16.0D), 1.0E-9D);
-        // 60 -> exactly 24; 96 -> still 24 (cap)
+        // 60 -> exactly 24; 96 / 128 -> still 24 (cap)
         assertEquals(24.0D, TaczGunshotAttractRules.innerAggroRadius(60.0D), 1.0E-9D);
         assertEquals(24.0D, TaczGunshotAttractRules.innerAggroRadius(96.0D), 1.0E-9D);
-        // 20 -> 8
+        assertEquals(24.0D, TaczGunshotAttractRules.innerAggroRadius(128.0D), 1.0E-9D);
+        // 20 -> 8; 43 (.45) -> 17.2; 1 -> 0.4 (no lower floor any more)
         assertEquals(8.0D, TaczGunshotAttractRules.innerAggroRadius(20.0D), 1.0E-9D);
-        // The input is clamped first: below MIN (8) behaves like 8 -> 3.2, above MAX like 96 -> 24.
-        assertEquals(3.2D, TaczGunshotAttractRules.innerAggroRadius(1.0D), 1.0E-9D);
-        assertEquals(24.0D, TaczGunshotAttractRules.innerAggroRadius(1000.0D), 1.0E-9D);
+        assertEquals(17.2D, TaczGunshotAttractRules.innerAggroRadius(43.0D), 1.0E-9D);
+        assertEquals(0.4D, TaczGunshotAttractRules.innerAggroRadius(1.0D), 1.0E-9D);
+        assertEquals(0.0D, TaczGunshotAttractRules.innerAggroRadius(0.0D), 1.0E-9D);
+        assertEquals(0.0D, TaczGunshotAttractRules.innerAggroRadius(-5.0D), 1.0E-9D);
+        assertEquals(0.0D, TaczGunshotAttractRules.innerAggroRadius(Double.NaN), 1.0E-9D);
     }
 
     @Test
@@ -144,6 +237,21 @@ class TaczGunshotAttractRulesTest {
     }
 
     @Test
+    void loudShotsCapAtOneHundredTwentyEightBlocksAndKeepTheInnerRingAtTwentyFour() {
+        // .50BMG (534) / rpg_rocket (2560) unsilenced -> effective radius 128, inner still min(128*0.4,24)=24.
+        double radius = TaczAmmoLoudnessRules.effectiveRadius(2560, false);
+        assertEquals(128.0D, radius);
+        assertEquals(Action.AGGRO, TaczGunshotAttractRules.decideAction(
+                20.0D, radius, true, true, false, false, false, Double.MAX_VALUE));
+        assertEquals(Action.INVESTIGATE, TaczGunshotAttractRules.decideAction(
+                100.0D, radius, true, false, false, false, false, Double.MAX_VALUE));
+        assertEquals(Action.INVESTIGATE, TaczGunshotAttractRules.decideAction(
+                128.0D, radius, true, false, false, false, false, Double.MAX_VALUE));
+        assertEquals(Action.SKIP, TaczGunshotAttractRules.decideAction(
+                128.1D, radius, true, false, false, false, false, Double.MAX_VALUE));
+    }
+
+    @Test
     void beyondRadiusOrNaNIsAlwaysSkipped() {
         assertEquals(Action.SKIP, TaczGunshotAttractRules.decideAction(
                 64.1D, 64.0D, true, true, false, false, false, Double.MAX_VALUE));
@@ -174,19 +282,32 @@ class TaczGunshotAttractRulesTest {
 
     @Test
     void silencerShrinksBothRings() {
-        double radius = TaczGunshotAttractRules.resolveRadius(16, true);
-        assertEquals(16.0D, radius);
-        double inner = TaczGunshotAttractRules.innerAggroRadius(radius);
-        assertEquals(6.4D, inner, 1.0E-9D);
-        // 10 blocks away with LOS: outside the 6.4 inner ring -> investigate only.
+        // .45 (43): silenced -> ceil(43*50%)=22, inner = min(22*0.4, 24) = 8.8.
+        double radius = TaczAmmoLoudnessRules.effectiveRadius(43, true);
+        assertEquals(22.0D, radius);
+        assertEquals(8.8D, TaczGunshotAttractRules.innerAggroRadius(radius), 1.0E-9D);
+        // 10 blocks away with LOS: outside the 8.8 inner ring -> investigate only.
         assertEquals(Action.INVESTIGATE, TaczGunshotAttractRules.decideAction(
                 10.0D, radius, true, true, false, false, false, Double.MAX_VALUE));
-        // 6 blocks away with LOS -> aggro.
+        // 8 blocks away with LOS -> aggro.
         assertEquals(Action.AGGRO, TaczGunshotAttractRules.decideAction(
-                6.0D, radius, true, true, false, false, false, Double.MAX_VALUE));
-        // 20 blocks away: out of the silenced radius -> skip.
+                8.0D, radius, true, true, false, false, false, Double.MAX_VALUE));
+        // 25 blocks away: out of the silenced radius -> skip.
         assertEquals(Action.SKIP, TaczGunshotAttractRules.decideAction(
-                20.0D, radius, true, true, false, false, false, Double.MAX_VALUE));
+                25.0D, radius, true, true, false, false, false, Double.MAX_VALUE));
+
+        // .308 (107): silenced -> 54, inner = min(54*0.4, 24) = 21.6.
+        double rifle = TaczAmmoLoudnessRules.effectiveRadius(107, true);
+        assertEquals(54.0D, rifle);
+        assertEquals(21.6D, TaczGunshotAttractRules.innerAggroRadius(rifle), 1.0E-9D);
+        assertEquals(Action.AGGRO, TaczGunshotAttractRules.decideAction(
+                21.5D, rifle, true, true, false, false, false, Double.MAX_VALUE));
+        assertEquals(Action.INVESTIGATE, TaczGunshotAttractRules.decideAction(
+                21.7D, rifle, true, true, false, false, false, Double.MAX_VALUE));
+        assertEquals(Action.INVESTIGATE, TaczGunshotAttractRules.decideAction(
+                30.0D, rifle, true, false, false, false, false, Double.MAX_VALUE));
+        assertEquals(Action.SKIP, TaczGunshotAttractRules.decideAction(
+                54.01D, rifle, true, false, false, false, false, Double.MAX_VALUE));
     }
 
     @Test

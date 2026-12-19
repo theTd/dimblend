@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/threats/starlight_lava_factory",
+  "parent": "dimblend_experience:guide/threats/starlight_meteor",
   "display": {
     "icon": {
       "id": "cold_sweat:thermometer"

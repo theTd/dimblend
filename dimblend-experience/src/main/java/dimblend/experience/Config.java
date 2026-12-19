@@ -465,10 +465,10 @@ public final class Config {
      */
     public static final ModConfigSpec.BooleanValue SHEAR_PIN_RECIPES_ENABLED = BUILDER
             .comment("Item 28 / 批次 1207 Item 14：剪切销（create:cutting/shaft）、过应力离合器"
-                    + "（dimblend_craft:overstress_clutch_from_deepsilver）与动力桥接器"
+                    + "（create_connected:crafting/kinetics/overstress_clutch）与动力桥接器"
                     + "（create_connected:crafting/kinetics/kinetic_bridge）配方开关，默认关。"
                     + "开启后三条配方保留；关闭则三条都从配方表移除，三个物品没有任何获取途径"
-                    + "（上游过应力离合器配方早已被无条件删除，所以本开关是它们唯一的存在条件）。"
+                    + "（上游过应力离合器配方已恢复，由本开关决定是否保留，所以本开关是它们唯一的存在条件）。"
                     + "需要 dimblend_craft 在场才有效果。修改后需执行 /reload 生效（不热切换）")
             .define("shearPinRecipes", false);
 

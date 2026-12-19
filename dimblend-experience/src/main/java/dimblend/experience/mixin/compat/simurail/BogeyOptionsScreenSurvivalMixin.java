@@ -85,7 +85,7 @@ public abstract class BogeyOptionsScreenSurvivalMixin extends Screen {
 
     /**
      * Both creative and survival use the integer 0..48 drive strength scale and the
-     * {@code 32 (32 per RPM)} label. {@code ScrollInput#setState} only clamps and rewrites
+     * {@code 32 per RPM} label. {@code ScrollInput#setState} only clamps and rewrites
      * the label (it does not invoke the callback), so setting the callback first is safe.
      */
     @Inject(method = "init", at = @At("TAIL"), require = 1, allow = 1)

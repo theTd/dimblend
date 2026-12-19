@@ -4,18 +4,26 @@ import dimblend.experience.DimBlend;
 import dimblend.experience.compat.sable.SableWorldPosition;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Predicate;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
+import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.NeutralMob;
 import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.TamableAnimal;
+import net.minecraft.world.entity.ai.util.DefaultRandomPos;
+import net.minecraft.world.entity.animal.IronGolem;
 import net.minecraft.world.entity.boss.wither.WitherBoss;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.monster.Zoglin;
@@ -23,7 +31,9 @@ import net.minecraft.world.entity.monster.breeze.Breeze;
 import net.minecraft.world.entity.monster.hoglin.Hoglin;
 import net.minecraft.world.entity.monster.piglin.AbstractPiglin;
 import net.minecraft.world.entity.monster.warden.Warden;
+import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -34,30 +44,37 @@ import net.neoforged.neoforge.common.Tags;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 
 /**
- * TaCZ 枪声引怪的服务端处理器（批次 1219）。
+ * TaCZ 枪声生物反应的服务端处理器（批次 1220 重做，Q7 + Q8）。
  *
- * <p>背景：TaCZ 每发都在服务端 post {@code GunFireEvent(LogicalSide.SERVER)}，但它的第三人称枪声
- * 只给半径内玩家发网络包（{@code SoundManager.sendSoundToNearby}），既不走 {@code Level#playSound}
- * 也不发任何 {@code GameEvent}——原版怪对枪声完全无感。本类在服务端听同一个事件，按 TaCZ 自己的
- * {@code soundDistance}（{@code AttachmentCacheProperty#getCache(SilenceModifier.ID)}，默认 64、
- * 消音器约 16）当「怪物听觉半径」主动驱动怪物 AI，并顺带把枪声转成限频的
- * {@code GameEvent.EXPLODE} 振动让监守者/幽匿传感器也能听到。</p>
- *
- * <p>TPS 护栏（常量与判定全在纯函数类 {@link TaczGunshotAttractRules} 里，单测直接覆盖）：</p>
+ * <p>背景：TaCZ 每发都在服务端 post {@code GunFireEvent(LogicalSide.SERVER)}，它的 3P 枪声
+ * 只给半径内玩家发客户端包，既不走 {@code Level#playSound} 也不发任何 {@code GameEvent}——
+ * 原版怪对枪声完全无感。本类在服务端听同一个事件，按「弹药响度等级」驱动三类生物：</p>
  * <ul>
- *   <li>同一射击者两次扫描至少间隔 {@code SHOOTER_COOLDOWN_TICKS = 10}（全自动武器也只 2 次/秒）；</li>
- *   <li>全服每 tick 至多 {@code MAX_SCANS_PER_TICK = 4} 次 AABB 查询，超出的射击者本 tick 直接跳过；</li>
- *   <li>半径夹到 [8, 96]；单次扫描只处理最近的 {@code MAX_MOBS_PER_SCAN = 16} 只怪；</li>
- *   <li>{@code GameEvent.EXPLODE} 每射击者每 {@code GAME_EVENT_COOLDOWN_TICKS = 20} tick 至多一次；</li>
- *   <li>事件回调的 O(1) 快路径（判侧/判存活/查 map/判冷却）在冷却命中的绝大多数开火上零分配；
- *       没有任何 per-tick 全服遍历，{@code ServerStoppingEvent} 清空状态表，表过大时顺手清过期项。</li>
+ *   <li><b>响度</b>：{@code gunItemStack → IGun#getGunId → TimelessAPI#getCommonGunIndex →
+ *       GunData#getAmmoId} 得到弹药 id，再用 {@link TaczAmmoLoudnessRegistry} 查配方算出的原始响度
+ *       （{@link TaczAmmoLoudnessRules}）；原始响度 ≤ 0（无配方/火药 0）整发跳过。</li>
+ *   <li><b>消音</b>：{@code IGunOperator.fromLivingEntity(shooter).getCacheProperty()
+ *       .getCache(SilenceModifier.ID).right()}（{@code use_silence_sound}，true 才算装了消音器；
+ *       缓存 ID 回落字面量为 {@code "silence"}）。消音 → 响度折半向上取整后再封顶 128 格
+ *       （{@link TaczAmmoLoudnessRules#effectiveRadius}）。</li>
+ *   <li><b>中立生物</b>（{@code NeutralMob}，优先级高于 {@code Enemy}：末影人/僵尸猪灵归中立）：
+ *       常规枪声完全无视；仅当 {@code !silenced && postSilencer > 128} 时，在 128 格内把距离开枪
+ *       玩家最近的 1 只未敌对、非幼年、非已驯服宠物、非玩家建造铁傀儡的中立生物变为敌对
+ *       （{@code setTarget} + {@code setPersistentAngerTarget} + {@code startPersistentAngerTimer}）。</li>
+ *   <li><b>敌对生物</b>（{@code Enemy} 且非 {@code NeutralMob}）：生效半径内吸引——内圈
+ *       {@code min(半径 × 0.40, 24)} 且有视线 → {@code setTarget(shooter)}；外圈 → 无目标的怪
+ *       {@code navigation.moveTo(声源, 1.15)} 去调查；Brain 怪（猪灵/疣猪兽/僵尸疣猪兽/旋风人）
+ *       只调查；Boss 排除。</li>
+ *   <li><b>被动生物</b>（{@code PathfinderMob} 非 {@code Enemy}、非 {@code NeutralMob}，且非已驯服
+ *       宠物/村民/玩家建造铁傀儡）：生效半径内被驱散——{@code DefaultRandomPos.getPosAway(mob, 8, 4,
+ *       声源)}，失败则沿远离声源方向兜底 8 格，{@code navigation.moveTo(落点, 1.35)} 逃跑。</li>
  * </ul>
  *
- * <p>两级行为（{@link TaczGunshotAttractRules#decideAction}）：内圈
- * {@code min(radius × 0.40, 24)} 且有视线 → {@code setTarget(shooter)}；外圈 → 无目标的怪
- * {@code navigation.moveTo(声源, INVESTIGATE_SPEED)} 去调查。已经在追射击者的怪跳过；已经锁定
- * 更近玩家的怪不抢；猪灵/疣猪兽/僵尸疣猪兽/旋风人这类 brain 驱动怪只调查不 {@code setTarget}
- * （它们的 {@code getTarget()} 读 brain 记忆，{@code Mob#setTarget} 写不进去）。</p>
+ * <p>TPS 护栏（常量与判定全在纯函数类 {@link TaczGunshotAttractRules} /
+ * {@link TaczAmmoLoudnessRules} 里，单测直接覆盖）：同一射击者两次扫描至少间隔 10 tick；全服每 tick
+ * 至多 4 次扫描预算；每次扫描就一次 AABB 查询（world 系 + 同子层级各一次），敌对/被动各取最近 16 只；
+ * 半径封顶 128 格；{@code GameEvent.EXPLODE} 每射击者每 20 tick 至多一次；{@code ServerStoppingEvent}
+ * 清空状态表；表过大时顺手清过期项。</p>
  *
  * <p>Sable 坐标系（绝不混用）：</p>
  * <ul>
@@ -65,25 +82,29 @@ import net.neoforged.neoforge.event.server.ServerStoppingEvent;
  *       逻辑位置为圆心，处理 world 系怪（不在任何子层级内），距离/导航全用 world 坐标；</li>
  *   <li>扫描 2 —— 仅当射击者在某个子层级里：以 {@code shooter.position()}（plot 坐标）为圆心，
  *       只处理与射击者<b>同一个</b>子层级的怪，距离/导航全用 plot 坐标；</li>
- *   <li>射击者在子层级、怪在 world（跨系）时不做 LOS/aggro，只让闲着的 world 怪去 world 声源处
- *       调查（{@code setTarget} 后怪寻路目标是 plot 坐标，追不上）。</li>
+ *   <li>射击者在子层级、怪在 world（跨系）时敌对怪只调查不 {@code setTarget}，被动怪仍可朝
+ *       world 投影声源的反方向逃散；中立激怒在两次扫描收集到的候选里按坐标空间内距离取最近。</li>
  * </ul>
  *
- * <p><b>没有任何 TaCZ 编译期依赖</b>：{@code GunFireEvent}、{@code IGunOperator}、
- * {@code SilenceModifier} 与 fastutil {@code Pair} 全部 {@code Class.forName} + {@code Method}
- * 反射；只在这一步失败时整体退化为「不引怪」。TaCZ 缺席时根本不会调用 {@link #register()}
+ * <p><b>没有任何 TaCZ 编译期依赖</b>：{@code GunFireEvent}、{@code IGun}、{@code IGunOperator}、
+ * {@code TimelessAPI}、{@code SilenceModifier} 与 fastutil {@code Pair} 全部 {@code Class.forName}
+ * + {@code Method} 反射；反射失败时整体退化为「无行为」。TaCZ 缺席时根本不会调用 {@link #register()}
  * （由 {@code DimBlend} 的 {@code isLoaded("tacz")} 门控）。</p>
  */
 public final class TaczGunshotMobAttract {
 
     private static final String GUN_FIRE_EVENT_CLASS = "com.tacz.guns.api.event.common.GunFireEvent";
+    private static final String GUN_CLASS = "com.tacz.guns.api.item.IGun";
+    private static final String TIMELESS_API_CLASS = "com.tacz.guns.api.TimelessAPI";
+    private static final String GUN_INDEX_CLASS = "com.tacz.guns.resource.index.CommonGunIndex";
+    private static final String GUN_DATA_CLASS = "com.tacz.guns.resource.pojo.data.gun.GunData";
     private static final String GUN_OPERATOR_CLASS = "com.tacz.guns.api.entity.IGunOperator";
     private static final String ATTACHMENT_CACHE_PROPERTY_CLASS =
             "com.tacz.guns.resource.modifier.AttachmentCacheProperty";
     private static final String SILENCE_MODIFIER_CLASS = "com.tacz.guns.resource.modifier.custom.SilenceModifier";
     private static final String FASTUTIL_PAIR_CLASS = "it.unimi.dsi.fastutil.Pair";
-    /** {@code GunProperties.SILENCE.name()}：{@code SilenceModifier.ID} 的编译期字面量回落。 */
-    private static final String SILENCE_ID_FALLBACK = "SILENCE";
+    /** {@code SilenceModifier.ID} 的真实值 = {@code GunProperties.SILENCE.name()} = {@code "silence"}。 */
+    private static final String SILENCE_ID_FALLBACK = "silence";
 
     /** 射击者状态表超过这个条目数时顺手清一遍过期项（防长期运行内存泄漏）。 */
     private static final int PRUNE_THRESHOLD = 128;
@@ -101,9 +122,35 @@ public final class TaczGunshotMobAttract {
         boolean hasFiredGameEvent;
     }
 
-    /** TaCZ 枪声参数：{@code soundDistance}（<= 0 表示取不到，走回落）与是否消音（{@code useSilenceSound}）。 */
-    private record SoundProfile(int soundDistance, boolean silenced) {
-        static final SoundProfile UNAVAILABLE = new SoundProfile(0, false);
+    /** 本次枪声里「最近 1 只够格中立生物」的收集器（跨两次坐标系扫描共用）。 */
+    private static final class NeutralTracker {
+        final LivingEntity shooter;
+        @Nullable
+        PathfinderMob nearest;
+        double nearestDistanceSq = Double.MAX_VALUE;
+
+        NeutralTracker(LivingEntity shooter) {
+            this.shooter = shooter;
+        }
+
+        void offer(PathfinderMob mob, double distanceSq) {
+            if (distanceSq < nearestDistanceSq) {
+                nearest = mob;
+                nearestDistanceSq = distanceSq;
+            }
+        }
+
+        void angerNearest() {
+            PathfinderMob mob = nearest;
+            if (mob == null || !mob.isAlive()) {
+                return;
+            }
+            mob.setTarget(shooter);
+            if (mob instanceof NeutralMob neutral) {
+                neutral.setPersistentAngerTarget(shooter.getUUID());
+                neutral.startPersistentAngerTimer();
+            }
+        }
     }
 
     private static final Map<UUID, ShooterState> SHOOTER_STATES = new HashMap<>();
@@ -111,14 +158,18 @@ public final class TaczGunshotMobAttract {
     private static long scanTickStamp = Long.MIN_VALUE;
     private static int scansThisTick;
 
-    // ---- TaCZ 反射句柄（首次使用时解析一次） ----
+    // ---- TaCZ 反射句柄（首次使用时解析一次；任一失败则全部置 null） ----
     private static volatile boolean refsResolved;
     private static Method fromLivingEntityMethod;
     private static Method getCachePropertyMethod;
     private static Method getCacheMethod;
     private static Field silenceIdField;
-    private static Method pairLeftMethod;
     private static Method pairRightMethod;
+    private static Method getIGunOrNullMethod;
+    private static Method getGunIdMethod;
+    private static Method getCommonGunIndexMethod;
+    private static Method getGunDataMethod;
+    private static Method gunDataGetAmmoIdMethod;
 
     /**
      * Called from {@code DimBlend} only when TaCZ is loaded. Never throws：订阅失败时整体退化为无行为。
@@ -132,14 +183,15 @@ public final class TaczGunshotMobAttract {
             Class<?> eventType = Class.forName(GUN_FIRE_EVENT_CLASS);
             Method getLogicalSide = eventType.getMethod("getLogicalSide");
             Method getShooter = eventType.getMethod("getShooter");
-            Consumer<Object> listener = event -> handle(event, getLogicalSide, getShooter);
+            Method getGunItemStack = eventType.getMethod("getGunItemStack");
+            Consumer<Object> listener = event -> handle(event, getLogicalSide, getShooter, getGunItemStack);
             // No compile-time TaCZ type exists here: the raw (Class, Consumer) overload lets the bus
             // dispatch by the reflected event class while our consumer receives a plain Object.
             NeoForge.EVENT_BUS.addListener((Class) eventType, (Consumer) listener);
             NeoForge.EVENT_BUS.addListener((Consumer<ServerStoppingEvent>) event -> clearState());
             registered = true;
         } catch (Throwable t) {
-            DimBlend.LOGGER.warn("[dimblend_experience] TaCZ gunshot mob attraction disabled: "
+            DimBlend.LOGGER.warn("[dimblend_experience] TaCZ gunshot mob reaction disabled: "
                     + "TaCZ gun fire event unavailable ({})", t.toString());
         }
     }
@@ -154,9 +206,10 @@ public final class TaczGunshotMobAttract {
         SHOOTER_STATES.clear();
         scanTickStamp = Long.MIN_VALUE;
         scansThisTick = 0;
+        TaczAmmoLoudnessRegistry.invalidate();
     }
 
-    private static void handle(Object event, Method getLogicalSide, Method getShooter) {
+    private static void handle(Object event, Method getLogicalSide, Method getShooter, Method getGunItemStack) {
         try {
             if (!(getLogicalSide.invoke(event) instanceof LogicalSide side) || side != LogicalSide.SERVER) {
                 return;
@@ -173,6 +226,25 @@ public final class TaczGunshotMobAttract {
             if (shooter instanceof Player player && (player.isCreative() || player.isSpectator())) {
                 return;
             }
+            if (!(getGunItemStack.invoke(event) instanceof ItemStack gunStack) || gunStack.isEmpty()) {
+                return;
+            }
+            ResourceLocation ammoId = readAmmoId(gunStack);
+            if (ammoId == null) {
+                return;
+            }
+            int rawLoudness = TaczAmmoLoudnessRegistry.rawLoudnessFor(level.getRecipeManager(), ammoId);
+            if (rawLoudness <= 0) {
+                // 无配方或火药为 0 的弹药（如 create_armorer:melee_weapon）：整发无行为，也不占节流/预算。
+                return;
+            }
+            boolean silenced = readSilenced(shooter);
+            double radius = TaczAmmoLoudnessRules.effectiveRadius(rawLoudness, silenced);
+            if (radius <= 0.0D) {
+                return;
+            }
+            boolean triggerNeutralAggro = TaczAmmoLoudnessRules.triggersNearestNeutralAggro(rawLoudness, silenced);
+
             long now = level.getGameTime();
             ShooterState state = SHOOTER_STATES.get(shooter.getUUID());
             if (state == null) {
@@ -191,9 +263,6 @@ public final class TaczGunshotMobAttract {
             state.lastScanTick = now;
             state.hasScanned = true;
 
-            SoundProfile sound = readSoundProfile(shooter);
-            double radius = TaczGunshotAttractRules.resolveRadius(sound.soundDistance(), sound.silenced());
-
             boolean sable = ModList.get() != null && ModList.get().isLoaded("sable");
             Vec3 soundWorld = worldSoundOrigin(level, shooter);
 
@@ -205,24 +274,27 @@ public final class TaczGunshotMobAttract {
             }
 
             boolean shooterInSubLevel = sable && TaczGunshotSableBridge.isInSubLevel(shooter);
+            NeutralTracker neutrals = triggerNeutralAggro ? new NeutralTracker(shooter) : null;
 
             // Scan 1 — world-space mobs around the world-projected sound origin (world coordinates).
-            scanMobs(level, shooter, soundWorld, radius, sable,
+            scanArea(level, shooter, soundWorld, radius,
                     mob -> !sable || !TaczGunshotSableBridge.isInSubLevel(mob),
-                    !shooterInSubLevel,
-                    soundWorld);
+                    !shooterInSubLevel, soundWorld, neutrals);
 
             // Scan 2 — mobs inside the same Sable sub-level as the shooter (plot coordinates only).
             if (shooterInSubLevel) {
-                scanMobs(level, shooter, shooter.position(), radius, sable,
+                scanArea(level, shooter, shooter.position(), radius,
                         mob -> TaczGunshotSableBridge.isInSameSubLevel(shooter, mob),
-                        true,
-                        shooter.position());
+                        true, shooter.position(), neutrals);
+            }
+
+            if (neutrals != null) {
+                neutrals.angerNearest();
             }
         } catch (Throwable t) {
             if (!warned) {
                 warned = true;
-                DimBlend.LOGGER.warn("[dimblend_experience] TaCZ gunshot mob attraction handler failed ({})",
+                DimBlend.LOGGER.warn("[dimblend_experience] TaCZ gunshot mob reaction handler failed ({})",
                         t.toString());
             }
         }
@@ -257,31 +329,84 @@ public final class TaczGunshotMobAttract {
     }
 
     /**
-     * 以 {@code center} 为圆心扫一次怪。
+     * 以 {@code center} 为圆心扫一次生物：一次 AABB 查询拿到半径内全部 {@link PathfinderMob}，
+     * 再按 {@link TaczGunshotAttractRules#classify} 分成敌对（吸引）/ 被动（驱散）/ 中立（仅收集候选）。
      *
-     * @param spaceFilter          只保留与本次扫描同坐标系的怪（world 系或同一子层级）
-     * @param shooterInSameSpace   射击者是否与这批怪在同一坐标系（跨系时只能调查，不能 LOS/aggro）
-     * @param navTarget            怪要去「调查」的目标点（与怪自身同一坐标系）
+     * @param spaceFilter        只保留与本次扫描同坐标系的怪（world 系或同一子层级）
+     * @param shooterInSameSpace 射击者是否与这批怪在同一坐标系（跨系时敌对怪只能调查，不能 LOS/aggro）
+     * @param navTarget          怪要去「调查」或逃离的目标基准点（与怪自身同一坐标系）
+     * @param neutrals           仅当本发满足 {@code !silenced && postSilencer > 128} 时非空
      */
-    private static void scanMobs(ServerLevel level, LivingEntity shooter, Vec3 center, double radius,
-            boolean sable, Predicate<PathfinderMob> spaceFilter, boolean shooterInSameSpace, Vec3 navTarget) {
+    private static void scanArea(ServerLevel level, LivingEntity shooter, Vec3 center, double radius,
+            Predicate<PathfinderMob> spaceFilter, boolean shooterInSameSpace, Vec3 navTarget,
+            @Nullable NeutralTracker neutrals) {
         double radiusSq = radius * radius;
         AABB box = AABB.ofSize(center, radius * 2.0D, radius * 2.0D, radius * 2.0D);
         List<PathfinderMob> candidates = level.getEntitiesOfClass(PathfinderMob.class, box,
-                mob -> isAttractable(mob, shooter)
+                mob -> mob != shooter
+                        && mob.isAlive()
+                        && !mob.isRemoved()
+                        && !mob.isNoAi()
                         && spaceFilter.test(mob)
                         && mob.position().distanceToSqr(center) <= radiusSq);
         if (candidates.isEmpty()) {
             return;
         }
         candidates.sort(Comparator.comparingDouble(mob -> mob.position().distanceToSqr(center)));
-        int count = TaczGunshotAttractRules.capMobCount(candidates.size());
-        for (int i = 0; i < count; i++) {
-            processMob(candidates.get(i), shooter, center, radius, shooterInSameSpace, navTarget);
+
+        List<PathfinderMob> hostiles = new ArrayList<>();
+        List<PathfinderMob> passives = new ArrayList<>();
+        for (PathfinderMob mob : candidates) {
+            TaczGunshotAttractRules.MobKind kind = classifyMob(mob);
+            switch (kind) {
+                case HOSTILE -> hostiles.add(mob);
+                case PASSIVE -> passives.add(mob);
+                case NEUTRAL -> {
+                    if (neutrals != null && canAnger(mob, shooter)) {
+                        double distanceSq = mob.position().distanceToSqr(center);
+                        if (TaczGunshotAttractRules.withinNeutralSearchRadius(Math.sqrt(distanceSq))) {
+                            neutrals.offer(mob, distanceSq);
+                        }
+                    }
+                }
+                case IGNORED -> {
+                }
+            }
+        }
+
+        int hostileCount = TaczGunshotAttractRules.capMobCount(hostiles.size());
+        for (int i = 0; i < hostileCount; i++) {
+            processHostile(hostiles.get(i), shooter, center, radius, shooterInSameSpace, navTarget);
+        }
+        int passiveCount = TaczGunshotAttractRules.capMobCount(passives.size());
+        for (int i = 0; i < passiveCount; i++) {
+            scatterPassive(passives.get(i), navTarget);
         }
     }
 
-    private static void processMob(PathfinderMob mob, LivingEntity shooter, Vec3 center, double radius,
+    private static TaczGunshotAttractRules.MobKind classifyMob(PathfinderMob mob) {
+        boolean neutral = mob instanceof NeutralMob;
+        boolean enemy = mob instanceof Enemy;
+        boolean tame = mob instanceof TamableAnimal tamable && tamable.isTame();
+        boolean playerGolem = mob instanceof IronGolem golem && golem.isPlayerCreated();
+        boolean villager = mob instanceof AbstractVillager;
+        return TaczGunshotAttractRules.classify(neutral, enemy, true,
+                mob.isAlive(), mob.isNoAi(), isBoss(mob), mob.isBaby(), tame, playerGolem, villager);
+    }
+
+    /** 中立生物够不够格被这一发激怒（已敌对、幼年、已驯服、玩家建造铁傀儡一律排除）。 */
+    private static boolean canAnger(PathfinderMob mob, LivingEntity shooter) {
+        if (!(mob instanceof NeutralMob neutral)) {
+            return false;
+        }
+        boolean alreadyHostile = mob.getTarget() != null || neutral.isAngryAt(shooter);
+        boolean tame = mob instanceof TamableAnimal tamable && tamable.isTame();
+        boolean playerGolem = mob instanceof IronGolem golem && golem.isPlayerCreated();
+        return TaczGunshotAttractRules.canAngerNeutral(mob.isAlive(), mob.isNoAi(), mob.isBaby(),
+                alreadyHostile, tame, playerGolem);
+    }
+
+    private static void processHostile(PathfinderMob mob, LivingEntity shooter, Vec3 center, double radius,
             boolean shooterInSameSpace, Vec3 navTarget) {
         double distance = Math.sqrt(mob.position().distanceToSqr(center));
         boolean canAggro = shooterInSameSpace && supportsDirectTarget(mob);
@@ -309,15 +434,32 @@ public final class TaczGunshotMobAttract {
         }
     }
 
-    /** 候选怪预筛：敌对、活着、有 AI、非幼年、非 Boss、不是射击者自己。 */
-    private static boolean isAttractable(PathfinderMob mob, LivingEntity shooter) {
-        return mob != shooter
-                && mob instanceof Enemy
-                && mob.isAlive()
-                && !mob.isRemoved()
-                && !mob.isNoAi()
-                && !mob.isBaby()
-                && !isBoss(mob);
+    /** 被动生物驱散：优先用原版 {@code DefaultRandomPos.getPosAway} 找远离声源的安全落点，失败则沿反方向兜底。 */
+    private static void scatterPassive(PathfinderMob mob, Vec3 soundCenter) {
+        Vec3 away = DefaultRandomPos.getPosAway(mob, TaczGunshotAttractRules.PASSIVE_FLEE_HORIZONTAL,
+                TaczGunshotAttractRules.PASSIVE_FLEE_VERTICAL, soundCenter);
+        if (away == null) {
+            away = fallbackAwayPoint(mob, soundCenter);
+        }
+        mob.getNavigation().moveTo(away.x, away.y, away.z, TaczGunshotAttractRules.PASSIVE_FLEE_SPEED);
+    }
+
+    /** 兜底逃跑点：从怪的位置沿「远离声源」的水平方向直走 {@code PASSIVE_FLEE_FALLBACK_DISTANCE} 格。 */
+    private static Vec3 fallbackAwayPoint(PathfinderMob mob, Vec3 soundCenter) {
+        Vec3 pos = mob.position();
+        double dx = pos.x - soundCenter.x;
+        double dz = pos.z - soundCenter.z;
+        double length = Math.sqrt(dx * dx + dz * dz);
+        if (length < 1.0E-4D) {
+            double angle = mob.getRandom().nextDouble() * Math.PI * 2.0D;
+            dx = Math.cos(angle);
+            dz = Math.sin(angle);
+        } else {
+            dx /= length;
+            dz /= length;
+        }
+        double step = TaczGunshotAttractRules.PASSIVE_FLEE_FALLBACK_DISTANCE;
+        return new Vec3(pos.x + dx * step, pos.y, pos.z + dz * step);
     }
 
     private static boolean isBoss(PathfinderMob mob) {
@@ -329,7 +471,7 @@ public final class TaczGunshotMobAttract {
     }
 
     /**
-     * 该怪的 {@code setTarget(LivingEntity)} 是否真的有效：{@code AbstractPiglin}（猪灵/猪灵蛮兵）、
+     * 该敌对怪的 {@code setTarget(LivingEntity)} 是否真的有效：{@code AbstractPiglin}（猪灵/猪灵蛮兵）、
      * {@code Hoglin}、{@code Zoglin}、{@code Breeze} 的 {@code getTarget()} 读 brain 的
      * {@code ATTACK_TARGET} 记忆而不是 {@code Mob.target} 字段，写字段无效 → 这些怪只走「调查」。
      */
@@ -340,27 +482,68 @@ public final class TaczGunshotMobAttract {
                 && !(mob instanceof Breeze);
     }
 
-    // ---- TaCZ 枪声半径反射 ----
+    // ---- TaCZ 枪械 / 弹药 / 消音反射 ----
 
     /**
-     * 读 TaCZ 的 {@code soundDistance}：{@code IGunOperator.fromLivingEntity(shooter).getCacheProperty()
-     * .getCache(SilenceModifier.ID)} 返回 {@code Pair<Integer, Boolean>}（left = 第三人称枪声距离，
-     * 已含消音器等附件 modifier；right = 是否改用消音音效）。任何一步失败都返回
-     * {@link SoundProfile#UNAVAILABLE}，由 {@link TaczGunshotAttractRules#resolveRadius} 回落默认值。
+     * 从开火事件携带的枪械物品栈解析弹药 id：
+     * {@code IGun.getIGunOrNull(gunStack) → getGunId(gunStack) → TimelessAPI.getCommonGunIndex(gunId)
+     * → CommonGunIndex.getGunData() → GunData.getAmmoId()}。任何一步失败返回 null。
      */
-    private static SoundProfile readSoundProfile(LivingEntity shooter) {
+    @Nullable
+    private static ResourceLocation readAmmoId(ItemStack gunStack) {
         resolveRefs();
-        if (fromLivingEntityMethod == null) {
-            return SoundProfile.UNAVAILABLE;
+        if (getIGunOrNullMethod == null || getGunIdMethod == null || getCommonGunIndexMethod == null
+                || getGunDataMethod == null || gunDataGetAmmoIdMethod == null) {
+            return null;
+        }
+        try {
+            Object gun = getIGunOrNullMethod.invoke(null, gunStack);
+            if (gun == null) {
+                return null;
+            }
+            Object gunIdObj = getGunIdMethod.invoke(gun, gunStack);
+            if (!(gunIdObj instanceof ResourceLocation gunId)) {
+                return null;
+            }
+            Object indexOptObj = getCommonGunIndexMethod.invoke(null, gunId);
+            if (!(indexOptObj instanceof Optional<?> indexOpt) || indexOpt.isEmpty()) {
+                return null;
+            }
+            Object index = indexOpt.get();
+            if (index == null) {
+                return null;
+            }
+            Object gunData = getGunDataMethod.invoke(index);
+            if (gunData == null) {
+                return null;
+            }
+            Object ammoId = gunDataGetAmmoIdMethod.invoke(gunData);
+            return ammoId instanceof ResourceLocation id ? id : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 读 TaCZ 消音状态：{@code IGunOperator.fromLivingEntity(shooter).getCacheProperty()
+     * .getCache(SilenceModifier.ID)} 返回 {@code Pair<Integer, Boolean>}，{@code right()} 即
+     * {@code use_silence_sound}（任一附件为 true 即 true，权威等价于「当前装了消音器」）。
+     * 任何一步失败都按未消音处理。
+     */
+    private static boolean readSilenced(LivingEntity shooter) {
+        resolveRefs();
+        if (fromLivingEntityMethod == null || getCachePropertyMethod == null || getCacheMethod == null
+                || pairRightMethod == null) {
+            return false;
         }
         try {
             Object operator = fromLivingEntityMethod.invoke(null, shooter);
             if (operator == null) {
-                return SoundProfile.UNAVAILABLE;
+                return false;
             }
             Object cacheProperty = getCachePropertyMethod.invoke(operator);
             if (cacheProperty == null) {
-                return SoundProfile.UNAVAILABLE;
+                return false;
             }
             String silenceId = silenceIdField != null ? (String) silenceIdField.get(null) : SILENCE_ID_FALLBACK;
             if (silenceId == null) {
@@ -368,13 +551,11 @@ public final class TaczGunshotMobAttract {
             }
             Object pair = getCacheMethod.invoke(cacheProperty, silenceId);
             if (pair == null) {
-                return SoundProfile.UNAVAILABLE;
+                return false;
             }
-            int soundDistance = ((Number) pairLeftMethod.invoke(pair)).intValue();
-            boolean silenced = Boolean.TRUE.equals(pairRightMethod.invoke(pair));
-            return new SoundProfile(soundDistance, silenced);
+            return Boolean.TRUE.equals(pairRightMethod.invoke(pair));
         } catch (Throwable t) {
-            return SoundProfile.UNAVAILABLE;
+            return false;
         }
     }
 
@@ -383,28 +564,59 @@ public final class TaczGunshotMobAttract {
             return;
         }
         refsResolved = true;
+        Method fromLivingEntity = null;
+        Method getCacheProperty = null;
+        Method getCache = null;
+        Field silenceId = null;
+        Method pairRight = null;
+        Method getIGunOrNull = null;
+        Method getGunId = null;
+        Method getCommonGunIndex = null;
+        Method getGunData = null;
+        Method gunDataGetAmmoId = null;
         try {
             Class<?> operatorClass = Class.forName(GUN_OPERATOR_CLASS);
             Class<?> cacheClass = Class.forName(ATTACHMENT_CACHE_PROPERTY_CLASS);
             Class<?> pairClass = Class.forName(FASTUTIL_PAIR_CLASS);
-            fromLivingEntityMethod = operatorClass.getMethod("fromLivingEntity", LivingEntity.class);
-            getCachePropertyMethod = operatorClass.getMethod("getCacheProperty");
-            getCacheMethod = cacheClass.getMethod("getCache", String.class);
-            pairLeftMethod = pairClass.getMethod("left");
-            pairRightMethod = pairClass.getMethod("right");
+            fromLivingEntity = operatorClass.getMethod("fromLivingEntity", LivingEntity.class);
+            getCacheProperty = operatorClass.getMethod("getCacheProperty");
+            getCache = cacheClass.getMethod("getCache", String.class);
+            pairRight = pairClass.getMethod("right");
             try {
-                silenceIdField = Class.forName(SILENCE_MODIFIER_CLASS).getField("ID");
+                silenceId = Class.forName(SILENCE_MODIFIER_CLASS).getField("ID");
             } catch (Throwable ignored) {
-                silenceIdField = null; // fall back to the compile-time literal "SILENCE"
+                silenceId = null; // fall back to the compile-time literal "silence"
             }
+
+            Class<?> gunClass = Class.forName(GUN_CLASS);
+            getIGunOrNull = gunClass.getMethod("getIGunOrNull", ItemStack.class);
+            getGunId = gunClass.getMethod("getGunId", ItemStack.class);
+            getCommonGunIndex = Class.forName(TIMELESS_API_CLASS)
+                    .getMethod("getCommonGunIndex", ResourceLocation.class);
+            getGunData = Class.forName(GUN_INDEX_CLASS).getMethod("getGunData");
+            gunDataGetAmmoId = Class.forName(GUN_DATA_CLASS).getMethod("getAmmoId");
         } catch (Throwable t) {
-            fromLivingEntityMethod = null;
-            getCachePropertyMethod = null;
-            getCacheMethod = null;
-            silenceIdField = null;
-            pairLeftMethod = null;
-            pairRightMethod = null;
+            fromLivingEntity = null;
+            getCacheProperty = null;
+            getCache = null;
+            silenceId = null;
+            pairRight = null;
+            getIGunOrNull = null;
+            getGunId = null;
+            getCommonGunIndex = null;
+            getGunData = null;
+            gunDataGetAmmoId = null;
         }
+        fromLivingEntityMethod = fromLivingEntity;
+        getCachePropertyMethod = getCacheProperty;
+        getCacheMethod = getCache;
+        silenceIdField = silenceId;
+        pairRightMethod = pairRight;
+        getIGunOrNullMethod = getIGunOrNull;
+        getGunIdMethod = getGunId;
+        getCommonGunIndexMethod = getCommonGunIndex;
+        getGunDataMethod = getGunData;
+        gunDataGetAmmoIdMethod = gunDataGetAmmoId;
     }
 
     private TaczGunshotMobAttract() {

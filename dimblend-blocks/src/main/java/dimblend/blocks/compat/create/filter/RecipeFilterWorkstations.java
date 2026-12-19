@@ -304,8 +304,8 @@ public final class RecipeFilterWorkstations {
     /** 标题键（TaCZ 那种"方块 id 与翻译键不一致"的站点用）；空串表示用方块自己的名字。 */
     public static String titleKey(ResourceLocation blockId) {
         if (TACZ_ATTACHMENT_TABLE.equals(blockId)) {
-            TaczWorkbenchFilters.Capture tacz = TaczWorkbenchFilters.capture(blockId);
-            return tacz == null || tacz.kind() != Kind.MANUAL ? "" : tacz.titleKey();
+            // 无世界上下文：只读 TaCZ 索引里的翻译键，不碰配方表（见 TaczWorkbenchFilters#titleKey）。
+            return TaczWorkbenchFilters.titleKey(blockId);
         }
         return TITLE_KEYS.getOrDefault(blockId, "");
     }

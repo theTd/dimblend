@@ -949,8 +949,8 @@ final class RegionSablePurger implements SablePurgeBridge {
                 continue;
             }
             if (component.stream().anyMatch(entry -> !isUnprotectedHoldingEntry(
-                    level, entry, vanillaTickets, inPlotGrid, abandoning ? liveProtection : null,
-                    protection))) {
+                    level, entry, vanillaTickets, inPlotGrid, protectedRegion,
+                    abandoning ? liveProtection : null, protection))) {
                 continue;
             }
             if (abandoning) {
@@ -971,14 +971,16 @@ final class RegionSablePurger implements SablePurgeBridge {
             HoldingEntry entry,
             Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> vanillaTickets,
             LongPredicate inPlotGrid,
+            LongPredicate protectedRegion,
             @Nullable SableAbandonment liveProtection,
             SableStructureProtection.View protection) {
         long poseKey = entry.poseRegionKey();
         if (protection.protectsMember(entry.uuid()) || protection.protectsRegion(poseKey)) {
             return false;
         }
-        if (NonCrewCarriages.isForceLoadProtected(level, entry.uuid()) || inPlotGrid.test(poseKey)
-                || (liveProtection != null && liveProtection.isProtected(poseKey))) {
+        if (inPlotGrid.test(poseKey)
+                || (liveProtection != null ? liveProtection.isProtected(poseKey) : protectedRegion.test(poseKey))
+                || NonCrewCarriages.isForceLoadProtected(level, entry.uuid())) {
             return false;
         }
         BoundingBox3d expanded = new BoundingBox3d(entry.data().bounds()).expand(BOUNDING_BOX_MARGIN);
@@ -988,8 +990,10 @@ final class RegionSablePurger implements SablePurgeBridge {
         int maxChunkZ = Mth.floor(expanded.maxZ()) >> 4;
         for (int cx = minChunkX; cx <= maxChunkX; cx++) {
             for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
-                if (liveProtection != null && liveProtection.isProtected(RegionPurgePlanner.key(
-                        RegionPurgePlanner.regionOfChunk(cx), RegionPurgePlanner.regionOfChunk(cz)))) {
+                long chunkRegion = RegionPurgePlanner.key(
+                        RegionPurgePlanner.regionOfChunk(cx), RegionPurgePlanner.regionOfChunk(cz));
+                if (liveProtection != null ? liveProtection.isProtected(chunkRegion)
+                        : protectedRegion.test(chunkRegion)) {
                     return false;
                 }
                 SortedArraySet<Ticket<?>> chunkTickets = vanillaTickets.get(ChunkPos.asLong(cx, cz));

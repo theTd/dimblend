@@ -602,21 +602,15 @@ public final class RecipeEditRules {
                 .slots(Set.of(2, 8), RecipeIngredient.item("voidscape:machine_core"))
                 .build());
 
-        // —— 3.21 Create Connected 过载离合器加重（2026-11-11 批次） ——
-        // 需求：过载离合器的无序合成再加 2 个深银锭（eternal_starlight:deepsilver_ingot）。
-        // 上游配方 create_connected:crafting/kinetics/overstress_clutch 是 crafting_shapeless
-        // （4 个材料：安山机壳 + 传动杆 + 铁板 + 电子管），且整条配方被
-        // create_connected:feature_enabled 条件包住（tag=create_connected:overstress_clutch，
-        // FeatureEnabledCondition 字节码核实：ICondition#test 直接 FeatureToggle.isEnabled）。
-        // 无序合成没有"槽位"概念，ShapedGridEditor 只处理 ShapedRecipe，所以：
-        //   ① 按配方 ID 删掉上游那条（feature 关闭时它本来就不加载，属防御性规则）；
-        //   ② 由随包配方 dimblend_craft:overstress_clutch_from_deepsilver 提供
-        //      6 材料版本（原 4 个 + 深银锭 ×2），带 create / create_connected /
-        //      eternal_starlight 三条 mod_loaded 条件——三个来源缺一则整条不加载，
-        //      不会出现"要深银锭但深银锭不存在"的死配方，也不会与上游原配方并存。
-        edits.add(new RecipeEdit.DeleteByRecipeId("过载离合器原配方（改由随包配方加重深银锭）",
-                Set.of(ResourceLocation.parse("create_connected:crafting/kinetics/overstress_clutch")),
-                true));
+        // —— 3.21 Create Connected 过载离合器（2026-12-20 批次 1220 修订：恢复上游原配方） ——
+        // 2026-11-11 曾在这里按配方 ID 无条件删除上游的
+        // create_connected:crafting/kinetics/overstress_clutch（4 材料无序合成：安山机壳 +
+        // 传动杆 + 铁板 + 电子管 => 1），改由随包配方 dimblend_craft:overstress_clutch_from_deepsilver
+        // 提供「再加 2 个深银锭」的 6 材料版本。批次 1220 需求「恢复 过应力离合器 原本的配方
+        // （能否合成依然受 tune 限制）」：随包 6 材料配方已移除，这里不再删除上游配方；
+        // 能否合成改由 {@link ShearPinRecipeGate} 按 tune 开关 shearPinRecipes 门控——
+        // 开关关闭（默认）时门控移除 create_connected:crafting/kinetics/overstress_clutch，
+        // 开启时原样放行（上游配方外层有 create_connected:feature_enabled 条件包住）。
 
         // —— 3.20 EnderStorage 标准合成（2026-11-11 批次） ——
         // 两个配方都是 codechicken.enderstorage.recipe.CreateRecipe（extends ShapedRecipe），
@@ -915,6 +909,30 @@ public final class RecipeEditRules {
         // 两者输入都是 createdieselgenerators:asphalt_block、产物都是
         // dimblend_blocks:asphalt_floor x4，并各自带 neoforge:mod_loaded 条件
         //（缺任一来源 mod 时整条不加载，不留下引用不存在物品的死配方）。
+
+        // —— 2026-12-20 批次 1220（R1-E-2 / R1-E-3） ——
+        // 5.1 取消傀儡钢板条箱的合成配方（需求「取消 傀儡钢板条箱 的合成配方」）：
+        // 全整合包枚举（含嵌套 JAR）产出 eternal_starlight:golem_steel_crate 的配方只有一条——
+        // eternalstarlight-0.9.0 的 data/eternal_starlight/recipe/golem_steel_crate.json
+        // （crafting_shaped，pattern SGS/SCS/SGS，S=deepsilver_ingot、G=oxidized_golem_steel_ingot、
+        // C=minecraft:chest，count 1），且没有其它配方拿它当材料。按配方 ID 无条件删除（硬删，
+        // 不挂 tune 开关）；用 ID 而不是按产物删，避免波及其它碰巧产出同名物品的条目。
+        edits.add(new RecipeEdit.DeleteByRecipeId("傀儡钢板条箱合成配方",
+                Set.of(ResourceLocation.parse("eternal_starlight:golem_steel_crate"))));
+
+        // 5.2 弹簧制作配方铁粒改铁棒（需求「将弹簧的制作配方中 铁粒 改为 铁棒」）：
+        // simulated（create-aeronautics-bundled-1.21.1-1.3.0 嵌套的 simulated-neoforge-1.21.1-1.3.0）
+        // 的 data/simulated/recipe/spring.json 是 crafting_shaped，pattern ["S", "N", "S"]，
+        // key.S = create:iron_sheet、key.N = minecraft:iron_nugget（铁粒），
+        // result = {count: 2, id: simulated:spring}。只把铁粒位 key.N 换成铁棒
+        // createaddition:iron_rod：pattern、key.S 与产物数量 2 全部原样保留（字段规则只写
+        // key.N，RecipeJsonEditor.writePath 覆盖已有符号、其余字段不动）。
+        // 铁棒来自可选 mod createaddition，声明 requiredItems：开发实例缺它时只跳过本规则、
+        // 保留上游原配方，不会把不存在的物品 ID 写进 JSON 导致解码失败（SKILL §4.3）。
+        edits.add(modifyFields("弹簧制作铁粒改铁棒", "simulated:spring")
+                .setJson("key.N", "{\"item\": \"createaddition:iron_rod\"}")
+                .requireItems("createaddition:iron_rod")
+                .build());
 
         return edits.build();
     }

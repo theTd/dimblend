@@ -17,18 +17,18 @@ Minecraft 1.21.1 / NeoForge 的望远镜远景建筑提示模块（mod id `dimbl
 
 ## 变焦（滚轮三档）
 
-举起望远镜时**默认不放大**（FOV 修饰符 `1.0F`，视野与平时一致，镜片遮罩照常）；用鼠标滚轮切换三档：
+举起望远镜时**默认 50% 缩放强度**（FOV 修饰符 `0.55F`，镜片遮罩照常）；用鼠标滚轮切换 50% / 75% / 100% 三档（线性缩放强度）：
 
-| 档位 | 触发 | FOV 修饰符 | 视野（默认 FOV 70°） | 转向速度（相对平时） |
-|---|---|---|---|---|
-| L0 | 举起望远镜的默认档 | `1.0F` | 70°（不放大） | `1.0×`（与不举镜完全同速） |
-| L1 | 向前滚一次 | `0.55F` | 38.5°（真实角放大 2.005×） | `0.5×` |
-| L2 | 再向前滚一次 | `0.10F` | 7°（原版望远镜原生放大） | `0.125×`（原版 1/8） |
+| 档位 | 触发 | 缩放强度 | FOV 修饰符 | 视野（默认 FOV 70°） | 转向速度（相对平时） |
+|---|---|---|---|---|---|
+| L0 | 举起望远镜的默认档 | 50% | `0.55F` | 38.5° | `0.5×` |
+| L1 | 向前滚一次 | 75% | `0.325F` | 22.75° | `0.25×` |
+| L2 | 再向前滚一次 | 100% | `0.10F` | 7°（原版望远镜原生放大） | `0.125×`（原版 1/8） |
 
 - 向前滚（`scrollDeltaY > 0`）逐级拉近 `0 → 1 → 2`，向后滚逐级退回 `2 → 1 → 0`；两端各自夹紧。**举镜期间滚轮事件一律取消**，在 L2 继续向前或 L0 继续向后都不会误切物品栏、不会把望远镜换掉。放下望远镜后滚轮恢复原版行为。
 - 每次举起望远镜都从 L0 开始（`ClientTickEvent.Post` 里不在举镜就复位为 0，`ClientPlayerNetworkEvent.LoggingOut` 也复位）。
 - **FOV**：客户端 Mixin `dimblend.spyglass.mixin.AbstractClientPlayerFovMixin` 把 `AbstractClientPlayer#getFieldOfViewModifier()` 里唯一一处 `0.1F` 常量（原版举镜返回值）替换为 `SpyglassZoomState.modifierForLevel(level)`（`@ModifyConstant`，`require = 1, allow = 1`）；`dimblend_spyglass.mixins.json` 只在 `client` 列表注册，模板 `neoforge.mods.toml` 有 `[[mixins]] config="${mod_id}.mixins.json"`。`tickFov` 的 0.5/tick 平滑、`[0.1F, 1.5F]` 夹取、投影与 `ViewportEvent.ComputeFov` 全部走原版下游。第三人称举镜仍是 `1.0F`。
-- **鼠标灵敏度**：举镜时原版转向固定乘 `d3`（平时的 1/8）。`SpyglassZoomInput` 在 `CalculatePlayerTurnEvent` 里对 L0/L1 用 `SpyglassZoomState.compensatedMouseSensitivity` 改写原始灵敏度（`d2 = 0.6s + 0.2`，`d2' = d2 · ∛(8F)`，`s' = (d2' − 0.2) / 0.6`），使 L0 的 `d3'` 正好等于平时 `d4`、L1 等于 `0.5 × d4`；L2 不改写（保持原版 1/8）。电影运镜（`cinematicCameraEnabled`）分支本来就按平时速度，不干预。
+- **鼠标灵敏度**：举镜时原版转向固定乘 `d3`（平时的 1/8）。`SpyglassZoomInput` 在 `CalculatePlayerTurnEvent` 里对 L0/L1 用 `SpyglassZoomState.compensatedMouseSensitivity` 改写原始灵敏度（`d2 = 0.6s + 0.2`，`d2' = d2 · ∛(8F)`，`s' = (d2' − 0.2) / 0.6`），使 L0 的 `d3'` 正好等于 `0.5 × d4`、L1 等于 `0.25 × d4`；L2 不改写（保持原版 1/8）。电影运镜（`cinematicCameraEnabled`）分支本来就按平时速度，不干预。
 - 纯状态与数学在 `SpyglassZoomState`（可单测）；输入监听在 `SpyglassZoomInput`（`@EventBusSubscriber(modid = MODID, value = Dist.CLIENT)`）。
 
 ## 选中（左键）

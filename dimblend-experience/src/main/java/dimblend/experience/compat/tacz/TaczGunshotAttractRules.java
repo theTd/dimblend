@@ -1,34 +1,34 @@
 package dimblend.experience.compat.tacz;
 
 /**
- * TaCZ 枪声引怪（批次 1219）的纯函数规则：半径换算、内圈锁定半径、节流/预算门控、
- * 目标抢占资格与每只怪的动作判定。全部是静态纯函数，单测直接打（不碰实体/世界）。
+ * TaCZ 枪声生物反应（批次 1220 重做，Q8 = {@code neutral_priority_safe_passive}）的纯函数规则：
+ * 生物三分类、中立激怒资格、敌对吸引动作判定、被动驱散判定与节流/预算门控。
+ * 全部是静态纯函数，单测直接打（不碰实体/世界/TaCZ 类）。
  *
- * <p>设计口径（来源：{@code tacz-neoforge-1.21.1-1.1.8-hotfix-r1} 的
- * {@code ModernKineticGunScriptAPI#shootOnce} 与 {@code SilenceModifier}）：</p>
+ * <p>设计口径（半径来自弹药响度，见 {@link TaczAmmoLoudnessRules}）：</p>
  * <ul>
- *   <li>TaCZ 每发在 SERVER 侧 post {@code GunFireEvent}，但它的 3P 枪声只给半径内玩家发客户端包，
- *       全程不走 {@code level.playSound} 也不发 {@code GameEvent}，原版怪物（含监守者/幽匿传感器）
- *       完全听不到。本功能在服务端监听 {@code GunFireEvent}，按 TaCZ 的 {@code soundDistance}
- *       （默认 64，消音器约 16，受附件 modifier 影响）当「怪物听觉半径」主动驱动怪物 AI。</li>
- *   <li>半径夹到 [8, 96]：下限保证再小的消音距离也能被贴身怪物察觉，上限防超远附件把
- *       AABB 查询撑爆（TPS 护栏）。</li>
- *   <li>内圈 = min(半径 × 0.40, 24)：近到「有视线就直接锁目标」，外圈只「过去调查」。</li>
- *   <li>节流：同一射击者两次扫描至少间隔 {@link #SHOOTER_COOLDOWN_TICKS}（10 tick = 0.5 s，
- *       全自动 SMG 不会每秒扫 20 次）；全服每 tick 至多 {@link #MAX_SCANS_PER_TICK} 次实体查询；
- *       单次扫描最多处理最近的 {@link #MAX_MOBS_PER_SCAN} 只怪；
- *       {@code GameEvent.EXPLODE} 振动（监守者/幽匿传感器）每射击者每
+ *   <li><b>中立生物</b>（{@code NeutralMob}，优先于 {@code Enemy} 判定；原版实现类：
+ *       末影人、僵尸猪灵、狼、蜜蜂、北极熊、铁傀儡）：常规枪声
+ *       <b>完全无视</b>；仅当这一发满足 {@code !silenced && postSilencer > 128} 时，在 128 格内
+ *       找距离开枪玩家最近的 1 只「未敌对、非幼年、非已驯服宠物、非玩家建造铁傀儡」的中立生物
+ *       变为敌对。</li>
+ *   <li><b>敌对生物</b>（{@code Enemy} 且非 {@code NeutralMob}）：在生效半径内吸引——内圈
+ *       {@code min(半径 × 0.40, 24)} 且有视线直接锁定射击者（{@code AGGRO}），外圈只让闲着的怪
+ *       去声源调查（{@code INVESTIGATE}）；Brain 驱动怪（猪灵/疣猪兽/僵尸疣猪兽/旋风人）只调查；
+ *       Boss 排除；幼年敌对怪不吸引。</li>
+ *   <li><b>被动生物</b>（{@code PathfinderMob} 且非 {@code Enemy}、非 {@code NeutralMob}）：
+ *       在生效半径内被驱散（远离声源逃跑）；已驯服宠物（{@code TamableAnimal#isTame}）、
+ *       村民（{@code AbstractVillager}）、玩家建造的铁傀儡、Boss、NoAI 不驱散。</li>
+ *   <li>节流/预算/振动常量沿用批次 1219：同一射击者 {@link #SHOOTER_COOLDOWN_TICKS}（10 tick）、
+ *       全服每 tick 至多 {@link #MAX_SCANS_PER_TICK} 次扫描、单类单次最多
+ *       {@link #MAX_MOBS_PER_SCAN} 只怪、{@code GameEvent.EXPLODE} 每射击者每
  *       {@link #GAME_EVENT_COOLDOWN_TICKS}（20 tick）至多一次。</li>
  * </ul>
  */
 public final class TaczGunshotAttractRules {
 
-    /** TaCZ {@code GunConfig.DefaultGunFireSoundDistance.get()} 的默认值（tacz-common.toml 实测 64）。 */
-    public static final double DEFAULT_SOUND_DISTANCE = 64.0D;
-    /** 消音器生效且取不到 soundDistance 时的保守回落（TaCZ DefaultGunSilenceSoundDistance 默认 16）。 */
-    public static final double SILENCED_FALLBACK_DISTANCE = 16.0D;
-    public static final double MIN_ATTRACT_RADIUS = 8.0D;
-    public static final double MAX_ATTRACT_RADIUS = 96.0D;
+    /** 敌对吸引半径上限 = 响度封顶 128 格。 */
+    public static final double MAX_ATTRACT_RADIUS = TaczAmmoLoudnessRules.MAX_LOUDNESS_RADIUS;
     /** 内圈锁定半径 = min(半径 × 0.40, 24)。 */
     public static final double INNER_AGGRO_RATIO = 0.40D;
     public static final double INNER_AGGRO_MAX_RADIUS = 24.0D;
@@ -38,12 +38,34 @@ public final class TaczGunshotAttractRules {
     public static final long GAME_EVENT_COOLDOWN_TICKS = 20L;
     /** 全服每 tick 最多允许的实体扫描次数。 */
     public static final int MAX_SCANS_PER_TICK = 4;
-    /** 单次扫描最多处理的怪数（按距离取最近）。 */
+    /** 单次扫描每类（敌对 / 被动 / 中立候选）最多处理的怪数（按距离取最近）。 */
     public static final int MAX_MOBS_PER_SCAN = 16;
     /** 外圈「过去调查」的寻路速度倍率。 */
     public static final double INVESTIGATE_SPEED = 1.15D;
+    /** 被动生物远离声源逃跑的寻路速度倍率。 */
+    public static final double PASSIVE_FLEE_SPEED = 1.35D;
+    /** {@code DefaultRandomPos.getPosAway(mob, horizontal, vertical, soundPos)} 的水平搜索格数。 */
+    public static final int PASSIVE_FLEE_HORIZONTAL = 8;
+    /** {@code DefaultRandomPos.getPosAway} 的垂直搜索格数。 */
+    public static final int PASSIVE_FLEE_VERTICAL = 4;
+    /** 求不到安全逃跑点时的兜底逃跑距离（沿远离声源方向直走）。 */
+    public static final double PASSIVE_FLEE_FALLBACK_DISTANCE = 8.0D;
+    /** 寻找「最近 1 只未敌对中立生物」的搜索半径（格）。 */
+    public static final double NEUTRAL_AGGRO_SEARCH_RADIUS = TaczAmmoLoudnessRules.NEUTRAL_AGGRO_SEARCH_RADIUS;
 
-    /** 单只怪在本次枪声里应执行的动作。 */
+    /** 单只生物的枪声分类（判定顺序：IGNORED → NEUTRAL → HOSTILE → PASSIVE）。 */
+    public enum MobKind {
+        /** 不是枪声的目标：死亡/NoAI/Boss/非 PathfinderMob/受保护对象。 */
+        IGNORED,
+        /** 中立生物：常规枪声完全无视；仅 >128 且无消音的响度触发最近 1 只变敌对。 */
+        NEUTRAL,
+        /** 敌对生物：在生效半径内被吸引（近距锁敌 / 远距调查）。 */
+        HOSTILE,
+        /** 被动生物：在生效半径内被驱散（远离声源逃跑）。 */
+        PASSIVE
+    }
+
+    /** 单只敌对怪在本次枪声里应执行的动作。 */
     public enum Action {
         /** 不在半径内 / 跨坐标系 / 已被更近玩家锁住 / 已在追射击者：不动。 */
         SKIP,
@@ -53,29 +75,71 @@ public final class TaczGunshotAttractRules {
         AGGRO
     }
 
-    /** 把任意半径夹进 [MIN_ATTRACT_RADIUS, MAX_ATTRACT_RADIUS]；NaN 回落到下限。 */
-    public static double clampRadius(double radius) {
-        if (Double.isNaN(radius)) {
-            return MIN_ATTRACT_RADIUS;
+    /**
+     * 生物三分类（纯布尔输入，调用方只负责把 instanceof 结果传进来）。
+     *
+     * <p><b>中立优先于敌对</b>：{@code neutralMob == true} 时即使 {@code enemy == true}
+     * （末影人 {@code EnderMan}、僵尸猪灵 {@code ZombifiedPiglin} 同时是
+     * {@code Monster/Enemy + NeutralMob}）也归 {@link MobKind#NEUTRAL}，绝不当敌对吸引。</p>
+     *
+     * @param neutralMob              {@code mob instanceof NeutralMob}
+     * @param enemy                   {@code mob instanceof Enemy}
+     * @param pathfinderMob           {@code mob instanceof PathfinderMob}
+     * @param alive                   活着（{@code isAlive()}）
+     * @param noAi                    {@code isNoAi()}
+     * @param boss                    Boss（{@code neoforge:bosses} 标签 / 凋灵 / 监守者）
+     * @param baby                    幼年：敌对不吸引；中立由 {@link #canAngerNeutral} 另行排除；被动照样逃
+     * @param tame                    已驯服宠物（{@code TamableAnimal#isTame}）
+     * @param playerCreatedIronGolem  玩家建造的铁傀儡（{@code IronGolem#isPlayerCreated}）
+     * @param villager                村民/流浪商人（{@code AbstractVillager}）
+     */
+    public static MobKind classify(boolean neutralMob, boolean enemy, boolean pathfinderMob,
+                                   boolean alive, boolean noAi, boolean boss, boolean baby,
+                                   boolean tame, boolean playerCreatedIronGolem, boolean villager) {
+        if (!alive || noAi || boss) {
+            return MobKind.IGNORED;
         }
-        return Math.max(MIN_ATTRACT_RADIUS, Math.min(MAX_ATTRACT_RADIUS, radius));
+        if (neutralMob) {
+            return MobKind.NEUTRAL;
+        }
+        if (enemy) {
+            return baby ? MobKind.IGNORED : MobKind.HOSTILE;
+        }
+        if (!pathfinderMob) {
+            return MobKind.IGNORED;
+        }
+        if (tame || playerCreatedIronGolem || villager) {
+            return MobKind.IGNORED;
+        }
+        return MobKind.PASSIVE;
     }
 
     /**
-     * 实际听觉半径：{@code soundDistance > 0} 时用它（TaCZ 已把消音器折进这个数值），
-     * 否则按是否消音回落到 {@link #SILENCED_FALLBACK_DISTANCE} / {@link #DEFAULT_SOUND_DISTANCE}，
-     * 最后夹进 [8, 96]。
+     * 这只中立生物是否够格成为「最近 1 只被激怒的中立生物」：
+     * 活着、非 NoAI、非幼年、当前未敌对（{@code getTarget() == null} 且 {@code !isAngryAt(shooter)}）、
+     * 非已驯服宠物、非玩家建造的铁傀儡。创造/旁观者玩家在入口处已整体跳过。
      */
-    public static double resolveRadius(int soundDistance, boolean silenced) {
-        if (soundDistance > 0) {
-            return clampRadius(soundDistance);
-        }
-        return clampRadius(silenced ? SILENCED_FALLBACK_DISTANCE : DEFAULT_SOUND_DISTANCE);
+    public static boolean canAngerNeutral(boolean alive, boolean noAi, boolean baby, boolean alreadyHostile,
+                                          boolean tame, boolean playerCreatedIronGolem) {
+        return alive && !noAi && !baby && !alreadyHostile && !tame && !playerCreatedIronGolem;
     }
 
-    /** 内圈锁定半径：{@code min(radius × 0.40, 24)}（radius 先过 {@link #clampRadius}）。 */
+    /** 距离是否落在中立激怒搜索半径（128 格，闭区间）内。 */
+    public static boolean withinNeutralSearchRadius(double distance) {
+        return distance >= 0.0D && distance <= NEUTRAL_AGGRO_SEARCH_RADIUS;
+    }
+
+    /** 被动生物是否在本次枪声的驱散范围内（距离 ≤ 生效半径；NaN/负值不算）。 */
+    public static boolean shouldScatter(double distance, double effectiveRadius) {
+        return distance >= 0.0D && distance <= effectiveRadius;
+    }
+
+    /** 内圈锁定半径：{@code min(max(radius, 0) × 0.40, 24)}。 */
     public static double innerAggroRadius(double attractRadius) {
-        return Math.min(clampRadius(attractRadius) * INNER_AGGRO_RATIO, INNER_AGGRO_MAX_RADIUS);
+        if (Double.isNaN(attractRadius) || attractRadius <= 0.0D) {
+            return 0.0D;
+        }
+        return Math.min(attractRadius * INNER_AGGRO_RATIO, INNER_AGGRO_MAX_RADIUS);
     }
 
     /** 同一射击者的扫描冷却是否已到（从未扫描过 / 距上次扫描 ≥ {@link #SHOOTER_COOLDOWN_TICKS}）。 */
@@ -115,10 +179,11 @@ public final class TaczGunshotAttractRules {
     }
 
     /**
-     * 单只怪的最终动作判定（纯函数，调用方只负责把距离/视线/目标状态算好传进来）。
+     * 敌对怪物的最终动作判定（纯函数，调用方只负责把距离/视线/目标状态算好传进来）。
      *
      * @param distance        怪到「声源在怪自身坐标系里的位置」的距离（world 系怪对 world 投影点，
      *                        同子层级怪对 shooter.position()）——绝不跨坐标系量距离。
+     * @param attractRadius   本发生效半径（{@link TaczAmmoLoudnessRules#effectiveRadius}）。
      * @param canAggro        是否允许直接锁定射击者：要求怪与射击者在同一坐标系（能可靠判视线、
      *                        {@code setTarget} 后寻路追得上）且该怪的 {@code setTarget} 有效
      *                        （猪灵/疣猪兽/僵尸疣猪兽/旋风人这类 brain 驱动怪只能调查）。
@@ -128,7 +193,7 @@ public final class TaczGunshotAttractRules {
     public static Action decideAction(double distance, double attractRadius, boolean canAggro,
             boolean lineOfSight, boolean hasLivingTarget, boolean targetIsShooter,
             boolean targetIsPlayer, double targetDistance) {
-        if (!(distance <= attractRadius)) {
+        if (!(distance >= 0.0D && distance <= attractRadius)) {
             return Action.SKIP;
         }
         if (targetIsShooter) {
@@ -147,7 +212,7 @@ public final class TaczGunshotAttractRules {
         return Action.INVESTIGATE;
     }
 
-    /** 本次扫描实际处理的数量上限：{@code min(candidates, MAX_MOBS_PER_SCAN)}，负数按 0。 */
+    /** 单类候选怪的处理数量上限：{@code min(candidates, MAX_MOBS_PER_SCAN)}，负数按 0。 */
     public static int capMobCount(int candidates) {
         return Math.max(0, Math.min(candidates, MAX_MOBS_PER_SCAN));
     }

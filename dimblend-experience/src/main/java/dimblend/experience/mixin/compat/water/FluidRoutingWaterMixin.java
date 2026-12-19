@@ -14,6 +14,7 @@ import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import com.simibubi.create.content.fluids.FlowSource;
 import com.simibubi.create.content.fluids.FluidNetwork;
 import com.simibubi.create.content.fluids.FluidTransportBehaviour;
+import com.simibubi.create.content.fluids.OpenEndedPipe;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import dimblend.experience.compat.water.FilterWaterStatus;
 import dimblend.experience.compat.water.PipeWaterStatus;
@@ -65,6 +66,11 @@ public abstract class FluidRoutingWaterMixin {
             BlockFace face = pair.getFirst();
             if (!reachable.contains(face) || !seen.add(face) || !world.isLoaded(face.getConnectedPos())) {
                 return true;
+            }
+            // 批次 1220（Q5）：开口端（OpenEndedPipe，脏水/净水）排入世界一律直接销毁（同排入空的创造
+            // 模式流体储罐），视同白名单接收槽放行——不记脏水拒绝，护目镜不再显示「太脏了 堵住了」。
+            if (pair.getSecond() instanceof OpenEndedPipe) {
+                return false;
             }
             if (WaterRules.acceptsDirtyPipeWater(WaterFluids.blockId(world.getBlockState(face.getConnectedPos())))) {
                 return false;

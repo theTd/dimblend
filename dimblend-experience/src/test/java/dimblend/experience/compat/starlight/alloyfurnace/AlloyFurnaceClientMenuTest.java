@@ -36,9 +36,34 @@ class AlloyFurnaceClientMenuTest {
     }
 
     private static void syncAutoMode(int containerId, boolean autoMode) {
-        AlloyFurnaceAutoClient.accept(new AlloyFurnaceAutoSyncPayload(BlockPos.ZERO, containerId, autoMode, List.of()));
+        AlloyFurnaceAutoClient.accept(new AlloyFurnaceAutoSyncPayload(BlockPos.ZERO, containerId, autoMode,
+                AlloyFurnaceAutoSyncPayload.FuelPause.NONE, List.of()));
         AlloyFurnaceAutoService.installClientHooks(AlloyFurnaceAutoClient::autoMode,
                 AlloyFurnaceAutoClient::setFilterLocal);
+    }
+
+    @Test
+    void clientCachesPausedFuelForTheCoolingBlueBar() {
+        AlloyFurnaceAutoClient.accept(new AlloyFurnaceAutoSyncPayload(BlockPos.ZERO, CONTAINER_ID, true,
+                new AlloyFurnaceAutoSyncPayload.FuelPause(true, 30, 60), List.of()));
+        assertEquals(0.5F, AlloyFurnaceAutoClient.coolingBlueFuelProgress(CONTAINER_ID), 1e-6F,
+                "stopped auto furnace keeps the paused fuel percentage for the blue bar");
+        assertEquals(0.0F, AlloyFurnaceAutoClient.coolingBlueFuelProgress(CONTAINER_ID + 1), 1e-6F,
+                "other container ids must not show the blue bar");
+
+        AlloyFurnaceAutoClient.setFilterLocal(CONTAINER_ID, 0, new ItemStack(Items.IRON_INGOT));
+        assertEquals(0.5F, AlloyFurnaceAutoClient.coolingBlueFuelProgress(CONTAINER_ID), 1e-6F,
+                "optimistic filter edit must keep the paused fuel snapshot");
+
+        AlloyFurnaceAutoClient.accept(new AlloyFurnaceAutoSyncPayload(BlockPos.ZERO, CONTAINER_ID, true,
+                new AlloyFurnaceAutoSyncPayload.FuelPause(false, 0, 0), List.of()));
+        assertEquals(0.0F, AlloyFurnaceAutoClient.coolingBlueFuelProgress(CONTAINER_ID), 1e-6F,
+                "resumed furnace goes back to the vanilla orange bar");
+
+        AlloyFurnaceAutoClient.accept(new AlloyFurnaceAutoSyncPayload(BlockPos.ZERO, CONTAINER_ID, false,
+                new AlloyFurnaceAutoSyncPayload.FuelPause(true, 30, 60), List.of()));
+        assertEquals(0.0F, AlloyFurnaceAutoClient.coolingBlueFuelProgress(CONTAINER_ID), 1e-6F,
+                "manual mode never draws the blue bar");
     }
 
     @Test

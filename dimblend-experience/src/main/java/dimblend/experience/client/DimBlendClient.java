@@ -174,6 +174,12 @@ public final class DimBlendClient {
                 dimblend.experience.compat.tacz.TaczReloadInspectClient.install();
             }
         });
+        // 批次 1220：TaCZ 弹药「响度等级」物品描述（客户端配方索引，仅在 TACZ 在场时注册）。
+        event.enqueueWork(() -> {
+            if (net.neoforged.fml.ModList.get().isLoaded("tacz")) {
+                dimblend.experience.compat.tacz.client.TaczAmmoLoudnessTooltipClient.register();
+            }
+        });
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(
                 dimblend.experience.compat.coldsweat.ThermolithTooltips::onItemTooltip));
         // 相片拍摄地点 @ 标记：只导入 dimblend.api / dimblend.spyglass.api，

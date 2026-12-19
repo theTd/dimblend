@@ -9,6 +9,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dimblend.experience.audit.MixinSourceContractSupport;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -18,6 +19,7 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -36,9 +38,12 @@ class AlloyFurnaceMixinContractTest {
             "src/main/java/dimblend/experience/mixin/compat/starlight/alloyfurnace/AlloyFurnaceMenuMixin.java";
     private static final String SCREEN_MIXIN =
             "src/main/java/dimblend/experience/mixin/compat/starlight/alloyfurnace/AlloyFurnaceScreenMixin.java";
+    private static final String RENDERER_MIXIN =
+            "src/main/java/dimblend/experience/mixin/compat/starlight/alloyfurnace/AlloyFurnaceRendererMixin.java";
     private static final String PLUGIN_SOURCE =
             "src/main/java/dimblend/experience/mixin/DimBlendMixinPlugin.java";
-    private static final List<String> ALL_MIXINS = List.of(BLOCK_ENTITY_MIXIN, MENU_MIXIN, SCREEN_MIXIN);
+    private static final List<String> ALL_MIXINS =
+            List.of(BLOCK_ENTITY_MIXIN, MENU_MIXIN, SCREEN_MIXIN, RENDERER_MIXIN);
 
     private static final Pattern CLIENT_IMPORT = Pattern.compile(
             "(?m)^\\s*import\\s+(?:static\\s+)?(?:dimblend\\.experience\\.client\\.|"
@@ -63,6 +68,11 @@ class AlloyFurnaceMixinContractTest {
         assertTrue(client.contains("compat.starlight.alloyfurnace.AlloyFurnaceScreenMixin"));
         assertEquals(1, client.stream()
                 .filter(e -> e.equals("compat.starlight.alloyfurnace.AlloyFurnaceScreenMixin")).count());
+        assertFalse(common.contains("compat.starlight.alloyfurnace.AlloyFurnaceRendererMixin"),
+                "renderer mixin must stay in the client-only list");
+        assertTrue(client.contains("compat.starlight.alloyfurnace.AlloyFurnaceRendererMixin"));
+        assertEquals(1, client.stream()
+                .filter(e -> e.equals("compat.starlight.alloyfurnace.AlloyFurnaceRendererMixin")).count());
     }
 
     @Test
@@ -91,17 +101,19 @@ class AlloyFurnaceMixinContractTest {
         assertTrue(nextBranch > gate, "expected the next starlight branch after the alloyfurnace gate");
         String region = source.substring(gate, nextBranch);
         for (String name : List.of("AlloyFurnaceBlockEntityMixin", "AlloyFurnaceMenuMixin",
-                "AlloyFurnaceScreenMixin")) {
+                "AlloyFurnaceScreenMixin", "AlloyFurnaceRendererMixin")) {
             assertTrue(region.contains("." + name + "\")"), "gate missing " + name);
         }
         for (String target : List.of(
                 "cn.leolezury.eternalstarlight.common.block.entity.AlloyFurnaceBlockEntity",
                 "cn.leolezury.eternalstarlight.common.block.AlloyFurnaceBlock",
                 "cn.leolezury.eternalstarlight.common.item.menu.AlloyFurnaceMenu",
-                "cn.leolezury.eternalstarlight.common.client.gui.screen.AlloyFurnaceScreen")) {
+                "cn.leolezury.eternalstarlight.common.client.gui.screen.AlloyFurnaceScreen",
+                "cn.leolezury.eternalstarlight.common.client.renderer.blockentity.AlloyFurnaceRenderer",
+                "cn.leolezury.eternalstarlight.common.client.renderer.blockentity.AlloyFurnaceRenderer$AlloyFurnaceModel")) {
             assertTrue(region.contains("classPresent(\"" + target + "\")"), "gate missing classPresent " + target);
         }
-        assertEquals(3, countOccurrences(region, "isLoaded(\"eternal_starlight\")"),
+        assertEquals(4, countOccurrences(region, "isLoaded(\"eternal_starlight\")"),
                 "each alloyfurnace mixin branch must check eternal_starlight");
     }
 
@@ -177,6 +189,7 @@ class AlloyFurnaceMixinContractTest {
         assertMixinTarget(BLOCK_ENTITY_MIXIN, "AlloyFurnaceBlockEntity.class");
         assertMixinTarget(MENU_MIXIN, "AlloyFurnaceMenu.class");
         assertMixinTarget(SCREEN_MIXIN, "AlloyFurnaceScreen.class");
+        assertMixinTarget(RENDERER_MIXIN, "AlloyFurnaceRenderer.class");
     }
 
     @Test
@@ -345,11 +358,11 @@ class AlloyFurnaceMixinContractTest {
                 assertNotNull(locale.get(key).getAsString(), "null lang value for " + key);
             }
         }
-        assertEquals("合金炉（仅设置配方）", zhCn.get(AlloyFurnaceAutoRules.TITLE_KEY).getAsString());
+        assertEquals("合金炉（自动模式-设置配方）", zhCn.get(AlloyFurnaceAutoRules.TITLE_KEY).getAsString());
         assertEquals("自动", zhCn.get(AlloyFurnaceAutoRules.GUI_BUTTON_LINE1_KEY).getAsString());
         assertEquals("模式", zhCn.get(AlloyFurnaceAutoRules.GUI_BUTTON_LINE2_KEY).getAsString());
-        assertEquals("合金爐（僅設定配方）", zhTw.get(AlloyFurnaceAutoRules.TITLE_KEY).getAsString());
-        assertEquals("Alloy Furnace (Recipe Setup Only)", enUs.get(AlloyFurnaceAutoRules.TITLE_KEY).getAsString());
+        assertEquals("合金爐（自動模式-設定配方）", zhTw.get(AlloyFurnaceAutoRules.TITLE_KEY).getAsString());
+        assertEquals("Alloy Furnace (Auto Mode - Recipe Setup)", enUs.get(AlloyFurnaceAutoRules.TITLE_KEY).getAsString());
         assertEquals("AUTO", enUs.get(AlloyFurnaceAutoRules.GUI_BUTTON_LINE1_KEY).getAsString());
         assertEquals("", enUs.get(AlloyFurnaceAutoRules.GUI_BUTTON_LINE2_KEY).getAsString());
         assertTrue(enUs.get(AlloyFurnaceAutoRules.GUI_BUTTON_TOOLTIP_KEY).getAsString().contains("auto mode"));
@@ -368,33 +381,172 @@ class AlloyFurnaceMixinContractTest {
     }
 
     @Test
-    void modVersionIsBumpedTo190WithChangelogLine() throws IOException {
+    void modVersionIsBumpedTo1100WithChangelogLine() throws IOException {
         String properties = MixinSourceContractSupport.readSource("gradle.properties");
         Matcher matcher = VERSION.matcher(properties);
         assertTrue(matcher.find(), "gradle.properties must declare mod_version");
-        assertEquals("1.9.0", matcher.group(1));
-        assertTrue(properties.contains("1.9.0:"), "gradle.properties should document the 1.9.0 change");
+        assertEquals("1.10.0", matcher.group(1));
+        assertTrue(properties.contains("1.10.0:"), "gradle.properties should document the 1.10.0 change");
     }
 
     @Test
     void payloadProtocolVersionIsFreshAndUnique() throws IOException {
         String payloads = MixinSourceContractSupport.readSource(
                 "src/main/java/dimblend/experience/compat/starlight/alloyfurnace/network/AlloyFurnaceAutoPayloads.java");
-        assertTrue(payloads.contains("PROTOCOL_VERSION = \"7\""));
+        assertTrue(payloads.contains("PROTOCOL_VERSION = \"8\""), "batch 1220 bumps the alloy furnace payload protocol to 8");
         Path root = moduleRoot().resolve("src/main/java");
-        Pattern seven = Pattern.compile("registrar\\(\"7\"\\)|PROTOCOL_VERSION\\s*=\\s*\"7\"");
+        Pattern eight = Pattern.compile("registrar\\(\"8\"\\)|PROTOCOL_VERSION\\s*=\\s*\"8\"");
         List<String> hits = new ArrayList<>();
         try (Stream<Path> stream = Files.walk(root)) {
             for (Path file : stream.filter(Files::isRegularFile)
                     .filter(p -> p.getFileName().toString().endsWith(".java")).toList()) {
                 String source = Files.readString(file, StandardCharsets.UTF_8);
-                if (seven.matcher(source).find()) {
+                if (eight.matcher(source).find()) {
                     hits.add(root.relativize(file).toString().replace('\\', '/'));
                 }
             }
         }
         assertEquals(List.of("dimblend/experience/compat/starlight/alloyfurnace/network/AlloyFurnaceAutoPayloads.java"),
-                hits, "protocol version 7 must only be claimed by the alloy furnace payloads");
+                hits, "protocol version 8 must only be claimed by the alloy furnace payloads");
+    }
+
+    // ------------------------------------------------------------------ batch 1220: cooling blue flame / bar
+
+    @Test
+    void rendererMixinDrawsBlueFlameBeforePopPoseOnlyWhenAutoStoppedAndUnlit() throws IOException {
+        String stripped = MixinSourceContractSupport.stripComments(
+                MixinSourceContractSupport.readSource(RENDERER_MIXIN));
+        int method = stripped.indexOf("render(Lcn/leolezury/eternalstarlight/common/block/entity/AlloyFurnaceBlockEntity;FLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;II)V");
+        assertTrue(method > 0, "renderer mixin must target ES render(AlloyFurnaceBlockEntity, float, PoseStack, MultiBufferSource, int, int)");
+        int annotationStart = stripped.lastIndexOf("@Inject", method);
+        assertTrue(annotationStart >= 0, "missing @Inject for render");
+        int paren = stripped.indexOf('(', annotationStart);
+        int annotationEnd = MixinSourceContractSupport.matching(stripped, paren, '(', ')');
+        String annotation = stripped.substring(annotationStart, annotationEnd + 1);
+        // ES render 里只有 1 个 popPose（在主部件 X/Y/Z_OFFSET 分支末尾），RETURN 会在多部件结构上误画。
+        assertTrue(annotation.contains("target = \"Lcom/mojang/blaze3d/vertex/PoseStack;popPose()V\""), annotation);
+        assertTrue(annotation.contains("shift = At.Shift.BEFORE"), annotation);
+        assertTrue(annotation.contains("require = 1"), annotation);
+        assertTrue(annotation.contains("allow = 1"), annotation);
+        assertTrue(annotation.contains("remap = false"), annotation);
+        int bodyOpen = stripped.indexOf('{', annotationEnd);
+        int bodyClose = MixinSourceContractSupport.matching(stripped, bodyOpen, '{', '}');
+        String body = stripped.substring(bodyOpen, bodyClose + 1);
+        assertTrue(body.contains("auto.dimblend$isAutoMode() && auto.dimblend$isStopped() && !blockEntity.isLit()"),
+                "blue flame only when auto mode is on, stopped cooling and not lit");
+        assertTrue(body.contains("AlloyFurnaceAutoClientVisuals.blueLitTexture(blockEntity.clientAnimationTicks)"),
+                "blue flame must reuse ES's clientAnimationTicks frame selection");
+        assertTrue(body.contains("LightTexture.FULL_BRIGHT"), "blue flame layer must be full-bright like ES lit layer");
+        assertTrue(body.contains("RenderType.entityCutoutNoCull("), "blue flame must use entityCutoutNoCull");
+        assertTrue(body.contains("this.furnaceModel.renderToBuffer(stack,"), "must reuse the shadowed furnaceModel");
+        assertTrue(stripped.contains("@Shadow") && stripped.contains("private AlloyFurnaceRenderer.AlloyFurnaceModel furnaceModel;"),
+                "must @Shadow the target-class furnaceModel field");
+    }
+
+    @Test
+    void screenMixinDrawsBlueFuelBarAtRenderBgTail() throws IOException {
+        String stripped = MixinSourceContractSupport.stripComments(
+                MixinSourceContractSupport.readSource(SCREEN_MIXIN));
+        int method = stripped.indexOf("renderBg(Lnet/minecraft/client/gui/GuiGraphics;FII)V");
+        assertTrue(method > 0, "screen mixin must inject AlloyFurnaceScreen.renderBg");
+        int annotationStart = stripped.lastIndexOf("@Inject", method);
+        int paren = stripped.indexOf('(', annotationStart);
+        int annotationEnd = MixinSourceContractSupport.matching(stripped, paren, '(', ')');
+        String annotation = stripped.substring(annotationStart, annotationEnd + 1);
+        assertTrue(annotation.contains("at = @At(\"TAIL\")"), annotation);
+        assertTrue(annotation.contains("remap = false"), annotation);
+        assertTrue(annotation.contains("require = 1"), annotation);
+        assertTrue(annotation.contains("allow = 1"), annotation);
+        int bodyOpen = stripped.indexOf('{', annotationEnd);
+        int bodyClose = MixinSourceContractSupport.matching(stripped, bodyOpen, '{', '}');
+        String body = stripped.substring(bodyOpen, bodyClose + 1);
+        assertTrue(body.contains("AlloyFurnaceAutoClient.coolingBlueFuelProgress(this.menu.containerId)"), body);
+        assertTrue(body.contains("AlloyFurnaceAutoClientVisuals.BLUE_LIT_PROGRESS_SPRITE"), body);
+        assertTrue(body.contains("Mth.ceil(progress * 13.0F) + 1"), "same percentage formula as ES lit progress");
+        assertTrue(body.contains("this.leftPos + 10, this.topPos + 50 - litProgress, 14, litProgress"),
+                "must draw at ES's left-bottom fuel indicator position/size");
+    }
+
+    @Test
+    void syncPayloadCarriesPausedFuelAndServerPushesOnStateChange() throws IOException {
+        String payload = MixinSourceContractSupport.stripComments(MixinSourceContractSupport.readSource(
+                "src/main/java/dimblend/experience/compat/starlight/alloyfurnace/network/AlloyFurnaceAutoSyncPayload.java"));
+        assertTrue(payload.contains("public record FuelPause(boolean stopped, int litTicks, int totalLitTicks)"),
+                "payload must carry stopped + paused lit/total ticks");
+        assertTrue(payload.contains("public boolean stopped()") && payload.contains("public int pausedLitTicks()")
+                && payload.contains("public int pausedTotalLitTicks()"), "payload convenience accessors");
+        String service = MixinSourceContractSupport.stripComments(MixinSourceContractSupport.readSource(
+                "src/main/java/dimblend/experience/compat/starlight/alloyfurnace/AlloyFurnaceAutoService.java"));
+        assertTrue(service.contains("access.dimblend$isStopped(), access.dimblend$getPausedLitTicks()"),
+                "server sync payload must be filled with stopped + paused fuel");
+        assertTrue(service.contains("public static void broadcastStateChange(Level level, AlloyFurnaceBlockEntity be)"),
+                "server must re-push the sync packet when stopped/paused changes");
+        String blockEntity = MixinSourceContractSupport.stripComments(
+                MixinSourceContractSupport.readSource(BLOCK_ENTITY_MIXIN));
+        assertTrue(blockEntity.contains("AlloyFurnaceAutoService.broadcastStateChange(level, entity)"),
+                "BE tick must broadcast state changes so the open UI turns blue / orange in real time");
+        assertTrue(blockEntity.contains("public boolean dimblend$isStopped()"), "BE mixin must expose stopped state");
+        assertTrue(blockEntity.contains("public int dimblend$getPausedLitTicks()"), "BE mixin must expose paused lit ticks");
+        assertTrue(blockEntity.contains("public int dimblend$getPausedTotalLitTicks()"), "BE mixin must expose paused total");
+    }
+
+    @Test
+    void blueTexturesExistAndOnlyRecolorWarmPixels() throws IOException {
+        Path assets = moduleRoot().resolve("src/main/resources/assets/dimblend_experience/textures");
+        Path sprite = assets.resolve("gui/sprites/screen/alloy_furnace/lit_progress_blue.png");
+        assertTrue(Files.isRegularFile(sprite), "missing blue fuel bar sprite: " + sprite);
+        BufferedImage spriteImage = ImageIO.read(sprite.toFile());
+        assertEquals(14, spriteImage.getWidth());
+        assertEquals(14, spriteImage.getHeight());
+        int spriteWarm = 0;
+        for (int y = 0; y < spriteImage.getHeight(); y++) {
+            for (int x = 0; x < spriteImage.getWidth(); x++) {
+                int argb = spriteImage.getRGB(x, y);
+                int a = argb >>> 24;
+                int r = (argb >> 16) & 0xFF;
+                int g = (argb >> 8) & 0xFF;
+                int b = argb & 0xFF;
+                assertEquals(255, a, "sprite keeps opaque gray background");
+                assertFalse(r > b, "no warm pixel may remain in the blue sprite at " + x + "," + y);
+                if (b > r) {
+                    spriteWarm++;
+                }
+                if (x == 0 && y == 0) {
+                    assertEquals(0xC6C6C6, argb & 0xFFFFFF, "gray background must stay C6C6C6");
+                }
+            }
+        }
+        assertTrue(spriteWarm > 0, "blue sprite must contain recolored ice-blue pixels");
+
+        int[] expectedTransparent = {36799, 36799, 36807};
+        int[] expectedBlue = {65, 65, 57};
+        for (int frame = 0; frame < 3; frame++) {
+            Path path = assets.resolve("entity/alloy_furnace/alloy_furnace_lit_blue_" + frame + ".png");
+            assertTrue(Files.isRegularFile(path), "missing blue flame texture: " + path);
+            BufferedImage image = ImageIO.read(path.toFile());
+            assertEquals(192, image.getWidth(), "blue flame frame must match ES 192x192 layout");
+            assertEquals(192, image.getHeight());
+            int transparent = 0;
+            int blue = 0;
+            for (int y = 0; y < image.getHeight(); y++) {
+                for (int x = 0; x < image.getWidth(); x++) {
+                    int argb = image.getRGB(x, y);
+                    int a = argb >>> 24;
+                    int r = (argb >> 16) & 0xFF;
+                    int b = argb & 0xFF;
+                    if (a == 0) {
+                        transparent++;
+                        continue;
+                    }
+                    assertFalse(r > b, "warm pixel survived in blue flame frame " + frame + " at " + x + "," + y);
+                    if (b > r) {
+                        blue++;
+                    }
+                }
+            }
+            assertEquals(expectedTransparent[frame], transparent, "transparency layout must be preserved");
+            assertEquals(expectedBlue[frame], blue, "exactly the warm flame pixels become ice-blue");
+        }
     }
 
     // ------------------------------------------------------------------ helpers
