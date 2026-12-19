@@ -215,6 +215,9 @@ public final class GuideTriggerHandler {
         if (id.equals("kaleidoscope_end:suspicious_end_stone")) {
             grantLane(player, lane, "regions", "end_suspicious_stone");
         }
+        if ("voidscape".equals(lane) && id.equals("createfirefightingadd:water_intake")) {
+            grantLane(player, lane, "regions", "void_water_intake");
+        }
         if (id.equals("simurail:physics_bogey")) {
             // no-op: interaction event handles screen open
         }
@@ -289,12 +292,6 @@ public final class GuideTriggerHandler {
                 grantLane(player, lane, "threats", "underground_lava_lake");
             } else {
                 grantLane(player, lane, "threats", "nether_lava_sea");
-            }
-        }
-        if (lane != null && "voidscape".equals(lane)
-                && GuideAdvancements.isPending(player, card("regions", "void_water_intake"))) {
-            if (findBlock(level, player.blockPosition(), 4, "createfirefightingadd:water_intake")) {
-                grantLane(player, lane, "regions", "void_water_intake");
             }
         }
         if (GuideAdvancements.isPending(player, card("train", "train_thermal"))
