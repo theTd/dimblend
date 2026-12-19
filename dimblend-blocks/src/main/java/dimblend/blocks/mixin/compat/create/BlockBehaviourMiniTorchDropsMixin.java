@@ -31,7 +31,7 @@ public abstract class BlockBehaviourMiniTorchDropsMixin {
 
     @Inject(method = "getDrops(Lnet/minecraft/world/level/block/state/BlockState;"
             + "Lnet/minecraft/world/level/storage/loot/LootParams$Builder;)Ljava/util/List;",
-            at = @At("RETURN"), cancellable = true, require = 1, allow = 1)
+            at = @At("RETURN"), cancellable = true, require = 2, allow = 2)
     private void dimblend$returnMiniTorch(BlockState state, LootParams.Builder params,
             CallbackInfoReturnable<List<ItemStack>> cir) {
         if (!state.is(AllBlocks.REDSTONE_LINK.get())) {

@@ -175,7 +175,10 @@ public abstract class AlloyFurnaceBlockEntityMixin implements AlloyFurnaceAutoAc
 
     @Override
     public ItemStack[] dimblend$copyFilters() {
-        return this.dimblend$filterArray().clone();
+        // Sponge Mixin 0.15.2 在 transformMethodRef 中对数组 .clone()（INVOKEVIRTUAL [L...;::clone）
+        // 调 ClassInfo.forName("[L...;") 返回 null 并抛 NPE，必须改用 Arrays.copyOf。
+        ItemStack[] filters = this.dimblend$filterArray();
+        return Arrays.copyOf(filters, filters.length);
     }
 
     @Override

@@ -117,8 +117,13 @@ class RedstoneLinkMixinContractTest {
                 assertTrue(bodyStart > 0, mixin + " @Inject without method body");
                 int bodyEnd = matching(source, bodyStart, '{', '}');
                 String body = source.substring(bodyStart, bodyEnd + 1);
-                assertTrue(annotation.contains("require = 1") && annotation.contains("allow = 1"),
-                        mixin + " must pin match counts: " + annotation);
+                if (mixin.equals("BlockBehaviourMiniTorchDropsMixin")) {
+                    assertTrue(annotation.contains("require = 2") && annotation.contains("allow = 2"),
+                            mixin + " must match both areturn points of BlockBehaviour#getDrops: " + annotation);
+                } else {
+                    assertTrue(annotation.contains("require = 1") && annotation.contains("allow = 1"),
+                            mixin + " must pin match counts: " + annotation);
+                }
                 if (body.contains("setReturnValue") || body.contains("cir.cancel")) {
                     assertTrue(annotation.contains("cancellable = true"),
                             mixin + " mutates the injection return without cancellable = true: " + annotation);
