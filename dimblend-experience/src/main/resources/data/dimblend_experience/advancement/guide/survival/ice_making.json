@@ -1,0 +1,56 @@
+{
+  "parent": "dimblend_experience:guide/survival/water_storage",
+  "display": {
+    "icon": {
+      "id": "kaleidoscope_world_liquor:freezer"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.survival.ice_making.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.survival.ice_making.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "world_liquor_freezer": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "kaleidoscope_world_liquor:freezer"
+          }
+        ]
+      }
+    },
+    "chinesefood_freezer": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": [
+              "kaleidoscope_chinesefood:freezer",
+              "kaleidoscope_chinesefood:freezer_green",
+              "kaleidoscope_chinesefood:freezer_light_blue",
+              "kaleidoscope_chinesefood:freezer_orange",
+              "kaleidoscope_chinesefood:freezer_pink",
+              "kaleidoscope_chinesefood:freezer_yellow"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "requirements": [
+    [
+      "world_liquor_freezer"
+    ],
+    [
+      "chinesefood_freezer"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

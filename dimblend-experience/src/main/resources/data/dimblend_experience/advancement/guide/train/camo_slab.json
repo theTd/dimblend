@@ -2,7 +2,7 @@
   "parent": "dimblend_experience:guide/train/traction_efficiency",
   "display": {
     "icon": {
-      "id": "dimblend_blocks:creative_clean_copycat_slab"
+      "id": "copycats:copycat_block"
     },
     "title": {
       "translate": "advancement.dimblend_experience.guide.train.camo_slab.title"

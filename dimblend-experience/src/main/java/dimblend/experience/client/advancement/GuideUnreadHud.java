@@ -2,6 +2,9 @@ package dimblend.experience.client.advancement;
 
 import dimblend.experience.advancement.GuideAdvancements;
 import dimblend.experience.advancement.guide.GuideUnreadSyncPayload;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import javax.annotation.Nullable;
 import net.minecraft.Util;
 import net.minecraft.advancements.AdvancementHolder;
@@ -74,6 +77,20 @@ public final class GuideUnreadHud {
 
     public static void reset() {
         STATE.onLogout();
+    }
+
+    /**
+     * 未读指南卡片的只读快照，最新在前（STATE.unread() 是最旧在前，最新在末尾）。
+     * 供成就界面导览会话在 {@link #onAdvancementsOpened()} 清空未读之前取数。
+     */
+    public static List<ResourceLocation> unreadNewestFirst() {
+        List<ResourceLocation> unread = STATE.unread();
+        if (unread.isEmpty()) {
+            return List.of();
+        }
+        List<ResourceLocation> reversed = new ArrayList<>(unread);
+        Collections.reverse(reversed);
+        return Collections.unmodifiableList(reversed);
     }
 
     public static void render(GuiGraphics graphics, DeltaTracker deltaTracker) {

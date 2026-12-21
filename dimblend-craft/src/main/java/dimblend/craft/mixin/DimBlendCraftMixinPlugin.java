@@ -24,11 +24,25 @@ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
  */
 public final class DimBlendCraftMixinPlugin implements IMixinConfigPlugin {
 
+    /** 魔咒拆解台界面中文化 mixin（client 段）；目标类不在编译依赖里，按资源是否存在门控。 */
+    static final String DISENCHANTING_MENU_MIXIN =
+            "dimblend.craft.mixin.client.DisenchantingMenuScreenMixin";
+    /** 目标类资源路径（{@code disenchanting_table-merged-1.21.1-5.0.2.jar}）。 */
+    static final String DISENCHANTING_MENU_SCREEN_RESOURCE =
+            "neoforge/com/cursee/disenchanting_table/client/gui/screens/DisenchantingMenuScreen.class";
+
     /** 森罗侧门控的唯一来源；本类只做跳转，不复制它的规则。 */
     private final MillstoneRecipeMixinPlugin kaleidoscope = new MillstoneRecipeMixinPlugin();
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        // 魔咒拆解台（disenchanting_table）不是本模块的编译依赖，缺席时目标类不存在，mixin 必须
+        // 不应用。按 §8.32 口径只用 ClassLoader#getResource 查目标类资源：不定义类、不触发
+        // Mixin 转换器；严禁 Class.forName / getClassNode(..., false)（配置期会抛 LinkageError
+        // 或 IllegalArgumentException 导致静默跳过）。
+        if (DISENCHANTING_MENU_MIXIN.equals(mixinClassName)) {
+            return classPresent(DISENCHANTING_MENU_SCREEN_RESOURCE);
+        }
         // 暮色森林兼容（拆解台清单 + 配方查看器分类）只对 TF 有意义。TF 缺席时目标类不存在，
         // mixin 必须不应用，否则类加载即失败（本模块不声明 TF 依赖，任何整合包都可能没有它）。
         // 按整包判断而不是逐个类名：2026-11-03 新增第二个 TF mixin 时，逐个点名漏一个就会
@@ -45,8 +59,17 @@ public final class DimBlendCraftMixinPlugin implements IMixinConfigPlugin {
         return kaleidoscope.shouldApplyMixin(targetClassName, mixinClassName);
     }
 
+    /**
+     * 目标类资源是否在当前类加载器可见（不加载类）。{@code resourcePath} 形如
+     * {@code a/b/C.class}；包内/单测可见以便验证。
+     */
+    public static boolean classPresent(String resourcePath) {
+        return DimBlendCraftMixinPlugin.class.getClassLoader().getResource(resourcePath) != null;
+    }
+
     private static boolean isLoaded(String modId) {
-        return net.neoforged.fml.loading.FMLLoader.getLoadingModList().getModFileById(modId) != null;
+        var modList = net.neoforged.fml.loading.FMLLoader.getLoadingModList();
+        return modList != null && modList.getModFileById(modId) != null;
     }
 
     @Override

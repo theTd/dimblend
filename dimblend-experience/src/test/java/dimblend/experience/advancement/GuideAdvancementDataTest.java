@@ -28,13 +28,13 @@ class GuideAdvancementDataTest {
     private static final String NS = "dimblend_experience:";
 
     @Test
-    void all185AdvancementsExistAndCatalogMatchesFiles() throws IOException {
+    void all188AdvancementsExistAndCatalogMatchesFiles() throws IOException {
         Path root = dataDir();
         List<Path> files;
         try (Stream<Path> walk = Files.walk(root)) {
             files = walk.filter(p -> p.toString().endsWith(".json")).toList();
         }
-        assertEquals(185, files.size(), "180 cards + 5 roots");
+        assertEquals(188, files.size(), "183 cards + 5 roots");
         int roots = 0;
         int cards = 0;
         for (Path file : files) {
@@ -67,9 +67,9 @@ class GuideAdvancementDataTest {
             }
         }
         assertEquals(5, roots);
-        assertEquals(180, cards);
-        assertEquals(180, GuideAdvancementData.CARD_COUNT);
-        assertEquals(180, GuideAdvancementData.CARDS.size());
+        assertEquals(183, cards);
+        assertEquals(183, GuideAdvancementData.CARD_COUNT);
+        assertEquals(183, GuideAdvancementData.CARDS.size());
         assertEquals(5, GuideAdvancementData.TAB_ROOTS.size());
     }
 
@@ -199,7 +199,7 @@ class GuideAdvancementDataTest {
                 assertFalse(containsCjk(enUs.get(key)), "English contains CJK: " + key);
             }
         }
-        assertEquals(370, keys, "185 advancements * 2 keys");
+        assertEquals(376, keys, "188 advancements * 2 keys");
     }
 
     @Test
@@ -215,7 +215,7 @@ class GuideAdvancementDataTest {
             assertTrue(usedPerTab.computeIfAbsent(card.tab(), k -> new HashSet<>()).add(key),
                     "layout overlap in " + card.tab() + " at " + key + " (" + card.id() + ")");
         }
-        assertEquals(180, GuideAdvancementData.GRID.size());
+        assertEquals(183, GuideAdvancementData.GRID.size());
     }
 
     @Test
@@ -227,9 +227,11 @@ class GuideAdvancementDataTest {
         assertCard("guide/train/train_thermal", "train", 3, 4, null);
         assertCard("guide/train/traction_efficiency", "train", 1, 5, null);
         assertCard("guide/train/camo_slab", "train", 1, 6, null);
+        assertCard("guide/train/vehicle_armor", "train", 1, 7, null);
         assertCard("guide/train/storage_capacity_check", "train", 4, 0, null);
         assertCard("guide/train/push_logistics", "train", 4, 1, null);
         assertCard("guide/train/advanced_push_logistics", "train", 4, 2, null);
+        assertCard("guide/train/recipe_filter", "train", 4, 3, null);
         assertCard("guide/train/return_train", "train", 5, 0, null);
         assertCard("guide/train/safe_return_train", "train", 5, 1, null);
         assertCard("guide/train/fall_off_train", "train", 5, 2, null);
@@ -268,6 +270,16 @@ class GuideAdvancementDataTest {
         // Excel (5) removed card: threats (5,2) starlight_lava_factory is gone from the catalog.
         assertFalse(GuideAdvancementData.CARDS.containsKey(ResourceLocation.fromNamespaceAndPath(
                 "dimblend_experience", "guide/threats/starlight_lava_factory")));
+    }
+
+    @Test
+    void excel6NewCardsSitAtTheirExcelCoordinates() {
+        // 生存「制冰」：饮用水储存（1,6）右侧。
+        assertCard("guide/survival/ice_making", "survival", 1, 7, null);
+        // 列车「车辆装甲」：用砖块装饰车架（1,6）右侧。
+        assertCard("guide/train/vehicle_armor", "train", 1, 7, null);
+        // 列车「配方摘抄」：高级推式物流（4,2）右侧。
+        assertCard("guide/train/recipe_filter", "train", 4, 3, null);
     }
 
     private static void assertCard(String path, String tab, int row, int col, String lane) {

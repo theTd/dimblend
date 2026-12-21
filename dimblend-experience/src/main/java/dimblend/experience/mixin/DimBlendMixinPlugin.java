@@ -595,6 +595,11 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             return isLoaded("createaddition") && isLoaded("sable")
                     && classPresent("dev.codex.sablecreateadditioncompat.SubLevelWireTransforms");
         }
+        // 列车「列车电力跨接」：线轴在两个不同 Sable 载具子层级的大型接线器之间成功连线后授予。
+        // 目标 WireSpool 是 CCA 类，CCA 缺席时不应用（按目标类字节码存在性再兜底）。
+        if (mixinClassName.endsWith(".compat.cca.TrainElectricLinkWireSpoolMixin")) {
+            return isLoaded("createaddition") && classPresent(targetClassName);
+        }
         // 跨 Sable 子层级线缆加粗（2026-11-27）：目标是 CCA 的 WireNodeRenderer，只改客户端；
         // 需要 sable_createaddition_compat 提供子层级投影（跨载具连线才存在）。
         if (mixinClassName.endsWith(".client.compat.cca.CrossSableWireThicknessMixin")) {

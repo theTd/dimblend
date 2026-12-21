@@ -7,8 +7,11 @@ import dimblend.experience.compat.create.observer.ObserverBlazeSwap;
 import dimblend.experience.compat.dndecor.FrontlightSpotlight;
 import dimblend.experience.compat.tacz.UnderwaterGunHands;
 import dimblend.experience.reward.RewardWagonSites;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
@@ -54,6 +57,8 @@ import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.neoforge.common.util.BlockSnapshot;
 import net.neoforged.neoforge.common.Tags;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
@@ -87,6 +92,8 @@ public final class GuideTriggerHandler {
     /** Simurail 的 {@code SimurailItemTags.CEE_WIRE_SPOOLS}：{@code electroenergetics:wire_spools}。 */
     private static final TagKey<Item> WIRE_SPOOL_TAG =
             TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("electroenergetics", "wire_spools"));
+    /** 车辆装甲放置候选：onPlace 只登记，玩家下一 tick 的 {@code PlayerTickEvent.Post} 才按世界状态结算。 */
+    private static final PendingCopycatPlacements PENDING_COPYCAT_PLACEMENTS = new PendingCopycatPlacements();
 
     private GuideTriggerHandler() {
     }
@@ -102,7 +109,12 @@ public final class GuideTriggerHandler {
         NeoForge.EVENT_BUS.addListener(GuideTriggerHandler::onRightClickBlock);
         NeoForge.EVENT_BUS.addListener(GuideTriggerHandler::onRightClickItem);
         NeoForge.EVENT_BUS.addListener(GuideTriggerHandler::onEntityInteract);
-        NeoForge.EVENT_BUS.addListener(GuideTriggerHandler::onPlace);
+        // 放置事件用 LOWEST 优先级 + 不接收已取消事件。即便到 LOWEST，后续其它 LOWEST 监听器仍可能取消
+        // EntityPlaceEvent，NeoForge 随后会回滚本次放置的方块快照；因此 onPlace 里不直接推进「车辆装甲」
+        // 计数，只登记候选落点，等玩家下一 tick（回滚已结束）再按世界真实方块状态结算。
+        NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, false, BlockEvent.EntityPlaceEvent.class,
+                GuideTriggerHandler::onPlace);
+        NeoForge.EVENT_BUS.addListener(GuideTriggerHandler::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(GuideTriggerHandler::onBreak);
         NeoForge.EVENT_BUS.addListener(GuideTriggerHandler::onDimensionChange);
         NeoForge.EVENT_BUS.addListener(GuideTriggerHandler::onAdvancementEarned);
@@ -143,7 +155,13 @@ public final class GuideTriggerHandler {
     // ---- tick checks -----------------------------------------------------------------
 
     private static void onPlayerTick(PlayerTickEvent.Post event) {
-        if (!(event.getEntity() instanceof ServerPlayer player) || player.isSpectator()) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+        // 车辆装甲：上一 tick 登记的候选放置此刻已过 CommonHooks.onPlaceItemIntoWorld（含被取消时的
+        // 快照回滚），按世界真实方块状态结算，被回滚的放置不推进计数。
+        settlePendingCopycatPlacements(player);
+        if (player.isSpectator()) {
             return;
         }
         if (player.tickCount % TICK_INTERVAL != 0) {
@@ -266,29 +284,13 @@ public final class GuideTriggerHandler {
             }
         }
         if (lane != null) {
-            String ore = oreSlug(state, id);
-            if (ore != null) {
-                grantLane(player, lane, "regions", ore);
+            // 区域矿卡 id 全部带栈前缀（surface_coal / nether_gold / deeper_coal …），
+            // 由 GuideTriggerRules 统一把「lane + 矿块 id」拼成实际注册的卡片 slug。
+            String oreCard = GuideTriggerRules.regionsOreCardSlug(lane, id);
+            if (oreCard != null) {
+                grantLane(player, lane, "regions", oreCard);
             }
         }
-    }
-
-    private static String oreSlug(BlockState state, String id) {
-        if (id.equals("minecraft:nether_quartz_ore")) return "quartz";
-        if (id.equals("minecraft:nether_gold_ore") || id.equals("minecraft:gilded_blackstone")) return "gold";
-        if (id.contains("coal_ore")) return "coal";
-        if (id.contains("copper_ore")) return "copper";
-        if (id.contains("iron_ore")) return "iron";
-        if (id.contains("zinc_ore")) return "zinc";
-        if (id.contains("gold_ore")) return "gold";
-        if (id.contains("emerald_ore")) return "emerald";
-        if (id.contains("lapis_ore")) return "lapis";
-        if (id.contains("redstone_ore")) return "redstone";
-        if (id.contains("diamond_ore")) return "diamond";
-        if (id.contains("platinum_ore")) return "platinum";
-        if (id.contains("saltpeter_ore")) return "saltpeter";
-        if (id.contains("deepsilver_ore")) return "silver";
-        return null;
     }
 
     private static void checkNearby(ServerPlayer player, ServerLevel level, String lane) {
@@ -711,9 +713,8 @@ public final class GuideTriggerHandler {
         if (id.equals("dimblend_blocks:train_pressured_tube") && SableCompat.onSubLevel(level, pos)) {
             grant(player, "train", "train_pressured_tube");
         }
-        if (id.equals("createaddition:large_connector") && SableCompat.onSubLevel(level, pos)) {
-            grant(player, "train", "train_electric_link");
-        }
+        // 列车「列车电力跨接」不再按「右击载具上的大型接线器」授予：改由
+        // TrainElectricLinkWireSpoolMixin 在两个不同载具子层级的大型接线器成功连线后授予。
         if (id.equals("minecraft:sculk_sensor") && "deeperdarker".equals(lane)) {
             grantLane(player, lane, "threats", "deeper_sensor");
         }
@@ -800,6 +801,9 @@ public final class GuideTriggerHandler {
     }
 
     private static void onPlace(BlockEvent.EntityPlaceEvent event) {
+        if (event.isCanceled()) {
+            return; // 被取消的放置会被 NeoForge 回滚，不算落地（LOWEST 监听 + receiveCancelled=false 的双保险）
+        }
         if (!(event.getEntity() instanceof ServerPlayer player) || player.isSpectator()
                 || !(event.getLevel() instanceof ServerLevel level)) {
             return;
@@ -816,6 +820,96 @@ public final class GuideTriggerHandler {
         }
         if (id.contains("crop")) {
             grant(player, "survival", "farming");
+        }
+        countVehicleArmorPlacement(player, level, event);
+    }
+
+    /**
+     * 列车「车辆装甲」的放置候选登记：每个放置事件只登记一次；{@code EntityMultiPlaceEvent}（床/双联方块等
+     * 一次点击生成多个快照）按 {@code getReplacedBlockSnapshots()} 里实际落地的每个车辆装甲伪装方块登记
+     * （按落点去重，不能只看代表第一个快照的 {@code getPlacedBlock()}），被取消的事件不登记。
+     *
+     * <p>这里只入队、<b>不推进计数器</b>：即使在 {@code EventPriority.LOWEST}，后续其它 {@code LOWEST}
+     * 监听器仍可取消本次放置，NeoForge 会把方块快照回滚；计数由玩家下一 tick 的
+     * {@link #settlePendingCopycatPlacements(ServerPlayer)} 按世界真实状态结算。</p>
+     */
+    private static void countVehicleArmorPlacement(ServerPlayer player, ServerLevel level,
+                                                   BlockEvent.EntityPlaceEvent event) {
+        ResourceLocation armor = card("train", "vehicle_armor");
+        if (!GuideAdvancements.isPending(player, armor)) {
+            return;
+        }
+        List<GuideTriggerRules.PlacementSnapshot> snapshots;
+        Map<BlockPos, BlockState> expectedStatesByPos = new HashMap<>();
+        if (event instanceof BlockEvent.EntityMultiPlaceEvent multi) {
+            List<BlockSnapshot> replaced = multi.getReplacedBlockSnapshots();
+            snapshots = new ArrayList<>(replaced.size());
+            for (BlockSnapshot snapshot : replaced) {
+                BlockState current = snapshot.getCurrentState();
+                snapshots.add(new GuideTriggerRules.PlacementSnapshot(
+                        snapshot.getPos(), blockId(current)));
+                expectedStatesByPos.put(snapshot.getPos(), current);
+            }
+        } else {
+            BlockState placed = event.getPlacedBlock();
+            snapshots = List.of(new GuideTriggerRules.PlacementSnapshot(
+                    event.getPos(), blockId(placed)));
+            expectedStatesByPos.put(event.getPos(), placed);
+        }
+        int increment = GuideTriggerRules.copycatPlacementIncrement(event.isCanceled(), snapshots);
+        if (increment <= 0) {
+            return;
+        }
+        for (GuideTriggerRules.PlacementSnapshot snapshot : snapshots) {
+            if (!GuideTriggerRules.isVehicleArmorCopycat(snapshot.blockId())) {
+                continue;
+            }
+            ResourceLocation expected = ResourceLocation.tryParse(snapshot.blockId());
+            if (expected != null) {
+                PENDING_COPYCAT_PLACEMENTS.enqueue(
+                        player.getUUID(),
+                        level.dimension(),
+                        snapshot.pos(),
+                        expected,
+                        expectedStatesByPos.get(snapshot.pos()));
+            }
+        }
+    }
+
+    /**
+     * 列车「车辆装甲」的延迟结算：玩家下一 tick（放置事件回调与 NeoForge 的回滚均已结束）取出候选落点，
+     * 逐个验证玩家当前维度与登记维度一致、区块已加载（不触发区块加载）、且该位置仍是登记的伪装方块完整状态
+     * （拦截同类半砖单层→双层合并取消回滚）；只把未被回滚的存活数计入 {@code COPYCAT_PLACED}（封顶 512），
+     * 达到 512 才授予卡片。
+     */
+    private static void settlePendingCopycatPlacements(ServerPlayer player) {
+        List<PendingCopycatPlacements.Pending> drained = PENDING_COPYCAT_PLACEMENTS.drain(player.getUUID());
+        if (drained.isEmpty()) {
+            return;
+        }
+        ServerLevel level = player.serverLevel();
+        int survivors = PendingCopycatPlacements.countSurvivorsWithState(drained, pending -> {
+            if (!level.dimension().equals(pending.dimension()) || !level.isLoaded(pending.pos())) {
+                return null; // 维度不符或区块未加载：不算存活，也不触发区块加载
+            }
+            BlockState live = level.getBlockState(pending.pos());
+            return new PendingCopycatPlacements.ObservedBlock(blockId(live), live);
+        });
+        if (survivors <= 0) {
+            return;
+        }
+        int placed = PendingCopycatPlacements.settleCount(
+                player.getData(GuideUnreadAttachments.COPYCAT_PLACED.get()), survivors);
+        player.setData(GuideUnreadAttachments.COPYCAT_PLACED.get(), placed);
+        if (GuideTriggerRules.copycatPlaceTargetReached(placed)) {
+            grant(player, "train", "vehicle_armor");
+        }
+    }
+
+    /** 登出：丢弃该玩家尚未结算的车辆装甲放置候选（避免 UUID 队列残留）。 */
+    private static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            PENDING_COPYCAT_PLACEMENTS.clear(player.getUUID());
         }
     }
 
@@ -1023,6 +1117,10 @@ public final class GuideTriggerHandler {
         }
         for (String slug : powerItemCards) {
             grant(player, "power", slug);
+        }
+        // 列车「车辆装甲」：放置候选由下一 tick 延迟结算累计到 512，这里保留授予被跳过时的兜底补发。
+        if (GuideTriggerRules.copycatPlaceTargetReached(player.getData(GuideUnreadAttachments.COPYCAT_PLACED.get()))) {
+            grant(player, "train", "vehicle_armor");
         }
         if (blueIce) {
             grant(player, "survival", "blue_ice");

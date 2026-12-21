@@ -14,6 +14,7 @@
   "client": [
     "client.LanguageOverrideMixin",
     "client.I18nAccessor",
+    "client.DisenchantingMenuScreenMixin",
     "compat.twilightforest.UncraftingViewerMixin"
   ],
   "injectors": {

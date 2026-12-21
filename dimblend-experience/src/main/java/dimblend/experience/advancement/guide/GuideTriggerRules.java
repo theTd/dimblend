@@ -1,10 +1,13 @@
 package dimblend.experience.advancement.guide;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+
+import dimblend.experience.compat.copycat.CopycatObsidianHardness;
 
 /**
  * 指南成就触发规则的纯函数核心（不碰世界/玩家状态，单测可直接锁定行为）。
@@ -111,6 +114,109 @@ public final class GuideTriggerRules {
 
     public static boolean copperOreTargetReached(int mined) {
         return mined >= COPPER_ORE_TARGET;
+    }
+
+    /** 列车「车辆装甲」：累计放置的 Copycats / Create / Create Connected 伪装方块数量目标（决策 #9 的 63 块口径，不含 copyfox）。 */
+    public static final int COPYCAT_PLACE_TARGET = 512;
+    /** 「车辆装甲」排除的伪装狐狸命名空间（只有 {@link #isVehicleArmorCopycat(String)} 的三个命名空间计数）。 */
+    public static final String COPYFOX_NAMESPACE = "copyfoxies";
+
+    /**
+     * 区域矿物卡的 ore slug：把真实矿块 id 归一成 13 个矿物词（regions 页卡 id 的后缀）。
+     * 顺序敏感：下界石英 / 下界金矿 / 镶金黑石先判，其余按 {@code *_ore} 片段匹配
+     * （原版深板岩与各 mod 变体通用）。
+     */
+    @Nullable
+    public static String oreSlug(@Nullable String blockId) {
+        if (blockId == null) {
+            return null;
+        }
+        if (blockId.equals("minecraft:nether_quartz_ore")) return "quartz";
+        if (blockId.equals("minecraft:nether_gold_ore") || blockId.equals("minecraft:gilded_blackstone")) return "gold";
+        if (blockId.contains("coal_ore")) return "coal";
+        if (blockId.contains("copper_ore")) return "copper";
+        if (blockId.contains("iron_ore")) return "iron";
+        if (blockId.contains("zinc_ore")) return "zinc";
+        if (blockId.contains("gold_ore")) return "gold";
+        if (blockId.contains("emerald_ore")) return "emerald";
+        if (blockId.contains("lapis_ore")) return "lapis";
+        if (blockId.contains("redstone_ore")) return "redstone";
+        if (blockId.contains("diamond_ore")) return "diamond";
+        if (blockId.contains("platinum_ore")) return "platinum";
+        if (blockId.contains("saltpeter_ore")) return "saltpeter";
+        if (blockId.contains("deepsilver_ore")) return "silver";
+        return null;
+    }
+
+    /**
+     * 区域矿物卡 id 的栈前缀：卡名并不总和 lane 同名——{@code deeperdarker} 栈缩写为
+     * {@code deeper_}（deeper_coal …），{@code voidscape} 栈缩写为 {@code void_}（void_root …），
+     * 其余与 lane 同名。
+     */
+    @Nullable
+    public static String regionsCardPrefix(@Nullable String lane) {
+        if (lane == null || lane.isEmpty()) {
+            return null;
+        }
+        return switch (lane) {
+            case "deeperdarker" -> "deeper";
+            case "voidscape" -> "void";
+            default -> lane;
+        };
+    }
+
+    /**
+     * 区域矿物卡 slug = {@code <regionsCardPrefix(lane)>_<oreSlug>}（例如 nether + 下界金矿 →
+     * {@code nether_gold}，deeperdarker + 深板岩煤矿 → {@code deeper_coal}）；非矿块返回 null。
+     */
+    @Nullable
+    public static String regionsOreCardSlug(@Nullable String lane, @Nullable String blockId) {
+        String prefix = regionsCardPrefix(lane);
+        String ore = oreSlug(blockId);
+        if (prefix == null || ore == null) {
+            return null;
+        }
+        return prefix + "_" + ore;
+    }
+
+    /** 列车「车辆装甲」：只有 Copycats / Create / Create Connected 三个命名空间里路径含 {@code copycat} 的伪装方块（决策 #9，与 {@code CopycatObsidianHardness.isCopycatId} 1:1 的 63 块）。 */
+    public static boolean isVehicleArmorCopycat(@Nullable String blockId) {
+        return CopycatObsidianHardness.isCopycatId(namespace(blockId), path(blockId));
+    }
+
+    /**
+     * 一次放置事件里「实际落地」的一个方块快照（纯数据）：落点 + 放置后的方块 id。
+     * 单方块事件只有 1 条；{@code BlockEvent.EntityMultiPlaceEvent} 每个被抓取的快照各 1 条。
+     */
+    public record PlacementSnapshot(BlockPos pos, String blockId) {
+    }
+
+    /**
+     * 「车辆装甲」放置计数器在一次放置事件后的增量（纯逻辑）：
+     *
+     * <ul>
+     *   <li>事件被取消（被保护/领地/其它模组拦截）→ 恒 0：NeoForge 会把本次全部快照回滚，方块
+     *       根本没落地，不能把 511 白推过 512。</li>
+     *   <li>未取消 → 快照里车辆装甲伪装方块（{@link #isVehicleArmorCopycat(String)}）的<b>不同落点</b>
+     *       数：{@code EntityMultiPlaceEvent}（床/双联方块等一次点击生成多个快照）有几个落地就计几，
+     *       同一落点重复出现只计一次；普通单方块事件即 0 或 1。</li>
+     * </ul>
+     */
+    public static int copycatPlacementIncrement(boolean canceled, @Nullable List<PlacementSnapshot> snapshots) {
+        if (canceled || snapshots == null || snapshots.isEmpty()) {
+            return 0;
+        }
+        Set<BlockPos> counted = new HashSet<>();
+        for (PlacementSnapshot snapshot : snapshots) {
+            if (snapshot != null && snapshot.pos() != null && isVehicleArmorCopycat(snapshot.blockId())) {
+                counted.add(snapshot.pos());
+            }
+        }
+        return counted.size();
+    }
+
+    public static boolean copycatPlaceTargetReached(int placed) {
+        return placed >= COPYCAT_PLACE_TARGET;
     }
 
     /** 创造光剑（Create Sabers）：命名空间 {@code create_sabers}，路径以 {@code _saber} 结尾。 */

@@ -1,5 +1,6 @@
 package dimblend.experience.compat.coldsweat;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -78,6 +79,24 @@ public final class ColdSweatHeatSources {
             6.0,
             -fahrenheitToMc(60.0, false),
             fahrenheitToMc(60.0, false),
+            Double.NEGATIVE_INFINITY,
+            fahrenheitToMc(400.0, true),
+            true);
+
+    /**
+     * 篝火等价热源（{@code world.toml:244} 的 {@code #minecraft:campfires} 条目同一组数：
+     * {@code ["#minecraft:campfires", 25, 7, "f", 50, "lit=true", " ", 400]}）：
+     * 温度 25/45、range 7.0、minEffect −50/45、maxEffect 50/45、minTemp −∞、
+     * maxTemp (400 − 32)/45、fade true、<b>logarithmic false</b>（线性衰减、多格直接相加）。
+     *
+     * <p>条目里的 {@code lit=true} 状态谓词由调用方用 {@link StateGate} 表达（例如永恒星光
+     * 热泉石的「附近有水」门控），数值本身不变。</p>
+     */
+    public static final HeatProfile CAMPFIRE_EQUIVALENT = new HeatProfile(
+            fahrenheitToMc(25.0, false),
+            7.0,
+            -fahrenheitToMc(50.0, false),
+            fahrenheitToMc(50.0, false),
             Double.NEGATIVE_INFINITY,
             fahrenheitToMc(400.0, true),
             true);
@@ -242,6 +261,11 @@ public final class ColdSweatHeatSources {
         // Create Propulsion：推进器类型全部运行时反射，只在模组在场时加载内部类。
         if (ModList.get().isLoaded("createpropulsion")) {
             Propulsion.register(event);
+        }
+
+        // 永恒星光（Eternal Starlight）：熔融星泉岩 / 热泉石 / 星核矿石 = 篝火等价热源。
+        if (ModList.get().isLoaded("eternal_starlight")) {
+            Starlight.register(event);
         }
     }
 
@@ -490,6 +514,64 @@ public final class ColdSweatHeatSources {
     }
 
     /**
+     * 永恒星光（Eternal Starlight 0.9.0）方块热源（批次 1221）：熔融星泉岩、热泉石、星核矿石，
+     * 热量一律等同 Cold Sweat 默认篝火（{@link ColdSweatHeatSources#CAMPFIRE_EQUIVALENT}）。
+     * 整类只在 {@code eternal_starlight} 在场时被加载；方块按注册名查 {@code BuiltInRegistries.BLOCK}，
+     * 任一缺失只跳过该条（null-safe）。
+     *
+     * <ul>
+     *   <li><b>熔融星泉岩</b>（{@link StarlightHeatRules#MOLTEN_STELLAGMITE_IDS}，本体 + 台阶/楼梯/墙）：
+     *       条件恒真。ES 自己的 {@code Stellagmite#updateShape} 会在遇水/自身含水时立刻把熔融变体冷却回
+     *       普通 {@code stellagmite} 变体（注册 id 改变、自动不再匹配），遇熔岩再熔融（自动恢复发热）。</li>
+     *   <li><b>热泉石</b>（仅本体 {@code eternal_starlight:thermal_springstone}；热泉石砖/台阶/楼梯/墙
+     *       全部排除，见 {@link StarlightHeatRules#EXCLUDED_THERMAL_SPRINGSTONE_IDS}）：仅「附近有水」时
+     *       发热，口径由 {@link StarlightHeatRules#WATER_PROXIMITY_MODE} 决定（默认 6 面相邻或自身含水），
+     *       判定见 {@link StarlightWaterGate}。每次邻格查询前先过 {@code level.hasChunk(nx >> 4, nz >> 4)}，
+     *       再用非阻塞 {@code getChunkNow} 只取已就绪 FULL 区块（未就绪直接跳过该面），绝不加载/等待区块。</li>
+     *   <li><b>星核矿石</b>（{@link StarlightHeatRules#STARCORE_HEAT_SOURCE_IDS}，决策 #5 = 仅 2 种石头类：
+     *       阴沉石星核矿石 + 虚空石星核矿石；恒冰/霾冰里的 2 种见 {@link StarlightHeatRules#EXCLUDED_STARCORE_IDS}
+     *       明确排除）：条件恒真。</li>
+     * </ul>
+     *
+     * <p>这批 ES 方块不在任何 Cold Sweat 默认条目/标签里（原本零热值），因此走 {@code event.register(...)}
+     * 追加即可，无需 {@code registerFirst}。</p>
+     */
+    private static final class Starlight {
+
+        private static void register(BlockTempRegisterEvent event) {
+            Block[] molten = blocks(StarlightHeatRules.MOLTEN_STELLAGMITE_IDS);
+            if (molten.length > 0) {
+                event.register(ColdSweatHeatBlockTemps.ambient(
+                        ColdSweatHeatSources.CAMPFIRE_EQUIVALENT, molten));
+            }
+
+            Block[] springstones = blocks(StarlightHeatRules.THERMAL_SPRINGSTONE_IDS);
+            if (springstones.length > 0) {
+                event.register(ColdSweatHeatBlockTemps.campfire(
+                        StarlightWaterGate::isActive, springstones));
+            }
+
+            Block[] starcoreOres = blocks(StarlightHeatRules.STARCORE_HEAT_SOURCE_IDS);
+            if (starcoreOres.length > 0) {
+                event.register(ColdSweatHeatBlockTemps.ambient(
+                        ColdSweatHeatSources.CAMPFIRE_EQUIVALENT, starcoreOres));
+            }
+        }
+
+        /** 按注册名逐个查方块；缺失的 id 直接跳过（null-safe，不抛异常）。 */
+        private static Block[] blocks(List<String> ids) {
+            List<Block> resolved = new ArrayList<>(ids.size());
+            for (String id : ids) {
+                Block block = block(ResourceLocation.parse(id));
+                if (block != null) {
+                    resolved.add(block);
+                }
+            }
+            return resolved.toArray(new Block[0]);
+        }
+    }
+
+    /**
      * Create Propulsion 推进器热源（用户 2026-12-07 口径：{@code each_block_1x_lava} +
      * {@code base_two_only}）。整类只在 {@code createpropulsion} 在场时被加载；推进器自身的
      * 类型访问全部在 {@link PropulsionHeatCompat} 里走运行时反射，本类源码不含
@@ -575,6 +657,15 @@ final class ColdSweatHeatBlockTemps {
     /** 常驻环境温度（无 lit/powered 条件）：例如脆冰的固定 -10°F 制冷。 */
     static BlockTemp ambient(ColdSweatHeatSources.HeatProfile profile, Block... blocks) {
         return new Gated(profile, (level, pos, state) -> true, blocks);
+    }
+
+    /**
+     * 篝火等价热源（{@link ColdSweatHeatSources#CAMPFIRE_EQUIVALENT}：25°F / range 7 / ±50°F /
+     * maxTemp 400°F / fade true / logarithmic false，线性距离衰减）：用于永恒星光里「有条件」的
+     * 篝火级热源（如热泉石的附近有水门控）。
+     */
+    static BlockTemp campfire(ColdSweatHeatSources.StateGate gate, Block... blocks) {
+        return new Gated(ColdSweatHeatSources.CAMPFIRE_EQUIVALENT, gate, blocks);
     }
 
     private static final class Gated extends BlockTemp {
