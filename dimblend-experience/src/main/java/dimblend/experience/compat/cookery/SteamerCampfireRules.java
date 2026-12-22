@@ -22,6 +22,7 @@ public final class SteamerCampfireRules {
             ResourceLocation.fromNamespaceAndPath("dimblend_experience", "steamer_campfire");
     public static final String BLOCK_ID_STRING = BLOCK_ID.toString();
     public static final String COOKERY_STEAMER_ID = "kaleidoscope_cookery:steamer";
+    public static final String COOKERY_STOCKPOT_ID = "kaleidoscope_cookery:stockpot";
 
     public static final int WATER_CAPACITY_MB = 1500;
     /** Upper bound used when probing a generic {@code IFluidHandlerItem} container. */
@@ -169,11 +170,17 @@ public final class SteamerCampfireRules {
     }
 
     /**
-     * Whether a block under a placed steamer should convert into this stove. Decision #3 narrows
-     * this to the plain vanilla campfire only — soul campfires never convert.
+     * Whether using {@code heldItemId} on {@code targetBlockId} converts the block into this stove.
+     * Plain vanilla campfire + cookery stockpot (not sneaking, so cooking/sneak interactions stay
+     * untouched); soul campfires never convert.
      */
-    public static boolean shouldConvertBelowCampfire(String belowBlockId) {
-        return CookwareHeatRules.isPlainCampfire(belowBlockId);
+    public static boolean shouldConvertCampfireWithStockpot(
+            String targetBlockId, String heldItemId, boolean sneaking) {
+        if (sneaking) {
+            return false;
+        }
+        return CookwareHeatRules.isPlainCampfire(targetBlockId)
+                && COOKERY_STOCKPOT_ID.equals(heldItemId);
     }
 
     /** Only {@code minecraft:campfire} is a valid source; anything else normalises to it. */

@@ -31,6 +31,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.material.Fluids;
+import net.neoforged.fml.loading.LoadingModList;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import net.neoforged.neoforge.fluids.capability.IFluidHandlerItem;
@@ -48,6 +49,10 @@ class SteamerCampfireRulesTest {
 
     @BeforeAll
     static void bootMinecraft() {
+        // 普通 JUnit 没有 FML：不先补 LoadingModList，NeoForge 的 FeatureFlagLoader 会在 bootstrap 时 NPE。
+        if (LoadingModList.get() == null) {
+            LoadingModList.of(List.of(), List.of(), List.of(), List.of(), Map.of());
+        }
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
     }
@@ -71,6 +76,7 @@ class SteamerCampfireRulesTest {
         assertEquals(250, SteamerCampfireRules.MUDDY_HOT_KETTLE_MB);
         assertEquals("dimblend_experience:steamer_campfire", SteamerCampfireRules.BLOCK_ID_STRING);
         assertEquals("kaleidoscope_cookery:steamer", SteamerCampfireRules.COOKERY_STEAMER_ID);
+        assertEquals("kaleidoscope_cookery:stockpot", SteamerCampfireRules.COOKERY_STOCKPOT_ID);
         assertEquals("tip.dimblend_experience.steamer_campfire.too_dirty", SteamerCampfireRules.KEY_TOO_DIRTY);
         assertEquals("jade.dimblend_experience.steamer_campfire.water", SteamerCampfireRules.KEY_WATER);
         assertEquals("jade.dimblend_experience.steamer_campfire.water_empty", SteamerCampfireRules.KEY_WATER_EMPTY);
@@ -275,15 +281,34 @@ class SteamerCampfireRulesTest {
 
     @Test
     void conversionOnlyRecognisesPlainVanillaCampfire() {
-        assertTrue(SteamerCampfireRules.shouldConvertBelowCampfire("minecraft:campfire"));
-        assertFalse(SteamerCampfireRules.shouldConvertBelowCampfire("minecraft:soul_campfire"),
+        assertTrue(CookwareHeatRules.isPlainCampfire("minecraft:campfire"));
+        assertFalse(CookwareHeatRules.isPlainCampfire("minecraft:soul_campfire"),
                 "decision #3: soul campfire never converts to steamer campfire");
-        assertFalse(SteamerCampfireRules.shouldConvertBelowCampfire("kaleidoscope_chinesefood:torreya_campfire"));
-        assertFalse(SteamerCampfireRules.shouldConvertBelowCampfire("kaleidoscope_nether:obsidian_soul_campfire"));
-        assertFalse(SteamerCampfireRules.shouldConvertBelowCampfire("dimblend_experience:steamer_campfire"));
-        assertFalse(SteamerCampfireRules.shouldConvertBelowCampfire("minecraft:stone"));
-        assertFalse(SteamerCampfireRules.shouldConvertBelowCampfire(""));
-        assertFalse(SteamerCampfireRules.shouldConvertBelowCampfire(null));
+        assertFalse(CookwareHeatRules.isPlainCampfire("kaleidoscope_chinesefood:torreya_campfire"));
+        assertFalse(CookwareHeatRules.isPlainCampfire("kaleidoscope_nether:obsidian_soul_campfire"));
+        assertFalse(CookwareHeatRules.isPlainCampfire("dimblend_experience:steamer_campfire"));
+        assertFalse(CookwareHeatRules.isPlainCampfire("minecraft:stone"));
+        assertFalse(CookwareHeatRules.isPlainCampfire(""));
+        assertFalse(CookwareHeatRules.isPlainCampfire((String) null));
+
+        // New stockpot-on-campfire conversion rule.
+        assertTrue(SteamerCampfireRules.shouldConvertCampfireWithStockpot(
+                "minecraft:campfire", "kaleidoscope_cookery:stockpot", false));
+        assertFalse(SteamerCampfireRules.shouldConvertCampfireWithStockpot(
+                "minecraft:campfire", "kaleidoscope_cookery:stockpot", true),
+                "sneaking must never convert the campfire");
+        assertFalse(SteamerCampfireRules.shouldConvertCampfireWithStockpot(
+                "minecraft:soul_campfire", "kaleidoscope_cookery:stockpot", false),
+                "soul campfire never converts");
+        assertFalse(SteamerCampfireRules.shouldConvertCampfireWithStockpot(
+                "minecraft:campfire", "kaleidoscope_cookery:steamer", false),
+                "a steamer is no longer the conversion trigger");
+        assertFalse(SteamerCampfireRules.shouldConvertCampfireWithStockpot(
+                "minecraft:campfire", "minecraft:oak_planks", false));
+        assertFalse(SteamerCampfireRules.shouldConvertCampfireWithStockpot(
+                "kaleidoscope_cookery:stockpot", "kaleidoscope_cookery:stockpot", false));
+        assertFalse(SteamerCampfireRules.shouldConvertCampfireWithStockpot(null, "kaleidoscope_cookery:stockpot", false));
+        assertFalse(SteamerCampfireRules.shouldConvertCampfireWithStockpot("minecraft:campfire", null, false));
     }
 
     @Test
@@ -875,6 +900,11 @@ class SteamerCampfireRulesTest {
                 "SteamerInteractionRules.shouldInterceptWaterFill(",
                 "SteamerCampfireWater.isRecognizedWaterContainer(held)",
                 "SteamerCampfireWater.tryFill(state, level, pos, player, hand)",
+                "SteamerCampfireRules.shouldConvertCampfireWithStockpot(",
+                "BuiltInRegistries.ITEM.getKey(held.getItem()).toString()",
+                "SteamerCampfireConversion.tryConvertAt(level, pos)",
+                "player.hasInfiniteMaterials()",
+                "held.shrink(1)",
                 "event.setCancellationResult(InteractionResult.sidedSuccess(level.isClientSide))",
                 "CookwareSingleIngredientRules.isPotOrStockpotBlockId(blockId)",
                 "level.getBlockEntity(pos) instanceof CookwareSingleIngredientAccess access",
@@ -1058,11 +1088,40 @@ class SteamerCampfireRulesTest {
         assertTrue(block.contains(".noOcclusion()"));
         assertTrue(block.contains("getOcclusionShape(BlockState state, BlockGetter level, BlockPos pos)"));
         assertTrue(block.contains("return Shapes.empty();"));
-        assertFalse(block.contains("getDrops("), "loot is delegated to the vanilla-equivalent loot table");
+        assertFalse(block.contains("protected List<ItemStack> getDrops("),
+                "break drops must come from loot_table/blocks/steamer_campfire.json via vanilla getDrops");
+        assertFalse(block.contains("getDrops("), "no getDrops override: loot table must be evaluated");
         assertFalse(block.contains("dropsFor("), "dropsFor helper must stay removed");
         assertFalse(block.contains("hasSilkTouch"), "silk touch handled by loot table JSON only");
-        assertFalse(block.contains("LootContextParams"), "no manual loot builder in block code");
+        assertFalse(block.contains("LootParams"), "no manual loot builder in block code");
         assertFalse(block.contains("Enchantments.SILK_TOUCH"), "silk touch handled by loot table JSON only");
+        // Ignition, tool actions, projectile ignition, dynamic light and break-revert hooks.
+        assertTrue(block.contains("public BlockState getToolModifiedState(BlockState state, UseOnContext context, ItemAbility itemAbility, boolean simulate)"));
+        assertTrue(block.contains("ItemAbilities.FIRESTARTER_LIGHT"));
+        assertTrue(block.contains("ItemAbilities.SHOVEL_DOUSE"));
+        assertTrue(block.contains("StoveSmolderProperty.toSmoldering(state)"));
+        assertTrue(block.contains("StoveSmolderProperty.toExtinguished(state)"));
+        assertTrue(block.contains("StoveFuelTracker.clearFuel(serverLevel, context.getClickedPos())"));
+        assertTrue(block.contains("protected void onProjectileHit(Level level, BlockState state, BlockHitResult hit, Projectile projectile)"));
+        assertTrue(block.contains("projectile.isOnFire()"));
+        assertTrue(block.contains("projectile.mayInteract(level, hit.getBlockPos())"));
+        assertTrue(block.contains("Block.UPDATE_ALL_IMMEDIATE"));
+        assertTrue(block.contains("public boolean hasDynamicLightEmission(BlockState state)"));
+        assertTrue(block.contains("super.hasDynamicLightEmission(state)"));
+        assertTrue(block.contains("public boolean onDestroyedByPlayer("));
+        assertFalse(block.contains("playerWillDestroy("),
+                "vanilla destroyBlock already calls playerWillDestroy; must not fire destroy particles/sounds twice");
+        assertTrue(block.contains("Blocks.CAMPFIRE.defaultBlockState()"));
+        assertTrue(block.contains("BlockStateProperties.WATERLOGGED, fluid.getType() == Fluids.WATER"));
+        assertTrue(block.contains("level.isClientSide() ? Block.UPDATE_ALL_IMMEDIATE : Block.UPDATE_ALL"),
+                "client needs immediate local revert while server uses UPDATE_ALL");
+        assertTrue(block.contains("protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston)"));
+        assertTrue(block.contains("!state.is(newState.getBlock()) && level instanceof ServerLevel serverLevel"));
+        int onRemoveIndex = block.indexOf("protected void onRemove(");
+        int onRemoveClear = block.indexOf("StoveFuelTracker.clearFuel(serverLevel, pos);", onRemoveIndex);
+        int onRemoveSuper = block.indexOf("super.onRemove(state, level, pos, newState, movedByPiston);", onRemoveIndex);
+        assertTrue(onRemoveClear > onRemoveIndex && onRemoveSuper > onRemoveClear,
+                "onRemove must clear fuel synchronously before super.onRemove");
         assertTrue(block.contains("public ItemStack getCloneItemStack(LevelReader level, BlockPos pos, BlockState state)"));
         assertTrue(block.contains("SteamerCampfireRules.shouldRestoreCampfireOnSteamerRemoved()"));
         assertTrue(block.contains("SteamerCampfireRules.COOKERY_STEAMER_ID"));
@@ -1087,41 +1146,98 @@ class SteamerCampfireRulesTest {
         String ignition = MixinSourceContractSupport.readSource(
                 "src/main/java/dimblend/experience/compat/cookery/SteamerCampfireIgnition.java");
         for (String marker : List.of(
-                "kaleidoscope_cookery:ignition_stove", "StoveSlimeIgnition.isSlimeIgniter(held)",
+                "kaleidoscope_cookery:lit_stove", "StoveSlimeIgnition.isSlimeIgniter(held)",
                 "LighterParity.isLighter(held)", "LighterParity.isLitLighter(held, level)",
+                "Items.FLINT_AND_STEEL", "Items.FIRE_CHARGE",
                 "SoundEvents.FIRECHARGE_USE", "SoundEvents.FLINTANDSTEEL_USE",
+                "LighterParity.consumeIgniteFuel(held, level, player)",
+                "player.hasInfiniteMaterials()",
                 "LivingEntity.getSlotForHand(hand)", "StoveSlimeIgnition.onSlimeIgnited(player)",
-                "StoveSmolderProperty.toSmoldering(state)", "player.isCreative()", "held.shrink(1)",
+                "StoveSmolderProperty.toSmoldering(state)", "held.shrink(1)",
                 "StoveSmolderProperty.isSmoldering(state)", "StoveSmolderProperty.isLit(state)")) {
             assertTrue(ignition.contains(marker), "SteamerCampfireIgnition missing " + marker);
         }
+        assertFalse(ignition.contains("ignition_stove"),
+                "the real cookery tag for lit stoves is kaleidoscope_cookery:lit_stove");
+        assertFalse(ignition.contains("player.isCreative()"),
+                "creative bypass must use player.hasInfiniteMaterials()");
 
         String conversion = MixinSourceContractSupport.readSource(
                 "src/main/java/dimblend/experience/compat/cookery/SteamerCampfireConversion.java");
         for (String marker : List.of(
-                "Containers.dropContents(serverLevel, belowPos, campfire.getItems())",
+                "public static boolean tryConvertAt(Level level, BlockPos campfirePos)",
+                "Containers.dropContents(serverLevel, campfirePos, campfire.getItems())",
                 "CampfireBlockEntity", "BlockStateProperties.HORIZONTAL_FACING",
                 "SteamerCampfireBlock.LIT, Boolean.FALSE", "SteamerCampfireBlock.SMOLDERING, Boolean.FALSE",
                 "SteamerCampfireBlock.HAS_WATER, Boolean.FALSE",
-                "be.setSourceCampfireId(sourceId)", "SoundEvents.FIRE_EXTINGUISH", "ParticleTypes.SMOKE")) {
+                "be.setSourceCampfireId(sourceId)",
+                "boolean wasLit = below.hasProperty(BlockStateProperties.LIT)",
+                "below.getValue(BlockStateProperties.LIT)",
+                "SoundEvents.METAL_PLACE", "SoundEvents.WOOD_PLACE",
+                "SoundEvents.FIRE_EXTINGUISH", "ParticleTypes.SMOKE",
+                "SoundEvents.LANTERN_PLACE", "if (wasLit) {")) {
             assertTrue(conversion.contains(marker), "SteamerCampfireConversion missing " + marker);
         }
+        int wasLitCheck = conversion.indexOf("boolean wasLit = below.hasProperty(BlockStateProperties.LIT)");
+        int extinguishSound = conversion.indexOf("SoundEvents.FIRE_EXTINGUISH");
+        int lanternPlace = conversion.indexOf("SoundEvents.LANTERN_PLACE");
+        assertTrue(wasLitCheck > 0 && extinguishSound > wasLitCheck && lanternPlace > extinguishSound,
+                "lit campfire plays FIRE_EXTINGUISH + smoke; already-extinguished plays LANTERN_PLACE instead");
+        assertFalse(conversion.contains("tryConvertBelow"), "dead legacy conversion entry point must stay removed");
+        assertFalse(conversion.contains("shouldConvertBelowCampfire"), "dead steamer-placement rule must stay removed");
+        assertFalse(conversion.contains("SteamerBlockCampfireConversionMixin"), "stale mixin Javadoc must stay removed");
+        String rules = MixinSourceContractSupport.readSource(
+                "src/main/java/dimblend/experience/compat/cookery/SteamerCampfireRules.java");
+        assertFalse(rules.contains("shouldConvertBelowCampfire"), "dead steamer-placement rule must stay removed");
+        assertFalse(rules.contains("SteamerBlockCampfireConversionMixin"), "stale mixin Javadoc must stay removed");
 
-        String mixin = MixinSourceContractSupport.readSource(
-                "src/main/java/dimblend/experience/mixin/compat/cookery/SteamerBlockCampfireConversionMixin.java");
-        assertTrue(mixin.contains("@Pseudo"));
-        assertTrue(mixin.contains(
+        String noBaseMixin = MixinSourceContractSupport.readSource(
+                "src/main/java/dimblend/experience/mixin/compat/cookery/SteamerBlockNoBaseMixin.java");
+        String noBaseStripped = MixinSourceContractSupport.stripComments(noBaseMixin);
+        assertTrue(noBaseStripped.contains("@Pseudo"));
+        assertTrue(noBaseStripped.contains(
                 "@Mixin(targets = \"com.github.ysbbbbbb.kaleidoscopecookery.block.kitchen.SteamerBlock\", remap = false)"));
-        assertTrue(mixin.contains(
-                "method = \"setPlacedBy(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/item/ItemStack;)V\""));
-        assertTrue(mixin.contains("require = 1, allow = 1"));
-        assertTrue(mixin.contains("SteamerCampfireConversion.tryConvertBelow(level, pos)"));
-        String mixinsJson = MixinSourceContractSupport.readSource("src/main/resources/dimblend_experience.mixins.json");
-        assertTrue(mixinsJson.contains("\"compat.cookery.SteamerBlockCampfireConversionMixin\""));
-        String plugin = MixinSourceContractSupport.readSource(
-                "src/main/java/dimblend/experience/mixin/DimBlendMixinPlugin.java");
-        assertTrue(plugin.contains(".compat.cookery.SteamerBlockCampfireConversionMixin"));
+        assertTrue(noBaseStripped.contains(
+                "method = \"shouldHasBase(Lnet/minecraft/world/level/LevelAccessor;Lnet/minecraft/core/BlockPos;)Z\""));
+        assertTrue(noBaseStripped.contains("@At(\"HEAD\"), cancellable = true, require = 1, allow = 1"));
+        assertTrue(noBaseStripped.contains(
+                "private void dimblend$suppressBaseModel(CallbackInfoReturnable<Boolean> cir)"));
+        assertTrue(noBaseStripped.contains("cir.setReturnValue(false)"));
+        assertFalse(noBaseStripped.contains(" static "), "mixin handler must be a private instance method");
+        assertEquals(List.of(), MixinSourceContractSupport.findInjectCallbackProblems(noBaseStripped));
+
+        JsonObject mixins = JsonParser.parseString(MixinSourceContractSupport.readSource(
+                "src/main/resources/dimblend_experience.mixins.json")).getAsJsonObject();
+        List<String> common = new ArrayList<>();
+        mixins.getAsJsonArray("mixins").forEach(e -> common.add(e.getAsString()));
+        List<String> client = new ArrayList<>();
+        mixins.getAsJsonArray("client").forEach(e -> client.add(e.getAsString()));
+        assertFalse(common.contains("compat.cookery.SteamerBlockCampfireConversionMixin"),
+                "old steamer-placement conversion mixin must be unregistered");
+        assertFalse(client.contains("compat.cookery.SteamerBlockCampfireConversionMixin"));
+        assertEquals(1, common.stream().filter("compat.cookery.SteamerBlockNoBaseMixin"::equals).count(),
+                "SteamerBlockNoBaseMixin must be registered exactly once in the common mixins list");
+        assertFalse(client.contains("compat.cookery.SteamerBlockNoBaseMixin"),
+                "SteamerBlockNoBaseMixin must not be client-only");
+
+        String plugin = MixinSourceContractSupport.stripComments(MixinSourceContractSupport.readSource(
+                "src/main/java/dimblend/experience/mixin/DimBlendMixinPlugin.java"));
+        assertFalse(plugin.contains(".compat.cookery.SteamerBlockCampfireConversionMixin"),
+                "plugin must drop the old conversion gate");
+        assertTrue(plugin.contains(".compat.cookery.SteamerBlockNoBaseMixin"),
+                "plugin must gate SteamerBlockNoBaseMixin");
         assertTrue(plugin.contains("classPresent(\"com.github.ysbbbbbb.kaleidoscopecookery.block.kitchen.SteamerBlock\")"));
+        String noBaseGate = "if (mixinClassName.endsWith(\".compat.cookery.SteamerBlockNoBaseMixin\")) { "
+                + "return isLoaded(\"kaleidoscope_cookery\") "
+                + "&& classPresent(\"com.github.ysbbbbbb.kaleidoscopecookery.block.kitchen.SteamerBlock\"); }";
+        String pluginCompact = plugin.replaceAll("\\s+", " ");
+        assertTrue(pluginCompact.contains(noBaseGate),
+                "plugin must gate SteamerBlockNoBaseMixin on kaleidoscope_cookery + SteamerBlock bytecode presence");
+        int lidGate = pluginCompact.indexOf(".compat.cookery.SteamerBlockLidLockMixin");
+        int noBaseGateIndex = pluginCompact.indexOf(".compat.cookery.SteamerBlockNoBaseMixin");
+        int fallbackGate = pluginCompact.indexOf("if (mixinClassName.contains(\".compat.cookery.\"))");
+        assertTrue(lidGate >= 0 && noBaseGateIndex > lidGate && fallbackGate > noBaseGateIndex,
+                "both steamer mixin gates must sit before the .compat.cookery. fallback gate");
     }
 
     // ---------------------------------------------------------------- resources
@@ -1162,12 +1278,14 @@ class SteamerCampfireRulesTest {
             "steamer_campfire_smoldering_dry",
             "steamer_campfire_smoldering_wet");
 
-    private static final String STONE_TEX = "minecraft:block/cobblestone";
     private static final String LOG_TEX = "minecraft:block/campfire_log";
     private static final String LIT_LOG_TEX = "minecraft:block/campfire_log_lit";
     private static final String FIRE_TEX = "minecraft:block/campfire_fire";
     private static final String SMOLDERING_LOG_TEX = "dimblend_experience:block/steamer_campfire_log_smoldering";
     private static final String WATER_TEX = "dimblend_experience:block/steamer_campfire_water";
+    private static final String STOCKPOT_TEX = "kaleidoscope_cookery:block/stockpot";
+    private static final String STOCKPOT_BASE_TEX = "kaleidoscope_cookery:block/stockpot_base";
+    private static final String POT_TOP_TEX = "kaleidoscope_cookery:block/pot_top";
 
     @Test
     void twoNewPixelArtTexturesExistAsStatic16x16Pngs() {
@@ -1245,24 +1363,32 @@ class SteamerCampfireRulesTest {
         assertTrue(blueDominant >= 240, "water pan must be light-blue water across the tile, got " + blueDominant);
     }
 
-    private static final Set<String> EXPECTED_STONE_BOXES = Set.of(
-            // 4 corner posts: 2 x 16 x 2
-            "[0,0,0]->[2,16,2]",
-            "[14,0,0]->[16,16,2]",
-            "[14,0,14]->[16,16,16]",
-            "[0,0,14]->[2,16,16]",
-            // 4 top ring beams at y = 14..16, thickness 2
-            "[2,14,0]->[14,16,2]",
-            "[2,14,14]->[14,16,16]",
-            "[0,14,2]->[2,16,14]",
-            "[14,14,2]->[16,16,14]");
+    private static final List<String> EXPECTED_LOG_BED_BOXES = List.of(
+            // 4 full-span vanilla-pattern campfire logs rotated 90° around Y
+            "[0,0,1]->[16,4,5]",
+            "[0,0,11]->[16,4,15]",
+            "[1,3,0]->[5,7,16]",
+            "[11,3,0]->[15,7,16]",
+            // 6x6 ash/ember bed in the center
+            "[5,0,5]->[11,1,11]");
 
-    private static final List<String> EXPECTED_VANILLA_LOG_BOXES = List.of(
-            "[1,0,2]->[5,4,14]",
-            "[2,3,11]->[14,7,15]",
-            "[11,0,2]->[15,4,14]",
-            "[2,3,1]->[14,7,5]",
-            "[5,0,2]->[11,1,14]");
+    private static final List<String> EXPECTED_STOCKPOT_BOXES = List.of(
+            // cookery stockpot.json's 11 elements shifted +9 on Y; both handles offset down to
+            // 13.99..15.99 so their top/bottom faces never share a Y plane with rim 14.0 / 16.0.
+            "[2,9,2]->[14,11,14]",
+            "[2,11,2]->[4,15,14]",
+            "[12,11,2]->[14,15,14]",
+            "[4,11,12]->[12,15,14]",
+            "[4,11,2]->[12,15,4]",
+            "[1,14,13]->[15,16,15]",
+            "[1,14,1]->[15,16,3]",
+            "[1,14,3]->[3,16,13]",
+            "[13,14,3]->[15,16,13]",
+            "[14,13.99,6]->[16,15.99,10]",
+            "[0,13.99,6]->[2,15.99,10]");
+
+    private static final Path REAL_COOKERY_JAR =
+            Path.of("E:\\misc\\TrainTripWorld\\mods\\[森罗物语：厨房] kaleidoscopecookery-1.4.1-neoforge+mc1.21.1.jar");
 
     private static List<Integer> vec(JsonObject element, String key) {
         JsonArray arr = element.getAsJsonArray(key);
@@ -1283,29 +1409,31 @@ class SteamerCampfireRulesTest {
     }
 
     @Test
-    void sixOpenStoneRingModelsReuseVanillaCampfireGeometryAndMatchMode() {
+    void sixStockpotCampfireModelsRebuildFromVanillaLogsAndCookeryStockpot() {
         Map<String, Integer> expectedElementCounts = Map.of(
-                "steamer_campfire_extinguished_dry", 13,
-                "steamer_campfire_extinguished_wet", 14,
-                "steamer_campfire_lit_dry", 15,
-                "steamer_campfire_lit_wet", 16,
-                "steamer_campfire_smoldering_dry", 13,
-                "steamer_campfire_smoldering_wet", 14);
+                "steamer_campfire_extinguished_dry", 17,
+                "steamer_campfire_extinguished_wet", 18,
+                "steamer_campfire_lit_dry", 19,
+                "steamer_campfire_lit_wet", 20,
+                "steamer_campfire_smoldering_dry", 17,
+                "steamer_campfire_smoldering_wet", 18);
         for (String modelName : MODELS) {
             JsonObject model = readJson(ASSETS + "models/block/" + modelName + ".json");
+            String raw = model.toString();
+            assertFalse(raw.contains("cobblestone"), modelName + " must not reference cobblestone");
+            assertFalse(raw.contains("#stone"), modelName + " must not reference #stone");
             assertEquals("minecraft:block/block", model.get("parent").getAsString(), modelName);
             assertEquals("minecraft:cutout", model.get("render_type").getAsString(), modelName + " render_type");
-            assertTrue(model.has("ambientocclusion"), modelName + " must declare ambientocclusion");
-            assertFalse(model.get("ambientocclusion").getAsBoolean(), modelName + " ambientocclusion must be false");
             boolean wet = modelName.endsWith("_wet");
             boolean smoldering = modelName.contains("_smoldering_");
             boolean lit = modelName.contains("_lit_");
             boolean extinguished = modelName.contains("_extinguished_");
 
             JsonObject textures = model.getAsJsonObject("textures");
-            assertEquals(STONE_TEX, textures.get("particle").getAsString(), modelName + " particle");
-            assertEquals(STONE_TEX, textures.get("stone").getAsString(), modelName + " stone");
+            assertEquals(POT_TOP_TEX, textures.get("particle").getAsString(), modelName + " particle");
             assertEquals(LOG_TEX, textures.get("log").getAsString(), modelName + " log");
+            assertEquals(STOCKPOT_TEX, textures.get("stockpot").getAsString(), modelName + " stockpot");
+            assertEquals(STOCKPOT_BASE_TEX, textures.get("stockpot_base").getAsString(), modelName + " stockpot_base");
             if (lit) {
                 assertEquals(LIT_LOG_TEX, textures.get("lit_log").getAsString(), modelName + " lit_log");
                 assertEquals(FIRE_TEX, textures.get("fire").getAsString(), modelName + " fire");
@@ -1318,85 +1446,154 @@ class SteamerCampfireRulesTest {
             }
             if (wet) {
                 assertEquals(WATER_TEX, textures.get("water").getAsString(), modelName + " water");
+                assertTrue(raw.contains("#water"), modelName + " wet must use #water");
             } else {
                 assertFalse(textures.has("water"), modelName + " dry must not have water texture");
-            }
-            for (String key : textures.keySet()) {
-                String value = textures.get(key).getAsString();
-                assertFalse(value.contains("steamer_campfire_front")
-                                || value.contains("steamer_campfire_side")
-                                || value.contains("steamer_campfire_bottom")
-                                || value.contains("steamer_campfire_top"),
-                        modelName + " still references an obsolete full-cube texture: " + value);
+                assertFalse(raw.contains("#water"), modelName + " dry must not reference #water");
             }
 
             JsonArray elements = model.getAsJsonArray("elements");
             assertEquals(expectedElementCounts.get(modelName).intValue(), elements.size(), modelName + " element count");
 
-            List<String> stoneBoxes = new ArrayList<>();
-            int fireElements = 0;
+            List<String> logsAndBed = new ArrayList<>();
+            List<String> stockpotBoxes = new ArrayList<>();
+            List<JsonObject> grates = new ArrayList<>();
+            List<JsonObject> firePlanes = new ArrayList<>();
+            List<JsonObject> waterSurfaces = new ArrayList<>();
             boolean hasLogFace = false;
             boolean hasLitLogFace = false;
-            boolean hasWaterElement = false;
             for (int i = 0; i < elements.size(); i++) {
                 JsonObject element = elements.get(i).getAsJsonObject();
                 String key = boxKey(element);
                 Set<String> tex = faceTextures(element);
-                if (tex.equals(Set.of("#stone"))) {
-                    stoneBoxes.add(key);
-                    assertEquals(6, element.getAsJsonObject("faces").size(),
-                            modelName + " stone element must render all 6 faces: " + key);
-                    List<Integer> from = vec(element, "from");
-                    List<Integer> to = vec(element, "to");
-                    boolean blocksOpenSideRegion = Math.max(from.get(0), 2) < Math.min(to.get(0), 14)
-                            && Math.max(from.get(1), 0) < Math.min(to.get(1), 14)
-                            && Math.max(from.get(2), 2) < Math.min(to.get(2), 14);
-                    assertFalse(blocksOpenSideRegion,
-                            modelName + " stone element blocks the open side region x/z=2..14, y=0..14: " + key);
-                } else if (i < EXPECTED_VANILLA_LOG_BOXES.size()) {
-                    assertEquals(EXPECTED_VANILLA_LOG_BOXES.get(i), key, modelName + " log " + i + " vanilla geometry");
-                    assertTrue(tex.contains("#log"), modelName + " log " + i + " must use #log");
+                JsonObject faces = element.getAsJsonObject("faces");
+
+                // Whole model stays inside the 0..16 unit cube; stockpot handles clamp at 16.0.
+                List<Double> from = vecD(element, "from");
+                List<Double> to = vecD(element, "to");
+                for (int axis = 0; axis < 3; axis++) {
+                    assertTrue(from.get(axis) >= 0.0 && from.get(axis) <= 16.0,
+                            modelName + " element " + i + " from out of bounds: " + key);
+                    assertTrue(to.get(axis) >= 0.0 && to.get(axis) <= 16.0,
+                            modelName + " element " + i + " to out of bounds: " + key);
+                    assertTrue(from.get(axis) <= to.get(axis),
+                            modelName + " element " + i + " inverted bounds: " + key);
+                }
+
+                if (tex.equals(Set.of("#stockpot"))) {
+                    assertEquals(6, faces.size(), modelName + " stockpot element must render all 6 faces: " + key);
+                    stockpotBoxes.add(key);
+                } else if (tex.equals(Set.of("#stockpot_base"))) {
+                    assertEquals(6, faces.size(), modelName + " grate must render all 6 faces: " + key);
+                    grates.add(element);
+                } else if (tex.equals(Set.of("#fire"))) {
+                    assertEquals(2, faces.size(),
+                            modelName + " fire plane uses 2 crossed quads: " + key + " " + faces.keySet());
+                    firePlanes.add(element);
+                } else if (tex.equals(Set.of("#water"))) {
+                    assertEquals(6, faces.size(), modelName + " water surface must render all 6 faces: " + key);
+                    waterSurfaces.add(element);
+                } else if (i < EXPECTED_LOG_BED_BOXES.size()) {
+                    // Logs are 6-face boxes; the 6x6 ember bed keeps 4 side faces (vanilla campfire pattern).
+                    assertEquals(i == 4 ? 4 : 6, faces.size(), modelName + " log/bed " + i + " face count: " + key);
+                    assertEquals(EXPECTED_LOG_BED_BOXES.get(i), key, modelName + " log/bed " + i + " geometry");
+                    assertTrue(tex.contains("#log"), modelName + " log/bed " + i + " must use #log");
                     assertTrue(Set.of("#log", "#lit_log").containsAll(tex),
-                            modelName + " log " + i + " may only use #log / #lit_log, got " + tex);
+                            modelName + " log/bed " + i + " may only use #log / #lit_log, got " + tex);
                     if (extinguished) {
-                        assertEquals(Set.of("#log"), tex, modelName + " extinguished log must stay cold");
+                        assertEquals(Set.of("#log"), tex, modelName + " extinguished log/bed must stay cold");
+                    }
+                    if (i == 0 || i == 1) {
+                        // Lower X-axis log (dx=16, dz=4): rotation=0 maps U→X, V→Z.
+                        for (String face : List.of("up", "down")) {
+                            assertUv(faces, face, 0, 0, 16, 4);
+                            assertFalse(faces.getAsJsonObject(face).has("rotation"),
+                                    modelName + " X-axis log " + i + " " + face
+                                            + " must omit rotation so U maps along X (16x4, no stretch)");
+                        }
+                        assertFaceUvSize(modelName, faces, "north", 16, 4);
+                        assertFaceUvSize(modelName, faces, "south", 16, 4);
+                        assertFaceUvSize(modelName, faces, "east", 4, 4);
+                        assertFaceUvSize(modelName, faces, "west", 4, 4);
+                    } else if (i == 2 || i == 3) {
+                        // Upper Z-axis log (dx=4, dz=16): rotation=90 maps U→Z, V→X.
+                        for (String face : List.of("up", "down")) {
+                            assertUv(faces, face, 0, 0, 16, 4);
+                            JsonObject faceJson = faces.getAsJsonObject(face);
+                            assertTrue(faceJson.has("rotation"), modelName + " Z-axis log " + i + " " + face + " needs rotation");
+                            assertEquals(90, faceJson.get("rotation").getAsInt(),
+                                    modelName + " Z-axis log " + i + " " + face
+                                            + " must use rotation=90 so U maps along Z (16x4, no stretch)");
+                        }
+                        assertFaceUvSize(modelName, faces, "north", 4, 4);
+                        assertFaceUvSize(modelName, faces, "south", 4, 4);
+                        assertFaceUvSize(modelName, faces, "east", 16, 4);
+                        assertFaceUvSize(modelName, faces, "west", 16, 4);
+                    } else {
+                        // 6x6 ember bed: 6x6 top/bottom and 6x1 sides.
+                        assertFaceUvSize(modelName, faces, "up", 6, 6);
+                        assertFaceUvSize(modelName, faces, "down", 6, 6);
+                        assertFaceUvSize(modelName, faces, "east", 6, 1);
+                        assertFaceUvSize(modelName, faces, "west", 6, 1);
                     }
                     hasLogFace |= tex.contains("#log");
                     hasLitLogFace |= tex.contains("#lit_log");
-                } else if (tex.contains("#fire")) {
-                    fireElements++;
-                    assertEquals(Set.of("#fire"), tex, modelName + " fire plane faces");
-                    assertTrue(element.has("rotation"), modelName + " fire plane keeps vanilla 45° rotation");
-                    assertEquals("y", element.getAsJsonObject("rotation").get("axis").getAsString(), modelName);
-                    assertFalse(element.get("shade").getAsBoolean(), modelName + " fire plane shade=false");
-                } else if (tex.contains("#water")) {
-                    hasWaterElement = true;
-                    assertEquals("[2,13,2]->[14,14,14]", key, modelName + " water pan geometry");
-                    assertEquals(Set.of("#water"), tex, modelName + " water pan faces");
+                    logsAndBed.add(key);
                 } else {
                     throw new AssertionError(modelName + " unexpected element " + i + ": " + key + " " + tex);
                 }
             }
 
-            assertEquals(8, stoneBoxes.size(), modelName + " stone pot-stand element count");
-            assertEquals(EXPECTED_STONE_BOXES, new HashSet<>(stoneBoxes), modelName + " open stone ring geometry");
+            // 4 full-span vanilla-pattern campfire logs + 6x6 ash/ember bed.
+            assertEquals(EXPECTED_LOG_BED_BOXES, logsAndBed, modelName + " vanilla log + ember bed geometry");
+            // Iron grate (y=7..9) textured with stockpot_base.json's grate UVs.
+            assertEquals(1, grates.size(), modelName + " exactly one iron grate");
+            JsonObject grate = grates.get(0);
+            assertEquals("[0,7,0.5]->[16,9,15.5]", boxKey(grate), modelName + " iron grate bounds");
+            JsonObject grateFaces = grate.getAsJsonObject("faces");
+            assertUv(grateFaces, "north", 7, 6, 16, 7);
+            assertUv(grateFaces, "south", 7, 6, 16, 7);
+            assertUv(grateFaces, "east", 8, 6, 16, 7);
+            assertUv(grateFaces, "west", 8, 6, 16, 7);
+            assertUv(grateFaces, "up", 7, 8, 16, 16);
+            assertUv(grateFaces, "down", 7, 8, 16, 16);
+            // Cookery stockpot.json shifted +9 on Y; handles offset to 13.99..15.99.
+            assertEquals(EXPECTED_STOCKPOT_BOXES, stockpotBoxes, modelName + " shifted cookery stockpot geometry");
 
-            assertTrue(hasLogFace, modelName + " must keep vanilla #log faces");
+            assertTrue(hasLogFace, modelName + " must keep #log faces");
             if (extinguished) {
                 assertFalse(hasLitLogFace, modelName + " extinguished logs must not glow");
-                assertEquals(0, fireElements, modelName + " extinguished must have no fire planes");
+                assertTrue(firePlanes.isEmpty(), modelName + " extinguished must have no fire planes");
             } else {
                 assertTrue(hasLitLogFace, modelName + " lit/smoldering logs must use #lit_log glow slots");
             }
             if (lit) {
-                assertEquals(2, fireElements, modelName + " lit must keep the 2 vanilla fire planes");
+                assertEquals(2, firePlanes.size(), modelName + " lit must have the 2 trimmed fire planes");
+                assertEquals("[0.8,1,8]->[15.2,9,8]", boxKey(firePlanes.get(0)), modelName + " fire plane 1");
+                assertEquals("[8,1,0.8]->[8,9,15.2]", boxKey(firePlanes.get(1)), modelName + " fire plane 2");
+                assertEquals(Set.of("north", "south"),
+                        firePlanes.get(0).getAsJsonObject("faces").keySet(), modelName + " fire plane 1 faces");
+                assertEquals(Set.of("east", "west"),
+                        firePlanes.get(1).getAsJsonObject("faces").keySet(), modelName + " fire plane 2 faces");
+                for (JsonObject plane : firePlanes) {
+                    assertEquals(1.0, vecD(plane, "from").get(1), 1e-9, modelName + " fire plane bottom y=1");
+                    assertEquals(9.0, vecD(plane, "to").get(1), 1e-9, modelName + " fire plane trimmed below grate");
+                    JsonObject rotation = plane.getAsJsonObject("rotation");
+                    assertNotNull(rotation, modelName + " fire plane keeps vanilla 45° rotation");
+                    assertEquals("y", rotation.get("axis").getAsString(), modelName);
+                    assertEquals(45.0, rotation.get("angle").getAsDouble(), 1e-9, modelName);
+                    assertTrue(rotation.get("rescale").getAsBoolean(), modelName);
+                    assertFalse(plane.get("shade").getAsBoolean(), modelName + " fire plane shade=false");
+                }
             } else {
-                assertEquals(0, fireElements, modelName + " only lit models may have fire planes");
+                assertTrue(firePlanes.isEmpty(), modelName + " only lit models may have fire planes");
             }
             if (wet) {
-                assertTrue(hasWaterElement, modelName + " wet must add the shallow water pan");
+                assertEquals(1, waterSurfaces.size(), modelName + " wet must add exactly one water surface");
+                assertEquals("[4.02,13,4.02]->[11.98,14,11.98]",
+                        boxKey(waterSurfaces.get(0)), modelName + " water surface geometry");
             } else {
-                assertFalse(hasWaterElement, modelName + " dry must not have a water pan");
+                assertTrue(waterSurfaces.isEmpty(), modelName + " dry must not have a water surface");
             }
         }
         JsonObject itemModel = readJson(ASSETS + "models/item/steamer_campfire.json");
@@ -1404,123 +1601,182 @@ class SteamerCampfireRulesTest {
                 itemModel.get("parent").getAsString());
     }
 
-    private static int[] boxBounds(JsonObject element) {
-        return new int[] {
-                vec(element, "from").get(0), vec(element, "from").get(1), vec(element, "from").get(2),
-                vec(element, "to").get(0), vec(element, "to").get(1), vec(element, "to").get(2)};
-    }
-
-    private static double overlapLength(int a0, int a1, int b0, int b1) {
-        return Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
-    }
-
-    private static final List<String> FACE_NAMES =
-            List.of("north", "south", "east", "west", "up", "down");
-
-    private static int[] faceNormal(String faceName) {
-        return switch (faceName) {
-            case "north" -> new int[] {0, 0, -1};
-            case "south" -> new int[] {0, 0, 1};
-            case "east" -> new int[] {1, 0, 0};
-            case "west" -> new int[] {-1, 0, 0};
-            case "up" -> new int[] {0, 1, 0};
-            case "down" -> new int[] {0, -1, 0};
-            default -> throw new AssertionError("unknown face " + faceName);
-        };
-    }
-
     @Test
-    void logElementsAreTrimmedInsideStoneRingWithoutCoplanarOrPenetratingFaces() {
+    void stockpotHandlesNeverShareYPlaneWithRim() {
         for (String modelName : MODELS) {
             JsonObject model = readJson(ASSETS + "models/block/" + modelName + ".json");
             JsonArray elements = model.getAsJsonArray("elements");
-            List<JsonObject> all = new ArrayList<>();
+            List<Double> handleYs = new ArrayList<>();
+            Set<Double> rimYs = new HashSet<>();
             for (int i = 0; i < elements.size(); i++) {
-                all.add(elements.get(i).getAsJsonObject());
-            }
-            List<JsonObject> stones = new ArrayList<>();
-            for (JsonObject element : all) {
-                if (faceTextures(element).equals(Set.of("#stone"))) {
-                    stones.add(element);
+                JsonObject element = elements.get(i).getAsJsonObject();
+                if (!faceTextures(element).equals(Set.of("#stockpot"))) {
+                    continue;
+                }
+                double fromY = vecD(element, "from").get(1);
+                double toY = vecD(element, "to").get(1);
+                String key = boxKey(element);
+                boolean handle = key.equals("[14,13.99,6]->[16,15.99,10]")
+                        || key.equals("[0,13.99,6]->[2,15.99,10]");
+                if (handle) {
+                    handleYs.add(fromY);
+                    handleYs.add(toY);
+                } else {
+                    rimYs.add(fromY);
+                    rimYs.add(toY);
                 }
             }
-            assertEquals(8, stones.size(), modelName + " stone pot-stand elements");
+            assertEquals(4, handleYs.size(), modelName + " two handles contribute 2 Y planes each");
+            assertTrue(handleYs.contains(13.99) && handleYs.contains(15.99),
+                    modelName + " handles offset to 13.99..15.99, got " + handleYs);
+            assertTrue(rimYs.contains(14.0) && rimYs.contains(16.0),
+                    modelName + " rim planes 14.0 and 16.0 must exist");
+            for (double handleY : handleYs) {
+                assertFalse(handleY == 14.0 || handleY == 16.0,
+                        modelName + " handle must not sit on rim plane " + handleY);
+                assertFalse(rimYs.contains(handleY),
+                        modelName + " handle face Y=" + handleY + " is coplanar with a rim/stockpot face");
+            }
+        }
+    }
 
-            // Logs / charcoal bed are trimmed to 2..14 on their long axis so they never touch the
-            // outer x/z=0/16 planes of the corner posts (no Z-fighting with the stone ring).
-            for (int i = 0; i < 5; i++) {
-                JsonObject log = all.get(i);
-                int[] b = boxBounds(log);
-                boolean alongZ = i == 0 || i == 2 || i == 4;
-                int axis = alongZ ? 2 : 0;
-                assertEquals(2, b[axis], modelName + " log " + i + " trimmed long-axis start");
-                assertEquals(14, b[axis + 3], modelName + " log " + i + " trimmed long-axis end");
+    @Test
+    void realCookeryJarMatchesStockpotGeometryAndShouldHasBaseSignatureWhenPresent() throws IOException {
+        if (!Files.isRegularFile(REAL_COOKERY_JAR)) {
+            return;
+        }
+        JsonObject jarStockpot;
+        JsonObject jarBase;
+        byte[] steamerBlockBytes;
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(REAL_COOKERY_JAR.toFile())) {
+            jarStockpot = parseZipJson(zip, "assets/kaleidoscope_cookery/models/block/stockpot.json");
+            jarBase = parseZipJson(zip, "assets/kaleidoscope_cookery/models/block/stockpot_base.json");
+            steamerBlockBytes = readZipEntry(zip,
+                    "com/github/ysbbbbbb/kaleidoscopecookery/block/kitchen/SteamerBlock.class");
+        }
+        // Mixin injection target must exist with the exact descriptor and stay a private instance method.
+        org.objectweb.asm.tree.ClassNode node = new org.objectweb.asm.tree.ClassNode();
+        new org.objectweb.asm.ClassReader(steamerBlockBytes).accept(
+                node, org.objectweb.asm.ClassReader.SKIP_DEBUG | org.objectweb.asm.ClassReader.SKIP_FRAMES);
+        org.objectweb.asm.tree.MethodNode shouldHasBase = null;
+        for (org.objectweb.asm.tree.MethodNode method : node.methods) {
+            if (method.name.equals("shouldHasBase")
+                    && method.desc.equals("(Lnet/minecraft/world/level/LevelAccessor;Lnet/minecraft/core/BlockPos;)Z")) {
+                shouldHasBase = method;
+            }
+        }
+        assertNotNull(shouldHasBase, "SteamerBlock#shouldHasBase descriptor mismatch vs SteamerBlockNoBaseMixin");
+        assertTrue((shouldHasBase.access & org.objectweb.asm.Opcodes.ACC_PRIVATE) != 0,
+                "SteamerBlockNoBaseMixin handler must stay private instance method");
 
-                // End faces are no longer on a block boundary and must not cull against neighbours.
-                JsonObject faces = log.getAsJsonObject("faces");
-                String endA = alongZ ? "north" : "east";
-                String endB = alongZ ? "south" : "west";
-                assertFalse(faces.getAsJsonObject(endA).has("cullface"),
-                        modelName + " log " + i + " " + endA + " end face must drop cullface");
-                assertFalse(faces.getAsJsonObject(endB).has("cullface"),
-                        modelName + " log " + i + " " + endB + " end face must drop cullface");
-
-                // Longitudinal faces keep 1:1 pixel scaling: a 12-unit crop spans 12 UV units.
-                for (String faceName : faces.keySet()) {
-                    if (faceName.equals(endA) || faceName.equals(endB)) {
-                        continue;
-                    }
-                    JsonArray uv = faces.getAsJsonObject(faceName).getAsJsonArray("uv");
-                    double uSpan = Math.abs(uv.get(2).getAsDouble() - uv.get(0).getAsDouble());
-                    double vSpan = Math.abs(uv.get(3).getAsDouble() - uv.get(1).getAsDouble());
-                    assertEquals(12.0, uSpan, 1e-6,
-                            modelName + " log " + i + " " + faceName + " longitudinal UV must be cropped to 12 units");
-                    assertTrue(vSpan > 0.0, modelName + " log " + i + " " + faceName + " UV height");
-                }
-
-                // Zero-volume intersection with every stone element (touch at 2/14 boundaries only).
-                for (JsonObject stone : stones) {
-                    int[] s = boxBounds(stone);
-                    double volume = 1.0;
-                    for (int k = 0; k < 3; k++) {
-                        volume *= overlapLength(b[k], b[k + 3], s[k], s[k + 3]);
-                    }
-                    assertEquals(0.0, volume, 1e-6,
-                            modelName + " log " + i + " penetrates a stone element: " + boxKey(log) + " vs " + boxKey(stone));
+        JsonArray sourcePot = jarStockpot.getAsJsonArray("elements");
+        assertEquals(11, sourcePot.size(), "cookery stockpot.json element count");
+        JsonObject ourModel = readJson(ASSETS + "models/block/steamer_campfire_lit_wet.json");
+        JsonArray ourElements = ourModel.getAsJsonArray("elements");
+        List<JsonObject> ourPot = new ArrayList<>();
+        JsonObject ourGrate = null;
+        for (int i = 0; i < ourElements.size(); i++) {
+            JsonObject element = ourElements.get(i).getAsJsonObject();
+            Set<String> tex = faceTextures(element);
+            if (tex.equals(Set.of("#stockpot"))) {
+                ourPot.add(element);
+            } else if (tex.equals(Set.of("#stockpot_base"))) {
+                ourGrate = element;
+            }
+        }
+        assertEquals(11, ourPot.size(), "rebuilt models must keep all 11 stockpot elements");
+        assertNotNull(ourGrate, "rebuilt models must contain the #stockpot_base iron grate");
+        for (int i = 0; i < 11; i++) {
+            JsonObject src = sourcePot.get(i).getAsJsonObject();
+            JsonObject dst = ourPot.get(i);
+            List<Double> srcFrom = vecD(src, "from");
+            List<Double> srcTo = vecD(src, "to");
+            assertEquals(srcFrom.get(0), vecD(dst, "from").get(0), 1e-9, "stockpot " + i + " from x");
+            boolean handle = Math.abs(srcFrom.get(1) - 5.01) < 1e-9;
+            double expectedFromY = handle ? srcFrom.get(1) + 8.98 : Math.min(16.0, srcFrom.get(1) + 9.0);
+            assertEquals(expectedFromY, vecD(dst, "from").get(1), 1e-9, "stockpot " + i + " from y");
+            assertEquals(srcFrom.get(2), vecD(dst, "from").get(2), 1e-9, "stockpot " + i + " from z");
+            assertEquals(srcTo.get(0), vecD(dst, "to").get(0), 1e-9, "stockpot " + i + " to x");
+            double expectedToY = handle ? srcTo.get(1) + 8.98 : Math.min(16.0, srcTo.get(1) + 9.0);
+            assertEquals(expectedToY, vecD(dst, "to").get(1), 1e-9, "stockpot " + i + " to y");
+            assertEquals(srcTo.get(2), vecD(dst, "to").get(2), 1e-9, "stockpot " + i + " to z");
+            if (src.has("rotation")) {
+                assertEquals(src.get("rotation").toString(), dst.get("rotation").toString(),
+                        "stockpot " + i + " element rotation preserved verbatim");
+            } else {
+                assertFalse(dst.has("rotation"), "stockpot " + i + " unexpected rotation");
+            }
+            JsonObject srcFaces = src.getAsJsonObject("faces");
+            JsonObject dstFaces = dst.getAsJsonObject("faces");
+            assertEquals(srcFaces.keySet(), dstFaces.keySet(), "stockpot " + i + " face keys");
+            for (String face : srcFaces.keySet()) {
+                assertEquals(srcFaces.getAsJsonObject(face).getAsJsonArray("uv").toString(),
+                        dstFaces.getAsJsonObject(face).getAsJsonArray("uv").toString(),
+                        "stockpot " + i + " " + face + " UV copied verbatim from cookery stockpot.json");
+                assertEquals(srcFaces.getAsJsonObject(face).has("rotation"),
+                        dstFaces.getAsJsonObject(face).has("rotation"),
+                        "stockpot " + i + " " + face + " face rotation presence");
+                if (srcFaces.getAsJsonObject(face).has("rotation")) {
+                    assertEquals(srcFaces.getAsJsonObject(face).get("rotation").toString(),
+                            dstFaces.getAsJsonObject(face).get("rotation").toString(),
+                            "stockpot " + i + " " + face + " face rotation preserved");
                 }
             }
-
-            // No two elements may expose same-normal faces on the same plane with overlapping area.
-            for (int i = 0; i < all.size(); i++) {
-                JsonObject first = all.get(i);
-                int[] bi = boxBounds(first);
-                JsonObject fi = first.getAsJsonObject("faces");
-                for (int j = i + 1; j < all.size(); j++) {
-                    JsonObject second = all.get(j);
-                    int[] bj = boxBounds(second);
-                    JsonObject fj = second.getAsJsonObject("faces");
-                    for (String faceName : FACE_NAMES) {
-                        if (!fi.has(faceName) || !fj.has(faceName)) {
-                            continue;
-                        }
-                        int[] n = faceNormal(faceName);
-                        int axis = n[0] != 0 ? 0 : (n[1] != 0 ? 1 : 2);
-                        int sign = n[axis];
-                        int planeI = sign > 0 ? bi[axis + 3] : bi[axis];
-                        int planeJ = sign > 0 ? bj[axis + 3] : bj[axis];
-                        if (planeI != planeJ) {
-                            continue;
-                        }
-                        int o1 = axis == 0 ? 1 : 0;
-                        int o2 = axis == 2 ? 1 : 2;
-                        double area = overlapLength(bi[o1], bi[o1 + 3], bj[o1], bj[o1 + 3])
-                                * overlapLength(bi[o2], bi[o2 + 3], bj[o2], bj[o2 + 3]);
-                        assertEquals(0.0, area, 1e-6,
-                                modelName + " same-normal coplanar overlap on " + faceName
-                                        + " between elements " + i + " and " + j);
-                    }
-                }
+        }
+        JsonObject sourceGrate = null;
+        JsonArray baseElements = jarBase.getAsJsonArray("elements");
+        for (int i = 0; i < baseElements.size(); i++) {
+            JsonObject element = baseElements.get(i).getAsJsonObject();
+            if (vecD(element, "from").get(0) == -1.0) {
+                sourceGrate = element;
+                break;
             }
+        }
+        assertNotNull(sourceGrate, "cookery stockpot_base.json grate element missing");
+        JsonObject srcGrateFaces = sourceGrate.getAsJsonObject("faces");
+        JsonObject dstGrateFaces = ourGrate.getAsJsonObject("faces");
+        assertEquals(srcGrateFaces.keySet(), dstGrateFaces.keySet(), "grate face keys");
+        for (String face : srcGrateFaces.keySet()) {
+            assertEquals(srcGrateFaces.getAsJsonObject(face).getAsJsonArray("uv").toString(),
+                    dstGrateFaces.getAsJsonObject(face).getAsJsonArray("uv").toString(),
+                    "grate " + face + " UV copied verbatim from cookery stockpot_base.json");
+        }
+    }
+
+    private static void assertFaceUvSize(String modelName, JsonObject faces, String face, double width, double height) {
+        JsonArray uv = faces.getAsJsonObject(face).getAsJsonArray("uv");
+        assertEquals(width, Math.abs(uv.get(2).getAsDouble() - uv.get(0).getAsDouble()), 1e-9,
+                modelName + " " + face + " uv width");
+        assertEquals(height, Math.abs(uv.get(3).getAsDouble() - uv.get(1).getAsDouble()), 1e-9,
+                modelName + " " + face + " uv height");
+    }
+
+    private static void assertUv(JsonObject faces, String face, double u0, double v0, double u1, double v1) {
+        JsonArray uv = faces.getAsJsonObject(face).getAsJsonArray("uv");
+        assertEquals(u0, uv.get(0).getAsDouble(), 1e-9, face + " u0");
+        assertEquals(v0, uv.get(1).getAsDouble(), 1e-9, face + " v0");
+        assertEquals(u1, uv.get(2).getAsDouble(), 1e-9, face + " u1");
+        assertEquals(v1, uv.get(3).getAsDouble(), 1e-9, face + " v1");
+    }
+
+    private static List<Double> vecD(JsonObject element, String key) {
+        JsonArray arr = element.getAsJsonArray(key);
+        return List.of(arr.get(0).getAsDouble(), arr.get(1).getAsDouble(), arr.get(2).getAsDouble());
+    }
+
+    private static JsonObject parseZipJson(java.util.zip.ZipFile zip, String entry) throws IOException {
+        try (java.io.InputStream in = new java.io.ByteArrayInputStream(readZipEntry(zip, entry));
+             java.io.InputStreamReader reader = new java.io.InputStreamReader(
+                     in, java.nio.charset.StandardCharsets.UTF_8)) {
+            return JsonParser.parseReader(reader).getAsJsonObject();
+        }
+    }
+
+    private static byte[] readZipEntry(java.util.zip.ZipFile zip, String entry) throws IOException {
+        java.util.zip.ZipEntry zipEntry = zip.getEntry(entry);
+        assertNotNull(zipEntry, "missing jar entry " + entry);
+        try (java.io.InputStream in = zip.getInputStream(zipEntry)) {
+            return in.readAllBytes();
         }
     }
 
@@ -1554,41 +1810,95 @@ class SteamerCampfireRulesTest {
     }
 
     @Test
-    void lootTableMatchesPlainVanillaCampfire() {
+    void cookerySteamerBlockStateOverrideDropsBaseModels() throws IOException {
+        JsonObject packMeta = readJson("/resourcepacks/stove_smoldering_overrides/pack.mcmeta");
+        assertFalse(packMeta.has("filter"), "pack must not filter out kaleidoscope_cookery:blockstates/steamer.json");
+        JsonObject variants = readJson(
+                        "/resourcepacks/stove_smoldering_overrides/assets/kaleidoscope_cookery/blockstates/steamer.json")
+                .getAsJsonObject("variants");
+        assertNull(open("/assets/kaleidoscope_cookery/blockstates/steamer.json"),
+                "steamer override must live in the TOP built-in resource pack, not mod assets (which lose to cookery)");
+        assertEquals(64, variants.size(), "4 facings × 2 half × 2 has_base × 2 has_lid × 2 waterlogged");
+        Set<String> allowedModels = Set.of(
+                "kaleidoscope_cookery:block/steamer_full",
+                "kaleidoscope_cookery:block/steamer_full_lid",
+                "kaleidoscope_cookery:block/steamer_half",
+                "kaleidoscope_cookery:block/steamer_half_lid");
+        for (String key : variants.keySet()) {
+            JsonObject variant = variants.getAsJsonObject(key);
+            String model = variant.get("model").getAsString();
+            assertFalse(model.contains("_base"), key + " must not use a _base model: " + model);
+            assertTrue(allowedModels.contains(model), key + " unexpected model " + model);
+            Map<String, String> props = new java.util.HashMap<>();
+            for (String part : key.split(",")) {
+                int eq = part.indexOf('=');
+                assertTrue(eq > 0, "malformed variant key " + key);
+                props.put(part.substring(0, eq), part.substring(eq + 1));
+            }
+            assertEquals(Set.of("facing", "half", "has_base", "has_lid", "waterlogged"), props.keySet(), key);
+            assertTrue(Set.of("north", "east", "south", "west").contains(props.get("facing")), key);
+            String expected = "kaleidoscope_cookery:block/steamer_"
+                    + ("true".equals(props.get("half")) ? "half" : "full")
+                    + ("true".equals(props.get("has_lid")) ? "_lid" : "");
+            assertEquals(expected, model, key);
+        }
+        for (String key : variants.keySet()) {
+            if (key.contains("has_base=false")) {
+                String twin = key.replace("has_base=false", "has_base=true");
+                assertTrue(variants.has(twin), key + " missing has_base=true twin " + twin);
+                assertEquals(variants.getAsJsonObject(key).toString(), variants.getAsJsonObject(twin).toString(),
+                        "has_base=true must render identically once _base models are dropped: " + key);
+            }
+        }
+        if (Files.isRegularFile(REAL_COOKERY_JAR)) {
+            JsonObject jarVariants;
+            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(REAL_COOKERY_JAR.toFile())) {
+                jarVariants = parseZipJson(zip, "assets/kaleidoscope_cookery/blockstates/steamer.json")
+                        .getAsJsonObject("variants");
+            }
+            assertEquals(jarVariants.keySet(), variants.keySet(),
+                    "override must keep every real cookery steamer variant key");
+            for (String key : jarVariants.keySet()) {
+                JsonObject jarVariant = jarVariants.getAsJsonObject(key);
+                String jarModel = jarVariant.get("model").getAsString();
+                boolean jarHasBase = key.contains("has_base=true");
+                String expected = jarHasBase && jarModel.endsWith("_base")
+                        ? jarModel.substring(0, jarModel.length() - "_base".length())
+                        : jarModel;
+                JsonObject ours = variants.getAsJsonObject(key);
+                assertEquals(expected, ours.get("model").getAsString(), key + " model vs jar base-stripped");
+                int jarY = jarVariant.has("y") ? jarVariant.get("y").getAsInt() : 0;
+                int ourY = ours.has("y") ? ours.get("y").getAsInt() : 0;
+                assertEquals(jarY, ourY, key + " rotation must match cookery's original blockstate");
+            }
+        }
+    }
+
+    @Test
+    void lootTableDropsStockpotWhenCookeryLoaded() {
         JsonObject root = readJson(DATA + "loot_table/blocks/steamer_campfire.json");
         assertEquals("minecraft:block", root.get("type").getAsString());
-        assertEquals("minecraft:blocks/campfire", root.get("random_sequence").getAsString(),
-                "drop order / random sequence matches vanilla campfire table");
+        assertEquals("dimblend_experience:blocks/steamer_campfire", root.get("random_sequence").getAsString());
+
+        JsonArray topConditions = root.getAsJsonArray("neoforge:conditions");
+        assertNotNull(topConditions, "must guard optional cookery item with neoforge:mod_loaded");
+        assertEquals(1, topConditions.size());
+        JsonObject modLoaded = topConditions.get(0).getAsJsonObject();
+        assertEquals("neoforge:mod_loaded", modLoaded.get("type").getAsString());
+        assertEquals("kaleidoscope_cookery", modLoaded.get("modid").getAsString());
+
         JsonArray pools = root.getAsJsonArray("pools");
         assertEquals(1, pools.size());
         JsonObject pool = pools.get(0).getAsJsonObject();
         assertEquals(1.0, pool.get("rolls").getAsDouble());
         assertEquals(0.0, pool.get("bonus_rolls").getAsDouble());
-        JsonObject entry = pool.getAsJsonArray("entries").get(0).getAsJsonObject();
-        assertEquals("minecraft:alternatives", entry.get("type").getAsString());
-        JsonArray children = entry.getAsJsonArray("children");
-        assertEquals(2, children.size(), "silk touch → campfire; otherwise charcoal ×2");
-
-        JsonObject silkChild = children.get(0).getAsJsonObject();
-        assertEquals("minecraft:item", silkChild.get("type").getAsString());
-        assertEquals("minecraft:campfire", silkChild.get("name").getAsString());
-        JsonObject matchTool = silkChild.getAsJsonArray("conditions").get(0).getAsJsonObject();
-        assertEquals("minecraft:match_tool", matchTool.get("condition").getAsString());
-        JsonArray enchantments = matchTool.getAsJsonObject("predicate").getAsJsonObject("predicates")
-                .getAsJsonArray("minecraft:enchantments");
-        assertEquals(1, enchantments.size());
-        assertEquals("minecraft:silk_touch", enchantments.get(0).getAsJsonObject().get("enchantments").getAsString());
-        assertEquals(1, enchantments.get(0).getAsJsonObject().getAsJsonObject("levels").get("min").getAsInt());
-
-        JsonObject defaultChild = children.get(1).getAsJsonObject();
-        assertEquals("minecraft:item", defaultChild.get("type").getAsString());
-        assertEquals("minecraft:charcoal", defaultChild.get("name").getAsString());
+        JsonArray entries = pool.getAsJsonArray("entries");
+        assertEquals(1, entries.size());
+        JsonObject entry = entries.get(0).getAsJsonObject();
+        assertEquals("minecraft:item", entry.get("type").getAsString());
+        assertEquals(SteamerCampfireRules.COOKERY_STOCKPOT_ID, entry.get("name").getAsString());
         assertEquals("minecraft:survives_explosion",
-                defaultChild.getAsJsonArray("conditions").get(0).getAsJsonObject().get("condition").getAsString());
-        JsonObject setCount = defaultChild.getAsJsonArray("functions").get(0).getAsJsonObject();
-        assertEquals("minecraft:set_count", setCount.get("function").getAsString());
-        assertEquals(2.0, setCount.get("count").getAsDouble());
-        assertFalse(setCount.get("add").getAsBoolean());
+                entry.getAsJsonArray("conditions").get(0).getAsJsonObject().get("condition").getAsString());
     }
 
     @Test

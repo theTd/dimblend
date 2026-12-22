@@ -13,48 +13,46 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
 /**
- * Converts a plain campfire directly beneath a freshly placed cookery steamer into an
- * extinguished {@code dimblend_experience:steamer_campfire}, remembering the original campfire id
- * and dropping any food that was cooking on it.
+ * Converts a plain vanilla campfire into an extinguished
+ * {@code dimblend_experience:steamer_campfire} when a cookery stockpot is used on it, remembering
+ * the original campfire id and dropping any food that was cooking on it.
  */
 public final class SteamerCampfireConversion {
 
-    public static boolean shouldConvertBelow(Level level, BlockPos belowPos) {
-        if (level == null || belowPos == null) {
+    /** Server-side: converts the plain campfire at {@code campfirePos} if present. */
+    public static boolean tryConvertAt(Level level, BlockPos campfirePos) {
+        if (!(level instanceof ServerLevel serverLevel) || campfirePos == null) {
             return false;
         }
-        BlockState below = level.getBlockState(belowPos);
-        return SteamerCampfireRules.shouldConvertBelowCampfire(
-                BuiltInRegistries.BLOCK.getKey(below.getBlock()).toString());
-    }
-
-    /** Server-side: converts the campfire at {@code steamerPos.below()} if present. */
-    public static boolean tryConvertBelow(Level level, BlockPos steamerPos) {
-        if (!(level instanceof ServerLevel serverLevel) || steamerPos == null) {
-            return false;
-        }
-        BlockPos belowPos = steamerPos.below();
-        BlockState below = serverLevel.getBlockState(belowPos);
+        BlockState below = serverLevel.getBlockState(campfirePos);
         String sourceId = BuiltInRegistries.BLOCK.getKey(below.getBlock()).toString();
-        if (!SteamerCampfireRules.shouldConvertBelowCampfire(sourceId)) {
+        if (!CookwareHeatRules.isPlainCampfire(sourceId)) {
             return false;
         }
-        if (serverLevel.getBlockEntity(belowPos) instanceof CampfireBlockEntity campfire) {
-            Containers.dropContents(serverLevel, belowPos, campfire.getItems());
+        boolean wasLit = below.hasProperty(BlockStateProperties.LIT)
+                && below.getValue(BlockStateProperties.LIT);
+        if (serverLevel.getBlockEntity(campfirePos) instanceof CampfireBlockEntity campfire) {
+            Containers.dropContents(serverLevel, campfirePos, campfire.getItems());
         }
         BlockState converted = SteamerCampfireBlocks.STEAMER_CAMPFIRE.get().defaultBlockState()
                 .setValue(SteamerCampfireBlock.FACING, below.getValue(BlockStateProperties.HORIZONTAL_FACING))
                 .setValue(SteamerCampfireBlock.LIT, Boolean.FALSE)
                 .setValue(SteamerCampfireBlock.SMOLDERING, Boolean.FALSE)
                 .setValue(SteamerCampfireBlock.HAS_WATER, Boolean.FALSE);
-        boolean replaced = serverLevel.setBlockAndUpdate(belowPos, converted);
-        if (replaced && serverLevel.getBlockEntity(belowPos) instanceof SteamerCampfireBlockEntity be) {
+        boolean replaced = serverLevel.setBlockAndUpdate(campfirePos, converted);
+        if (replaced && serverLevel.getBlockEntity(campfirePos) instanceof SteamerCampfireBlockEntity be) {
             be.setSourceCampfireId(sourceId);
         }
-        serverLevel.playSound(null, belowPos, SoundEvents.FIRE_EXTINGUISH, SoundSource.BLOCKS, 1.0F, 1.0F);
-        serverLevel.sendParticles(ParticleTypes.SMOKE,
-                belowPos.getX() + 0.5, belowPos.getY() + 0.7, belowPos.getZ() + 0.5,
-                10, 0.3, 0.2, 0.3, 0.02);
+        serverLevel.playSound(null, campfirePos, SoundEvents.METAL_PLACE, SoundSource.BLOCKS, 0.9F, 1.0F);
+        serverLevel.playSound(null, campfirePos, SoundEvents.WOOD_PLACE, SoundSource.BLOCKS, 1.0F, 0.85F);
+        if (wasLit) {
+            serverLevel.playSound(null, campfirePos, SoundEvents.FIRE_EXTINGUISH, SoundSource.BLOCKS, 1.0F, 1.0F);
+            serverLevel.sendParticles(ParticleTypes.SMOKE,
+                    campfirePos.getX() + 0.5, campfirePos.getY() + 0.7, campfirePos.getZ() + 0.5,
+                    10, 0.3, 0.2, 0.3, 0.02);
+        } else {
+            serverLevel.playSound(null, campfirePos, SoundEvents.LANTERN_PLACE, SoundSource.BLOCKS, 0.9F, 1.0F);
+        }
         return replaced;
     }
 

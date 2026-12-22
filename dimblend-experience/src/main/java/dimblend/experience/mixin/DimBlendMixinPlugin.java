@@ -682,6 +682,10 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             return isLoaded("kaleidoscope_cookery")
                     && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.block.kitchen.SteamerBlock");
         }
+        if (mixinClassName.endsWith(".compat.cookery.SteamerBlockNoBaseMixin")) {
+            return isLoaded("kaleidoscope_cookery")
+                    && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.block.kitchen.SteamerBlock");
+        }
         if (mixinClassName.endsWith(".compat.cookery.DeepslateStoveBlockMixin")) {
             return isLoaded("kaleidoscope_sculk")
                     && classPresent("org.kaleidoscope_sculk.block.DeepslateStoveBlock");
@@ -707,10 +711,6 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".compat.cookery.SteamerBlockEntityHeatMixin")) {
             return isLoaded("kaleidoscope_cookery")
                     && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.blockentity.kitchen.SteamerBlockEntity");
-        }
-        if (mixinClassName.endsWith(".compat.cookery.SteamerBlockCampfireConversionMixin")) {
-            return isLoaded("kaleidoscope_cookery")
-                    && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.block.kitchen.SteamerBlock");
         }
         if (mixinClassName.endsWith(".compat.cookery.PotBlockSingleIngredientMixin")) {
             return isLoaded("kaleidoscope_cookery")

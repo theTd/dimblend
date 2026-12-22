@@ -33,6 +33,10 @@ import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
  *   <li><b>Lidded cookery steamer</b>: everything except sneak + empty hand toggling the lid is
  *       cancelled with {@link InteractionResult#CONSUME} (no food insert/take, no item use, no
  *       block placement) on both hands.</li>
+ *   <li><b>Plain campfire + cookery stockpot (not sneaking)</b>: converts the campfire in place
+ *       into the steamer campfire stove via {@link SteamerCampfireConversion#tryConvertAt}, then
+ *       consumes the click (and one stockpot server-side unless the player has infinite
+ *       materials) so vanilla never places a separate stockpot block beside it.</li>
  *   <li><b>Steamer campfire + water container</b>: even while sneaking, a recognized portable
  *       water container is poured via {@link SteamerCampfireWater#tryFill} and the click consumed
  *       with {@link InteractionResult#sidedSuccess(boolean)}. Non-water items (including sneaking
@@ -70,6 +74,20 @@ public final class CookwareInteractionGuard {
                 player.isSecondaryUseActive(), held.isEmpty())) {
             event.setCanceled(true);
             event.setCancellationResult(InteractionResult.CONSUME);
+            return;
+        }
+
+        String heldItemId = BuiltInRegistries.ITEM.getKey(held.getItem()).toString();
+        if (SteamerCampfireRules.shouldConvertCampfireWithStockpot(
+                blockId, heldItemId, player.isSecondaryUseActive())) {
+            if (!level.isClientSide) {
+                boolean converted = SteamerCampfireConversion.tryConvertAt(level, pos);
+                if (converted && !player.hasInfiniteMaterials()) {
+                    held.shrink(1);
+                }
+            }
+            event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.sidedSuccess(level.isClientSide));
             return;
         }
 

@@ -26,7 +26,7 @@ import net.minecraft.world.level.block.state.BlockState;
 public final class SteamerCampfireIgnition {
 
     public static final TagKey<Item> LIT_STOVE_TAG = TagKey.create(
-            Registries.ITEM, ResourceLocation.parse("kaleidoscope_cookery:ignition_stove"));
+            Registries.ITEM, ResourceLocation.parse("kaleidoscope_cookery:lit_stove"));
 
     public static boolean isIgniter(ItemStack held, Level level) {
         if (held == null || held.isEmpty()) {
@@ -38,7 +38,7 @@ public final class SteamerCampfireIgnition {
         if (LighterParity.isLighter(held)) {
             return LighterParity.isLitLighter(held, level);
         }
-        return held.is(LIT_STOVE_TAG);
+        return held.is(LIT_STOVE_TAG) || held.is(Items.FLINT_AND_STEEL) || held.is(Items.FIRE_CHARGE);
     }
 
     /**
@@ -61,10 +61,14 @@ public final class SteamerCampfireIgnition {
         if (!level.isClientSide) {
             boolean isSlime = StoveSlimeIgnition.isSlimeIgniter(held);
             boolean isFireCharge = held.is(Items.FIRE_CHARGE);
-            if (isFireCharge || isSlime) {
+            if (LighterParity.isLighter(held)) {
+                level.playSound(null, pos, SoundEvents.FLINTANDSTEEL_USE, SoundSource.BLOCKS,
+                        1.0F, level.getRandom().nextFloat() * 0.4F + 0.8F);
+                LighterParity.consumeIgniteFuel(held, level, player);
+            } else if (isFireCharge || isSlime) {
                 level.playSound(null, pos, SoundEvents.FIRECHARGE_USE, SoundSource.BLOCKS,
                         1.0F, level.getRandom().nextFloat() * 0.4F + 0.8F);
-                if (!player.isCreative()) {
+                if (!player.hasInfiniteMaterials()) {
                     held.shrink(1);
                 }
             } else {

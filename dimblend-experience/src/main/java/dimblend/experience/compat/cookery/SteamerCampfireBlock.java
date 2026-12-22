@@ -18,11 +18,13 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
@@ -40,18 +42,23 @@ import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.block.state.properties.DirectionProperty;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
+import net.neoforged.neoforge.common.ItemAbilities;
+import net.neoforged.neoforge.common.ItemAbility;
 
 /**
- * {@code dimblend_experience:steamer_campfire}: an open-sided stone pot-stand (16x16x16 outer
- * bounds with four corner posts and a thin top ring, wide open on all four sides) created when a
- * cookery steamer is placed on top of a plain vanilla campfire. It has zero vanilla campfire
- * behavior, but behaves exactly like a Kaleidoscope stove (smoldering ignition, fuel tracking,
- * shovel extinguish, rain/water extinguishing, light emission, ColdSweat heat, Jade tooltip) plus
- * a 1500 mB insert-only, manual-right-click-only water tank.
+ * {@code dimblend_experience:steamer_campfire}: a full 16x16x16 campfire-base + iron-grate +
+ * cookery stockpot stove created when a cookery stockpot ({@code kaleidoscope_cookery:stockpot})
+ * is used on a plain vanilla campfire. It has zero vanilla campfire behavior, but behaves exactly
+ * like a Kaleidoscope stove (smoldering ignition, fuel tracking, shovel extinguish, rain/water
+ * extinguishing, light emission, ColdSweat heat, Jade tooltip) plus a 1500 mB insert-only,
+ * manual-right-click-only water tank. Breaking it reverts to an extinguished campfire and drops
+ * the cookery stockpot again.
  */
 public class SteamerCampfireBlock extends BaseEntityBlock {
 
@@ -119,6 +126,56 @@ public class SteamerCampfireBlock extends BaseEntityBlock {
     @Override
     public int getLightEmission(BlockState state, BlockGetter level, BlockPos pos) {
         return StoveSmolderProperty.lightEmission(state);
+    }
+
+    @Override
+    public boolean hasDynamicLightEmission(BlockState state) {
+        return StoveSmolderProperty.isSmoldering(state) || super.hasDynamicLightEmission(state);
+    }
+
+    @Nullable
+    @Override
+    public BlockState getToolModifiedState(BlockState state, UseOnContext context, ItemAbility itemAbility, boolean simulate) {
+        if (itemAbility == ItemAbilities.FIRESTARTER_LIGHT && !StoveSmolderProperty.isActive(state)) {
+            return StoveSmolderProperty.toSmoldering(state);
+        }
+        if (itemAbility == ItemAbilities.SHOVEL_DOUSE && StoveSmolderProperty.isActive(state)) {
+            if (!simulate && context.getLevel() instanceof ServerLevel serverLevel) {
+                StoveFuelTracker.clearFuel(serverLevel, context.getClickedPos());
+            }
+            return StoveSmolderProperty.toExtinguished(state);
+        }
+        return super.getToolModifiedState(state, context, itemAbility, simulate);
+    }
+
+    @Override
+    protected void onProjectileHit(Level level, BlockState state, BlockHitResult hit, Projectile projectile) {
+        if (!level.isClientSide && projectile.isOnFire() && projectile.mayInteract(level, hit.getBlockPos())
+                && !StoveSmolderProperty.isActive(state)) {
+            level.setBlock(hit.getBlockPos(), StoveSmolderProperty.toSmoldering(state), Block.UPDATE_ALL_IMMEDIATE);
+        }
+    }
+
+    @Override
+    public boolean onDestroyedByPlayer(
+            BlockState state, Level level, BlockPos pos, Player player, boolean willHarvest, FluidState fluid) {
+        if (level instanceof ServerLevel serverLevel) {
+            StoveFuelTracker.clearFuel(serverLevel, pos);
+        }
+        BlockState restored = Blocks.CAMPFIRE.defaultBlockState()
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, state.getValue(FACING))
+                .setValue(BlockStateProperties.LIT, Boolean.FALSE)
+                .setValue(BlockStateProperties.WATERLOGGED, fluid.getType() == Fluids.WATER);
+        return level.setBlock(pos, restored,
+                level.isClientSide() ? Block.UPDATE_ALL_IMMEDIATE : Block.UPDATE_ALL);
+    }
+
+    @Override
+    protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston) {
+        if (!state.is(newState.getBlock()) && level instanceof ServerLevel serverLevel) {
+            StoveFuelTracker.clearFuel(serverLevel, pos);
+        }
+        super.onRemove(state, level, pos, newState, movedByPiston);
     }
 
     @Override
