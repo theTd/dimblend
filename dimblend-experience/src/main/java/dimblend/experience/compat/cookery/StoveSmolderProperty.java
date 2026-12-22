@@ -32,6 +32,9 @@ public final class StoveSmolderProperty {
     public static final ResourceLocation DEEPSLATE_STOVE_ID = ResourceLocation.parse("kaleidoscope_sculk:deepslate_stove");
     public static final ResourceLocation TWILIGHT_STOVE_ID = ResourceLocation.parse("kaleidoscope_twilight:twilight_stove");
     public static final ResourceLocation END_STOVE_ID = ResourceLocation.parse("kaleidoscope_end:end_stove");
+    /** Stove-equivalent campfire block (steamer campfire); NOT one of the five real stoves. */
+    public static final ResourceLocation STEAMER_CAMPFIRE_ID =
+            ResourceLocation.fromNamespaceAndPath("dimblend_experience", "steamer_campfire");
 
     public static final Set<ResourceLocation> STOVE_IDS = Set.of(
             COOKERY_STOVE_ID,
@@ -46,6 +49,23 @@ public final class StoveSmolderProperty {
 
     public static boolean isStove(BlockState state) {
         return state != null && isStoveId(BuiltInRegistries.BLOCK.getKey(state.getBlock()));
+    }
+
+    public static boolean isSteamerCampfireId(ResourceLocation id) {
+        return STEAMER_CAMPFIRE_ID.equals(id);
+    }
+
+    public static boolean isSteamerCampfire(BlockState state) {
+        return state != null && isSteamerCampfireId(BuiltInRegistries.BLOCK.getKey(state.getBlock()));
+    }
+
+    /** Five real stoves plus the steamer campfire (shares fuel tracking and smoldering behavior). */
+    public static boolean isStoveLike(BlockState state) {
+        return isStove(state) || isSteamerCampfire(state);
+    }
+
+    public static boolean isLitStoveLike(BlockState state) {
+        return isStoveLike(state) && isLit(state);
     }
 
     public static boolean isLit(BlockState state) {

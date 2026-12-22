@@ -29,9 +29,8 @@
   "config.jade.plugin_dimblend_experience.item_drain_hud": "分液池灌溉狀態",
   "config.jade.plugin_dimblend_experience.grape_region": "葡萄區域適宜性",
   "jade.dimblend_experience.region_unsuitable": "區域不適宜",
-  "hud.dimblend_experience.guide_unread.hint_before": "按 ",
-  "hud.dimblend_experience.guide_unread.hint_after": " 開啟進度查看",
-  "hud.dimblend_experience.advancement_tour.auto": "自動導覽 %s/%s",
+  "hud.dimblend_experience.guide_unread.hint_before": "關鍵進度已達成 按 ",
+  "hud.dimblend_experience.guide_unread.hint_after": " 查看",
   "message.dimblend_experience.depth_curse.max_health": "遠行 生命值上限 -25%",
   "effect.dimblend_experience.binding_curse": "綁定詛咒",
   "effect.dimblend_experience.regional_special": "區域特調",
@@ -576,5 +575,11 @@
   "advancement.dimblend_experience.guide.threats.mineral_barren.desc": "礦物類型極少",
   "advancement.dimblend_experience.guide.threats.nether_lava_unpredictable.title": "不可預測的岩漿流",
   "advancement.dimblend_experience.guide.threats.nether_lava_unpredictable.desc": "七萬八繞的溯源之旅",
-  "tooltip.dimblend_experience.ammo_loudness": "響度等級:%s"
+  "tooltip.dimblend_experience.ammo_loudness": "響度等級:%s",
+  "block.dimblend_experience.steamer_campfire": "蒸籠營火灶",
+  "tip.dimblend_experience.cookware.insufficient_heat": "熱量不夠",
+  "tip.dimblend_experience.steamer_campfire.too_dirty": "水質太髒，需要生水及以上",
+  "jade.dimblend_experience.steamer_campfire.water": "水量: %s / %s mB",
+  "jade.dimblend_experience.steamer_campfire.water_empty": "水量: 0 / 1500 mB（缺水）",
+  "tooltip.dimblend_experience.steamer.campfire_water": "放置於篝火上 加水蒸製"
 }

@@ -293,9 +293,8 @@
   "hud.dimblend_experience.item_drain.no_water": "No water",
   "hud.dimblend_experience.item_drain.next_boost": "Next growth boost: %ss",
   "hud.dimblend_experience.item_drain.insufficient_water": "Insufficient water (%s/%s mb)",
-  "hud.dimblend_experience.guide_unread.hint_before": "Press ",
-  "hud.dimblend_experience.guide_unread.hint_after": " to view advancements",
-  "hud.dimblend_experience.advancement_tour.auto": "Auto tour %s/%s",
+  "hud.dimblend_experience.guide_unread.hint_before": "Key advancement! Press ",
+  "hud.dimblend_experience.guide_unread.hint_after": " to view",
   "hud.dimblend_experience.train_horn.special_mode": "Currently in special working mode \"Train Whistle\"",
   "hud.dimblend_experience.train_horn.pitch": "%s: pitch=%s",
   "hud.dimblend_experience.train_horn.pitch_set": "Train whistle pitch=%s",
@@ -931,5 +930,11 @@
   "advancement.dimblend_experience.guide.threats.mineral_barren.desc": "Very few mineral types.",
   "advancement.dimblend_experience.guide.threats.nether_lava_unpredictable.title": "Unpredictable Lava Flow",
   "advancement.dimblend_experience.guide.threats.nether_lava_unpredictable.desc": "A winding journey back to the source.",
-  "tooltip.dimblend_experience.ammo_loudness": "Loudness Level:%s"
+  "tooltip.dimblend_experience.ammo_loudness": "Loudness Level:%s",
+  "block.dimblend_experience.steamer_campfire": "Steamer Campfire Stove",
+  "tip.dimblend_experience.cookware.insufficient_heat": "Not enough heat",
+  "tip.dimblend_experience.steamer_campfire.too_dirty": "Water is too dirty; raw water or better is required",
+  "jade.dimblend_experience.steamer_campfire.water": "Water: %s / %s mB",
+  "jade.dimblend_experience.steamer_campfire.water_empty": "Water: 0 / 1500 mB (No water)",
+  "tooltip.dimblend_experience.steamer.campfire_water": "Place on a campfire and add water to steam"
 }

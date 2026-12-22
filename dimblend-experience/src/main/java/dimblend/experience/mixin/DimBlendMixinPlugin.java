@@ -51,6 +51,24 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             };
             return optionalMod == null || isLoaded(optionalMod) && classPresent(targetClassName);
         }
+        // create_item_drawers 兼容（漏斗跳过空槽入已有匹配槽 / 包裹原子解包）：
+        // 目标是第三方 mod 的 storage 类，必须按模组在场性 + 各类字节码存在性过滤。
+        if (mixinClassName.contains(".compat.createitemdrawers.")) {
+            if (mixinClassName.endsWith(".DrawerItemHandlerMixin")) {
+                return isLoaded("create_item_drawers") && isLoaded("create")
+                        && classPresent("dev.emythiel.createitemdrawers.storage.DrawerItemHandler")
+                        && classPresent("dev.emythiel.createitemdrawers.storage.DrawerStorage")
+                        && classPresent("dev.emythiel.createitemdrawers.storage.DrawerSlot");
+            }
+            if (mixinClassName.endsWith(".DrawerUnpackingHandlerMixin")) {
+                return isLoaded("create_item_drawers") && isLoaded("create")
+                        && classPresent("dev.emythiel.createitemdrawers.storage.DrawerUnpackingHandler")
+                        && classPresent("dev.emythiel.createitemdrawers.block.entity.DrawerStorageBlockEntity")
+                        && classPresent("dev.emythiel.createitemdrawers.storage.DrawerStorage")
+                        && classPresent("dev.emythiel.createitemdrawers.storage.DrawerSlot");
+            }
+            return false;
+        }
         if (mixinClassName.endsWith(".compat.coldsweat.ColdSweatIceDropsMixin")) {
             return isLoaded("cold_sweat")
                     && classPresent("com.momosoftworks.coldsweat.common.event.IceBreakingEvents");
@@ -660,6 +678,10 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             return isLoaded("kaleidoscope_cookery")
                     && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.block.kitchen.StoveBlock");
         }
+        if (mixinClassName.endsWith(".compat.cookery.SteamerBlockLidLockMixin")) {
+            return isLoaded("kaleidoscope_cookery")
+                    && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.block.kitchen.SteamerBlock");
+        }
         if (mixinClassName.endsWith(".compat.cookery.DeepslateStoveBlockMixin")) {
             return isLoaded("kaleidoscope_sculk")
                     && classPresent("org.kaleidoscope_sculk.block.DeepslateStoveBlock");
@@ -667,6 +689,36 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".compat.cookery.TeapotBlockEntityWaterBoilingMixin")) {
             return isLoaded("kaleidoscope_cookery")
                     && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.blockentity.kitchen.TeapotBlockEntity");
+        }
+        if (mixinClassName.endsWith(".compat.cookery.PotBlockEntityHeatMixin")
+                || mixinClassName.endsWith(".compat.cookery.PotBlockEntitySingleIngredientMixin")) {
+            return isLoaded("kaleidoscope_cookery")
+                    && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.blockentity.kitchen.PotBlockEntity");
+        }
+        if (mixinClassName.endsWith(".compat.cookery.StockpotBlockEntityHeatMixin")
+                || mixinClassName.endsWith(".compat.cookery.StockpotBlockEntitySingleIngredientMixin")) {
+            return isLoaded("kaleidoscope_cookery")
+                    && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.blockentity.kitchen.StockpotBlockEntity");
+        }
+        if (mixinClassName.endsWith(".compat.cookery.TeapotBlockEntityHeatMixin")) {
+            return isLoaded("kaleidoscope_cookery")
+                    && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.blockentity.kitchen.TeapotBlockEntity");
+        }
+        if (mixinClassName.endsWith(".compat.cookery.SteamerBlockEntityHeatMixin")) {
+            return isLoaded("kaleidoscope_cookery")
+                    && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.blockentity.kitchen.SteamerBlockEntity");
+        }
+        if (mixinClassName.endsWith(".compat.cookery.SteamerBlockCampfireConversionMixin")) {
+            return isLoaded("kaleidoscope_cookery")
+                    && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.block.kitchen.SteamerBlock");
+        }
+        if (mixinClassName.endsWith(".compat.cookery.PotBlockSingleIngredientMixin")) {
+            return isLoaded("kaleidoscope_cookery")
+                    && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.block.kitchen.PotBlock");
+        }
+        if (mixinClassName.endsWith(".compat.cookery.StockpotBlockSingleIngredientMixin")) {
+            return isLoaded("kaleidoscope_cookery")
+                    && classPresent("com.github.ysbbbbbb.kaleidoscopecookery.block.kitchen.StockpotBlock");
         }
         if (mixinClassName.endsWith(".compat.cookery.CookeryFluidUtilsPurityMixin")) {
             return isLoaded("kaleidoscope_cookery")

@@ -86,7 +86,7 @@ public final class StoveFuelTracker {
         if (chunk == null) {
             return;
         }
-        if (StoveSmolderProperty.isLitStove(chunk.getBlockState(pos))) {
+        if (StoveSmolderProperty.isLitStoveLike(chunk.getBlockState(pos))) {
             ACTIVE.computeIfAbsent(level, ignored -> new LongOpenHashSet()).add(pos.asLong());
         }
     }
@@ -127,7 +127,7 @@ public final class StoveFuelTracker {
         int baseZ = chunkPos.getMinBlockZ();
         for (int sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
             LevelChunkSection section = sections[sectionIndex];
-            if (section == null || section.hasOnlyAir() || !section.maybeHas(StoveSmolderProperty::isLitStove)) {
+            if (section == null || section.hasOnlyAir() || !section.maybeHas(StoveSmolderProperty::isLitStoveLike)) {
                 continue;
             }
             int baseY = SectionPos.sectionToBlockCoord(chunk.getSectionYFromSectionIndex(sectionIndex));
@@ -135,7 +135,7 @@ public final class StoveFuelTracker {
             for (int ly = 0; ly < 16; ly++) {
                 for (int lz = 0; lz < 16; lz++) {
                     for (int lx = 0; lx < 16; lx++) {
-                        if (StoveSmolderProperty.isLitStove(section.getBlockState(lx, ly, lz))) {
+                        if (StoveSmolderProperty.isLitStoveLike(section.getBlockState(lx, ly, lz))) {
                             set.add(BlockPos.asLong(baseX + lx, baseY + ly, baseZ + lz));
                         }
                     }
@@ -167,7 +167,7 @@ public final class StoveFuelTracker {
     }
 
     private static void onBlockBreak(BlockEvent.BreakEvent event) {
-        if (event.getLevel() instanceof ServerLevel level && StoveSmolderProperty.isStove(event.getState())) {
+        if (event.getLevel() instanceof ServerLevel level && StoveSmolderProperty.isStoveLike(event.getState())) {
             clearFuel(level, event.getPos());
         }
     }
@@ -191,7 +191,7 @@ public final class StoveFuelTracker {
                 continue;
             }
             BlockState state = chunk.getBlockState(cursor);
-            if (!StoveSmolderProperty.isStove(state) || !StoveSmolderProperty.isLit(state)) {
+            if (!StoveSmolderProperty.isStoveLike(state) || !StoveSmolderProperty.isLit(state)) {
                 if (chunk.hasData(type) && chunk.getData(type).remove(cursor)) {
                     chunk.setUnsaved(true);
                 }

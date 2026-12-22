@@ -290,6 +290,7 @@ public class DimBlend {
         // Cookery / YAT 类型，茶壶物品只在运行时按注册名查）；浑浊配方掉泥土的 ItemCraftedEvent 监听器
         // 单独挂游戏总线（每轮合成触发一次，含 Shift 批量合成）。
         dimblend.experience.compat.cookery.HotKettleBlocks.register(modEventBus);
+        dimblend.experience.compat.cookery.SteamerCampfireBlocks.register(modEventBus);
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
                 dimblend.experience.compat.cookery.HotKettleCraftingEvents::onItemCrafted);
         dimblend.experience.compat.cookery.StoveFuelAttachments.TYPES.register(modEventBus);

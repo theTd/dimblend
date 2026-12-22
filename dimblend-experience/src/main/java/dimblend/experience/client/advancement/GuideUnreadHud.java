@@ -58,21 +58,47 @@ public final class GuideUnreadHud {
     private GuideUnreadHud() {
     }
 
+    /**
+     * S2C {@code guide_unread_sync}：先更新 HUD 状态机，再把服务端同步按语义水合到导览聚焦状态：
+     * <ul>
+     *   <li>{@code animateReplace == true}（刚解锁新卡，含成就界面正开着时）：{@link GuideAdvancementFocusState#mergeUnlocked}
+     *       把新卡（最新在前）合并前插进 {@code unseenHighlights}，立刻出现高亮与页签标记；</li>
+     *   <li>{@code animateReplace == false}（登录 / 重生 / 换维度 / 撤销 / 单卡确认回包）：{@link GuideAdvancementFocusState#syncFromServer}
+     *       用服务端列表替换 {@code unseenHighlights}，重连后未悬停确认的卡全部恢复标记与自动跳转，被撤销的卡干净移除。</li>
+     * </ul>
+     * Blocking #4：服务端尚未处理某张旧卡的 ack 时发来的过期新解锁列表可能仍含该卡；聚焦状态与 HUD 状态机
+     * 在更新前都会过滤掉 {@link GuideAdvancementFocusState#isPendingAck(ResourceLocation)} 为真的卡，
+     * 绝不让刚确认的旧卡复活。{@code animateReplace == false} 的确认回包是静默权威同步：界面打开/隐藏时
+     * 只更新 HUD 内存列表（obscured 分支），不会把已收起的 HUD 重新弹出或触发替换动画。
+     */
     public static void onSync(GuideUnreadSyncPayload payload) {
         long now = Util.getMillis();
         Minecraft minecraft = Minecraft.getInstance();
         boolean hidden = minecraft.player == null || minecraft.level == null
                 || minecraft.screen != null || minecraft.options.hideGui;
         STATE.setObscured(now, hidden);
-        STATE.sync(payload.unread(), payload.animateReplace(), now);
+        List<ResourceLocation> newestFirst = newestFirst(payload.unread());
+        if (payload.animateReplace()) {
+            GuideAdvancementFocusState.mergeUnlocked(newestFirst);
+        } else {
+            GuideAdvancementFocusState.syncFromServer(newestFirst);
+        }
+        STATE.sync(GuideAdvancementFocusState.withoutPendingAcks(payload.unread()),
+                payload.animateReplace(), now);
     }
 
     public static void setObscured(boolean obscured) {
         STATE.setObscured(Util.getMillis(), obscured);
     }
 
+    /** 打开成就界面：只收起左上 HUD（不发全清服务端未读包）。 */
     public static void onAdvancementsOpened() {
         STATE.onAdvancementsOpened(Util.getMillis());
+    }
+
+    /** 单卡悬停确认：从 HUD 未读列表移除该卡，防止重开前残留。 */
+    public static void onCardAcknowledged(@Nullable ResourceLocation cardId) {
+        STATE.acknowledge(cardId, Util.getMillis());
     }
 
     public static void reset() {
@@ -81,14 +107,18 @@ public final class GuideUnreadHud {
 
     /**
      * 未读指南卡片的只读快照，最新在前（STATE.unread() 是最旧在前，最新在末尾）。
-     * 供成就界面导览会话在 {@link #onAdvancementsOpened()} 清空未读之前取数。
+     * 供成就界面导览会话在 {@link #onAdvancementsOpened()} 收起 HUD 之前取数。
      */
     public static List<ResourceLocation> unreadNewestFirst() {
-        List<ResourceLocation> unread = STATE.unread();
-        if (unread.isEmpty()) {
+        return newestFirst(STATE.unread());
+    }
+
+    /** 把最旧在前的列表翻转为最新在前的只读快照（纯函数，便于单测核查）。 */
+    static List<ResourceLocation> newestFirst(@Nullable List<ResourceLocation> oldestFirst) {
+        if (oldestFirst == null || oldestFirst.isEmpty()) {
             return List.of();
         }
-        List<ResourceLocation> reversed = new ArrayList<>(unread);
+        List<ResourceLocation> reversed = new ArrayList<>(oldestFirst);
         Collections.reverse(reversed);
         return Collections.unmodifiableList(reversed);
     }
@@ -128,14 +158,9 @@ public final class GuideUnreadHud {
         Component keyName = minecraft.options.keyAdvancements.getTranslatedKeyMessage();
         int hintBeforeWidth = font.width(hintBefore);
         int hintAfterWidth = font.width(hintAfter);
-        int keycapWidth = Math.max(12, font.width(keyName) + 6);
-        int hintWidth = hintBeforeWidth + keycapWidth + hintAfterWidth;
-        // Tab/title rows start at TEXT_X_OFFSET (right of the icon slot); the hint row is left-aligned
-        // at HINT_X_OFFSET under the slot (matches hint-a-zh.png).
-        int contentWidth = Math.max(
-                TEXT_X_OFFSET + Math.max(font.width(tabName), font.width(title)),
-                HINT_X_OFFSET + hintWidth);
-        int cardWidth = Math.max(MIN_CARD_WIDTH, contentWidth + RIGHT_PADDING);
+        int keycapWidth = keycapWidthFor(font.width(keyName));
+        int cardWidth = cardWidthFor(font.width(tabName), font.width(title),
+                hintBeforeWidth, keycapWidth, hintAfterWidth);
 
         int badgeCount = STATE.badgeCount();
         int badgeWidth = badgeWidth(font, badgeCount);
@@ -153,6 +178,31 @@ public final class GuideUnreadHud {
         } finally {
             graphics.pose().popPose();
         }
+    }
+
+    /** 按键帽宽度：至少容纳 12px，键名文字两侧各留 3px，确保键名字形不贴边、不越出键帽。 */
+    static int keycapWidthFor(int keyNameWidth) {
+        return Math.max(12, keyNameWidth + 6);
+    }
+
+    /**
+     * 卡片宽度（纯函数，便于单测核查）：取三行中最宽的一行再加右侧留白，且不小于最小宽度。
+     * <ul>
+     *   <li>页签行 / 标题行从 {@code TEXT_X_OFFSET}（图标槽右侧）开始；</li>
+     *   <li>提示行（底行）从 {@code HINT_X_OFFSET}（图标槽下方，与设计稿 hint-a-zh.png 对齐）开始，依次画
+     *       {@code hintBefore}、按键帽、{@code hintAfter}，总宽 = {@code hintBeforeWidth + keycapWidth + hintAfterWidth}。</li>
+     * </ul>
+     * 因此 {@code hintBefore} 文案变长时会直接撑宽卡片（{@code HINT_X_OFFSET + 底行总宽 + RIGHT_PADDING}），
+     * 不会发生文字裁切，也不会与按键帽重叠：按键帽紧跟在 {@code hintBefore} 的实测宽度之后绘制，
+     * {@code hintAfter} 紧跟在按键帽右侧之后绘制。
+     */
+    static int cardWidthFor(int tabWidth, int titleWidth, int hintBeforeWidth, int keycapWidth,
+                            int hintAfterWidth) {
+        int hintWidth = hintBeforeWidth + keycapWidth + hintAfterWidth;
+        int contentWidth = Math.max(
+                TEXT_X_OFFSET + Math.max(tabWidth, titleWidth),
+                HINT_X_OFFSET + hintWidth);
+        return Math.max(MIN_CARD_WIDTH, contentWidth + RIGHT_PADDING);
     }
 
     private static int badgeWidth(Font font, int badgeCount) {

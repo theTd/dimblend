@@ -238,6 +238,11 @@ public final class ColdSweatHeatSources {
 
         registerStoves(event);
 
+        Block steamerCampfire = block("dimblend_experience", "steamer_campfire");
+        if (steamerCampfire != null) {
+            event.register(ColdSweatHeatBlockTemps.kindled(ColdSweatHeatSources::isLit, steamerCampfire));
+        }
+
         Block shawarmaSpit = block("kaleidoscope_cookery", "shawarma_spit");
         if (shawarmaSpit != null) {
             event.register(ColdSweatHeatBlockTemps.kindled(ColdSweatHeatSources::isPowered, shawarmaSpit));

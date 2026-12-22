@@ -11,8 +11,10 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
  * Server-side unread tracking for the 164 page-1 guide advancement cards.
  *
  * <p>Unread cards are stored on the player attachment and survive logout, world re-entry and
- * death ({@code copyOnDeath}). They are only cleared when the client reports that the player
- * opened the advancements screen.</p>
+ * death ({@code copyOnDeath}). They are removed one card at a time when the client reports
+ * that the player actually hover-confirmed that card ({@code AcknowledgeGuideUnreadPayload});
+ * merely opening the advancements screen no longer clears them, so cards left unconfirmed
+ * survive a relog and are re-synced on login.</p>
  */
 public final class GuideUnreadEvents {
     private GuideUnreadEvents() {

@@ -293,9 +293,8 @@
   "hud.dimblend_experience.item_drain.no_water": "无水",
   "hud.dimblend_experience.item_drain.next_boost": "下次催熟：%s 秒",
   "hud.dimblend_experience.item_drain.insufficient_water": "水量不足（%s/%s mb）",
-  "hud.dimblend_experience.guide_unread.hint_before": "按 ",
-  "hud.dimblend_experience.guide_unread.hint_after": " 打开进度查看",
-  "hud.dimblend_experience.advancement_tour.auto": "自动巡览 %s/%s",
+  "hud.dimblend_experience.guide_unread.hint_before": "关键进度已达成 按 ",
+  "hud.dimblend_experience.guide_unread.hint_after": " 查看",
   "hud.dimblend_experience.train_horn.special_mode": "当前处于特殊工作模式「列车汽笛」",
   "hud.dimblend_experience.train_horn.pitch": "%s：音高=%s",
   "hud.dimblend_experience.train_horn.pitch_set": "列车汽笛 音高=%s",
@@ -931,5 +930,11 @@
   "advancement.dimblend_experience.guide.threats.mineral_barren.desc": "矿物类型极少",
   "advancement.dimblend_experience.guide.threats.nether_lava_unpredictable.title": "不可预测的岩浆流",
   "advancement.dimblend_experience.guide.threats.nether_lava_unpredictable.desc": "七万八绕的溯源之旅",
-  "tooltip.dimblend_experience.ammo_loudness": "响度等级:%s"
+  "tooltip.dimblend_experience.ammo_loudness": "响度等级:%s",
+  "block.dimblend_experience.steamer_campfire": "蒸笼营火灶",
+  "tip.dimblend_experience.cookware.insufficient_heat": "热量不够",
+  "tip.dimblend_experience.steamer_campfire.too_dirty": "水质太脏，需要生水及以上",
+  "jade.dimblend_experience.steamer_campfire.water": "水量: %s / %s mB",
+  "jade.dimblend_experience.steamer_campfire.water_empty": "水量: 0 / 1500 mB（缺水）",
+  "tooltip.dimblend_experience.steamer.campfire_water": "放置于篝火上 加水蒸制"
 }

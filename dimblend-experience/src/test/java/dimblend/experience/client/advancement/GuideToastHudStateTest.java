@@ -301,4 +301,144 @@ class GuideToastHudStateTest {
         assertEquals(Phase.NONE, state.phase());
         assertNull(state.current());
     }
+
+    // ---- 单卡悬停确认：从 HUD 未读列表移除该卡，不整表清空 -----------------------------
+
+    @Test
+    void acknowledgeRemovesOnlyThatCardAndSwapsToNextNewestUnread() {
+        GuideToastHudState state = new GuideToastHudState();
+        state.sync(List.of(A, B, C), true, 0L); // C 最新展示，unread = [A, B, C]
+        state.update(400L);
+        assertEquals(C, state.current());
+        assertEquals(2, state.badgeCount());
+
+        // 确认非当前卡 A：只从列表移除，动画/当前卡不变。
+        state.acknowledge(A, 500L);
+        assertEquals(List.of(B, C), state.unread());
+        assertEquals(C, state.current());
+        assertEquals(Phase.VISIBLE, state.phase());
+        assertEquals(1, state.badgeCount());
+
+        // 确认当前展示卡 C：剩 [B]，静默切到下一张最新未读 B。
+        state.acknowledge(C, 600L);
+        assertEquals(List.of(B), state.unread());
+        assertEquals(B, state.current());
+        assertEquals(Phase.SLIDING_IN, state.phase());
+        assertEquals(0, state.badgeCount());
+        assertEquals(0.0F, state.horizontalFraction(950L), 1e-5F);
+
+        // 确认最后一张：列表空，当前卡滑出后归零。
+        state.acknowledge(B, 1000L);
+        assertTrue(state.unread().isEmpty());
+        assertEquals(Phase.SLIDING_OUT, state.phase());
+        assertEquals(B, state.current());
+        state.update(1250L);
+        assertEquals(Phase.NONE, state.phase());
+        assertNull(state.current());
+        assertEquals(-1.0F, state.horizontalFraction(1250L), 1e-6F);
+    }
+
+    @Test
+    void acknowledgeIgnoresNullUnknownAndAlreadyRemovedCards() {
+        GuideToastHudState state = new GuideToastHudState();
+        state.sync(List.of(A, B), false, 0L); // B 正在滑入
+        state.acknowledge(null, 10L);
+        state.acknowledge(C, 10L);
+        assertEquals(List.of(A, B), state.unread());
+        assertEquals(B, state.current());
+        assertEquals(Phase.SLIDING_IN, state.phase());
+
+        // 重复确认已移除的卡：无动作。
+        state.acknowledge(A, 20L);
+        state.acknowledge(A, 30L);
+        assertEquals(List.of(B), state.unread());
+        assertEquals(B, state.current());
+    }
+
+    @Test
+    void acknowledgeNewCardArrivingWhileHiddenRemovesItBeforeReveal() {
+        GuideToastHudState state = new GuideToastHudState();
+        state.sync(List.of(A), true, 0L);
+        state.update(400L);
+        state.setObscured(1000L, true);
+        state.onAdvancementsOpened(1000L);
+
+        // 界面开着时新解锁 B（隐藏中收到完整未读列表 [A, B]），随后悬停确认 B。
+        state.sync(List.of(A, B), true, 1100L);
+        assertEquals(List.of(A, B), state.unread());
+        state.acknowledge(B, 1200L);
+        assertEquals(List.of(A), state.unread(), "已确认的 B 必须立刻从 HUD 未读列表移除");
+
+        // 关界面揭示：只滑入尚未确认的 A，已确认的 B 不残留。
+        state.setObscured(2000L, false);
+        assertEquals(Phase.SLIDING_IN, state.phase());
+        assertEquals(A, state.current());
+        assertEquals(0, state.badgeCount());
+    }
+
+    @Test
+    void nonAnimatedAckSyncWhileCollapsedBehindScreenDoesNotPopHudBackUp() {
+        GuideToastHudState state = new GuideToastHudState();
+        state.sync(List.of(A), true, 0L);
+        state.update(400L);
+        assertEquals(A, state.current());
+        assertEquals(Phase.VISIBLE, state.phase());
+
+        // 打开成就界面：收起 HUD（清空内存未读并滑出当前卡），界面打开期间处于 hidden/obscured。
+        state.setObscured(500L, true);
+        state.onAdvancementsOpened(500L);
+        assertTrue(state.unread().isEmpty());
+        assertEquals(Phase.SLIDING_OUT, state.phase());
+
+        // animateReplace=false 的确认回包带来剩余未读 B：只更新内存列表，绝不把已收起的 HUD 重新弹出或触发替换动画。
+        state.sync(List.of(B), false, 600L);
+        assertTrue(state.isObscured());
+        assertEquals(List.of(B), state.unread());
+        assertEquals(Phase.SLIDING_OUT, state.phase(), "收起的 HUD 收到 animateReplace=false 同步不得重新滑入");
+        assertEquals(A, state.current(), "收起的 HUD 当前展示卡不得被替换为 B");
+
+        // 关闭界面揭示：才滑入剩余未读 B。
+        state.setObscured(700L, false);
+        assertEquals(Phase.SLIDING_IN, state.phase());
+        assertEquals(B, state.current());
+        assertEquals(0.0F, state.horizontalFraction(1050L), 1e-5F);
+    }
+
+    @Test
+    void nonAnimatedAckSyncWhileEmptyAfterAcknowledgeDoesNotReopenHud() {
+        GuideToastHudState state = new GuideToastHudState();
+        state.sync(List.of(A), true, 0L);
+        state.update(400L);
+        assertEquals(A, state.current());
+
+        // 玩家悬停确认唯一一张 A：HUD 立刻移除并滑出归零；随后空列表的 animateReplace=false 确认回包到达。
+        state.acknowledge(A, 500L);
+        state.update(750L);
+        assertEquals(Phase.NONE, state.phase());
+        assertNull(state.current());
+        state.sync(List.of(), false, 800L);
+        assertEquals(Phase.NONE, state.phase(), "空列表确认回包不得重新弹出 HUD");
+        assertNull(state.current());
+        assertEquals(0, state.unreadCount());
+    }
+
+    @Test
+    void acknowledgingCurrentCardWhileHiddenResetsForCleanReveal() {
+        GuideToastHudState state = new GuideToastHudState();
+        state.sync(List.of(A, B), true, 0L);
+        state.update(400L);
+        state.setObscured(1000L, true);
+
+        // 隐藏中确认当前最新卡 B：列表剩 [A]，不播放动画且重置可见状态。
+        state.acknowledge(B, 1100L);
+        assertEquals(List.of(A), state.unread());
+        assertEquals(Phase.NONE, state.phase());
+        assertNull(state.current());
+
+        // 揭示：滑入剩余最新未读 A。
+        state.setObscured(1200L, false);
+        assertEquals(Phase.SLIDING_IN, state.phase());
+        assertEquals(A, state.current());
+        assertEquals(0, state.badgeCount());
+    }
 }

@@ -1,0 +1,124 @@
+{
+  "variants": {
+    "facing=north,has_water=false,lit=false,smoldering=false": {
+      "model": "dimblend_experience:block/steamer_campfire_extinguished_dry"
+    },
+    "facing=north,has_water=false,lit=false,smoldering=true": {
+      "model": "dimblend_experience:block/steamer_campfire_smoldering_dry"
+    },
+    "facing=north,has_water=false,lit=true,smoldering=false": {
+      "model": "dimblend_experience:block/steamer_campfire_lit_dry"
+    },
+    "facing=north,has_water=false,lit=true,smoldering=true": {
+      "model": "dimblend_experience:block/steamer_campfire_lit_dry"
+    },
+    "facing=north,has_water=true,lit=false,smoldering=false": {
+      "model": "dimblend_experience:block/steamer_campfire_extinguished_wet"
+    },
+    "facing=north,has_water=true,lit=false,smoldering=true": {
+      "model": "dimblend_experience:block/steamer_campfire_smoldering_wet"
+    },
+    "facing=north,has_water=true,lit=true,smoldering=false": {
+      "model": "dimblend_experience:block/steamer_campfire_lit_wet"
+    },
+    "facing=north,has_water=true,lit=true,smoldering=true": {
+      "model": "dimblend_experience:block/steamer_campfire_lit_wet"
+    },
+    "facing=east,has_water=false,lit=false,smoldering=false": {
+      "model": "dimblend_experience:block/steamer_campfire_extinguished_dry",
+      "y": 90
+    },
+    "facing=east,has_water=false,lit=false,smoldering=true": {
+      "model": "dimblend_experience:block/steamer_campfire_smoldering_dry",
+      "y": 90
+    },
+    "facing=east,has_water=false,lit=true,smoldering=false": {
+      "model": "dimblend_experience:block/steamer_campfire_lit_dry",
+      "y": 90
+    },
+    "facing=east,has_water=false,lit=true,smoldering=true": {
+      "model": "dimblend_experience:block/steamer_campfire_lit_dry",
+      "y": 90
+    },
+    "facing=east,has_water=true,lit=false,smoldering=false": {
+      "model": "dimblend_experience:block/steamer_campfire_extinguished_wet",
+      "y": 90
+    },
+    "facing=east,has_water=true,lit=false,smoldering=true": {
+      "model": "dimblend_experience:block/steamer_campfire_smoldering_wet",
+      "y": 90
+    },
+    "facing=east,has_water=true,lit=true,smoldering=false": {
+      "model": "dimblend_experience:block/steamer_campfire_lit_wet",
+      "y": 90
+    },
+    "facing=east,has_water=true,lit=true,smoldering=true": {
+      "model": "dimblend_experience:block/steamer_campfire_lit_wet",
+      "y": 90
+    },
+    "facing=south,has_water=false,lit=false,smoldering=false": {
+      "model": "dimblend_experience:block/steamer_campfire_extinguished_dry",
+      "y": 180
+    },
+    "facing=south,has_water=false,lit=false,smoldering=true": {
+      "model": "dimblend_experience:block/steamer_campfire_smoldering_dry",
+      "y": 180
+    },
+    "facing=south,has_water=false,lit=true,smoldering=false": {
+      "model": "dimblend_experience:block/steamer_campfire_lit_dry",
+      "y": 180
+    },
+    "facing=south,has_water=false,lit=true,smoldering=true": {
+      "model": "dimblend_experience:block/steamer_campfire_lit_dry",
+      "y": 180
+    },
+    "facing=south,has_water=true,lit=false,smoldering=false": {
+      "model": "dimblend_experience:block/steamer_campfire_extinguished_wet",
+      "y": 180
+    },
+    "facing=south,has_water=true,lit=false,smoldering=true": {
+      "model": "dimblend_experience:block/steamer_campfire_smoldering_wet",
+      "y": 180
+    },
+    "facing=south,has_water=true,lit=true,smoldering=false": {
+      "model": "dimblend_experience:block/steamer_campfire_lit_wet",
+      "y": 180
+    },
+    "facing=south,has_water=true,lit=true,smoldering=true": {
+      "model": "dimblend_experience:block/steamer_campfire_lit_wet",
+      "y": 180
+    },
+    "facing=west,has_water=false,lit=false,smoldering=false": {
+      "model": "dimblend_experience:block/steamer_campfire_extinguished_dry",
+      "y": 270
+    },
+    "facing=west,has_water=false,lit=false,smoldering=true": {
+      "model": "dimblend_experience:block/steamer_campfire_smoldering_dry",
+      "y": 270
+    },
+    "facing=west,has_water=false,lit=true,smoldering=false": {
+      "model": "dimblend_experience:block/steamer_campfire_lit_dry",
+      "y": 270
+    },
+    "facing=west,has_water=false,lit=true,smoldering=true": {
+      "model": "dimblend_experience:block/steamer_campfire_lit_dry",
+      "y": 270
+    },
+    "facing=west,has_water=true,lit=false,smoldering=false": {
+      "model": "dimblend_experience:block/steamer_campfire_extinguished_wet",
+      "y": 270
+    },
+    "facing=west,has_water=true,lit=false,smoldering=true": {
+      "model": "dimblend_experience:block/steamer_campfire_smoldering_wet",
+      "y": 270
+    },
+    "facing=west,has_water=true,lit=true,smoldering=false": {
+      "model": "dimblend_experience:block/steamer_campfire_lit_wet",
+      "y": 270
+    },
+    "facing=west,has_water=true,lit=true,smoldering=true": {
+      "model": "dimblend_experience:block/steamer_campfire_lit_wet",
+      "y": 270
+    }
+  }
+}

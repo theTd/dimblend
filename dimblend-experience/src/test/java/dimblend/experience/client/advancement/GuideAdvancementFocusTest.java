@@ -5,9 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dimblend.experience.advancement.guide.GuideAdvancementData;
+import dimblend.experience.advancement.guide.GuideUnreadData;
+import dimblend.experience.advancement.guide.GuideUnreadNetwork;
+import dimblend.experience.advancement.guide.GuideUnreadSyncPayload;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -16,32 +21,34 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * 成就界面「未读卡片导览」纯逻辑单测：
+ * 成就界面「未读指南卡」会话 / 页签未读标记 / 纯数学单测：
  * <ul>
- *   <li>会话生命周期（快照 / 过滤 / 去重 / 重置）；</li>
- *   <li>自动定时巡览：每 {@code TOUR_DWELL_MS = 2500ms} 自动推进一张，播完最后一张即停并停在最后一张；</li>
- *   <li>用户交互立即停（{@code stopTour()}）且保留待确认高亮；</li>
- *   <li>悬停确认高亮：{@code unseenHighlights} 跨界面保留、仅 {@code !tourActive} 时悬停才清除、登出才清空；</li>
- *   <li>居中滚动、呼吸 alpha、只读巡览徽标布局、打开闸门、迟到 widget 重试。</li>
+ *   <li>会话生命周期（快照 / 过滤 / 去重 / 重置）：多张未读打开只把当前最新未看（unseenHighlights 最前）
+ *       作为 {@code current()}，没有任何自动轮播；重开界面（含服务端未读已清空）仍跳当时最新的未看卡，
+ *       悬停确认一张后重开跳下一张最新未看，全部确认后重开不跳转；</li>
+ *   <li>静止指针悬停守卫：程序定位首帧不误清、指针离开再移入才清除单卡高亮；</li>
+ *   <li>待确认高亮跨界面保留、登出清空；页签未读判定 {@code isTabUnread} / {@code unseenCountInTab}
+ *       随悬停确认逐张收敛，某页签最后一张确认后只该页签标记消失；</li>
+ *   <li>居中滚动、呼吸 alpha、页签未读标记坐标与配色、打开闸门、迟到 widget 重试。</li>
  * </ul>
  */
 class GuideAdvancementFocusTest {
 
     private static final ResourceLocation CARD_NEWEST = card("survival/ice_making");
+    private static final ResourceLocation CARD_SURVIVAL_SECOND = card("survival/dirty_water");
     private static final ResourceLocation CARD_MID = card("train/vehicle_armor");
     private static final ResourceLocation CARD_OLDEST = card("regions/coal_surface");
     private static final ResourceLocation CARD_EXTRA = card("power/heat_generator");
+    private static final ResourceLocation CARD_THREATS = card("threats/night_guard");
     private static final ResourceLocation NOT_GUIDE = ResourceLocation.fromNamespaceAndPath(
             "dimblend_experience", "dbl/scatter_0");
     private static final ResourceLocation GUIDE_ROOT = card("survival/root");
-
-    private static final long T0 = 10_000L;
-    private static final long DWELL = GuideAdvancementFocusState.TOUR_DWELL_MS;
 
     @AfterEach
     void tearDown() {
         // onLogout 才清空 unseenHighlights；每个用例后彻底复位，避免高亮集合跨用例泄漏。
         GuideAdvancementFocusState.onLogout();
+        GuideAdvancementFocusState.setAcknowledgeCallback(null);
         GuideUnreadOpenGate.reset();
     }
 
@@ -54,26 +61,17 @@ class GuideAdvancementFocusTest {
     @Test
     void beginSessionKeepsNewestFirstOrderAndFiltersNonGuideEntries() {
         GuideAdvancementFocusState.beginSession(Arrays.asList(
-                CARD_NEWEST, NOT_GUIDE, CARD_MID, CARD_NEWEST, GUIDE_ROOT, CARD_OLDEST, null), T0);
+                CARD_NEWEST, NOT_GUIDE, CARD_MID, CARD_NEWEST, GUIDE_ROOT, CARD_OLDEST, null));
 
         assertTrue(GuideAdvancementFocusState.isActive());
         assertEquals(List.of(CARD_NEWEST, CARD_MID, CARD_OLDEST), GuideAdvancementFocusState.cards());
         assertEquals(3, GuideAdvancementFocusState.count());
-        assertEquals(0, GuideAdvancementFocusState.index());
-        assertEquals(1, GuideAdvancementFocusState.position());
-        assertSame(CARD_NEWEST, GuideAdvancementFocusState.current());
+        assertSame(CARD_NEWEST, GuideAdvancementFocusState.current(), "current() 必须是当前最新未看（unseenHighlights 最前）");
         assertTrue(GuideAdvancementFocusState.contains(CARD_NEWEST));
         assertTrue(GuideAdvancementFocusState.contains(CARD_OLDEST));
         assertFalse(GuideAdvancementFocusState.contains(NOT_GUIDE));
         assertFalse(GuideAdvancementFocusState.contains(GUIDE_ROOT));
         assertFalse(GuideAdvancementFocusState.contains(null));
-
-        // N >= 2：从第 0 张（最新）开始自动巡览；当前卡片画明亮金框。
-        assertTrue(GuideAdvancementFocusState.isTourActive());
-        assertTrue(GuideAdvancementFocusState.showTourBadge());
-        assertTrue(GuideAdvancementFocusState.isCurrent(CARD_NEWEST));
-        assertFalse(GuideAdvancementFocusState.isCurrent(CARD_MID));
-        assertFalse(GuideAdvancementFocusState.isCurrent(null));
 
         // 本批全部卡片进入待悬停确认集合（过滤掉的非指南条目不得混入）。
         assertEquals(3, GuideAdvancementFocusState.unseenHighlightCount());
@@ -83,263 +81,601 @@ class GuideAdvancementFocusTest {
         assertFalse(GuideAdvancementFocusState.isAwaitingHover(NOT_GUIDE));
         assertFalse(GuideAdvancementFocusState.isAwaitingHover(GUIDE_ROOT));
         assertFalse(GuideAdvancementFocusState.isAwaitingHover(null));
+
+        // 页签未读判定直接由 unseenHighlights 派生。
+        assertTrue(GuideAdvancementFocusState.isTabUnread("survival"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("regions"));
+        assertEquals(1, GuideAdvancementFocusState.unseenCountInTab("survival"));
+        assertEquals(1, GuideAdvancementFocusState.unseenCountInTab("train"));
+        assertEquals(1, GuideAdvancementFocusState.unseenCountInTab("regions"));
+        assertFalse(GuideAdvancementFocusState.isTabUnread("power"));
+        assertFalse(GuideAdvancementFocusState.isTabUnread("threats"));
+        assertEquals(0, GuideAdvancementFocusState.unseenCountInTab("power"));
     }
 
     @Test
     void emptyOrAllInvalidSessionFallsBackToInactive() {
         for (List<ResourceLocation> input : Arrays.<List<ResourceLocation>>asList(
                 null, List.of(), List.of(NOT_GUIDE, GUIDE_ROOT))) {
-            GuideAdvancementFocusState.beginSession(input, T0);
+            GuideAdvancementFocusState.beginSession(input);
             assertFalse(GuideAdvancementFocusState.isActive());
             assertTrue(GuideAdvancementFocusState.cards().isEmpty());
             assertEquals(0, GuideAdvancementFocusState.count());
-            assertEquals(0, GuideAdvancementFocusState.index());
-            assertEquals(0, GuideAdvancementFocusState.position());
             assertNull(GuideAdvancementFocusState.current());
-            assertFalse(GuideAdvancementFocusState.isTourActive());
-            assertFalse(GuideAdvancementFocusState.showTourBadge());
-            assertNull(GuideAdvancementFocusState.tickTour(T0 + 10 * DWELL));
             assertFalse(GuideAdvancementFocusState.acknowledgeHover(CARD_NEWEST));
             assertEquals(0, GuideAdvancementFocusState.unseenHighlightCount());
+            assertFalse(GuideAdvancementFocusState.isTabUnread("survival"));
+            assertEquals(0, GuideAdvancementFocusState.unseenCountInTab("survival"));
         }
     }
 
     @Test
-    void beginSessionRestartsFromFirstCardAndIsolatesSessionFromPendingHighlights() {
-        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID), T0);
-        assertSame(CARD_MID, GuideAdvancementFocusState.tickTour(T0 + DWELL));
-        assertEquals(1, GuideAdvancementFocusState.index());
+    void multipleUnreadCardsOnlyFocusNewestAndNeverAutoAdvance() {
+        // 三张未读（跨三个页签）打开：current() 永远是最新解锁的 cards[0]，不会随时间/帧推进到下一张。
+        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID, CARD_OLDEST));
 
-        // 再次打开（新会话，尚未悬停确认任何卡片）：从第 0 张重新开始计时，旧的待确认高亮继续保留。
-        GuideAdvancementFocusState.beginSession(List.of(CARD_OLDEST, CARD_EXTRA), T0 + 5000L);
-        assertEquals(0, GuideAdvancementFocusState.index());
+        assertTrue(GuideAdvancementFocusState.isActive());
+        assertEquals(List.of(CARD_NEWEST, CARD_MID, CARD_OLDEST), GuideAdvancementFocusState.cards());
+        assertSame(CARD_NEWEST, GuideAdvancementFocusState.current());
+
+        // 首帧自动居中最新卡（静止指针压在 CARD_NEWEST 上）。
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.markProgrammaticFocus();
+        GuideAdvancementFocusState.onHover(CARD_NEWEST);
+        GuideAdvancementFocusState.endRenderFrame();
+
+        // 之后大量帧（远超旧版 2.5 秒一张的轮播节奏）：current() 不变、全部未读卡仍待悬停确认。
+        for (int frame = 0; frame < 300; frame++) {
+            GuideAdvancementFocusState.beginRenderFrame();
+            GuideAdvancementFocusState.onHover(CARD_NEWEST);
+            GuideAdvancementFocusState.endRenderFrame();
+            assertSame(CARD_NEWEST, GuideAdvancementFocusState.current(), "第 " + frame + " 帧仍只定位最新解锁卡");
+            assertEquals(List.of(CARD_NEWEST, CARD_MID, CARD_OLDEST), GuideAdvancementFocusState.cards());
+        }
+        assertEquals(3, GuideAdvancementFocusState.unseenHighlightCount());
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_OLDEST));
+    }
+
+    @Test
+    void beginSessionPrependsNewCardsBeforeOlderUnseenCardsNewestFirst() {
+        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID));
+        assertSame(CARD_NEWEST, GuideAdvancementFocusState.current());
+        assertEquals(List.of(CARD_NEWEST, CARD_MID), GuideAdvancementFocusState.cards());
+
+        // 再次打开（新会话，尚未悬停确认任何卡片）：新解锁的卡（最新在前）插在旧未看卡前面，
+        // 去重后整体仍保持最新在前；current() 指向新的最新未看卡。
+        GuideAdvancementFocusState.beginSession(List.of(CARD_OLDEST, CARD_EXTRA, CARD_MID));
         assertSame(CARD_OLDEST, GuideAdvancementFocusState.current());
-        assertTrue(GuideAdvancementFocusState.isTourActive());
-        assertNull(GuideAdvancementFocusState.tickTour(T0 + 5000L + DWELL - 1));
-        assertSame(CARD_EXTRA, GuideAdvancementFocusState.tickTour(T0 + 5000L + DWELL));
+        assertSame(CARD_OLDEST, GuideAdvancementFocusState.cards().get(0));
+        assertEquals(List.of(CARD_OLDEST, CARD_EXTRA, CARD_MID, CARD_NEWEST),
+                GuideAdvancementFocusState.cards());
+        assertEquals(List.of(CARD_OLDEST, CARD_EXTRA, CARD_MID, CARD_NEWEST),
+                List.copyOf(GuideAdvancementFocusState.unseenHighlights()));
         assertEquals(4, GuideAdvancementFocusState.unseenHighlightCount());
         assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
         assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
         assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_OLDEST));
         assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_EXTRA));
-        assertFalse(GuideAdvancementFocusState.contains(CARD_NEWEST), "旧会话卡片不再属于当前会话");
+        assertTrue(GuideAdvancementFocusState.contains(CARD_NEWEST), "旧未看卡跨会话保留在未看集合中");
+        assertTrue(GuideAdvancementFocusState.contains(CARD_MID), "重复的新卡去重后只保留一份（最新位置）");
+        assertTrue(GuideAdvancementFocusState.isTabUnread("survival"), "旧会话未确认的页签仍有未读标记");
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("regions"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("power"));
     }
 
-    // ---- 自动定时巡览（2.5 秒一张） ---------------------------------------------------
+    // ---- 重开界面：有未看时每次都跳最新未看（未确认的卡跨界面保留） -----------------------
 
     @Test
-    void autoTourAdvancesEveryTwoAndAHalfSecondsAndEndsOnLastCard() {
-        assertEquals(2500L, GuideAdvancementFocusState.TOUR_DWELL_MS, "自动巡览停留时长必须是 2.5 秒");
-        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID, CARD_OLDEST), T0);
-        assertTrue(GuideAdvancementFocusState.isTourActive());
-        assertTrue(GuideAdvancementFocusState.showTourBadge());
+    void reopenAfterUnconfirmedCloseStillFocusesNewestUnseenAndStationaryPointerGuardHolds() {
+        // 解锁 [Card2(最新)=survival, Card1=train] → 首次打开。
+        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID));
         assertSame(CARD_NEWEST, GuideAdvancementFocusState.current());
+        assertTrue(GuideAdvancementFocusState.isTabUnread("survival"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"));
+        assertEquals(List.of(CARD_NEWEST, CARD_MID), GuideAdvancementFocusState.cards());
 
-        // 未满 2.5 秒：不推进。
-        assertNull(GuideAdvancementFocusState.tickTour(T0));
-        assertNull(GuideAdvancementFocusState.tickTour(T0 + 1000L));
-        assertNull(GuideAdvancementFocusState.tickTour(T0 + DWELL - 1));
-        assertEquals(0, GuideAdvancementFocusState.index());
-        assertSame(CARD_NEWEST, GuideAdvancementFocusState.current());
-        assertTrue(GuideAdvancementFocusState.isCurrent(CARD_NEWEST));
-        assertEquals(1, GuideAdvancementFocusState.position());
+        // 首帧：自动居中 Card2（程序定位帧），静止指针压在 Card2 上不误清。
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.markProgrammaticFocus();
+        GuideAdvancementFocusState.onHover(CARD_NEWEST);
+        GuideAdvancementFocusState.endRenderFrame();
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "首帧静止指针不得误清最新未看卡");
 
-        // t0 + 2500：推进到第 2 张，返回新卡片 id。
-        assertSame(CARD_MID, GuideAdvancementFocusState.tickTour(T0 + DWELL));
-        assertEquals(1, GuideAdvancementFocusState.index());
-        assertEquals(2, GuideAdvancementFocusState.position());
+        // 玩家没悬停 Card2 直接关闭界面；服务端未读已清空（重开时 unreadNewestFirst 为空）。
+        GuideAdvancementFocusState.endSession();
+        GuideAdvancementFocusState.beginSession(List.of());
+        assertTrue(GuideAdvancementFocusState.isActive(), "服务端未读清空后仍有旧未看卡，重开仍激活聚焦");
+        assertSame(CARD_NEWEST, GuideAdvancementFocusState.current(), "重开仍跳最新未看 Card2");
+        assertEquals(List.of(CARD_NEWEST, CARD_MID), GuideAdvancementFocusState.cards());
+        assertEquals(2, GuideAdvancementFocusState.unseenHighlightCount());
+        assertTrue(GuideAdvancementFocusState.isTabUnread("survival"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"));
+
+        // 重开首帧：再次自动居中 Card2（markProgrammaticFocus），静止指针首帧不得误清。
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.markProgrammaticFocus();
+        GuideAdvancementFocusState.onHover(CARD_NEWEST);
+        GuideAdvancementFocusState.endRenderFrame();
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "重开首帧静止指针守卫必须生效");
+
+        // 静止滞留多帧仍不清；指针离开再移入才清除 Card2。
+        for (int i = 0; i < 5; i++) {
+            GuideAdvancementFocusState.beginRenderFrame();
+            GuideAdvancementFocusState.onHover(CARD_NEWEST);
+            GuideAdvancementFocusState.endRenderFrame();
+            assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "静止滞留第 " + i + " 帧不得清除");
+        }
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.endRenderFrame();
+        GuideAdvancementFocusState.beginRenderFrame();
+        assertTrue(GuideAdvancementFocusState.onHover(CARD_NEWEST), "移出再移入后 Card2 应被悬停确认清除");
+        GuideAdvancementFocusState.endRenderFrame();
+        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
+        assertSame(CARD_MID, GuideAdvancementFocusState.current(), "清掉最新未看后 current() 变为下一张最新未看");
+    }
+
+    @Test
+    void reopenAfterClearingNewestJumpsToNextNewestUnseenAndUpdatesTabMarkers() {
+        // Card2=survival/ice_making 最新，Card1=train/vehicle_armor 次之。
+        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID));
+        // 玩家悬停确认 Card2（unseenHighlights 剩 [Card1]）。
+        GuideAdvancementFocusState.beginRenderFrame();
+        assertTrue(GuideAdvancementFocusState.onHover(CARD_NEWEST));
+        GuideAdvancementFocusState.endRenderFrame();
+        assertEquals(1, GuideAdvancementFocusState.unseenHighlightCount());
+        assertEquals(List.of(CARD_MID), GuideAdvancementFocusState.cards());
         assertSame(CARD_MID, GuideAdvancementFocusState.current());
-        assertTrue(GuideAdvancementFocusState.isTourActive());
-        assertTrue(GuideAdvancementFocusState.showTourBadge());
-        assertTrue(GuideAdvancementFocusState.isCurrent(CARD_MID));
-        assertFalse(GuideAdvancementFocusState.isCurrent(CARD_NEWEST));
+        assertFalse(GuideAdvancementFocusState.isTabUnread("survival"), "Card2 所属页签标记已消");
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"), "Card1 所属页签标记仍在");
 
-        // 同一时刻重复 tick 不连跳；从推进时刻重新计 2.5 秒。
-        assertNull(GuideAdvancementFocusState.tickTour(T0 + DWELL));
-        assertNull(GuideAdvancementFocusState.tickTour(T0 + 2 * DWELL - 1));
-        assertSame(CARD_OLDEST, GuideAdvancementFocusState.tickTour(T0 + 2 * DWELL));
-        assertEquals(2, GuideAdvancementFocusState.index());
-        assertEquals(3, GuideAdvancementFocusState.position());
+        // 关闭界面后重开（服务端未读为空）：自动跳下一张最新未看 Card1；页签标记维持。
+        GuideAdvancementFocusState.endSession();
+        GuideAdvancementFocusState.beginSession(List.of());
+        assertTrue(GuideAdvancementFocusState.isActive());
+        assertSame(CARD_MID, GuideAdvancementFocusState.current(), "重开自动跳转到 Card1（当前最新未看）");
+        assertEquals(List.of(CARD_MID), GuideAdvancementFocusState.cards());
+        assertFalse(GuideAdvancementFocusState.isTabUnread("survival"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"));
 
-        // 最后一张停留满 2.5 秒：播放完成，停在最后一张，不循环。
-        assertTrue(GuideAdvancementFocusState.isTourActive());
-        assertNull(GuideAdvancementFocusState.tickTour(T0 + 3 * DWELL - 1));
-        assertTrue(GuideAdvancementFocusState.isTourActive());
-        assertNull(GuideAdvancementFocusState.tickTour(T0 + 3 * DWELL));
-        assertFalse(GuideAdvancementFocusState.isTourActive(), "播完最后一张必须自动结束巡览");
-        assertFalse(GuideAdvancementFocusState.showTourBadge(), "播放完成后自动巡览徽标消失");
-        assertEquals(2, GuideAdvancementFocusState.index());
-        assertSame(CARD_OLDEST, GuideAdvancementFocusState.current());
-        assertFalse(GuideAdvancementFocusState.isCurrent(CARD_OLDEST), "播放完成后不再有“巡览当前卡”金框");
-        assertNull(GuideAdvancementFocusState.tickTour(T0 + 100 * DWELL), "结束后不再推进");
-        assertEquals(2, GuideAdvancementFocusState.index());
+        // 重开首帧居中的是 Card1：静止指针守卫作用于 Card1，移出再移入后清除。
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.markProgrammaticFocus();
+        GuideAdvancementFocusState.onHover(CARD_MID);
+        GuideAdvancementFocusState.endRenderFrame();
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID), "重开首帧静止指针不得误清 Card1");
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.endRenderFrame();
+        GuideAdvancementFocusState.beginRenderFrame();
+        assertTrue(GuideAdvancementFocusState.onHover(CARD_MID));
+        GuideAdvancementFocusState.endRenderFrame();
+        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
+        assertEquals(0, GuideAdvancementFocusState.unseenHighlightCount());
+        assertNull(GuideAdvancementFocusState.current());
+        assertFalse(GuideAdvancementFocusState.isActive());
+    }
 
-        // 三张卡片都播过，全部仍在待悬停确认集合里。
-        assertEquals(3, GuideAdvancementFocusState.unseenHighlightCount());
-        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
+    @Test
+    void reopenAfterAllClearedDoesNotFocusAndAllTabMarkersAreGone() {
+        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID));
+        // 依次悬停清除全部未看卡：Card2 -> Card1。
+        GuideAdvancementFocusState.beginRenderFrame();
+        assertTrue(GuideAdvancementFocusState.onHover(CARD_NEWEST));
+        GuideAdvancementFocusState.endRenderFrame();
+        GuideAdvancementFocusState.beginRenderFrame();
+        assertTrue(GuideAdvancementFocusState.onHover(CARD_MID));
+        GuideAdvancementFocusState.endRenderFrame();
+        assertEquals(0, GuideAdvancementFocusState.unseenHighlightCount());
+        assertNull(GuideAdvancementFocusState.current());
+        assertFalse(GuideAdvancementFocusState.isActive());
+
+        // 关闭界面后重开（服务端未读为空）：没有未看卡 → 不激活聚焦（界面停留在默认生存选项卡）。
+        GuideAdvancementFocusState.endSession();
+        GuideAdvancementFocusState.beginSession(List.of());
+        assertFalse(GuideAdvancementFocusState.isActive(), "全清完后重开不再激活聚焦");
+        assertNull(GuideAdvancementFocusState.current(), "全清完后重开 current() 为 null（不跳转）");
+        assertEquals(0, GuideAdvancementFocusState.count());
+        assertTrue(GuideAdvancementFocusState.cards().isEmpty());
+        for (String tab : List.of("survival", "train", "regions", "power", "threats")) {
+            assertFalse(GuideAdvancementFocusState.isTabUnread(tab), "全清完后 " + tab + " 标记必须消失");
+            assertEquals(0, GuideAdvancementFocusState.unseenCountInTab(tab));
+        }
+
+        // 之后新解锁一张，重开照常跳这张新的最新未看卡。
+        GuideAdvancementFocusState.endSession();
+        GuideAdvancementFocusState.beginSession(List.of(CARD_EXTRA));
+        assertTrue(GuideAdvancementFocusState.isActive());
+        assertSame(CARD_EXTRA, GuideAdvancementFocusState.current());
+        assertTrue(GuideAdvancementFocusState.isTabUnread("power"));
+    }
+
+    @Test
+    void logoutClearsUnseenHighlightsSoReopenDoesNotFocus() {
+        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID));
+        assertTrue(GuideAdvancementFocusState.isActive());
+        GuideAdvancementFocusState.endSession();
+        GuideAdvancementFocusState.onLogout();
+        assertEquals(0, GuideAdvancementFocusState.unseenHighlightCount());
+        assertTrue(GuideAdvancementFocusState.cards().isEmpty());
+        assertNull(GuideAdvancementFocusState.current());
+        assertFalse(GuideAdvancementFocusState.isActive());
+        assertFalse(GuideAdvancementFocusState.isTabUnread("survival"));
+        assertFalse(GuideAdvancementFocusState.isTabUnread("train"));
+        // 登出后重开（无未读）：不跳转。
+        GuideAdvancementFocusState.beginSession(List.of());
+        assertFalse(GuideAdvancementFocusState.isActive());
+        assertNull(GuideAdvancementFocusState.current());
+    }
+
+    // ---- 悬停确认高亮（静止指针守卫） ----------------------------------------------------
+
+    @Test
+    void newestCardHighlightSurvivesStationaryPointerAtViewportCenterUntilLeaveAndReenter() {
+        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID, CARD_OLDEST));
+
+        // 首帧：打开自动居中最新解锁卡（dimblend$focusCard 成功 → markProgrammaticFocus），静止指针正好在卡片中心。
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.markProgrammaticFocus();
+        GuideAdvancementFocusState.onHover(CARD_NEWEST);
+        GuideAdvancementFocusState.endRenderFrame();
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "定位首帧静止指针不得误清最新卡高亮");
+
+        // 后续多帧保持静止悬停：仍不清除。
+        for (int i = 0; i < 10; i++) {
+            GuideAdvancementFocusState.beginRenderFrame();
+            GuideAdvancementFocusState.onHover(CARD_NEWEST);
+            GuideAdvancementFocusState.endRenderFrame();
+            assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST),
+                    "静止悬停第 " + i + " 帧不得清除最新卡高亮");
+        }
         assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
         assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_OLDEST));
-    }
 
-    @Test
-    void singleUnlockCentersImmediatelyWithoutTourAndStaysHighlightedUntilHovered() {
-        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST), T0);
+        // 指针移出（某帧没有任何 hover）：高亮仍保留。
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.endRenderFrame();
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "指针移出不应清除高亮");
 
-        assertTrue(GuideAdvancementFocusState.isActive());
-        assertEquals(1, GuideAdvancementFocusState.count());
-        assertEquals(0, GuideAdvancementFocusState.index());
-        assertEquals(1, GuideAdvancementFocusState.position());
-        assertSame(CARD_NEWEST, GuideAdvancementFocusState.current());
-        // N == 1：首帧直接聚焦居中第 0 张，不进入自动巡览、不显示巡览徽标。
-        assertFalse(GuideAdvancementFocusState.isTourActive());
-        assertFalse(GuideAdvancementFocusState.showTourBadge());
-        assertNull(GuideAdvancementFocusState.tickTour(T0 + 10 * DWELL));
-        assertSame(CARD_NEWEST, GuideAdvancementFocusState.current());
-        assertFalse(GuideAdvancementFocusState.isCurrent(CARD_NEWEST));
-
-        // 单卡同样进入待悬停确认高亮，悬停后消失。
-        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
-        assertTrue(GuideAdvancementFocusState.acknowledgeHover(CARD_NEWEST));
+        // 移出后再移入：只清除被移入的这一张；其它未读卡及其页签标记继续保留。
+        GuideAdvancementFocusState.beginRenderFrame();
+        assertTrue(GuideAdvancementFocusState.onHover(CARD_NEWEST), "移出再移入后最新卡应被悬停确认清除");
+        GuideAdvancementFocusState.endRenderFrame();
         assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_OLDEST));
+        assertEquals(2, GuideAdvancementFocusState.unseenHighlightCount());
+        assertFalse(GuideAdvancementFocusState.isTabUnread("survival"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("regions"));
+    }
+
+    /**
+     * 单卡打开自动居中 + 指针固定在视口中心：首帧及后续静止悬停都不会清除该卡；指针移出再移入后该卡才被清除。
+     */
+    @Test
+    void stationaryPointerAtViewportCenterNeverClearsSingleCardOnOpenUntilPointerLeavesAndReenters() {
+        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST));
+
+        // 首帧：单卡自动居中（dimblend$focusCard 成功 → markProgrammaticFocus），静止指针正好在卡片中心。
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.markProgrammaticFocus();
+        GuideAdvancementFocusState.onHover(CARD_NEWEST);
+        GuideAdvancementFocusState.endRenderFrame();
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "单卡打开首帧静止指针不得清除高亮");
+
+        // 后续多帧静止悬停：仍不清除。
+        for (int i = 0; i < 5; i++) {
+            GuideAdvancementFocusState.beginRenderFrame();
+            GuideAdvancementFocusState.onHover(CARD_NEWEST);
+            GuideAdvancementFocusState.endRenderFrame();
+            assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST),
+                    "单卡静止悬停第 " + i + " 帧不得清除高亮");
+        }
+
+        // 指针移出：仍保留高亮。
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.endRenderFrame();
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "指针移出不应清除单卡高亮");
+
+        // 移出后再移入：该卡被清除。
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.onHover(CARD_NEWEST);
+        GuideAdvancementFocusState.endRenderFrame();
+        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "移出再移入后单卡应被悬停确认清除");
         assertEquals(0, GuideAdvancementFocusState.unseenHighlightCount());
-        // 会话仍在（卡片仍居中），只是高亮消失。
-        assertTrue(GuideAdvancementFocusState.isActive());
-        assertSame(CARD_NEWEST, GuideAdvancementFocusState.current());
+        assertFalse(GuideAdvancementFocusState.isTabUnread("survival"));
     }
 
-    // ---- 用户交互立即停 + 悬停确认高亮 ------------------------------------------------
-
+    /** 程序定位首帧指针本来不在任何卡上时，首帧结束后 suppressedUntilLeave 为空：下一帧直接移入该高亮卡立即清除。 */
     @Test
-    void hoverDuringActiveTourNeverClearsHighlights() {
-        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID, CARD_OLDEST), T0);
-        assertTrue(GuideAdvancementFocusState.isTourActive());
+    void hoverEnteringAfterProgrammaticFocusFrameClearsImmediatelyWhenPointerWasNotOnCard() {
+        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST));
 
-        // 自动巡览进行中：即使鼠标正停在卡片上（drawHover 被调用），也不确认。
-        assertFalse(GuideAdvancementFocusState.acknowledgeHover(CARD_NEWEST));
-        assertFalse(GuideAdvancementFocusState.acknowledgeHover(CARD_MID));
-        assertFalse(GuideAdvancementFocusState.acknowledgeHover(CARD_OLDEST));
-        assertEquals(3, GuideAdvancementFocusState.unseenHighlightCount());
+        // 首帧单卡自动居中，但指针不在卡片上（无任何 drawHover 调用）。
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.markProgrammaticFocus();
+        GuideAdvancementFocusState.endRenderFrame();
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
 
-        // 推进到第 2 张后仍在巡览中：依旧不确认。
-        GuideAdvancementFocusState.tickTour(T0 + DWELL);
-        assertTrue(GuideAdvancementFocusState.isTourActive());
-        assertFalse(GuideAdvancementFocusState.acknowledgeHover(CARD_MID));
-        assertEquals(3, GuideAdvancementFocusState.unseenHighlightCount());
+        // 下一帧指针直接移入该高亮卡：立即确认并清除。
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.onHover(CARD_NEWEST);
+        GuideAdvancementFocusState.endRenderFrame();
+        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "指针原本不在卡上时直接移入应立即确认");
     }
 
     @Test
-    void hoverAfterPlaybackClearsOnlyTheHoveredCard() {
-        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID, CARD_OLDEST), T0);
-        GuideAdvancementFocusState.tickTour(T0 + DWELL);
-        GuideAdvancementFocusState.tickTour(T0 + 2 * DWELL);
-        GuideAdvancementFocusState.tickTour(T0 + 3 * DWELL);
-        assertFalse(GuideAdvancementFocusState.isTourActive());
+    void directHoverWithoutProgrammaticFocusClearsOnlyTheHoveredCard() {
+        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID, CARD_OLDEST));
 
-        // 悬停确认第 2 张：只清它自己，其余两张继续高亮。
-        assertTrue(GuideAdvancementFocusState.acknowledgeHover(CARD_MID));
+        // 普通帧上的真实悬停（无程序定位标记）：立即确认，只清它自己，其余两张继续高亮。
+        GuideAdvancementFocusState.beginRenderFrame();
+        assertTrue(GuideAdvancementFocusState.onHover(CARD_MID));
+        GuideAdvancementFocusState.endRenderFrame();
         assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
         assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
         assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_OLDEST));
         assertEquals(2, GuideAdvancementFocusState.unseenHighlightCount());
 
         // 重复悬停 / 空 id / 不在集合里的卡片：返回 false，不影响其余高亮。
-        assertFalse(GuideAdvancementFocusState.acknowledgeHover(CARD_MID));
-        assertFalse(GuideAdvancementFocusState.acknowledgeHover(null));
-        assertFalse(GuideAdvancementFocusState.acknowledgeHover(CARD_EXTRA));
+        GuideAdvancementFocusState.beginRenderFrame();
+        assertFalse(GuideAdvancementFocusState.onHover(CARD_MID));
+        assertFalse(GuideAdvancementFocusState.onHover(null));
+        assertFalse(GuideAdvancementFocusState.onHover(CARD_EXTRA));
+        GuideAdvancementFocusState.endRenderFrame();
         assertEquals(2, GuideAdvancementFocusState.unseenHighlightCount());
 
-        assertTrue(GuideAdvancementFocusState.acknowledgeHover(CARD_NEWEST));
-        assertTrue(GuideAdvancementFocusState.acknowledgeHover(CARD_OLDEST));
+        GuideAdvancementFocusState.beginRenderFrame();
+        assertTrue(GuideAdvancementFocusState.onHover(CARD_NEWEST));
+        assertTrue(GuideAdvancementFocusState.onHover(CARD_OLDEST));
+        GuideAdvancementFocusState.endRenderFrame();
         assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
         assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_OLDEST));
         assertEquals(0, GuideAdvancementFocusState.unseenHighlightCount());
-        assertFalse(GuideAdvancementFocusState.acknowledgeHover(CARD_NEWEST));
     }
 
+    /**
+     * 首帧定位时静止指针压在最新卡上（仅最新卡被抑制）：直接移去另一张高亮卡可立即清除另一张，
+     * 最新卡继续高亮；再移回最新卡时只清除最新卡。
+     */
     @Test
-    void stopTourFreezesCurrentIndexAndAllowsHoverConfirmationImmediately() {
-        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID, CARD_OLDEST), T0);
-        assertSame(CARD_MID, GuideAdvancementFocusState.tickTour(T0 + DWELL));
+    void movingPointerDirectlyFromSuppressedNewestCardToAnotherCardClearsOnlyThatOtherCard() {
+        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID));
 
-        // 玩家手动点页签 / 拖动 / 滚轮：立即停止自动巡览。
-        GuideAdvancementFocusState.stopTour();
-        assertFalse(GuideAdvancementFocusState.isTourActive());
-        assertFalse(GuideAdvancementFocusState.showTourBadge());
-        assertFalse(GuideAdvancementFocusState.isCurrent(CARD_MID));
-
-        // 时间再久也不推进，停在被打断时正在看的那张。
-        assertNull(GuideAdvancementFocusState.tickTour(T0 + 100 * DWELL));
-        assertEquals(1, GuideAdvancementFocusState.index());
-        assertSame(CARD_MID, GuideAdvancementFocusState.current());
-
-        // 停掉巡览不清除任何高亮；之后鼠标悬停立即按真实悬停确认（只清被悬停的那张）。
-        assertEquals(3, GuideAdvancementFocusState.unseenHighlightCount());
+        // 首帧定位 CARD_NEWEST（指针静止在中心）。
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.markProgrammaticFocus();
+        GuideAdvancementFocusState.onHover(CARD_NEWEST);
+        GuideAdvancementFocusState.endRenderFrame();
         assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
-        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
-        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_OLDEST));
-        assertTrue(GuideAdvancementFocusState.acknowledgeHover(CARD_MID));
-        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
-        assertEquals(2, GuideAdvancementFocusState.unseenHighlightCount());
 
-        // stopTour 幂等。
-        GuideAdvancementFocusState.stopTour();
-        assertFalse(GuideAdvancementFocusState.isTourActive());
-        assertEquals(2, GuideAdvancementFocusState.unseenHighlightCount());
+        // 下一帧指针直接移去另一张高亮卡（CARD_MID）：立即清除 CARD_MID；CARD_NEWEST 继续高亮。
+        GuideAdvancementFocusState.beginRenderFrame();
+        assertTrue(GuideAdvancementFocusState.onHover(CARD_MID), "直接移去另一张卡应立即清除该卡");
+        GuideAdvancementFocusState.endRenderFrame();
+        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "首帧被抑制的最新卡未离开过，仍应高亮");
+
+        // 再移回最新卡：此时它已离开 suppressedUntilLeave，只清除它自己。
+        GuideAdvancementFocusState.beginRenderFrame();
+        assertTrue(GuideAdvancementFocusState.onHover(CARD_NEWEST), "重新移入最新卡才清除最新卡");
+        GuideAdvancementFocusState.endRenderFrame();
+        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
+        assertEquals(0, GuideAdvancementFocusState.unseenHighlightCount());
     }
 
     @Test
     void unseenHighlightsSurviveScreenCloseAndClearOnlyOnLogout() {
-        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID), T0);
-        GuideAdvancementFocusState.tickTour(T0 + DWELL);
-        GuideAdvancementFocusState.tickTour(T0 + 2 * DWELL);
-        assertFalse(GuideAdvancementFocusState.isTourActive());
-        assertTrue(GuideAdvancementFocusState.acknowledgeHover(CARD_NEWEST), "先悬停确认一张");
+        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID));
+        GuideAdvancementFocusState.beginRenderFrame();
+        assertTrue(GuideAdvancementFocusState.onHover(CARD_NEWEST), "先悬停确认一张");
+        GuideAdvancementFocusState.endRenderFrame();
 
-        // 界面关闭（removed）：停掉巡览、结束会话，但未悬停确认的卡片高亮保留。
+        // 界面关闭（removed）：结束会话，但未悬停确认的卡片高亮与页签标记保留；current() 仍是当前最新未看卡。
         GuideAdvancementFocusState.endSession();
-        assertFalse(GuideAdvancementFocusState.isActive());
-        assertFalse(GuideAdvancementFocusState.isTourActive());
-        assertFalse(GuideAdvancementFocusState.showTourBadge());
-        assertNull(GuideAdvancementFocusState.current());
-        assertEquals(0, GuideAdvancementFocusState.count());
-        assertEquals(0, GuideAdvancementFocusState.position());
+        assertTrue(GuideAdvancementFocusState.isActive(), "关闭界面不清空未看集合，仍有未看卡");
+        assertSame(CARD_MID, GuideAdvancementFocusState.current(), "关闭后 current() 仍是当前最新未看卡");
+        assertEquals(1, GuideAdvancementFocusState.count());
         assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "已悬停确认的不能复活");
         assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID), "未悬停确认的卡片重开界面后仍高亮");
+        assertFalse(GuideAdvancementFocusState.isTabUnread("survival"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"), "train 页签未读标记跨界面关闭保留");
 
         // 重开界面（新会话）：旧的未确认高亮 + 新卡片都在；已确认的仍不在。
-        GuideAdvancementFocusState.beginSession(List.of(CARD_EXTRA), T0 + 9000L);
-        assertFalse(GuideAdvancementFocusState.isTourActive(), "新会话只有 1 张，不自动巡览");
+        GuideAdvancementFocusState.beginSession(List.of(CARD_EXTRA));
+        assertSame(CARD_EXTRA, GuideAdvancementFocusState.current());
         assertEquals(2, GuideAdvancementFocusState.unseenHighlightCount());
         assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
         assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_EXTRA));
         assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("power"));
 
         // 未悬停确认前关闭界面多次也不丢。
         GuideAdvancementFocusState.endSession();
         assertEquals(2, GuideAdvancementFocusState.unseenHighlightCount());
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("power"));
 
         // 只有登出才整体清空。
         GuideAdvancementFocusState.onLogout();
         assertEquals(0, GuideAdvancementFocusState.unseenHighlightCount());
         assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
         assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_EXTRA));
+        assertFalse(GuideAdvancementFocusState.isTabUnread("train"));
+        assertFalse(GuideAdvancementFocusState.isTabUnread("power"));
         assertFalse(GuideAdvancementFocusState.isActive());
         assertNull(GuideAdvancementFocusState.current());
     }
 
     @Test
-    void endSessionDuringTourStopsTourAndPreservesAllUnseenHighlights() {
-        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID, CARD_OLDEST), T0);
-        assertTrue(GuideAdvancementFocusState.isTourActive());
+    void endSessionPreservesAllUnseenHighlightsAndTabMarkers() {
+        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID, CARD_OLDEST));
 
         GuideAdvancementFocusState.endSession();
-        assertFalse(GuideAdvancementFocusState.isActive());
-        assertFalse(GuideAdvancementFocusState.isTourActive());
-        assertNull(GuideAdvancementFocusState.tickTour(T0 + 100 * DWELL));
+        assertTrue(GuideAdvancementFocusState.isActive(), "仍有未看卡：重开会继续聚焦最新未看");
+        assertSame(CARD_NEWEST, GuideAdvancementFocusState.current(), "未确认任何卡时 current() 仍是最新未看");
+        assertEquals(3, GuideAdvancementFocusState.count());
         assertEquals(3, GuideAdvancementFocusState.unseenHighlightCount());
         assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
         assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
         assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_OLDEST));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("survival"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("regions"));
+    }
+
+    /** 屏闭 / 重开 / 登出必须清空跨帧瞬态悬停守卫，不能残留旧帧的 suppressedUntilLeave。 */
+    @Test
+    void endSessionAndLogoutResetTransientHoverSuppression() {
+        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST));
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.markProgrammaticFocus();
+        GuideAdvancementFocusState.onHover(CARD_NEWEST);
+        GuideAdvancementFocusState.endRenderFrame();
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
+
+        // 关闭界面：结束会话但保留未确认高亮；瞬态抑制状态被清空。
+        GuideAdvancementFocusState.endSession();
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "关闭界面不清除待确认高亮");
+
+        // 残留的旧帧 suppressedUntilLeave / capture 不得继续拦截新帧悬停确认。
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.onHover(CARD_NEWEST);
+        GuideAdvancementFocusState.endRenderFrame();
+        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "endSession 必须清空旧帧抑制状态");
+
+        // 登出：全部清空且瞬态状态复位。
+        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID));
+        GuideAdvancementFocusState.markProgrammaticFocus(); // 模拟帧间树更新定位留下的捕获标记
+        GuideAdvancementFocusState.onLogout();
+        assertEquals(0, GuideAdvancementFocusState.unseenHighlightCount());
+        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST));
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.onHover(CARD_NEWEST);
+        GuideAdvancementFocusState.endRenderFrame();
+        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST),
+                "登出清空后新会话无残留捕获标记，指针移入直接确认");
+    }
+
+    // ---- HUD 提示底行宽度：更长的 hint_before 自动撑宽卡片，不裁切、不压按键帽 ------------------
+
+    @Test
+    void hudCardWidthAutoExpandsForLongerHintBeforeSoNothingClipsOrOverlapsKeycap() {
+        // 按键帽宽度：单字符按键（如 L）取 12px 下限；更宽的键名（如 "Right Shift"）每侧留 3px。
+        int keycap = GuideUnreadHud.keycapWidthFor(6);
+        assertEquals(12, keycap);
+        assertEquals(66, GuideUnreadHud.keycapWidthFor(60));
+
+        // 底行较窄时取最小宽度 140。
+        int shortHint = GuideUnreadHud.cardWidthFor(40, 80, 20, keycap, 30);
+        assertEquals(140, shortHint);
+        // 更长的 hint_before（例如「关键进度已达成 按 」/ "Key advancement! Press "）必须撑宽卡片：
+        // HINT_X_OFFSET(6) + hintBeforeWidth + keycapWidth + hintAfterWidth + RIGHT_PADDING(10)。
+        int longBefore = GuideUnreadHud.cardWidthFor(40, 80, 120, keycap, 30);
+        assertEquals(6 + 120 + 12 + 30 + 10, longBefore, "更长的 hint_before 必须自动撑宽卡片并保留右侧留白");
+        assertTrue(longBefore > shortHint);
+        // 更长按键名（更宽的键帽）同样撑宽卡片，卡片宽度始终覆盖 hintBefore + 键帽 + hintAfter。
+        int withWideKey = GuideUnreadHud.cardWidthFor(40, 80, 120, GuideUnreadHud.keycapWidthFor(60), 30);
+        assertEquals(6 + 120 + 66 + 30 + 10, withWideKey, "更宽的键帽也必须撑宽卡片，绝不能与 hint_before 重叠");
+        assertTrue(withWideKey > longBefore);
+        // 标题行更宽时以标题行为准：TEXT_X_OFFSET(30) + 标题宽 + RIGHT_PADDING(10)。
+        int wideTitle = GuideUnreadHud.cardWidthFor(40, 200, 20, keycap, 30);
+        assertEquals(30 + 200 + 10, wideTitle);
+    }
+
+    // ---- 页签未读标记（isTabUnread / unseenCountInTab） ---------------------------------
+
+    @Test
+    void tabUnreadMarkersTrackEveryTabWithUnseenCards() {
+        GuideAdvancementFocusState.beginSession(List.of(
+                CARD_NEWEST, CARD_SURVIVAL_SECOND, CARD_MID, CARD_OLDEST, CARD_THREATS, CARD_EXTRA));
+
+        // 5 个指南页签同时未读：每个页签的未读计数准确（survival 有 2 张）。
+        assertTrue(GuideAdvancementFocusState.isTabUnread("survival"));
+        assertEquals(2, GuideAdvancementFocusState.unseenCountInTab("survival"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"));
+        assertEquals(1, GuideAdvancementFocusState.unseenCountInTab("train"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("regions"));
+        assertEquals(1, GuideAdvancementFocusState.unseenCountInTab("regions"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("power"));
+        assertEquals(1, GuideAdvancementFocusState.unseenCountInTab("power"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("threats"));
+        assertEquals(1, GuideAdvancementFocusState.unseenCountInTab("threats"));
+        assertEquals(6, GuideAdvancementFocusState.unseenHighlightCount());
+
+        // 未知 / 非指南页签 / null / 空串：不算未读。
+        for (String unknown : Arrays.asList("nonexistent", "", null)) {
+            assertFalse(GuideAdvancementFocusState.isTabUnread(unknown), "unknown=" + unknown);
+            assertEquals(0, GuideAdvancementFocusState.unseenCountInTab(unknown), "unknown=" + unknown);
+        }
+    }
+
+    @Test
+    void confirmingLastCardInOneTabRemovesOnlyThatTabMarker() {
+        GuideAdvancementFocusState.beginSession(List.of(
+                CARD_NEWEST, CARD_SURVIVAL_SECOND, CARD_MID, CARD_OLDEST));
+
+        // 悬停确认 survival 第 1 张：该页签还剩 1 张未读，标记保留。
+        GuideAdvancementFocusState.beginRenderFrame();
+        assertTrue(GuideAdvancementFocusState.onHover(CARD_NEWEST));
+        GuideAdvancementFocusState.endRenderFrame();
+        assertTrue(GuideAdvancementFocusState.isTabUnread("survival"), "页签还剩 1 张未读，标记不能提前消失");
+        assertEquals(1, GuideAdvancementFocusState.unseenCountInTab("survival"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("regions"));
+
+        // 确认 survival 最后一张：仅 survival 页签标记消失，其它仍有未读的页签继续保留。
+        GuideAdvancementFocusState.beginRenderFrame();
+        assertTrue(GuideAdvancementFocusState.onHover(CARD_SURVIVAL_SECOND));
+        GuideAdvancementFocusState.endRenderFrame();
+        assertFalse(GuideAdvancementFocusState.isTabUnread("survival"));
+        assertEquals(0, GuideAdvancementFocusState.unseenCountInTab("survival"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"));
+        assertEquals(1, GuideAdvancementFocusState.unseenCountInTab("train"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("regions"));
+        assertEquals(1, GuideAdvancementFocusState.unseenCountInTab("regions"));
+        assertEquals(2, GuideAdvancementFocusState.unseenHighlightCount());
+
+        // 其它页签各自确认最后一张后才依次消失。
+        GuideAdvancementFocusState.beginRenderFrame();
+        assertTrue(GuideAdvancementFocusState.onHover(CARD_MID));
+        GuideAdvancementFocusState.endRenderFrame();
+        assertFalse(GuideAdvancementFocusState.isTabUnread("train"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("regions"));
+
+        GuideAdvancementFocusState.beginRenderFrame();
+        assertTrue(GuideAdvancementFocusState.onHover(CARD_OLDEST));
+        GuideAdvancementFocusState.endRenderFrame();
+        assertFalse(GuideAdvancementFocusState.isTabUnread("regions"));
+        assertEquals(0, GuideAdvancementFocusState.unseenHighlightCount());
+        assertFalse(GuideAdvancementFocusState.isTabUnread("survival"));
+    }
+
+    @Test
+    void logoutClearsAllTabUnreadMarkersAfterScreenClose() {
+        GuideAdvancementFocusState.beginSession(List.of(
+                CARD_NEWEST, CARD_MID, CARD_OLDEST, CARD_EXTRA, CARD_THREATS));
+        List<String> allTabs = List.of("survival", "train", "regions", "power", "threats");
+        for (String tab : allTabs) {
+            assertTrue(GuideAdvancementFocusState.isTabUnread(tab), tab);
+        }
+
+        // 不确认任何卡直接关界面（endSession）：5 个页签标记全部保留。
+        GuideAdvancementFocusState.endSession();
+        for (String tab : allTabs) {
+            assertTrue(GuideAdvancementFocusState.isTabUnread(tab), "关闭界面后 " + tab + " 标记必须保留");
+        }
+
+        // 登出：全部清空。
+        GuideAdvancementFocusState.onLogout();
+        for (String tab : allTabs) {
+            assertFalse(GuideAdvancementFocusState.isTabUnread(tab), "登出后 " + tab + " 标记必须清空");
+            assertEquals(0, GuideAdvancementFocusState.unseenCountInTab(tab), "登出后 " + tab + " 计数归零");
+        }
+        assertEquals(0, GuideAdvancementFocusState.unseenHighlightCount());
     }
 
     // ---- GuideAdvancementFocusMath.centeredScroll / scroll ---------------------------
@@ -585,26 +921,15 @@ class GuideAdvancementFocusTest {
     }
 
     @Test
-    void highlightAlphasStayWithinTheirBands() {
+    void awaitingHighlightAlphaStaysWithinItsBand() {
         long period = GuideAdvancementFocusMath.PULSE_PERIOD_MS;
-        assertEquals(150, GuideAdvancementFocusMath.currentHighlightAlpha(0L));
-        assertEquals(255, GuideAdvancementFocusMath.currentHighlightAlpha(period / 2));
-        assertTrue(GuideAdvancementFocusMath.currentHighlightAlpha(0L) >= 150);
-        assertTrue(GuideAdvancementFocusMath.currentHighlightAlpha(0L) <= 255);
-
-        // 等待悬停确认的高亮环：170..255，始终明亮醒目。
+        // 等待悬停确认的高亮环 / 页签未读角标：170..255，始终明亮醒目。
         assertEquals(170, GuideAdvancementFocusMath.awaitingHighlightAlpha(0L));
         assertEquals(255, GuideAdvancementFocusMath.awaitingHighlightAlpha(period / 2));
         for (long t = 0; t < period * 2; t += 53L) {
-            int current = GuideAdvancementFocusMath.currentHighlightAlpha(t);
             int awaiting = GuideAdvancementFocusMath.awaitingHighlightAlpha(t);
-            assertTrue(current >= 150 && current <= 255, "current alpha in [150,255]: " + current);
             assertTrue(awaiting >= 170 && awaiting <= 255, "awaiting alpha in [170,255]: " + awaiting);
-            assertTrue(awaiting >= current, "等待悬停确认的高亮环不低于巡览金框的亮度");
         }
-        assertTrue(GuideAdvancementFocusMath.awaitingHighlightAlpha(period / 4)
-                > GuideAdvancementFocusMath.currentHighlightAlpha(period / 4),
-                "同一相位下等待悬停确认的高亮环比巡览金框更醒目");
         // 边界钳制
         assertEquals(70, GuideAdvancementFocusMath.pulseAlpha(0L, 70, 200));
         assertEquals(200, GuideAdvancementFocusMath.pulseAlpha(period / 2, 70, 200));
@@ -621,26 +946,68 @@ class GuideAdvancementFocusTest {
         assertEquals(0x40FFFFFF, GuideAdvancementFocusMath.withAlpha(0xAAFFFFFF, 0x40));
     }
 
-    // ---- 只读巡览徽标布局 ------------------------------------------------------------
+    // ---- 第一页页签未读标记几何 / 配色 ---------------------------------------------------
 
     @Test
-    void tourBadgeLayoutAnchorsInsideTheWindowHeaderOnTheRight() {
-        // 窗口 252x140，左上角 (100, 50)；文本宽 60 → width = 5 + 60 + 5 = 70；
-        // x = 100 + 252 - 5 - 70 = 277；y = 50 + 3 = 53；height = 13。
-        GuideAdvancementFocusMath.BadgeLayout layout = GuideAdvancementFocusMath.tourBadgeLayout(100, 50, 60);
-        assertEquals(70, layout.width());
-        assertEquals(13, layout.height());
-        assertEquals(277, layout.x());
-        assertEquals(53, layout.y());
-        // 完全落在窗口内且在 234x113 内容视口（y = 50+18 = 68 起）之上：不会遮挡居中的卡片
-        assertTrue(layout.x() >= 100 && layout.x() + layout.width() <= 100 + 252);
-        assertTrue(layout.y() >= 50 && layout.y() + layout.height() <= 50 + 18);
-        // 右对齐间距恰好 5px
-        assertEquals(5, 100 + 252 - (layout.x() + layout.width()));
-        // 负宽度文本宽按 0 兜底，不把徽标撑出窗口右缘
-        GuideAdvancementFocusMath.BadgeLayout clamped = GuideAdvancementFocusMath.tourBadgeLayout(100, 50, -20);
-        assertEquals(10, clamped.width());
-        assertEquals(100 + 252 - 5 - 10, clamped.x());
+    void tabUnreadMarkerAnchorsAtTopRightOfAboveTabAndAvoidsMiddleIcon() {
+        // 原版 ABOVE 页签：28×32，槽位步进 32px，顶边在窗口上方 28px（y = guiTop - 28）；图标在 (+6, +9) 16×16。
+        assertEquals(28, GuideAdvancementFocusMath.TAB_ABOVE_WIDTH);
+        assertEquals(32, GuideAdvancementFocusMath.TAB_ABOVE_HEIGHT);
+        assertEquals(32, GuideAdvancementFocusMath.TAB_ABOVE_STRIDE);
+        assertEquals(-28, GuideAdvancementFocusMath.TAB_ABOVE_TOP);
+        assertEquals(8, GuideAdvancementFocusMath.TAB_ABOVE_MAX_SLOTS);
+        assertEquals(6, GuideAdvancementFocusMath.TAB_ABOVE_ICON_X);
+        assertEquals(9, GuideAdvancementFocusMath.TAB_ABOVE_ICON_Y);
+        assertEquals(16, GuideAdvancementFocusMath.TAB_ICON_SIZE);
+        assertEquals(7, GuideAdvancementFocusMath.TAB_UNREAD_MARKER_SIZE);
+
+        int guiLeft = 100;
+        int guiTop = 50;
+        for (int index = 0; index < 5; index++) {
+            int tabX = guiLeft + 32 * index;
+            int tabY = guiTop - 28;
+            GuideAdvancementFocusMath.TabUnreadMarker marker =
+                    GuideAdvancementFocusMath.tabUnreadMarker(guiLeft, guiTop, index);
+            assertEquals(7, marker.size(), "slot " + index);
+            assertEquals(tabX + 28 - 2 - 7, marker.x(), "slot " + index);
+            assertEquals(tabY + 2, marker.y(), "slot " + index);
+            assertEquals(marker.x() + marker.size(), marker.right());
+            assertEquals(marker.y() + marker.size(), marker.bottom());
+            // 完全落在页签外框内：不越过右上角。
+            assertTrue(marker.x() >= tabX && marker.right() <= tabX + 28, "slot " + index);
+            assertTrue(marker.y() >= tabY && marker.bottom() <= tabY + 32, "slot " + index);
+            // 确实在右上角：右半边、上半部。
+            assertTrue(marker.x() >= tabX + 28 / 2, "slot " + index);
+            assertTrue(marker.bottom() <= tabY + 32 / 2, "slot " + index);
+            // 不遮挡中间 16×16 物品图标（图标占 [tabX+6, tabX+22) × [tabY+9, tabY+25)）。
+            int iconLeft = tabX + GuideAdvancementFocusMath.TAB_ABOVE_ICON_X;
+            int iconTop = tabY + GuideAdvancementFocusMath.TAB_ABOVE_ICON_Y;
+            int iconRight = iconLeft + GuideAdvancementFocusMath.TAB_ICON_SIZE;
+            int iconBottom = iconTop + GuideAdvancementFocusMath.TAB_ICON_SIZE;
+            boolean overlapsIcon = marker.x() < iconRight && marker.right() > iconLeft
+                    && marker.y() < iconBottom && marker.bottom() > iconTop;
+            assertFalse(overlapsIcon, "未读标记不得遮挡页签图标，slot " + index);
+            assertEquals(iconTop, marker.bottom(), "标记底边紧贴图标顶边之上（含描边不压到图标像素）");
+        }
+        // 越界槽位拒绝（指南页签恒在 ABOVE 槽位 0..4，ABOVE 最多 8 个）。
+        assertThrows(IllegalArgumentException.class,
+                () -> GuideAdvancementFocusMath.tabUnreadMarker(guiLeft, guiTop, -1));
+        assertThrows(IllegalArgumentException.class,
+                () -> GuideAdvancementFocusMath.tabUnreadMarker(guiLeft, guiTop,
+                        GuideAdvancementFocusMath.TAB_ABOVE_MAX_SLOTS));
+        // 槽位 7 是最后一个合法 ABOVE 槽位。
+        GuideAdvancementFocusMath.TabUnreadMarker last =
+                GuideAdvancementFocusMath.tabUnreadMarker(guiLeft, guiTop, 7);
+        assertEquals(guiLeft + 32 * 7 + 19, last.x());
+        assertEquals(guiTop - 28 + 2, last.y());
+    }
+
+    @Test
+    void tabUnreadMarkerPaletteMatchesGuideUnreadHudAmberBadge() {
+        // 与 GuideUnreadHud 的 +N 琥珀金徽标统一：琥珀底 0xFFE8A828 / 亮金 0xFFF6D77A / 深色描边 0xFF1B1208。
+        assertEquals(0xE8A828, GuideAdvancementFocusMath.TAB_UNREAD_MARKER_FILL_RGB, "琥珀金底色");
+        assertEquals(0xF6D77A, GuideAdvancementFocusMath.TAB_UNREAD_MARKER_HIGHLIGHT_RGB, "亮金高光");
+        assertEquals(0x1B1208, GuideAdvancementFocusMath.TAB_UNREAD_MARKER_BORDER_RGB, "深色 1px 描边");
     }
 
     // ---- GuideUnreadOpenGate：未读清空的打开确认闸门（Blocking #5） --------------------
@@ -759,280 +1126,624 @@ class GuideAdvancementFocusTest {
     }
 
     /**
-     * 回归：卡片 A 已定位成功后 tracker 已清 pending；自动巡览 2.5 秒后推进到卡片 B 时若 B 的 widget
-     * 还没到客户端，界面 mixin 必须重新 {@link GuideAdvancementFocusTracker#arm()}（focusCard 返回 false）。
-     * B 到达后 retry 立即解析并选中 B；B 仍是巡览当前卡（亮金框），A 转为待悬停确认高亮。
+     * 回归：多张未读打开后，打开首帧的最新解锁卡 widget 尚未到达客户端时 tracker 保持 pending 持续重试；
+     * 迟到 widget 到达后只解析最新解锁卡（不切到其它未读卡）；其它卡只保留待悬停确认高亮与页签标记。
      */
     @Test
-    void tourAdvancingToMissingCardRearmsTrackerUntilWidgetArrives() {
-        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID), T0);
+    void retryTrackerResolvesLateNewestCardAndNeverAdvancesToOtherPendingCards() {
+        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID));
         GuideAdvancementFocusTracker tracker = new GuideAdvancementFocusTracker();
 
-        // 卡片 A（CARD_NEWEST）已定位成功：tracker 清除 pending，render / 树更新不再重试。
+        // init() RETURN 武装待定位；最新卡的 widget / 页签还没到客户端 → 保持 pending 持续重试。
         tracker.arm();
-        assertEquals(GuideAdvancementFocusTracker.Step.RESOLVED, tracker.tryStep(true));
-        assertFalse(tracker.isPending());
-        assertSame(CARD_NEWEST, GuideAdvancementFocusState.current());
-
-        // 2.5 秒后自动推进到卡片 B（CARD_MID）：widget 还没到客户端，focusCard 返回 false → 重新武装。
-        assertNull(GuideAdvancementFocusState.tickTour(T0 + DWELL - 1));
-        assertSame(CARD_MID, GuideAdvancementFocusState.tickTour(T0 + DWELL));
-        assertSame(CARD_MID, GuideAdvancementFocusState.current());
-        tracker.arm();
-        assertTrue(tracker.isPending(), "自动推进到尚未到达的卡片必须重新武装待定位");
-
-        // 下一帧 render HEAD 仍找不到 B：保持 pending，不会一次失败就放弃。
-        assertEquals(GuideAdvancementFocusTracker.Step.RETRY, tracker.tryStep(false));
         assertTrue(tracker.isPending());
+        assertSame(CARD_NEWEST, GuideAdvancementFocusState.current());
+        assertEquals(GuideAdvancementFocusTracker.Step.RETRY, tracker.tryStep(false));
+        assertEquals(GuideAdvancementFocusTracker.Step.RETRY, tracker.tryStep(false));
+        assertEquals(2, tracker.attempts());
 
-        // 迟到的卡片 B 到达（onAddAdvancementTask TAIL）：重试立即成功 → 结算并清除 pending。
+        // 迟到的卡片到达（onAddAdvancementTask TAIL）：重试成功 → 结算并清除 pending。
         assertEquals(GuideAdvancementFocusTracker.Step.RESOLVED, tracker.tryStep(true));
-        assertFalse(tracker.isPending(), "卡片 B 到达并定位成功后不再重试");
-        assertSame(CARD_MID, GuideAdvancementFocusState.current());
-        assertTrue(GuideAdvancementFocusState.isCurrent(CARD_MID), "选中/居中/高亮都按 current() 切到 B");
-        assertFalse(GuideAdvancementFocusState.isCurrent(CARD_NEWEST), "A 不再是巡览当前卡");
-        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "A 已播过，转为待悬停确认高亮");
-        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
+        assertFalse(tracker.isPending(), "最新卡到达并定位成功后不再重试");
+        assertSame(CARD_NEWEST, GuideAdvancementFocusState.current(), "始终只定位最新解锁卡");
+        assertEquals(GuideAdvancementFocusTracker.Step.IDLE, tracker.tryStep(true), "成功后不再重复定位");
 
-        // B 停留满 2.5 秒：播放完成；若 B 的 widget 在这之后才到，仍应解除“当前卡”金框、保留待悬停高亮环。
-        assertNull(GuideAdvancementFocusState.tickTour(T0 + 2 * DWELL));
-        assertFalse(GuideAdvancementFocusState.isTourActive());
+        // 另一张未读卡不会成为定位目标（不再自动轮播），只保留待悬停确认高亮与页签标记。
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
         assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
-        assertTrue(GuideAdvancementFocusState.acknowledgeHover(CARD_MID), "播放完成后悬停确认生效");
+        assertEquals(2, GuideAdvancementFocusState.unseenHighlightCount());
+        assertTrue(GuideAdvancementFocusState.isTabUnread("survival"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"));
+        assertTrue(GuideAdvancementFocusState.acknowledgeHover(CARD_MID), "非最新卡可按悬停确认清除");
+        assertFalse(GuideAdvancementFocusState.isTabUnread("train"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("survival"));
     }
 
-    /**
-     * 回归（Wave-2 Blocking #2）：两卡自动巡览播完 + 指针固定在视口中心（每次自动居中都会把卡片压到
-     * 静止指针下方）。巡览到期当帧及后续多帧静止悬停都不能清除最后一张；指针移出（某帧无 hover）
-     * 后仍保留高亮；再移入最后一张时只清除最后一张，第一张仍保留高亮。
-     */
-    @Test
-    void stationaryPointerAtViewportCenterNeverClearsLastCardWhenTwoCardTourFinishes() {
-        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID), T0);
-
-        // 首帧：自动居中第 0 张（dimblend$focusCard 成功 → markProgrammaticFocus），静止指针压在 CARD_NEWEST 上。
-        GuideAdvancementFocusState.beginRenderFrame();
-        GuideAdvancementFocusState.markProgrammaticFocus();
-        GuideAdvancementFocusState.onHover(CARD_NEWEST);
-        GuideAdvancementFocusState.endRenderFrame();
-        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "巡览中静止指针不能清除高亮");
-
-        // 2.5 秒：巡览推进到第 1 张并居中，静止指针现在压在 CARD_MID 上。
-        GuideAdvancementFocusState.beginRenderFrame();
-        assertSame(CARD_MID, GuideAdvancementFocusState.tickTour(T0 + DWELL));
-        GuideAdvancementFocusState.markProgrammaticFocus(); // dimblend$focusCard(CARD_MID) 成功
-        GuideAdvancementFocusState.onHover(CARD_MID);
-        GuideAdvancementFocusState.endRenderFrame();
-        assertTrue(GuideAdvancementFocusState.isTourActive());
-        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID), "巡览中静止指针不能清除高亮");
-
-        // 最后一张停留满 2.5 秒：HEAD 由 active -> inactive；同帧 drawTooltips 仍命中静止指针下的最后一张。
-        GuideAdvancementFocusState.beginRenderFrame();
-        assertNull(GuideAdvancementFocusState.tickTour(T0 + 2 * DWELL));
-        assertFalse(GuideAdvancementFocusState.isTourActive());
-        GuideAdvancementFocusState.onHover(CARD_MID);
-        GuideAdvancementFocusState.endRenderFrame();
-        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID), "巡览到期当帧静止指针不能清除最后一张");
-        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
-
-        // 后续多帧保持静止悬停：仍不清除最后一张。
-        for (int i = 1; i <= 5; i++) {
-            GuideAdvancementFocusState.beginRenderFrame();
-            assertNull(GuideAdvancementFocusState.tickTour(T0 + (2 + i) * DWELL));
-            GuideAdvancementFocusState.onHover(CARD_MID);
-            GuideAdvancementFocusState.endRenderFrame();
-            assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID),
-                    "静止悬停第 " + i + " 帧不得清除最后一张");
-        }
-        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "第一张从未被悬停确认，仍应高亮");
-
-        // 模拟指针移出（某帧没有任何 hover）：高亮仍保留。
-        GuideAdvancementFocusState.beginRenderFrame();
-        GuideAdvancementFocusState.endRenderFrame();
-        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID), "指针移出不应清除高亮");
-        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
-
-        // 再移入最后一张：只清除最后一张，第一张仍保留高亮。
-        GuideAdvancementFocusState.beginRenderFrame();
-        GuideAdvancementFocusState.onHover(CARD_MID);
-        GuideAdvancementFocusState.endRenderFrame();
-        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_MID), "移出再移入后最后一张应被悬停确认清除");
-        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "第一张仍保留高亮");
-    }
+    // ---- Blocking #6 回归：重连持久化 / 开界面期间解锁 / 清完最后一张重开 ----------------------
 
     /**
-     * 回归（Wave-2 Blocking #2）：单卡打开自动居中（不进入巡览）+ 指针固定在视口中心。
-     * 首帧及后续静止悬停都不会清除该卡；指针移出再移入后该卡才被清除。
+     * 纯逻辑双端夹具：服务端持久化 UNREAD（最旧在前）+ 单卡 ack 协议 + S2C 同步路由 + HUD 状态机。
+     * 模拟的真实链路与生产一致：
+     * <ul>
+     *   <li>解锁 / 撤销：服务端改 UNREAD 后下发 {@code guide_unread_sync}（unlock=true，revoke=false）；</li>
+     *   <li>登录：{@code onLoggedIn} 下发 animateReplace=false 的权威同步（水合 FocusState + HUD）；</li>
+     *   <li>打开界面：{@code onAdvancementsScreenInit} 只快照开会话 + 收起 HUD，不发任何包；</li>
+     *   <li>悬停确认：FocusState 回调 = {@code GuideUnreadClient.acknowledgeCard}（清 HUD 残留 + 发单卡 ack 包），
+     *       服务端收到后只移除该 cardId。</li>
+     * </ul>
      */
-    @Test
-    void stationaryPointerAtViewportCenterNeverClearsSingleCardOnOpenUntilPointerLeavesAndReenters() {
-        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST), T0);
-        assertFalse(GuideAdvancementFocusState.isTourActive());
+    private static final class ServerClientHarness {
+        GuideUnreadData serverUnread = GuideUnreadData.EMPTY;
+        final GuideToastHudState hud = new GuideToastHudState();
+        final List<ResourceLocation> sentAckPackets = new ArrayList<>();
 
-        // 首帧：单卡自动居中（dimblend$focusCard 成功 → markProgrammaticFocus），静止指针正好在卡片中心。
-        GuideAdvancementFocusState.beginRenderFrame();
-        GuideAdvancementFocusState.markProgrammaticFocus();
-        GuideAdvancementFocusState.onHover(CARD_NEWEST);
-        GuideAdvancementFocusState.endRenderFrame();
-        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "单卡打开首帧静止指针不得清除高亮");
-
-        // 后续多帧静止悬停：仍不清除。
-        for (int i = 0; i < 5; i++) {
-            GuideAdvancementFocusState.beginRenderFrame();
-            GuideAdvancementFocusState.onHover(CARD_NEWEST);
-            GuideAdvancementFocusState.endRenderFrame();
-            assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST),
-                    "单卡静止悬停第 " + i + " 帧不得清除高亮");
+        ServerClientHarness() {
+            GuideAdvancementFocusState.setAcknowledgeCallback(cardId -> {
+                sentAckPackets.add(cardId);
+                hud.acknowledge(cardId, 1L);
+                serverUnread = GuideUnreadNetwork.acknowledge(serverUnread, cardId);
+            });
         }
 
-        // 指针移出：仍保留高亮。
-        GuideAdvancementFocusState.beginRenderFrame();
-        GuideAdvancementFocusState.endRenderFrame();
-        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "指针移出不应清除单卡高亮");
-
-        // 移出后再移入：该卡被清除。
-        GuideAdvancementFocusState.beginRenderFrame();
-        GuideAdvancementFocusState.onHover(CARD_NEWEST);
-        GuideAdvancementFocusState.endRenderFrame();
-        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "移出再移入后单卡应被悬停确认清除");
-        assertEquals(0, GuideAdvancementFocusState.unseenHighlightCount());
-    }
-
-    /** 程序定位首帧指针本来不在任何卡上时，首帧结束后 suppressedUntilLeave 为空：下一帧直接移入该高亮卡立即清除。 */
-    @Test
-    void hoverEnteringAfterProgrammaticFocusFrameClearsImmediatelyWhenPointerWasNotOnCard() {
-        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST), T0);
-
-        // 首帧单卡自动居中，但指针不在卡片上（无任何 drawHover 调用）。
-        GuideAdvancementFocusState.beginRenderFrame();
-        GuideAdvancementFocusState.markProgrammaticFocus();
-        GuideAdvancementFocusState.endRenderFrame();
-        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
-
-        // 下一帧指针直接移入该高亮卡：立即确认并清除。
-        GuideAdvancementFocusState.beginRenderFrame();
-        GuideAdvancementFocusState.onHover(CARD_NEWEST);
-        GuideAdvancementFocusState.endRenderFrame();
-        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "指针原本不在卡上时直接移入应立即确认");
-    }
-
-    /**
-     * 巡览结束静止指针停在最后一张（仅最后一张被抑制）：直接移去另一张高亮卡可立即清除另一张，
-     * 原最后一张继续高亮；再移回最后一张时只清除最后一张。
-     */
-    @Test
-    void afterTourEndsOnStationaryPointerMovingDirectlyToAnotherCardClearsOnlyThatCard() {
-        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID), T0);
-
-        // 首帧定位 CARD_NEWEST（指针静止在中心）。
-        GuideAdvancementFocusState.beginRenderFrame();
-        GuideAdvancementFocusState.markProgrammaticFocus();
-        GuideAdvancementFocusState.onHover(CARD_NEWEST);
-        GuideAdvancementFocusState.endRenderFrame();
-
-        // 2.5 秒切到 CARD_MID，静止指针跟着压到 CARD_MID 上。
-        GuideAdvancementFocusState.beginRenderFrame();
-        assertSame(CARD_MID, GuideAdvancementFocusState.tickTour(T0 + DWELL));
-        GuideAdvancementFocusState.markProgrammaticFocus();
-        GuideAdvancementFocusState.onHover(CARD_MID);
-        GuideAdvancementFocusState.endRenderFrame();
-
-        // 2.5 秒后播完：同帧静止指针在最后一张上，进入 suppressedUntilLeave。
-        GuideAdvancementFocusState.beginRenderFrame();
-        assertNull(GuideAdvancementFocusState.tickTour(T0 + 2 * DWELL));
-        GuideAdvancementFocusState.onHover(CARD_MID);
-        GuideAdvancementFocusState.endRenderFrame();
-        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
-        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
-
-        // 直接移去另一张高亮卡（CARD_NEWEST）：立即清除 CARD_NEWEST；CARD_MID 未被悬停仍保留。
-        GuideAdvancementFocusState.beginRenderFrame();
-        GuideAdvancementFocusState.onHover(CARD_NEWEST);
-        GuideAdvancementFocusState.endRenderFrame();
-        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "直接移去另一张卡应立即清除该卡");
-        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID), "最后一张未被移出再移入，仍应高亮");
-
-        // 再移回最后一张：此时它已不在 suppressedUntilLeave 中，只清除它自己。
-        GuideAdvancementFocusState.beginRenderFrame();
-        GuideAdvancementFocusState.onHover(CARD_MID);
-        GuideAdvancementFocusState.endRenderFrame();
-        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_MID), "重新移入最后一张才清除最后一张");
-        assertEquals(0, GuideAdvancementFocusState.unseenHighlightCount());
-    }
-
-    /**
-     * 回归（Wave-2 Blocking #3）：两卡自动巡览中分别按下左键（0）、右键（1）、中键（2）都必须立即停止巡览；
-     * 之后推进时间超过 2.5 秒断言不再自动切页签/切卡，且停在卡片上的静止指针不会误清高亮。
-     */
-    @Test
-    void leftRightAndMiddleClickAllStopTwoCardTourWithoutSwitchingCards() {
-        for (int button : new int[]{0, 1, 2}) {
-            GuideAdvancementFocusState.onLogout();
-            GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID), T0);
-            assertTrue(GuideAdvancementFocusState.isTourActive(), "button=" + button);
-
-            // 首帧定位第 0 张（CARD_NEWEST），静止指针压在其上。
-            GuideAdvancementFocusState.beginRenderFrame();
-            GuideAdvancementFocusState.markProgrammaticFocus();
-            GuideAdvancementFocusState.onHover(CARD_NEWEST);
-            GuideAdvancementFocusState.endRenderFrame();
-
-            // 巡览进行中按下鼠标：任意按键（0 左 / 1 右 / 2 中）都必须停止自动巡览。
-            assertTrue(GuideAdvancementFocusState.stopTourOnMouseClick(button),
-                    "button " + button + " 必须停止正在进行的自动巡览");
-            assertFalse(GuideAdvancementFocusState.isTourActive(), "button=" + button + " 后巡览应已停止");
-
-            // 推进时间超过 2.5 秒（多帧）：不再自动切卡/切页签。
-            for (int frame = 1; frame <= 4; frame++) {
-                GuideAdvancementFocusState.beginRenderFrame();
-                assertNull(GuideAdvancementFocusState.tickTour(T0 + DWELL + frame * DWELL),
-                        "已停止的巡览不得再推进，button=" + button);
-                // 静止指针仍压在第 0 张上：按任务 1 机制，点击停巡览当帧不误清高亮。
-                GuideAdvancementFocusState.onHover(CARD_NEWEST);
-                GuideAdvancementFocusState.endRenderFrame();
+        /** 服务端解锁新卡（onAdvancementEarn）：写入持久队列并下发 animateReplace=true 同步。 */
+        void earn(ResourceLocation... cards) {
+            for (ResourceLocation card : cards) {
+                serverUnread = serverUnread.plus(card);
+                deliverSync(true);
             }
-            assertEquals(0, GuideAdvancementFocusState.index(), "button=" + button + " 不得自动切卡");
-            assertSame(CARD_NEWEST, GuideAdvancementFocusState.current(), "button=" + button);
-            assertFalse(GuideAdvancementFocusState.isTourActive(), "button=" + button);
-            assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST),
-                    "点击停巡览后静止指针不能误清高亮，button=" + button);
-            assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
+        }
 
-            // 已停止后再次点击不再返回 true，也不影响状态。
-            assertFalse(GuideAdvancementFocusState.stopTourOnMouseClick(button));
+        /** 服务端撤销成就后（onAdvancementProgress REVOKE）：移除并下发 animateReplace=false 同步。 */
+        void revoke(ResourceLocation card) {
+            serverUnread = serverUnread.without(card);
+            deliverSync(false);
+        }
+
+        /** S2C guide_unread_sync → GuideUnreadHud.onSync 的客户端路由（含 Blocking #4 pendingAcks 过滤）。 */
+        void deliverSync(boolean animateReplace) {
+            List<ResourceLocation> oldestFirst = serverUnread.unread();
+            List<ResourceLocation> newestFirst = GuideUnreadHud.newestFirst(oldestFirst);
+            if (animateReplace) {
+                GuideAdvancementFocusState.mergeUnlocked(newestFirst);
+            } else {
+                GuideAdvancementFocusState.syncFromServer(newestFirst);
+            }
+            hud.sync(GuideAdvancementFocusState.withoutPendingAcks(oldestFirst), animateReplace, 1L);
+        }
+
+        /** 登录 / 重连：服务端 onLoggedIn 下发权威同步（animateReplace=false）。 */
+        void login() {
+            deliverSync(false);
+        }
+
+        /** 登出：客户端清空全部内存状态（服务端持久化 UNREAD 不受影响）。 */
+        void logout() {
+            GuideAdvancementFocusState.onLogout();
+            hud.onLogout();
+        }
+
+        /** 打开成就界面（init 确认后）：快照未读开会话 + 只收起 HUD，不向服务端发任何包。 */
+        void openScreen() {
+            GuideAdvancementFocusState.beginSession(GuideUnreadHud.newestFirst(hud.unread()));
+            hud.onAdvancementsOpened(1L);
+        }
+
+        void closeScreen() {
+            GuideAdvancementFocusState.endSession();
+        }
+
+        /** 普通帧上的真实悬停（非程序定位帧）。 */
+        boolean hoverConfirm(ResourceLocation cardId) {
+            GuideAdvancementFocusState.beginRenderFrame();
+            boolean removed = GuideAdvancementFocusState.onHover(cardId);
+            GuideAdvancementFocusState.endRenderFrame();
+            return removed;
         }
     }
 
-    /** 屏闭 / 重开 / 登出必须清空跨帧瞬态悬停守卫，不能残留旧帧的 suppressedUntilLeave。 */
     @Test
-    void endSessionAndLogoutResetTransientHoverSuppression() {
-        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST), T0);
+    void reconnectAfterOpeningWithoutHoverKeepsBothCardsHighlightedMarkedAndFocused() {
+        ServerClientHarness harness = new ServerClientHarness();
+        // 解锁两张卡：CARD_MID 先、CARD_NEWEST 最新。
+        harness.earn(CARD_MID, CARD_NEWEST);
+        assertEquals(List.of(CARD_NEWEST, CARD_MID), GuideAdvancementFocusState.cards());
+
+        // 打开界面但不悬停：只收起 HUD，不删任何未读（客户端或服务端）。
+        harness.openScreen();
+        assertEquals(List.of(CARD_NEWEST, CARD_MID), GuideAdvancementFocusState.cards(),
+                "打开界面不得移除任何未悬停确认的卡");
+        assertTrue(harness.hud.unread().isEmpty(), "打开界面只收起左上 HUD");
+        assertEquals(List.of(CARD_MID, CARD_NEWEST), harness.serverUnread.unread(),
+                "打开界面不得清空服务端持久未读");
+        assertTrue(harness.sentAckPackets.isEmpty(), "打开界面不得发送任何清空/ack 包");
+        harness.closeScreen();
+
+        // 登出：客户端内存清空；服务端 UNREAD 仍在。
+        harness.logout();
+        assertEquals(0, GuideAdvancementFocusState.unseenHighlightCount());
+        assertTrue(harness.hud.unread().isEmpty());
+
+        // 重连收到服务端权威同步：两张未确认卡重新水合为待悬停高亮 + 页签标记。
+        harness.login();
+        assertTrue(GuideAdvancementFocusState.isActive());
+        assertSame(CARD_NEWEST, GuideAdvancementFocusState.current());
+        assertEquals(List.of(CARD_NEWEST, CARD_MID), GuideAdvancementFocusState.cards());
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("survival"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"));
+        assertEquals(List.of(CARD_MID, CARD_NEWEST), harness.hud.unread(), "重连后 HUD 也恢复持久未读");
+
+        // 重开界面：仍高亮两张卡、两个页签都有标记、自动跳转到最新未看卡。
+        harness.openScreen();
+        assertSame(CARD_NEWEST, GuideAdvancementFocusState.current(), "重开仍跳最新未看卡");
+        assertEquals(2, GuideAdvancementFocusState.unseenHighlightCount());
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("survival"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"));
+        assertTrue(harness.sentAckPackets.isEmpty(), "重开界面同样不得发包");
+    }
+
+    @Test
+    void hoverAckRemovesOnlyThatCardOnServerAndSurvivesRelog() {
+        ServerClientHarness harness = new ServerClientHarness();
+        harness.earn(CARD_MID, CARD_NEWEST);
+        harness.openScreen();
+
+        // 首帧程序定位最新卡：静止指针悬停被守卫拦截，不发单卡 ack。
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.markProgrammaticFocus();
+        assertFalse(GuideAdvancementFocusState.onHover(CARD_NEWEST));
+        GuideAdvancementFocusState.endRenderFrame();
+        assertTrue(harness.sentAckPackets.isEmpty(), "静止指针守卫拦截时绝不能发单卡 ack");
+        assertEquals(List.of(CARD_MID, CARD_NEWEST), harness.serverUnread.unread());
+
+        // 指针离开再移入：真实悬停确认 CARD_NEWEST → 只发这一张的单卡 ack。
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.endRenderFrame();
+        assertTrue(harness.hoverConfirm(CARD_NEWEST), "移出再移入后应确认该卡");
+
+        assertEquals(List.of(CARD_NEWEST), harness.sentAckPackets, "悬停确认只发被确认卡的单卡 ack");
+        assertEquals(List.of(CARD_MID), harness.serverUnread.unread(), "服务端只删第 1 张，第 2 张保留");
+        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
+        assertSame(CARD_MID, GuideAdvancementFocusState.current(), "确认后改聚焦下一张最新未看卡");
+        assertFalse(GuideAdvancementFocusState.isTabUnread("survival"), "已确认卡页签标记消失");
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"), "未确认卡页签标记保留");
+
+        // 登出重连：仅剩第 2 张，带高亮、页签标记且重开直接跳它。
+        harness.closeScreen();
+        harness.logout();
+        harness.login();
+        assertEquals(List.of(CARD_MID), GuideAdvancementFocusState.cards());
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
+        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
+        assertSame(CARD_MID, GuideAdvancementFocusState.current());
+        assertFalse(GuideAdvancementFocusState.isTabUnread("survival"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"));
+
+        harness.openScreen();
+        assertSame(CARD_MID, GuideAdvancementFocusState.current(), "重开直接跳剩余的第 2 张");
+        assertEquals(1, GuideAdvancementFocusState.unseenHighlightCount());
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"));
+        assertFalse(GuideAdvancementFocusState.isTabUnread("survival"));
+        assertEquals(List.of(CARD_NEWEST), harness.sentAckPackets, "重开界面不补发任何 ack");
+    }
+
+    @Test
+    void unlockWhileScreenIsOpenImmediatelyEntersUnseenHighlightsAndTabMarkers() {
+        ServerClientHarness harness = new ServerClientHarness();
+        harness.login(); // 无未读权威同步
+        assertFalse(GuideAdvancementFocusState.isActive());
+        harness.openScreen();
+        assertFalse(GuideAdvancementFocusState.isActive(), "没有未读卡时不激活聚焦");
+
+        // 界面开着时解锁新卡（animateReplace=true）：立刻进入 unseenHighlights 与页签未读标记。
+        harness.earn(CARD_NEWEST);
+        assertTrue(GuideAdvancementFocusState.isActive(), "界面开着时新解锁的卡必须立刻进入未看集合");
+        assertSame(CARD_NEWEST, GuideAdvancementFocusState.current());
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("survival"));
+
+        harness.earn(CARD_MID);
+        assertSame(CARD_MID, GuideAdvancementFocusState.current(), "最新解锁卡排最前");
+        assertEquals(List.of(CARD_MID, CARD_NEWEST), GuideAdvancementFocusState.cards());
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "旧未看卡继续高亮");
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("survival"));
+
+        // 关界面重开（服务端权威同步仍含两张）：两张仍高亮、两页签仍有标记、跳最新。
+        harness.closeScreen();
+        harness.logout();
+        harness.login();
+        harness.openScreen();
+        assertSame(CARD_MID, GuideAdvancementFocusState.current());
+        assertEquals(2, GuideAdvancementFocusState.unseenHighlightCount());
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("survival"));
+    }
+
+    @Test
+    void clearingLastCardThenReopenDoesNotJumpAndAllTabMarkersAreGone() {
+        ServerClientHarness harness = new ServerClientHarness();
+        harness.earn(CARD_MID, CARD_NEWEST);
+        harness.openScreen();
+
+        // 依次悬停确认两张：每张各发一条单卡 ack，服务端逐张移除。
+        assertTrue(harness.hoverConfirm(CARD_NEWEST));
+        assertTrue(harness.hoverConfirm(CARD_MID));
+        assertEquals(List.of(CARD_NEWEST, CARD_MID), harness.sentAckPackets);
+        assertTrue(harness.serverUnread.isEmpty(), "服务端最后一张也按单卡 ack 移除");
+        assertEquals(0, GuideAdvancementFocusState.unseenHighlightCount());
+        assertNull(GuideAdvancementFocusState.current());
+        assertFalse(GuideAdvancementFocusState.isActive());
+
+        // 清完最后一张后登出重连（服务端权威同步为空）再重开：不跳转、所有页签无标记。
+        harness.closeScreen();
+        harness.logout();
+        harness.login();
+        assertFalse(GuideAdvancementFocusState.isActive(), "清完最后一张后重开不再激活聚焦");
+        assertNull(GuideAdvancementFocusState.current(), "清完最后一张后重开不跳转");
+        assertEquals(0, GuideAdvancementFocusState.unseenHighlightCount());
+        for (String tab : List.of("survival", "train", "regions", "power", "threats")) {
+            assertFalse(GuideAdvancementFocusState.isTabUnread(tab), "清完后 " + tab + " 选项卡无标记");
+            assertEquals(0, GuideAdvancementFocusState.unseenCountInTab(tab));
+        }
+        harness.openScreen();
+        assertFalse(GuideAdvancementFocusState.isActive());
+        assertNull(GuideAdvancementFocusState.current());
+        assertEquals(List.of(CARD_NEWEST, CARD_MID), harness.sentAckPackets, "重开面板不得再补发 ack");
+    }
+
+    @Test
+    void authoritativeSyncRemovesRevokedCardHighlightsAndTabMarkerCleanly() {
+        ServerClientHarness harness = new ServerClientHarness();
+        harness.earn(CARD_MID, CARD_NEWEST);
+        harness.openScreen();
+        assertTrue(GuideAdvancementFocusState.isTabUnread("survival"));
+
+        // 撤销 CARD_NEWEST（animateReplace=false 权威同步）：客户端干净移除该卡高亮与页签标记。
+        harness.revoke(CARD_NEWEST);
+        assertEquals(List.of(CARD_MID), GuideAdvancementFocusState.cards());
+        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
+        assertFalse(GuideAdvancementFocusState.isTabUnread("survival"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"));
+        assertSame(CARD_MID, GuideAdvancementFocusState.current());
+        assertTrue(harness.sentAckPackets.isEmpty(), "权威同步移除不得误发 ack");
+    }
+
+    // ---- Blocking #4 回归：交错在途包（过期新解锁同步复活刚确认旧卡） ------------------------------
+
+    /**
+     * 交错在途包双端夹具：悬停确认产生的 C2S ack 先进入服务端待处理队列（模拟服务端尚未处理），
+     * 只有显式 {@link #serverProcessNextAck()} 才按真实服务端行为移除并回发 animateReplace=false 的权威同步；
+     * S2C 同步按 {@code GuideUnreadHud.onSync} 路由（先水合聚焦状态，再用 {@code withoutPendingAcks} 过滤后更新 HUD），
+     * 并模拟界面打开时 HUD obscured（屏幕打开期间 HUD 收起、不弹窗）。
+     */
+    private static final class InFlightAckHarness {
+        GuideUnreadData serverUnread = GuideUnreadData.EMPTY;
+        final GuideToastHudState hud = new GuideToastHudState();
+        final List<ResourceLocation> sentAckPackets = new ArrayList<>();
+        final List<ResourceLocation> serverPendingAcks = new ArrayList<>();
+        final List<GuideUnreadSyncPayload> sentSyncPackets = new ArrayList<>();
+        boolean screenOpen;
+
+        InFlightAckHarness() {
+            GuideAdvancementFocusState.setAcknowledgeCallback(cardId -> {
+                sentAckPackets.add(cardId);
+                serverPendingAcks.add(cardId);
+                hud.acknowledge(cardId, 1L);
+            });
+        }
+
+        void serverSetUnread(ResourceLocation... cards) {
+            GuideUnreadData data = GuideUnreadData.EMPTY;
+            for (ResourceLocation card : cards) {
+                data = data.plus(card);
+            }
+            serverUnread = data;
+        }
+
+        /** 服务端解锁新卡（onAdvancementEarn）：写入持久队列并下发 animateReplace=true 同步。 */
+        void serverEarn(ResourceLocation... cards) {
+            for (ResourceLocation card : cards) {
+                serverUnread = serverUnread.plus(card);
+                serverSendSync(true);
+            }
+        }
+
+        void serverSendSync(boolean animateReplace) {
+            GuideUnreadSyncPayload payload = new GuideUnreadSyncPayload(serverUnread.unread(), animateReplace);
+            sentSyncPackets.add(payload);
+            clientReceiveSync(payload);
+        }
+
+        /**
+         * 服务端处理最早一条在途单卡 ack（对应 GuideUnreadNetwork.acknowledge(ServerPlayer, cardId)）：
+         * 从持久未读移除该卡，并无论是否变化都回发 animateReplace=false 的权威同步。
+         */
+        void serverProcessNextAck() {
+            ResourceLocation cardId = serverPendingAcks.remove(0);
+            serverUnread = GuideUnreadNetwork.acknowledge(serverUnread, cardId);
+            serverSendSync(false);
+        }
+
+        /** S2C guide_unread_sync → GuideUnreadHud.onSync 的客户端路由（含 pendingAcks 过滤）。 */
+        void clientReceiveSync(GuideUnreadSyncPayload payload) {
+            hud.setObscured(1L, screenOpen);
+            List<ResourceLocation> newestFirst = GuideUnreadHud.newestFirst(payload.unread());
+            if (payload.animateReplace()) {
+                GuideAdvancementFocusState.mergeUnlocked(newestFirst);
+            } else {
+                GuideAdvancementFocusState.syncFromServer(newestFirst);
+            }
+            hud.sync(GuideAdvancementFocusState.withoutPendingAcks(payload.unread()),
+                    payload.animateReplace(), 1L);
+        }
+
+        void login() {
+            clientReceiveSync(new GuideUnreadSyncPayload(serverUnread.unread(), false));
+        }
+
+        void logout() {
+            GuideAdvancementFocusState.onLogout();
+            hud.onLogout();
+        }
+
+        void openScreen() {
+            screenOpen = true;
+            GuideAdvancementFocusState.beginSession(GuideUnreadHud.newestFirst(hud.unread()));
+            hud.setObscured(1L, true);
+            hud.onAdvancementsOpened(1L);
+        }
+
+        void closeScreen() {
+            screenOpen = false;
+            GuideAdvancementFocusState.endSession();
+            hud.setObscured(1L, false);
+        }
+
+        boolean hoverConfirm(ResourceLocation cardId) {
+            GuideAdvancementFocusState.beginRenderFrame();
+            boolean removed = GuideAdvancementFocusState.onHover(cardId);
+            GuideAdvancementFocusState.endRenderFrame();
+            return removed;
+        }
+    }
+
+    @Test
+    void staleUnlockSyncDuringInFlightAckDoesNotResurrectConfirmedCardAndPostAckSyncSettlesPending() {
+        InFlightAckHarness harness = new InFlightAckHarness();
+        harness.serverSetUnread(CARD_NEWEST); // 服务端未读 [A]
+        harness.login();
+        harness.openScreen();
+        assertEquals(List.of(CARD_NEWEST), GuideAdvancementFocusState.cards());
+
+        // 1. 客户端打开界面 → 悬停确认 A：A 移出 unseenHighlights 并加入 pendingAcks，发出 ack 包（仍在途）。
+        assertTrue(harness.hoverConfirm(CARD_NEWEST), "悬停应真正确认 A");
+        assertEquals(List.of(CARD_NEWEST), harness.sentAckPackets, "确认 A 必须发出单卡 ack 包");
+        assertEquals(List.of(CARD_NEWEST), harness.serverPendingAcks, "ack 包在途，服务端尚未处理");
+        assertEquals(List.of(CARD_NEWEST), harness.serverUnread.unread(), "服务端未处理 ack，持久未读仍含 A");
+        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
+        assertTrue(GuideAdvancementFocusState.isPendingAck(CARD_NEWEST), "确认成功后 A 必须记入 pendingAcks");
+        assertTrue(GuideAdvancementFocusState.cards().isEmpty());
+        assertFalse(GuideAdvancementFocusState.isTabUnread("survival"));
+
+        // 2. 服务端尚未处理 A 的 ack，玩家解锁 B，服务端发来过期 S2C ([A, B], animateReplace=true)。
+        harness.serverEarn(CARD_MID);
+        assertEquals(List.of(CARD_NEWEST, CARD_MID), harness.serverUnread.unread(),
+                "服务端未处理 ack 时解锁 B：持久未读为 [A, B]");
+        GuideUnreadSyncPayload staleUnlock = harness.sentSyncPackets.get(harness.sentSyncPackets.size() - 1);
+        assertTrue(staleUnlock.animateReplace(), "新解锁同步 animateReplace=true");
+        assertEquals(List.of(CARD_NEWEST, CARD_MID), staleUnlock.unread(), "过期新解锁列表仍带着刚确认的 A");
+
+        // A 不得复活进 unseenHighlights / HUD / 页签标记，只有 B 进入。
+        assertEquals(List.of(CARD_MID), GuideAdvancementFocusState.cards(),
+                "过期新解锁同步不得把刚确认的 A 复活进 unseenHighlights");
+        assertFalse(GuideAdvancementFocusState.contains(CARD_NEWEST), "A 不得重新进入未看集合");
+        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "A 不得重新出现高亮");
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID), "B 应进入未看集合");
+        assertSame(CARD_MID, GuideAdvancementFocusState.current(), "当前聚焦只定位新解锁的 B");
+        assertTrue(GuideAdvancementFocusState.isPendingAck(CARD_NEWEST),
+                "服务端尚未落定 ack，A 仍应保留在 pendingAcks 过滤集合中");
+        assertFalse(GuideAdvancementFocusState.isTabUnread("survival"), "A 所在页签不得出现未读标记");
+        assertEquals(0, GuideAdvancementFocusState.unseenCountInTab("survival"));
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"), "B 所在页签出现未读标记");
+        assertEquals(List.of(CARD_MID), harness.hud.unread(), "HUD 也必须过滤仍待确认的 A，只保留 B");
+        assertFalse(harness.hud.unread().contains(CARD_NEWEST), "HUD 不得复活 A");
+
+        // 3. 服务端处理 A 的 ack 并回发权威 S2C ([B], animateReplace=false)。
+        harness.serverProcessNextAck();
+        GuideUnreadSyncPayload authoritativeAck = harness.sentSyncPackets.get(harness.sentSyncPackets.size() - 1);
+        assertFalse(authoritativeAck.animateReplace(), "ack 处理后的回包必须是权威同步 animateReplace=false");
+        assertEquals(List.of(CARD_MID), authoritativeAck.unread(), "确认后的权威列表不含 A");
+        assertEquals(List.of(CARD_MID), harness.serverUnread.unread());
+        assertFalse(GuideAdvancementFocusState.isPendingAck(CARD_NEWEST),
+                "权威同步不再包含 A 后必须把 A 从 pendingAcks 清掉");
+        assertTrue(GuideAdvancementFocusState.pendingAcks().isEmpty(), "pendingAcks 应已空");
+        assertEquals(List.of(CARD_MID), GuideAdvancementFocusState.cards(), "unseenHighlights 只剩 [B]");
+        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "A 无高亮标记");
+        assertFalse(GuideAdvancementFocusState.isTabUnread("survival"), "A 所在页签无标记");
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"), "B 所在页签仍有标记");
+        assertEquals(List.of(CARD_MID), harness.hud.unread(), "HUD 权威同步后只剩 B");
+
+        // 重开界面：只定位 B，A 无任何标记。
+        harness.closeScreen();
+        assertEquals(List.of(CARD_MID), harness.hud.unread(), "关界面揭示后 HUD 只剩 B");
+        assertSame(CARD_MID, harness.hud.current(), "关界面揭示后 HUD 展示 B");
+        harness.openScreen();
+        assertSame(CARD_MID, GuideAdvancementFocusState.current(), "重开界面只定位 B");
+        assertEquals(List.of(CARD_MID), GuideAdvancementFocusState.cards());
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
+        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "重开后 A 仍无任何高亮标记");
+        assertFalse(GuideAdvancementFocusState.contains(CARD_NEWEST));
+        assertFalse(GuideAdvancementFocusState.isTabUnread("survival"), "重开后 A 的页签无标记");
+        assertTrue(GuideAdvancementFocusState.isTabUnread("train"));
+        assertEquals(0, GuideAdvancementFocusState.unseenCountInTab("survival"));
+        assertTrue(harness.hud.unread().isEmpty(), "重开界面后 HUD 已收起（快照不含 A）");
+    }
+
+    @Test
+    void filteredReunlockBeforeOldAckSettlesShowsOnlyAfterAuthoritativeSyncClearsPending() {
+        InFlightAckHarness harness = new InFlightAckHarness();
+        harness.serverSetUnread(CARD_NEWEST); // 服务端未读 [A]
+        harness.login();
+        harness.openScreen();
+        assertTrue(harness.hoverConfirm(CARD_NEWEST), "悬停确认 A");
+        assertTrue(GuideAdvancementFocusState.isPendingAck(CARD_NEWEST));
+
+        // 旧 ack 仍在途时玩家撤销并重新解锁 A（服务端发新解锁包 [A], animateReplace=true）：
+        // A 仍在 pendingAcks，过期新解锁包里的 A 继续被过滤，不得复活。
+        harness.serverEarn(CARD_NEWEST);
+        assertEquals(List.of(CARD_NEWEST), harness.serverUnread.unread(), "撤销并重新解锁后服务端仍把 A 记为未读");
+        GuideUnreadSyncPayload reUnlock = harness.sentSyncPackets.get(harness.sentSyncPackets.size() - 1);
+        assertTrue(reUnlock.animateReplace());
+        assertEquals(List.of(CARD_NEWEST), reUnlock.unread());
+        assertTrue(GuideAdvancementFocusState.cards().isEmpty(), "旧 ack 未落定前重新解锁包不得让 A 复活");
+        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
+        assertTrue(GuideAdvancementFocusState.isPendingAck(CARD_NEWEST), "A 仍在 pendingAcks 中等待旧 ack 落定");
+        assertTrue(harness.hud.unread().isEmpty(), "HUD 也不得显示仍待确认的 A");
+        assertFalse(GuideAdvancementFocusState.isTabUnread("survival"));
+
+        // 服务端先确认旧 ack 并下发不含 A 的权威同步：清掉 pendingAcks 中的 A。
+        harness.serverProcessNextAck();
+        GuideUnreadSyncPayload authoritative = harness.sentSyncPackets.get(harness.sentSyncPackets.size() - 1);
+        assertFalse(authoritative.animateReplace());
+        assertTrue(authoritative.unread().isEmpty(), "旧 ack 处理后服务端权威列表为空");
+        assertFalse(GuideAdvancementFocusState.isPendingAck(CARD_NEWEST), "不含 A 的权威同步必须清掉 pendingAcks 中的 A");
+        assertTrue(GuideAdvancementFocusState.pendingAcks().isEmpty());
+        assertTrue(GuideAdvancementFocusState.cards().isEmpty());
+        assertTrue(harness.hud.unread().isEmpty());
+
+        // 后续再解锁 A（服务端发新解锁包 [A], animateReplace=true）：pendingAcks 已清，A 正常显示。
+        harness.serverEarn(CARD_NEWEST);
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "pendingAcks 清掉后再次解锁 A 应正常显示");
+        assertEquals(List.of(CARD_NEWEST), GuideAdvancementFocusState.cards());
+        assertSame(CARD_NEWEST, GuideAdvancementFocusState.current());
+        assertTrue(GuideAdvancementFocusState.isTabUnread("survival"));
+        assertEquals(List.of(CARD_NEWEST), harness.hud.unread(), "HUD 也重新显示 A");
+    }
+
+    // ---- R3 Blocking #1 回归：确认回包 syncFromServer 不得清掉仍未看卡的静止指针保护 -------------------
+
+    @Test
+    void delayedAckReplyDoesNotClearStationaryPointerSuppressionOfReopenedNextCard() {
+        InFlightAckHarness harness = new InFlightAckHarness();
+        // 服务端未读 oldest-first [B, A] → 最新在前 [A, B]：打开界面先定位并确认 A。
+        harness.serverSetUnread(CARD_MID, CARD_NEWEST);
+        harness.login();
+        harness.openScreen();
+        assertSame(CARD_NEWEST, GuideAdvancementFocusState.current(), "打开界面先聚焦最新未看卡 A");
+        assertTrue(harness.hoverConfirm(CARD_NEWEST), "悬停确认 A");
+        assertTrue(GuideAdvancementFocusState.isPendingAck(CARD_NEWEST), "A 进入 pendingAcks，等待服务端回包");
+        assertEquals(List.of(CARD_MID), GuideAdvancementFocusState.cards(), "确认 A 后只剩 B 未看");
+        assertEquals(List.of(CARD_NEWEST), harness.serverPendingAcks, "A 的 ack 包仍在途，服务端尚未处理");
+
+        // 回包抵达前关闭并重开成就界面：自动定位把 B 居中到静止指针下方。
+        harness.closeScreen();
+        harness.openScreen();
+        assertSame(CARD_MID, GuideAdvancementFocusState.current(), "重开界面自动定位下一张未看卡 B");
+        assertEquals(List.of(CARD_MID), GuideAdvancementFocusState.cards());
+
+        // 首帧：程序定位标记 + 静止指针压在 B 上 → B 进入 suppressedUntilLeave，不确认。
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.markProgrammaticFocus();
+        assertFalse(GuideAdvancementFocusState.onHover(CARD_MID), "定位首帧静止指针不得确认 B");
+        GuideAdvancementFocusState.endRenderFrame();
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID), "首帧结束后 B 仍应等待悬停确认");
+
+        // A 的延迟回包 ([B], animateReplace=false) 抵达，触发 syncFromServer 权威水合。
+        harness.serverProcessNextAck();
+        GuideUnreadSyncPayload delayedAck = harness.sentSyncPackets.get(harness.sentSyncPackets.size() - 1);
+        assertFalse(delayedAck.animateReplace());
+        assertEquals(List.of(CARD_MID), delayedAck.unread(), "延迟回包携带权威列表 [B]");
+        assertFalse(GuideAdvancementFocusState.isPendingAck(CARD_NEWEST), "权威回包落定 A 的 pendingAcks");
+        assertEquals(List.of(CARD_MID), GuideAdvancementFocusState.cards(), "syncFromServer 后仍只有 B 未看");
+
+        // 下一帧指针仍静止在 B 上：B 的静止指针保护必须保留，不得被误确认。
+        GuideAdvancementFocusState.beginRenderFrame();
+        assertFalse(GuideAdvancementFocusState.onHover(CARD_MID),
+                "延迟回包后下一帧指针未动，B 仍受静止指针保护，不得确认");
+        GuideAdvancementFocusState.endRenderFrame();
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID), "静止指针下 B 高亮必须保留");
+        assertEquals(List.of(CARD_NEWEST), harness.sentAckPackets, "静止指针下不得为 B 误发 ack 包");
+        assertFalse(GuideAdvancementFocusState.isPendingAck(CARD_MID));
+
+        // 模拟指针移出 B（一帧无 onHover(B)），再重新移入 B：此时 B 才被确认清除。
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.endRenderFrame();
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID), "指针移出本身不应清除 B 高亮");
+
+        GuideAdvancementFocusState.beginRenderFrame();
+        assertTrue(GuideAdvancementFocusState.onHover(CARD_MID), "指针离开并重新移入后 B 才被确认清除");
+        GuideAdvancementFocusState.endRenderFrame();
+        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
+        assertTrue(GuideAdvancementFocusState.cards().isEmpty());
+        assertTrue(GuideAdvancementFocusState.isPendingAck(CARD_MID), "B 确认后进入 pendingAcks");
+        assertEquals(List.of(CARD_NEWEST, CARD_MID), harness.sentAckPackets, "只新增 B 的 ack 包");
+    }
+
+    @Test
+    void syncFromServerPreservesInProgressProgrammaticCaptureFlagAndDropsOnlyStaleSuppression() {
+        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST));
+        // 定位标记在帧间树更新时置位，本帧 drawHover 尚未上报时权威同步先到：定位帧捕获状态必须保留。
+        GuideAdvancementFocusState.markProgrammaticFocus();
+        GuideAdvancementFocusState.syncFromServer(List.of(CARD_NEWEST));
+        GuideAdvancementFocusState.beginRenderFrame();
+        assertFalse(GuideAdvancementFocusState.onHover(CARD_NEWEST),
+                "syncFromServer 不得清掉进行中的定位帧捕获标记，定位帧悬停仍应被抑制");
+        GuideAdvancementFocusState.endRenderFrame();
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
+
+        // 指针离开再移入才确认。
+        GuideAdvancementFocusState.beginRenderFrame();
+        GuideAdvancementFocusState.endRenderFrame();
+        GuideAdvancementFocusState.beginRenderFrame();
+        assertTrue(GuideAdvancementFocusState.onHover(CARD_NEWEST));
+        GuideAdvancementFocusState.endRenderFrame();
+        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
+
+        // 已不在未看集合里的保护项必须被 syncFromServer 清理，不能残留到卡片重新出现时。
+        GuideAdvancementFocusState.onLogout();
+        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST));
         GuideAdvancementFocusState.beginRenderFrame();
         GuideAdvancementFocusState.markProgrammaticFocus();
         GuideAdvancementFocusState.onHover(CARD_NEWEST);
         GuideAdvancementFocusState.endRenderFrame();
         assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
 
-        // 关闭界面：结束会话但保留未确认高亮；瞬态抑制状态被清空。
-        GuideAdvancementFocusState.endSession();
-        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "关闭界面不清除待确认高亮");
+        GuideAdvancementFocusState.syncFromServer(List.of(CARD_MID));
+        assertFalse(GuideAdvancementFocusState.contains(CARD_NEWEST));
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
 
-        // 残留的旧帧 suppressedUntilLeave / capture 不得继续拦截新帧悬停确认。
+        GuideAdvancementFocusState.syncFromServer(List.of(CARD_NEWEST));
         GuideAdvancementFocusState.beginRenderFrame();
-        GuideAdvancementFocusState.onHover(CARD_NEWEST);
+        assertTrue(GuideAdvancementFocusState.onHover(CARD_NEWEST),
+                "已被 syncFromServer 移出未看集合的旧保护项不得残留，重新出现的 A 应可立即确认");
         GuideAdvancementFocusState.endRenderFrame();
-        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST), "endSession 必须清空旧帧抑制状态");
+        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST));
+    }
 
-        // 登出：全部清空且瞬态状态复位。
-        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST, CARD_MID), T0);
-        GuideAdvancementFocusState.markProgrammaticFocus(); // 模拟帧间树更新定位留下的捕获标记
-        GuideAdvancementFocusState.onLogout();
-        assertEquals(0, GuideAdvancementFocusState.unseenHighlightCount());
-        GuideAdvancementFocusState.beginSession(List.of(CARD_NEWEST), T0 + DWELL);
+    @Test
+    void mergeUnlockedDoesNotClearStationaryPointerSuppressionOfExistingCards() {
+        GuideAdvancementFocusState.beginSession(List.of(CARD_MID));
         GuideAdvancementFocusState.beginRenderFrame();
-        GuideAdvancementFocusState.onHover(CARD_NEWEST);
+        GuideAdvancementFocusState.markProgrammaticFocus();
+        GuideAdvancementFocusState.onHover(CARD_MID);
         GuideAdvancementFocusState.endRenderFrame();
-        assertFalse(GuideAdvancementFocusState.isAwaitingHover(CARD_NEWEST),
-                "登出清空后新会话无残留捕获标记，指针移入直接确认");
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID));
+
+        GuideAdvancementFocusState.mergeUnlocked(List.of(CARD_NEWEST));
+        assertEquals(List.of(CARD_NEWEST, CARD_MID), GuideAdvancementFocusState.cards());
+
+        GuideAdvancementFocusState.beginRenderFrame();
+        assertFalse(GuideAdvancementFocusState.onHover(CARD_MID),
+                "mergeUnlocked 不得清掉静止指针下既有未看卡的 suppressedUntilLeave 保护");
+        GuideAdvancementFocusState.endRenderFrame();
+        assertTrue(GuideAdvancementFocusState.isAwaitingHover(CARD_MID),
+                "新解锁合并后，指针未离开的旧未看卡仍应保持高亮");
     }
 }

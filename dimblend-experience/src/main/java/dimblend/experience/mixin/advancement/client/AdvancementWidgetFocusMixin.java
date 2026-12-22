@@ -18,32 +18,26 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * 未读卡片导览的高亮：自动巡览当前卡的明亮金框 + 播完后「等待悬停确认」的醒目高亮环。
+ * 未读指南卡的「等待悬停确认」高亮环（不再区分自动巡览当前卡，所有未读卡片统一渲染）。
  *
  * <p><b>绘制（{@code draw} RETURN）</b>：此时 pose 已平移到内容视口并叠加了 scroll，scissor 仍是 234x113
- * 视口，坐标与 widget 自身 26x26 图标框同一坐标系：</p>
- * <ul>
- *   <li>{@code tourActive && isCurrent(id)}：明亮脉冲金框（2px 金色边框 + 四角 2px 亮金角标，
- *       alpha {@link GuideAdvancementFocusMath#currentHighlightAlpha(long)} 150..255）；</li>
- *   <li>否则 {@code isAwaitingHover(id)}：清晰醒目的脉冲高亮环（整圈高亮金环 + 四角 3px 粗亮角标，
- *       alpha {@link GuideAdvancementFocusMath#awaitingHighlightAlpha(long)} 170..255）——本批播过的卡片在
- *       播放结束后仍保持高亮（跨页签、跨界面关闭），直到鼠标悬停确认或登出。</li>
- * </ul>
+ * 视口，坐标与 widget 自身 26x26 图标框同一坐标系。{@code isAwaitingHover(id)} 的卡片统一画清晰醒目的脉冲
+ * 高亮环（整圈高亮金环 + 四角 3px 粗亮角标，alpha
+ * {@link GuideAdvancementFocusMath#awaitingHighlightAlpha(long)} 170..255）——未读卡片跨页签、跨界面关闭
+ * 保持高亮，直到鼠标悬停确认或登出。</p>
  *
  * <p><b>悬停确认（{@code drawHover} HEAD）</b>：原版 {@code AdvancementTab.drawTooltips} 只在鼠标真正落在
  * 该 widget 上（{@code isMouseOver} 为真）时才调用 {@code drawHover}。这里把「本帧悬停到该卡」交给
  * {@link GuideAdvancementFocusState#onHover(ResourceLocation)} 状态机：先记入本帧 hoveredThisFrame；
- * 自动巡览进行中不确认；程序主动定位聚焦帧（单卡打开自动居中 / 巡览切卡、播完或停止）或指针自定位帧起
- * 一直没离开该卡（{@code suppressedUntilLeave}）时也不确认——必须等指针离开该卡后再次移入，才按真实悬停
- * 确认清除该卡高亮（{@link GuideAdvancementFocusState#endRenderFrame()} 负责结算离场）。</p>
+ * 程序主动定位聚焦帧（打开自动居中最新解锁卡 / 迟到 widget 重试）或指针自定位帧起一直没离开该卡
+ * （{@code suppressedUntilLeave}）时不确认——必须等指针离开该卡后再次移入，才按真实悬停确认清除该卡高亮
+ * （{@link GuideAdvancementFocusState#endRenderFrame()} 负责结算离场）。</p>
  */
 @Mixin(AdvancementWidget.class)
 public abstract class AdvancementWidgetFocusMixin {
     private static final int BOX_OFFSET_X = 3;
     private static final int BOX_WIDTH = 26;
     private static final int BOX_HEIGHT = 26;
-    private static final int CURRENT_INSET = 2;
-    private static final int CURRENT_THICKNESS = 2;
     private static final int AWAITING_INSET = 1;
     private static final int AWAITING_BRACKET_OUTSET = 1;
     private static final int BRACKET_LENGTH = 7;
@@ -80,25 +74,18 @@ public abstract class AdvancementWidgetFocusMixin {
             return;
         }
         ResourceLocation cardId = this.advancementNode.holder().id();
-        boolean tourCard = GuideAdvancementFocusState.isTourActive()
-                && GuideAdvancementFocusState.isCurrent(cardId);
-        boolean awaiting = GuideAdvancementFocusState.isAwaitingHover(cardId);
-        if (!tourCard && !awaiting) {
+        if (!GuideAdvancementFocusState.isAwaitingHover(cardId)) {
             return;
         }
         int left = originX + this.x + BOX_OFFSET_X;
         int top = originY + this.y;
         long now = Util.getMillis();
-        if (tourCard) {
-            dimblend$drawCurrentFrame(graphics, left, top, GuideAdvancementFocusMath.currentHighlightAlpha(now));
-        } else {
-            dimblend$drawAwaitingFrame(graphics, left, top, GuideAdvancementFocusMath.awaitingHighlightAlpha(now));
-        }
+        dimblend$drawAwaitingFrame(graphics, left, top, GuideAdvancementFocusMath.awaitingHighlightAlpha(now));
     }
 
     /**
      * 悬停上报（“看过了”的悬停确认）：交给 {@link GuideAdvancementFocusState#onHover(ResourceLocation)}
-     * 记录本帧悬停并走静止指针守卫（自动巡览中 / 程序定位首帧 / 未离开前均不清除高亮）。
+     * 记录本帧悬停并走静止指针守卫（程序定位首帧 / 未离开前均不清除高亮）。
      */
     @Inject(
             method = "drawHover(Lnet/minecraft/client/gui/GuiGraphics;IIFII)V",
@@ -111,34 +98,9 @@ public abstract class AdvancementWidgetFocusMixin {
         GuideAdvancementFocusState.onHover(this.advancementNode.holder().id());
     }
 
-    /** 自动巡览当前卡：明亮脉冲金框——2px 金色边框 + 四角 2px 亮金角标（0xF6D77A）。 */
-    private static void dimblend$drawCurrentFrame(GuiGraphics graphics, int left, int top, int alpha) {
-        int outerLeft = left - CURRENT_INSET;
-        int outerTop = top - CURRENT_INSET;
-        int outerRight = left + BOX_WIDTH + CURRENT_INSET;
-        int outerBottom = top + BOX_HEIGHT + CURRENT_INSET;
-        int frame = GuideAdvancementFocusMath.withAlpha(GuideAdvancementFocusMath.GOLD_RGB, alpha);
-        // 2px 整圈金框。
-        graphics.fill(outerLeft, outerTop, outerRight, outerTop + CURRENT_THICKNESS, frame);
-        graphics.fill(outerLeft, outerBottom - CURRENT_THICKNESS, outerRight, outerBottom, frame);
-        graphics.fill(outerLeft, outerTop, outerLeft + CURRENT_THICKNESS, outerBottom, frame);
-        graphics.fill(outerRight - CURRENT_THICKNESS, outerTop, outerRight, outerBottom, frame);
-
-        // 四角 2px 粗角标：向外多探 1px，压在整圈金框的角上。
-        int corner = GuideAdvancementFocusMath.withAlpha(GuideAdvancementFocusMath.GOLD_HIGH_RGB, alpha);
-        int bracketLeft = outerLeft - 1;
-        int bracketTop = outerTop - 1;
-        int bracketRight = outerRight + 1;
-        int bracketBottom = outerBottom + 1;
-        dimblend$drawCorner(graphics, bracketLeft, bracketTop, 1, 1, BRACKET_LENGTH, 2, corner);
-        dimblend$drawCorner(graphics, bracketRight - 1, bracketTop, -1, 1, BRACKET_LENGTH, 2, corner);
-        dimblend$drawCorner(graphics, bracketLeft, bracketBottom - 1, 1, -1, BRACKET_LENGTH, 2, corner);
-        dimblend$drawCorner(graphics, bracketRight - 1, bracketBottom - 1, -1, -1, BRACKET_LENGTH, 2, corner);
-    }
-
     /**
-     * 等待悬停确认（播过的卡片）：清晰醒目的脉冲高亮环——整圈亮金环 + 四角 3px 粗亮角标（0xFFE9A8，
-     * 向外探出 1px）。即使只有 1 张未读卡（不进入自动巡览）也会画这一圈，直到鼠标悬停确认。
+     * 等待悬停确认：清晰醒目的脉冲高亮环——整圈亮金环 + 四角 3px 粗亮角标（0xFFE9A8，
+     * 向外探出 1px）。所有未读卡（含最新解锁卡与跨界面保留的卡）统一画这一圈，直到鼠标悬停确认。
      */
     private static void dimblend$drawAwaitingFrame(GuiGraphics graphics, int left, int top, int alpha) {
         int outerLeft = left - AWAITING_INSET;
@@ -152,7 +114,7 @@ public abstract class AdvancementWidgetFocusMixin {
         graphics.fill(outerLeft, outerTop, outerLeft + 1, outerBottom, ring);
         graphics.fill(outerRight - 1, outerTop, outerRight, outerBottom, ring);
 
-        // 四角 3px 粗亮角标：比巡览中的角标更粗、更亮，明确表示“还没看，悬停确认”。
+        // 四角 3px 粗亮角标：明确表示“还没看，悬停确认”。
         int marker = GuideAdvancementFocusMath.withAlpha(GuideAdvancementFocusMath.AWAITING_MARKER_RGB, alpha);
         int bracketLeft = outerLeft - AWAITING_BRACKET_OUTSET;
         int bracketTop = outerTop - AWAITING_BRACKET_OUTSET;

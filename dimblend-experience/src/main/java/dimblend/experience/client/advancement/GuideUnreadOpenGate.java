@@ -12,10 +12,11 @@ import java.lang.ref.WeakReference;
  *
  * <p>现在把流程拆成「请求 → 确认」：{@code Opening} 里只登记 {@link #openRequested(Object)}，并用
  * {@link WeakReference} 绑定本次要打开的 {@code Screen} 实例；只有 {@code AdvancementsScreen.init()}
- * 真的在该实例上执行才调 {@link #confirmInit(Object)} 结算未读快照 + 清空（按引用相等判断，窗口改尺寸
- * 再次 init 同一实例不重复结算；已打开界面因改尺寸 re-init 也不会误消费另一个被取消打开的陈旧登记）。
+ * 真的在该实例上执行才调 {@link #confirmInit(Object)} 结算未读快照 + 开启导览会话并收起 HUD（按引用相等判断，
+ * 窗口改尺寸再次 init 同一实例不重复结算；已打开界面因改尺寸 re-init 也不会误消费另一个被取消打开的陈旧登记）。
  * 打开被取消/被替换时 {@code Opening} / {@code ScreenEvent.Init.Post} 调 {@link #openAbandoned()} 或
- * {@link #abandonIfNot(Object)} 撤销请求；登出调 {@link #reset()} 清干净。</p>
+ * {@link #abandonIfNot(Object)} 撤销请求；登出调 {@link #reset()} 清干净。未读本身只在悬停确认时按单卡移除，
+ * 打开确认不会清空服务端未读。</p>
  */
 public final class GuideUnreadOpenGate {
     private static WeakReference<Object> pendingScreen = new WeakReference<>(null);
@@ -51,7 +52,7 @@ public final class GuideUnreadOpenGate {
     /**
      * {@code AdvancementsScreen.init()} 真正执行时调用，{@code screen} 是正在 init 的界面实例（{@code this}）。
      * 返回 {@code true} 表示这是本次打开请求在<b>同一实例</b>上的第一次结算：调用方应立刻快照未读、开启
-     * 导览会话并清空未读（+ 通知服务端）；返回 {@code false} 表示没有待确认的打开、实例不匹配（被取消的
+     * 导览会话并收起 HUD（不发服务端全清包）；返回 {@code false} 表示没有待确认的打开、实例不匹配（被取消的
      * 打开残留的登记 / 被替换 / 已打开的旧界面 re-init）或已结算过，什么都不该动。
      */
     public static boolean confirmInit(Object screen) {
@@ -76,7 +77,7 @@ public final class GuideUnreadOpenGate {
         return pending && pendingScreen.get() != null;
     }
 
-    /** 当前这次打开是否已经结算过未读清空（用于诊断/单测）。 */
+    /** 当前这次打开是否已经结算过未读快照 / 导览会话（用于诊断/单测）。 */
     public static boolean isCommitted() {
         return committed;
     }

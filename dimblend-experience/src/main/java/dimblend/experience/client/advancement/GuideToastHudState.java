@@ -1,6 +1,7 @@
 package dimblend.experience.client.advancement;
 
 import dimblend.experience.advancement.guide.GuideUnreadData;
+import java.util.ArrayList;
 import java.util.List;
 import javax.annotation.Nullable;
 import net.minecraft.resources.ResourceLocation;
@@ -13,8 +14,10 @@ import net.minecraft.resources.ResourceLocation;
  * old card slides out to the left (~250 ms) and the newest card slides in from the left
  * (~350 ms). Arriving during a slide-out simply replaces the pending target. Opening any
  * screen or hiding the GUI temporarily freezes/hides the HUD; revealing starts a fresh
- * slide-in of the latest unread card. Opening the advancements screen clears unread and
- * slides out.</p>
+ * slide-in of the latest unread card. Opening the advancements screen collapses the HUD
+ * (its in-memory unread list is cleared, the current card slides out) without touching the
+ * server-side unread list; single hover-confirmed cards are removed via {@link #acknowledge}.
+ * </p>
  */
 public final class GuideToastHudState {
     public enum Phase {
@@ -104,7 +107,11 @@ public final class GuideToastHudState {
         startSlideIn(nowMs, unread.get(unread.size() - 1));
     }
 
-    /** The player opened the advancements screen: clear unread and slide the current card out. */
+    /**
+     * The player opened the advancements screen: collapse the HUD only — clear the HUD's
+     * in-memory unread list and slide the current card out. Server-side unread is untouched
+     * (cards are removed one at a time via {@link #acknowledge} once hover-confirmed).
+     */
     public void onAdvancementsOpened(long nowMs) {
         this.unread = List.of();
         this.pendingTarget = null;
@@ -115,6 +122,46 @@ public final class GuideToastHudState {
         if (phase != Phase.SLIDING_OUT) {
             startSlideOut(nowMs);
         }
+    }
+
+    /**
+     * Single-card acknowledgement (the player hover-confirmed this card): remove just that id
+     * from the HUD's unread list so it cannot reappear before the next sync. If it was not in
+     * the list this is a no-op. Hidden HUDs do not animate (revealing slides in the latest
+     * remaining unread, or stays hidden when none remain); visible HUDs slide the current card
+     * out when nothing remains or slide in the next newest unread card.
+     */
+    public void acknowledge(@Nullable ResourceLocation cardId, long nowMs) {
+        if (cardId == null || unread.isEmpty() || !unread.contains(cardId)) {
+            return;
+        }
+        List<ResourceLocation> remaining = new ArrayList<>(unread.size() - 1);
+        for (ResourceLocation id : unread) {
+            if (!id.equals(cardId)) {
+                remaining.add(id);
+            }
+        }
+        this.unread = GuideUnreadData.normalize(remaining);
+        if (!cardId.equals(current) && !cardId.equals(pendingTarget)) {
+            return;
+        }
+        pendingTarget = null;
+        if (obscured) {
+            resetVisible();
+            return;
+        }
+        ResourceLocation target = unread.isEmpty() ? null : unread.get(unread.size() - 1);
+        if (target == null) {
+            if (current != null && phase != Phase.NONE) {
+                if (phase != Phase.SLIDING_OUT) {
+                    startSlideOut(nowMs);
+                }
+            } else {
+                resetVisible();
+            }
+            return;
+        }
+        startSlideIn(nowMs, target);
     }
 
     /** Disconnect / logout: drop all in-memory state so worlds never leak into each other. */

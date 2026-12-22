@@ -1,11 +1,11 @@
 package dimblend.experience.client.advancement;
 
 /**
- * 指南成就界面导览的纯数学核心（不依赖 Minecraft 客户端类型，单测可直接调用）：
+ * 指南成就界面聚焦 / 悬停高亮 / 页签未读标记的纯数学核心（不依赖 Minecraft 客户端类型，单测可直接调用）：
  * <ul>
  *   <li>成就窗口内容视口几何与「把卡片居中到视口」的滚动目标 {@code scrollX / scrollY}；</li>
- *   <li>高亮脉冲透明度曲线（自动巡览当前卡片的亮金框 / 等待悬停确认的高亮环）；</li>
- *   <li>顶部右侧只读「自动巡览 x/N」徽标的布局。</li>
+ *   <li>高亮脉冲透明度曲线（等待悬停确认的高亮环 / 页签未读角标的脉动）；</li>
+ *   <li>第一页（ABOVE 槽位）页签右上角未读标记的几何与配色（不引用包私有的 {@code AdvancementTabType}）。</li>
  * </ul>
  *
  * <p>原版 {@code AdvancementsScreen}：窗口 252×140，内容视口在窗口内 (9, 18)，尺寸 234×113；
@@ -39,22 +39,54 @@ public final class GuideAdvancementFocusMath {
 
     /** 金色基线（R<<16 | G<<8 | B），与指南 HUD 金色一致（0xE2B44A）。 */
     public static final int GOLD_RGB = 0xE2B44A;
-    /** 高亮金（0xF6D77A）：自动巡览角标 / 等待悬停确认的高亮环。 */
+    /** 高亮金（0xF6D77A）：等待悬停确认的高亮环。 */
     public static final int GOLD_HIGH_RGB = 0xF6D77A;
-    /** 等待悬停确认的角标亮色（0xFFE9A8）：比巡览中的金色更亮、更醒目。 */
+    /** 等待悬停确认的角标亮色（0xFFE9A8）：比金色更亮、更醒目。 */
     public static final int AWAITING_MARKER_RGB = 0xFFE9A8;
 
-    /** 顶部右侧「自动巡览 x/N」只读徽标：高度 / 左右内边距 / 距窗口右、顶边缘间距（像素）。 */
-    public static final int TOUR_BADGE_HEIGHT = 13;
-    public static final int TOUR_BADGE_PADDING_X = 5;
-    public static final int TOUR_BADGE_EDGE_RIGHT = 5;
-    public static final int TOUR_BADGE_EDGE_TOP = 3;
+    /**
+     * 顶部页签（原版 {@code AdvancementTabType.ABOVE}，槽位 0..7）外框几何（相对成就窗口左上角）：
+     * 尺寸 28×32，槽位步进 32px（28 + 4 间距），顶边在窗口上方 28px（{@code -32 + 4}）。
+     * 第一页（page 0）的 5 个指南页签恒占槽位 0..4。
+     */
+    public static final int TAB_ABOVE_WIDTH = 28;
+    public static final int TAB_ABOVE_HEIGHT = 32;
+    public static final int TAB_ABOVE_STRIDE = 32;
+    public static final int TAB_ABOVE_TOP = -28;
+    /** ABOVE 槽位数量（原版最多 8 个；超出的页签落在 BELOW / LEFT / RIGHT 槽位）。 */
+    public static final int TAB_ABOVE_MAX_SLOTS = 8;
+
+    /** 页签中间 16×16 物品图标相对页签外框的偏移（ABOVE：+6, +9）。 */
+    public static final int TAB_ABOVE_ICON_X = 6;
+    public static final int TAB_ABOVE_ICON_Y = 9;
+    public static final int TAB_ICON_SIZE = 16;
+
+    /** 页签未读角标：外接框边长 / 距页签右缘与顶缘的内收间距（像素）。 */
+    public static final int TAB_UNREAD_MARKER_SIZE = 7;
+    public static final int TAB_UNREAD_MARKER_EDGE_RIGHT = 2;
+    public static final int TAB_UNREAD_MARKER_EDGE_TOP = 2;
+
+    /** 页签未读标记配色（与 GuideUnreadHud 的 +N 琥珀金徽标统一）：琥珀底 / 亮金高光 / 深色 1px 描边。 */
+    public static final int TAB_UNREAD_MARKER_FILL_RGB = 0xE8A828;
+    public static final int TAB_UNREAD_MARKER_HIGHLIGHT_RGB = 0xF6D77A;
+    public static final int TAB_UNREAD_MARKER_BORDER_RGB = 0x1B1208;
 
     private GuideAdvancementFocusMath() {
     }
 
     /** 滚动目标（{@code scrollX}, {@code scrollY}，单位：像素）。 */
     public record Scroll(double x, double y) {
+    }
+
+    /** 页签右上角未读标记的外接框（屏幕像素坐标，{@code size × size}）。 */
+    public record TabUnreadMarker(int x, int y, int size) {
+        public int right() {
+            return x + size;
+        }
+
+        public int bottom() {
+            return y + size;
+        }
     }
 
     /**
@@ -134,12 +166,7 @@ public final class GuideAdvancementFocusMath {
         return Math.max(0, Math.min(255, value));
     }
 
-    /** 自动巡览当前卡片的脉冲金框透明度（150..255，周期 1.2 秒）。 */
-    public static int currentHighlightAlpha(long nowMs) {
-        return pulseAlpha(nowMs, 150, 255);
-    }
-
-    /** 等待悬停确认的高亮环/角标脉冲透明度（170..255，始终明亮醒目）。 */
+    /** 等待悬停确认的高亮环 / 页签未读角标的脉冲透明度（170..255，始终明亮醒目）。 */
     public static int awaitingHighlightAlpha(long nowMs) {
         return pulseAlpha(nowMs, 170, 255);
     }
@@ -150,21 +177,26 @@ public final class GuideAdvancementFocusMath {
         return (a << 24) | (rgb & 0xFFFFFF);
     }
 
-    /** 顶部右侧只读巡览徽标在屏幕像素坐标下的布局。 */
-    public record BadgeLayout(int x, int y, int width, int height) {
-    }
-
     /**
-     * 「自动巡览 x/N」徽标：右对齐贴在成就窗口头部右侧（与旧步进条同区域，只读不拦截点击）。
+     * ABOVE 槽位页签（{@code index ∈ [0, 7]}，第一页指南页签恒在 0..4）右上角的未读标记外接框。
      *
-     * @param guiLeft   窗口左边缘屏幕像素（{@code (width - 252) / 2}）
-     * @param guiTop    窗口上边缘屏幕像素（{@code (height - 140) / 2}）
-     * @param textWidth 徽标文本宽度（{@code font.width(label)}）
+     * <p>页签外框位于 {@code (guiLeft + 32 * index, guiTop - 28)} 尺寸 {@code 28 × 32}；标记贴页签右上角
+     * 内收 {@link #TAB_UNREAD_MARKER_EDGE_RIGHT} / {@link #TAB_UNREAD_MARKER_EDGE_TOP} 像素，底边恰好停在
+     * 中间 16×16 物品图标（{@code +6, +9}）顶边之上：不会遮挡图标，也不会越出页签外框。</p>
+     *
+     * @param guiLeft 窗口左边缘屏幕像素
+     * @param guiTop  窗口上边缘屏幕像素
+     * @param index   ABOVE 槽位下标（0..{@link #TAB_ABOVE_MAX_SLOTS} - 1）
+     * @throws IllegalArgumentException {@code index} 不在 ABOVE 槽位范围内
      */
-    public static BadgeLayout tourBadgeLayout(int guiLeft, int guiTop, int textWidth) {
-        int width = TOUR_BADGE_PADDING_X * 2 + Math.max(0, textWidth);
-        int x = guiLeft + WINDOW_WIDTH - TOUR_BADGE_EDGE_RIGHT - width;
-        int y = guiTop + TOUR_BADGE_EDGE_TOP;
-        return new BadgeLayout(x, y, width, TOUR_BADGE_HEIGHT);
+    public static TabUnreadMarker tabUnreadMarker(int guiLeft, int guiTop, int index) {
+        if (index < 0 || index >= TAB_ABOVE_MAX_SLOTS) {
+            throw new IllegalArgumentException("ABOVE tab slot out of range: " + index);
+        }
+        int tabX = guiLeft + TAB_ABOVE_STRIDE * index;
+        int tabY = guiTop + TAB_ABOVE_TOP;
+        int x = tabX + TAB_ABOVE_WIDTH - TAB_UNREAD_MARKER_EDGE_RIGHT - TAB_UNREAD_MARKER_SIZE;
+        int y = tabY + TAB_UNREAD_MARKER_EDGE_TOP;
+        return new TabUnreadMarker(x, y, TAB_UNREAD_MARKER_SIZE);
     }
 }

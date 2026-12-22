@@ -1,6 +1,8 @@
 package dimblend.experience.compat.jade;
 
 import dimblend.experience.DimBlend;
+import dimblend.experience.compat.cookery.SteamerCampfireBlockEntity;
+import dimblend.experience.compat.cookery.SteamerCampfireRules;
 import dimblend.experience.compat.cookery.StoveFuelTracker;
 import dimblend.experience.compat.cookery.StoveSmolderProperty;
 import net.minecraft.ChatFormatting;
@@ -22,6 +24,7 @@ public final class StoveFuelJadeProvider implements IServerDataProvider<BlockAcc
 
     public static final ResourceLocation UID = ResourceLocation.fromNamespaceAndPath(DimBlend.MODID, "stove_fuel");
     public static final String TAG_REMAINING_TICKS = "DimBlendStoveFuelTicks";
+    public static final String TAG_WATER_MB = "DimBlendSteamerWaterMb";
     public static final String KEY_FUEL_REMAINING = "jade.dimblend_experience.stove.fuel_remaining";
     public static final String KEY_SMOLDERING = "jade.dimblend_experience.stove.smoldering";
 
@@ -30,7 +33,8 @@ public final class StoveFuelJadeProvider implements IServerDataProvider<BlockAcc
 
     @Override
     public boolean shouldRequestData(BlockAccessor accessor) {
-        return StoveSmolderProperty.isStoveId(BuiltInRegistries.BLOCK.getKey(accessor.getBlock()));
+        ResourceLocation id = BuiltInRegistries.BLOCK.getKey(accessor.getBlock());
+        return StoveSmolderProperty.isStoveId(id) || StoveSmolderProperty.isSteamerCampfireId(id);
     }
 
     @Override
@@ -43,6 +47,12 @@ public final class StoveFuelJadeProvider implements IServerDataProvider<BlockAcc
             StoveFuelTracker.trackIfLit(level, accessor.getPosition());
         }
         data.putInt(TAG_REMAINING_TICKS, remaining);
+        if (isSteamerCampfire(accessor)) {
+            int waterMb = level.getBlockEntity(accessor.getPosition()) instanceof SteamerCampfireBlockEntity be
+                    ? be.getWaterMb()
+                    : 0;
+            data.putInt(TAG_WATER_MB, waterMb);
+        }
     }
 
     @Override
@@ -57,11 +67,23 @@ public final class StoveFuelJadeProvider implements IServerDataProvider<BlockAcc
                 tooltip.add(Component.translatable(KEY_FUEL_REMAINING, StoveJadeFormat.formatRemainingTime(remaining))
                         .withStyle(ChatFormatting.GOLD));
             }
-            return;
-        }
-        if (StoveSmolderProperty.isSmoldering(state)) {
+        } else if (StoveSmolderProperty.isSmoldering(state)) {
             tooltip.add(Component.translatable(KEY_SMOLDERING).withStyle(ChatFormatting.YELLOW));
         }
+        if (isSteamerCampfire(accessor)) {
+            int waterMb = accessor.getServerData().getInt(TAG_WATER_MB);
+            if (SteamerCampfireRules.isWaterLineEmpty(waterMb)) {
+                tooltip.add(Component.translatable(SteamerCampfireRules.KEY_WATER_EMPTY).withStyle(ChatFormatting.AQUA));
+            } else {
+                tooltip.add(Component.translatable(SteamerCampfireRules.KEY_WATER, waterMb,
+                                SteamerCampfireRules.WATER_CAPACITY_MB)
+                        .withStyle(ChatFormatting.AQUA));
+            }
+        }
+    }
+
+    private static boolean isSteamerCampfire(BlockAccessor accessor) {
+        return StoveSmolderProperty.isSteamerCampfireId(BuiltInRegistries.BLOCK.getKey(accessor.getBlock()));
     }
 
     @Override

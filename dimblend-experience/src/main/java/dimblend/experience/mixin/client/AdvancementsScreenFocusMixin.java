@@ -31,36 +31,43 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * 成就界面「未读卡片导览」：自动跳转到最新未读卡片所在页签并居中、每 2.5 秒自动巡览下一张。
+ * 成就界面「未读指南卡」聚焦与页签未读标记：每次打开（包括未悬停确认直接关闭后重开）都跳转到当前最新
+ * 未看卡片所在页签并居中，没有定时自动轮播；第一页所有仍有未读指南卡的页签在右上角显示脉动琥珀金标记。
  *
  * <p>会话状态来自 {@link GuideAdvancementFocusState}：{@code GuideUnreadClient} 在
  * {@code ScreenEvent.Opening} 只登记 {@link GuideUnreadOpenGate#openRequested(Object)}
  * （绑定本次 {@code newScreen} 实例），等本 mixin 的 {@code init()V} RETURN 确认该实例真的被显示出来
- * （{@link GuideUnreadOpenGate#confirmInit(Object)}）后才快照未读、开启导览会话并清空未读——打开被
- * 其它模组取消/替换时未读不会白丢，已打开界面的 resize re-init 也不会误消费陈旧登记。本 mixin 只负责界面侧动作：</p>
+ * （{@link GuideUnreadOpenGate#confirmInit(Object)}）后才快照未读、开启会话并收起 HUD——打开被
+ * 其它模组取消/替换时不会误消费登记，已打开界面的 resize re-init 也不会误消费陈旧登记。打开界面不再清空
+ * 服务端未读：未读卡只在玩家真正悬停确认某张卡时按单卡 ack 移除，重连后由服务端权威同步重新水合
+ * （{@link GuideAdvancementFocusState#syncFromServer}），界面开着时新解锁的卡由
+ * {@link GuideAdvancementFocusState#mergeUnlocked} 立即并入高亮与页签标记。本 mixin 只负责界面侧动作：</p>
  * <ol>
- *   <li><b>首帧前定位 + 迟到重试</b>：{@code init()V} RETURN 武装
+ *   <li><b>首帧前定位 + 迟到重试（每次打开都跳最新未看）</b>：{@code init()V} RETURN 武装
  *       {@link GuideAdvancementFocusTracker}；每次 {@code render} HEAD 与 {@code onAddAdvancementTask}
  *       RETURN 都尝试一次定位（{@code AdvancementsScreenDefaultTabMixin} 的默认选页、分页 mixin 的
- *       maxPages 在首帧前已落定）：把 {@code selectedTab} 切到当前卡片所在指南页签、同步
- *       {@code tabPage}，并调用页签的 {@link GuideFocusableTab#dimblend$centerOn} 把卡片居中（同时置
- *       {@code centered = true}，原版首次 {@code drawContents} 不再覆盖滚动量）。页签 / widget 还没到
- *       客户端时保持 pending 持续重试；直到定位成功、用户手动点页签/拖动/滚轮、界面关闭或会话结束才停止。
- *       窗口改尺寸触发 re-init 会重新武装并重新居中。</li>
- *   <li><b>自动定时巡览</b>：{@code render} HEAD 用 {@link Util#getMillis()} 调
- *       {@link GuideAdvancementFocusState#tickTour(long)}；返回新卡片 id 时立即切页签 + 居中 + 定位
- *       （下一张 widget 尚未到达则重新武装待定位重试）。{@code N >= 2} 自动推进中，窗口头部右侧画只读的
- *       「自动巡览 x/N」徽标（不拦截任何点击/按键）；播完最后一张徽标消失。不再有手动上一张/下一张步进条，
- *       也不拦截左右方向键。</li>
- *   <li><b>用户交互立即停</b>：任意鼠标按键（左键 0 / 右键 1 / 中键 2）点界面（{@code mouseClicked}）、
- *       拖动（{@code mouseDragged}）、滚轮（{@code mouseScrolled}）以及指南页签的 {@code scroll} 都会立刻
- *       {@link GuideAdvancementFocusState#stopTour()} 并取消待定位；待确认高亮保留，改由悬停确认。</li>
+ *       maxPages 在首帧前已落定）：把 {@code selectedTab} 切到 {@link GuideAdvancementFocusState#current()}
+ *       （{@code unseenHighlights} 中排在最前面的最新未看卡）所在指南页签、同步 {@code tabPage}，并调用页签的
+ *       {@link GuideFocusableTab#dimblend$centerOn} 把卡片居中（同时置 {@code centered = true}，原版首次
+ *       {@code drawContents} 不再覆盖滚动量）。页签 / widget 还没到客户端时保持 pending 持续重试；直到定位
+ *       成功、用户手动点页签、界面关闭或会话结束才停止。窗口改尺寸触发 re-init 会重新武装并重新居中。</li>
+ *   <li><b>页签未读标记</b>：{@code renderWindow(GuiGraphics;II)V} TAIL 遍历当前页（{@code getPage() == tabPage}）
+ *       的页签，只处理指南页签（{@code GuideAdvancements.tabOf(tab.getRootNode().holder().id())} 非空）且
+ *       {@link GuideAdvancementFocusState#isTabUnread(String)} 为真者，在 ABOVE 槽位页签右上角叠加一个醒目的
+ *       脉动琥珀金圆点（1px 深色描边 + 亮金高光，坐标由
+ *       {@link GuideAdvancementFocusMath#tabUnreadMarker(int, int, int)} 计算，不遮挡 16×16 物品图标）；
+ *       z 抬升 200 保证画在 {@code renderFakeItem}（z≈150）的图标之上。某页签最后一张未读卡被悬停确认后
+ *       {@code isTabUnread} 自动变 false，该页签标记随之消失，其它仍有未读卡的页签继续保留。</li>
+ *   <li><b>用户点页签放弃待定位</b>：待定位期间玩家手动点到页签（{@code mouseClicked} HEAD，
+ *       {@link #dimblend$tabAt} 与原版一致带 {@code getPage() == tabPage} 过滤）即取消待定位，避免稍后
+ *       widget 到达时把用户从自己选的页签拽走。</li>
  *   <li><b>静止指针悬停守卫</b>：{@code render} HEAD 调 {@link GuideAdvancementFocusState#beginRenderFrame()}
  *       开始一帧悬停记录、TAIL 调 {@link GuideAdvancementFocusState#endRenderFrame()} 结算；{@code focusCard}
- *       成功（单卡打开自动居中 / 巡览切卡 / 迟到 widget 重试）时标记程序主动定位帧，配合 widget 的
- *       {@code onHover} 防止居中到静止鼠标下方的卡片被误当真实悬停清除高亮。</li>
- *   <li><b>会话结束</b>：{@code removed()} TAIL 取消待定位、停止自动巡览并调
- *       {@link GuideAdvancementFocusState#endSession()}；未悬停确认的高亮跨界面保留，只有登出才清空。</li>
+ *       成功（打开自动居中最新卡 / 迟到 widget 重试）时标记程序主动定位帧，配合 widget 的 {@code onHover}
+ *       防止居中到视口中心的静止鼠标在首帧误清该卡高亮（必须移出再移入才清除）。</li>
+ *   <li><b>会话结束</b>：{@code removed()} TAIL 取消待定位并调
+ *       {@link GuideAdvancementFocusState#endSession()}；未悬停确认的高亮与页签标记跨界面保留，只有登出
+ *       或服务端权威同步（如成就被撤销）才移除。</li>
  * </ol>
  *
  * <p>无未读会话时所有注入都在开头短路，原版行为与 {@code AdvancementsScreenDefaultTabMixin}
@@ -68,10 +75,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(AdvancementsScreen.class)
 public abstract class AdvancementsScreenFocusMixin extends Screen {
-
-    private static final int COLOR_BADGE_BG = 0xE020160C;
-    private static final int COLOR_BADGE_BORDER = 0xFF7A5F2A;
-    private static final int COLOR_BADGE_TEXT = 0xFFF6D77A;
 
     @Shadow
     @Final
@@ -98,7 +101,7 @@ public abstract class AdvancementsScreenFocusMixin extends Screen {
     @Inject(method = "init()V", at = @At("RETURN"), require = 1, allow = 1)
     private void dimblend$armFocus(CallbackInfo ci) {
         // init() 真的跑起来了 = ScreenEvent.Opening 没被取消、newScreen 也没被换成别的界面。
-        // 只有本次打开的第一次 init 才结算未读快照 + 清空（窗口改尺寸再次 init 不重复清空/重启会话）。
+        // 只有本次打开的第一次 init 才结算未读快照 + 开启会话 + 收起 HUD（窗口改尺寸再次 init 不重复结算/重启会话）。
         if (GuideUnreadOpenGate.confirmInit(this)) {
             GuideUnreadClient.onAdvancementsScreenInit();
         }
@@ -112,21 +115,11 @@ public abstract class AdvancementsScreenFocusMixin extends Screen {
             require = 1,
             allow = 1
     )
-    private void dimblend$tickTourBeforeFrame(GuiGraphics graphics, int mouseX, int mouseY,
-                                              float partialTick, CallbackInfo ci) {
+    private void dimblend$beginFocusFrame(GuiGraphics graphics, int mouseX, int mouseY,
+                                          float partialTick, CallbackInfo ci) {
         // 开始一帧：清空本帧悬停记录；帧间树更新触发的定位标记保留到本帧 TAIL 结算。
         GuideAdvancementFocusState.beginRenderFrame();
-        ResourceLocation advanced = GuideAdvancementFocusState.tickTour(Util.getMillis());
-        if (advanced != null) {
-            // 自动巡览推进到下一张（2.5 秒一张）：立刻切页签、同步 tabPage 并居中。
-            if (this.dimblend$focusCard(advanced)) {
-                this.dimblend$focusTracker.cancel();
-            } else {
-                // 下一张卡片的页签/widget 还没到客户端：重新武装待定位，render HEAD / onAddAdvancementTask TAIL
-                // 会在 widget 到达后自动重试（选中页签 + 居中）。
-                this.dimblend$focusTracker.arm();
-            }
-        }
+        // 只定位 current()（当前最新未看卡）：首帧 / 迟到 widget 到达 / 重开界面时定向选中并居中一次，不再定时轮播。
         this.dimblend$retryPendingFocus();
     }
 
@@ -167,48 +160,77 @@ public abstract class AdvancementsScreenFocusMixin extends Screen {
         this.dimblend$focusTracker.tryStep(focused);
     }
 
+    /**
+     * 第一页（page 0）所有仍有未读指南卡的页签：在页签右上角叠加醒目的脉动琥珀金未读标记。
+     * 挂到 {@code renderWindow} TAIL：此时窗口贴图、当前页页签与 {@code renderFakeItem} 物品图标都已画完。
+     */
     @Inject(
-            method = "render(Lnet/minecraft/client/gui/GuiGraphics;IIF)V",
+            method = "renderWindow(Lnet/minecraft/client/gui/GuiGraphics;II)V",
             at = @At("TAIL"),
             require = 1,
             allow = 1
     )
-    private void dimblend$renderTourBadge(GuiGraphics graphics, int mouseX, int mouseY,
-                                          float partialTick, CallbackInfo ci) {
-        if (!GuideAdvancementFocusState.showTourBadge()) {
-            return;
+    private void dimblend$renderTabUnreadMarkers(GuiGraphics graphics, int offsetX, int offsetY, CallbackInfo ci) {
+        long now = Util.getMillis();
+        for (AdvancementTab tab : this.tabs.values()) {
+            if (tab.getPage() != tabPage) {
+                continue;
+            }
+            String tabKey = GuideAdvancements.tabOf(tab.getRootNode().holder().id());
+            if (tabKey == null || !GuideAdvancementFocusState.isTabUnread(tabKey)) {
+                continue;
+            }
+            int index = tab.getIndex();
+            if (index < 0 || index >= GuideAdvancementFocusMath.TAB_ABOVE_MAX_SLOTS) {
+                // 指南页签恒在 ABOVE 槽位 0..4；其它槽位类型不由本几何处理。
+                continue;
+            }
+            GuideAdvancementFocusMath.TabUnreadMarker marker =
+                    GuideAdvancementFocusMath.tabUnreadMarker(offsetX, offsetY, index);
+            this.dimblend$drawTabUnreadMarker(graphics, marker, now);
         }
-        int guiLeft = (this.width - GuideAdvancementFocusMath.WINDOW_WIDTH) / 2;
-        int guiTop = (this.height - GuideAdvancementFocusMath.WINDOW_HEIGHT) / 2;
-        Component label = Component.translatable("hud.dimblend_experience.advancement_tour.auto",
-                GuideAdvancementFocusState.position(), GuideAdvancementFocusState.count());
-        GuideAdvancementFocusMath.BadgeLayout layout =
-                GuideAdvancementFocusMath.tourBadgeLayout(guiLeft, guiTop, this.font.width(label));
-        // 抬到窗口/悬浮框之上（与原版 tooltip 的 400 同一套 z 偏置手法，取其下 200 足够越过窗口贴图）。
+    }
+
+    /**
+     * 画页签右上角的未读圆点：7×7 圆形像素点（逐行收边成圆），1px 深色描边，内部琥珀金随 1.2 秒脉冲呼吸，
+     * 左上 2×2 亮金高光。z 抬升 200，确保画在 {@code renderFakeItem} 物品图标（z≈150）之上。
+     */
+    @Unique
+    private void dimblend$drawTabUnreadMarker(GuiGraphics graphics,
+                                              GuideAdvancementFocusMath.TabUnreadMarker marker, long now) {
+        int alpha = GuideAdvancementFocusMath.awaitingHighlightAlpha(now);
+        int border = GuideAdvancementFocusMath.withAlpha(GuideAdvancementFocusMath.TAB_UNREAD_MARKER_BORDER_RGB, 255);
+        int fill = GuideAdvancementFocusMath.withAlpha(GuideAdvancementFocusMath.TAB_UNREAD_MARKER_FILL_RGB, alpha);
+        int highlight = GuideAdvancementFocusMath.withAlpha(
+                GuideAdvancementFocusMath.TAB_UNREAD_MARKER_HIGHLIGHT_RGB, alpha);
+        int size = marker.size();
         graphics.pose().pushPose();
         graphics.pose().translate(0.0F, 0.0F, 200.0F);
         try {
-            int left = layout.x();
-            int top = layout.y();
-            int right = layout.x() + layout.width();
-            int bottom = layout.y() + layout.height();
-            // 暖黑底 + 1px 暗金边框（只读徽标，不响应鼠标）。
-            graphics.fill(left, top, right, bottom, COLOR_BADGE_BG);
-            graphics.fill(left, top, right, top + 1, COLOR_BADGE_BORDER);
-            graphics.fill(left, bottom - 1, right, bottom, COLOR_BADGE_BORDER);
-            graphics.fill(left, top, left + 1, bottom, COLOR_BADGE_BORDER);
-            graphics.fill(right - 1, top, right, bottom, COLOR_BADGE_BORDER);
-            graphics.drawString(this.font, label, left + GuideAdvancementFocusMath.TOUR_BADGE_PADDING_X,
-                    top + (layout.height() - 8) / 2, COLOR_BADGE_TEXT, false);
+            // 1px 深色描边的圆形外轮廓：按行内缩收边（7×7 → 行宽 3/5/7/7/7/5/3）。
+            for (int row = 0; row < size; row++) {
+                int edge = Math.min(row, size - 1 - row);
+                int inset = Math.max(0, 2 - edge);
+                graphics.fill(marker.x() + inset, marker.y() + row,
+                        marker.x() + size - inset, marker.y() + row + 1, border);
+            }
+            // 内部琥珀金填充（再内缩 1px，露出 1px 描边）。
+            for (int row = 1; row < size - 1; row++) {
+                int edge = Math.min(row, size - 1 - row);
+                int inset = Math.max(0, 2 - edge) + 1;
+                graphics.fill(marker.x() + inset, marker.y() + row,
+                        marker.x() + size - inset, marker.y() + row + 1, fill);
+            }
+            // 左上 2×2 亮金高光。
+            graphics.fill(marker.x() + 2, marker.y() + 2, marker.x() + 4, marker.y() + 4, highlight);
         } finally {
             graphics.pose().popPose();
         }
     }
 
     /**
-     * 玩家在成就界面按下任意鼠标按键（左键 0 / 右键 1 / 中键 2）：自动巡览立即停止并放弃待定位
-     * （停掉巡览不清除待确认高亮；停巡览按程序主动定位处理，避免静止指针同帧误清）。
-     * 非巡览期间手动点页签也放弃待定位，避免稍后树更新/widget 到达时把用户从自己选的页签拽走。
+     * 待定位期间玩家手动点到某个当前页签：放弃待定位重试，避免稍后树更新/widget 到达时把用户从自己选的
+     * 页签拽走。停掉待定位不清除任何待确认高亮（改由悬停确认）。
      */
     @Inject(
             method = "mouseClicked(DDI)Z",
@@ -216,58 +238,24 @@ public abstract class AdvancementsScreenFocusMixin extends Screen {
             require = 1,
             allow = 1
     )
-    private void dimblend$stopTourOnClick(double mouseX, double mouseY, int button,
-                                         CallbackInfoReturnable<Boolean> cir) {
-        if (GuideAdvancementFocusState.stopTourOnMouseClick(button)) {
-            this.dimblend$focusTracker.cancel();
-            return;
-        }
-        // 用户手动点了某个页签：放弃待定位重试，避免稍后树更新/widget 到达时把用户从自己选的页签拽走。
+    private void dimblend$cancelPendingFocusOnTabClick(double mouseX, double mouseY, int button,
+                                                       CallbackInfoReturnable<Boolean> cir) {
         if (this.dimblend$focusTracker.isPending() && this.dimblend$tabAt(mouseX, mouseY) != null) {
             this.dimblend$focusTracker.cancel();
         }
     }
 
-    /** 玩家按住鼠标拖动内容视口：自动巡览立即停止并放弃待定位。 */
-    @Inject(
-            method = "mouseDragged(DDIDD)Z",
-            at = @At("HEAD"),
-            require = 1,
-            allow = 1
-    )
-    private void dimblend$stopTourOnDrag(double mouseX, double mouseY, int button,
-                                         double dragX, double dragY, CallbackInfoReturnable<Boolean> cir) {
-        this.dimblend$userInterruptedTour();
-    }
-
-    /** 玩家滚动滚轮：自动巡览立即停止并放弃待定位。 */
-    @Inject(
-            method = "mouseScrolled(DDDD)Z",
-            at = @At("HEAD"),
-            require = 1,
-            allow = 1
-    )
-    private void dimblend$stopTourOnScroll(double mouseX, double mouseY, double scrollX, double scrollY,
-                                           CallbackInfoReturnable<Boolean> cir) {
-        this.dimblend$userInterruptedTour();
-    }
-
-    @Unique
-    private void dimblend$userInterruptedTour() {
-        if (GuideAdvancementFocusState.isTourActive()) {
-            GuideAdvancementFocusState.stopTour();
-            this.dimblend$focusTracker.cancel();
-        }
-    }
-
-    /** 与 {@code AdvancementsScreen.mouseClicked} 相同的页签命中判断（窗口左上角 (width-252)/2, (height-140)/2）。 */
+    /**
+     * 与 {@code AdvancementsScreen.mouseClicked} 相同的页签命中判断（窗口左上角 (width-252)/2, (height-140)/2）：
+     * 只匹配当前页（{@code getPage() == tabPage}）的页签，与原版一致。
+     */
     @Nullable
     @Unique
     private AdvancementTab dimblend$tabAt(double mouseX, double mouseY) {
         int guiLeft = (this.width - GuideAdvancementFocusMath.WINDOW_WIDTH) / 2;
         int guiTop = (this.height - GuideAdvancementFocusMath.WINDOW_HEIGHT) / 2;
         for (AdvancementTab tab : this.tabs.values()) {
-            if (tab.isMouseOver(guiLeft, guiTop, mouseX, mouseY)) {
+            if (tab.getPage() == tabPage && tab.isMouseOver(guiLeft, guiTop, mouseX, mouseY)) {
                 return tab;
             }
         }
@@ -276,9 +264,8 @@ public abstract class AdvancementsScreenFocusMixin extends Screen {
 
     @Inject(method = "removed()V", at = @At("TAIL"), require = 1, allow = 1)
     private void dimblend$endFocusSession(CallbackInfo ci) {
-        // 关闭界面：取消待定位 + 停止自动巡览 + 结束会话；unseenHighlights 保留（未悬停确认的卡片重开仍高亮）。
+        // 关闭界面：取消待定位 + 结束会话；unseenHighlights 保留（未悬停确认的卡片高亮与页签标记重开仍在）。
         this.dimblend$focusTracker.cancel();
-        GuideAdvancementFocusState.stopTour();
         GuideAdvancementFocusState.endSession();
     }
 
@@ -329,7 +316,7 @@ public abstract class AdvancementsScreenFocusMixin extends Screen {
         if (tab instanceof GuideFocusableTab focusable) {
             focusable.dimblend$centerOn(widget.getX(), widget.getY());
         }
-        // 程序主动定位聚焦（单卡打开自动居中 / 巡览切卡 / 迟到 widget 重试成功）：本帧落在该卡上的悬停
+        // 程序主动定位聚焦（打开自动居中最新解锁卡 / 迟到 widget 重试成功）：本帧落在该卡上的悬停
         // 视为静止指针误触，加入 suppressedUntilLeave 等指针离开后再次移入才确认。
         GuideAdvancementFocusState.markProgrammaticFocus();
         return true;

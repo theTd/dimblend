@@ -63,6 +63,7 @@ public final class ExperienceItems {
         if (event.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS) {
             event.accept(dimblend.experience.compat.cookery.HotKettleBlocks.HOT_KETTLE_ITEM);
             event.accept(dimblend.experience.compat.cookery.HotKettleBlocks.MUDDY_HOT_KETTLE_ITEM);
+            event.accept(dimblend.experience.compat.cookery.SteamerCampfireBlocks.STEAMER_CAMPFIRE_ITEM);
         }
     }
 
