@@ -387,6 +387,15 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                 || mixinClassName.endsWith(".compat.cdg.HugeDieselEngineMixin")) {
             return isLoaded("createdieselgenerators") && classPresent(targetClassName);
         }
+        // 1224 柴油机双端失步：停机整网同步（目标是 Create 本体）+ 客户端不扣油 + 运转音跟随转速
+        if (mixinClassName.endsWith(".compat.create.KineticShutdownSyncMixin")) {
+            return isLoaded("create")
+                    && classPresent("com.simibubi.create.content.kinetics.base.KineticBlockEntity");
+        }
+        if (mixinClassName.endsWith(".compat.cdg.CdgClientFuelDrainGuardMixin")
+                || mixinClassName.endsWith(".compat.cdg.CdgEngineRpmAudioMixin")) {
+            return isLoaded("createdieselgenerators") && isLoaded("create") && classPresent(targetClassName);
+        }
         if (mixinClassName.endsWith(".compat.cca.ElectricMotorMixin")) {
             return isLoaded("createaddition") && classPresent(targetClassName);
         }
