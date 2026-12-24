@@ -936,5 +936,16 @@
   "tip.dimblend_experience.steamer_campfire.too_dirty": "Water is too dirty; raw water or better is required",
   "jade.dimblend_experience.steamer_campfire.water": "Water: %s / %s mB",
   "jade.dimblend_experience.steamer_campfire.water_empty": "Water: 0 / 1500 mB (No water)",
-  "tooltip.dimblend_experience.steamer.campfire_water": "Place on a campfire and add water to steam"
+  "tooltip.dimblend_experience.steamer.campfire_water": "Campfire + stockpot + water: light it, add fuel, and steam",
+  "dimblend_experience.jei.cdg_diesel_engine_fuel": "Diesel Engine",
+  "dimblend_experience.jei.cdg_modular_diesel_engine_fuel": "Modular Diesel Engine",
+  "dimblend_experience.jei.cdg_huge_diesel_engine_fuel": "Huge Diesel Engine",
+  "dimblend_experience.jei.cdg_diesel_engine.max_stress": "Max Stress: %s",
+  "dimblend_experience.jei.cdg_diesel_engine.max_speed": "Max Speed: %s",
+  "dimblend_experience.jei.cdg_diesel_engine.burn_rate": "Burn Rate: %s",
+  "dimblend_experience.jei.cdg_diesel_engine.rated": "Rated output of one engine at full load",
+  "dimblend_experience.jei.cdg_diesel_engine.rated_stackable": "Rated output of one engine at full load (stacking multiplies stress and fuel use)",
+  "dimblend_experience.jei.cdg_diesel_engine.turbocharger": "Accepts a turbocharger",
+  "dimblend_experience.jei.cdg_diesel_engine.turbocharger_multiplier": "Accepts a turbocharger (stress and speed ×%s)",
+  "dimblend_experience.jei.cdg_diesel_engine.no_turbocharger": "Does not accept a turbocharger"
 }

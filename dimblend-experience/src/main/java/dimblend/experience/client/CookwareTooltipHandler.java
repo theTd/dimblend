@@ -15,7 +15,7 @@ import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
  * Client item tooltip additions for Kaleidoscope Cookery cookware.
  *
  * <p>Adds a grey description line to {@code kaleidoscope_cookery:steamer}:
- * "放置于篝火上 加水蒸制" (with a translation fallback so the text is visible even before
+ * "篝火+汤锅+水 点火加燃料开蒸" (with a translation fallback so the text is visible even before
  * lang entries are merged). Matched by item registry id, so no cookery class is referenced
  * and the listener is harmless when the mod is absent. The class carries a real
  * {@code @SubscribeEvent} handler, satisfying the zero-listener {@code @EventBusSubscriber}
@@ -28,7 +28,7 @@ public final class CookwareTooltipHandler {
             ResourceLocation.fromNamespaceAndPath("kaleidoscope_cookery", "steamer");
     public static final String STEAMER_DESCRIPTION_KEY =
             "tooltip.dimblend_experience.steamer.campfire_water";
-    public static final String STEAMER_DESCRIPTION_FALLBACK = "放置于篝火上 加水蒸制";
+    public static final String STEAMER_DESCRIPTION_FALLBACK = "篝火+汤锅+水 点火加燃料开蒸";
 
     private CookwareTooltipHandler() {
     }

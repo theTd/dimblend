@@ -283,7 +283,8 @@ public final class WarpGateReturnHandler {
         });
     }
 
-    private static void returnToSpawn(ServerPlayer player) {
+    /** The whole effect of a warp gate. Also used by {@link TrainRelogRecovery}. */
+    static void returnToSpawn(ServerPlayer player) {
         DimensionTransition personal = CoopPlayerSpawning.hasPersonalSpawn(player) ? personalSpawn(player) : null;
         player.stopRiding();
         // Sable's ServerPlayer#tick HEAD replays the tracked sub-level's pose delta onto whatever

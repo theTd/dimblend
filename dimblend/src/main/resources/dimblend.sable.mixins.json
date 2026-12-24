@@ -15,7 +15,13 @@
     "sable.RigidBodyAttackPushMixin",
     "sable.AbstractArrowAttackPushMixin",
     "sable.ExplosionAttackPushMixin",
-    "sable.TaczExplodeUtilAttackPushMixin"
+    "sable.TaczExplodeUtilAttackPushMixin",
+    "sable.EntityLoginPointMixin",
+    "sable.PlayerListLoginPointMixin",
+    "sable.ServerPlayerMidJumpLoginPointMixin",
+    "sable.PlayerFreezeTimerMixin",
+    "sable.FrozenPlayerFloatingMixin",
+    "sable.SubLevelHoldingChunkMapPointerMixin"
   ],
   "injectors": {
     "defaultRequire": 1

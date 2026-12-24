@@ -12,11 +12,24 @@ package dimblend.experience.compat.sable;
  * （Player#getDigSpeed 的 1/30 与 1/100 分支），熔毁速率同式乘倍率。硬度决定时间，
  * 无阈值——黑曜石级硬度（50）在默认 4 倍下需约 62.5 秒持续浇淋，等效抗岩浆；硬度
  * -1（基岩、structure_void）不可熔。</p>
+ *
+ * <p>3 秒硬下限（2026-12-24，需求 7）：任何方块单次熔毁都不得快于
+ * {@value #MIN_MELT_TICKS} tick（3 秒）——每 tick 进度硬钳制在
+ * {@link #MAX_PER_TICK_PROGRESS}（{@code 1/60}）以内，且<b>不受倍率突破</b>（即使
+ * {@code sableLavaMeltSpeed} 调到上限 64.0，铁块等中等硬度也至少浇满 60 tick）。
+ * 硬度 0 的瞬破方块（红石线、红石火把、中继器等）不再按 {@code 1/0} 即熔：同样从
+ * 0 起累计、每 tick {@code 1/60}、满 60 tick 才熔毁。下限之上仍按原版公式与倍率缩放
+ * （铁块 125 tick、黑曜石 1250 tick、黑曜石 @64 倍 78.125 tick 均不受影响；只有原始
+ * 耗时不足 60 tick 的方块被钳到 60）。</p>
  */
 public final class LavaMeltMath {
 
     /** 默认熔毁速度倍率（相对徒手）；运行值见配置 sableLavaMeltSpeed。 */
     public static final double DEFAULT_SPEED_MULTIPLIER = 4.0D;
+    /** 单方块熔毁硬下限：3 秒 = 60 tick（任何倍率、任何硬度都不得快于此）。 */
+    public static final int MIN_MELT_TICKS = 60;
+    /** 每 tick 进度上限 = 1 / {@link #MIN_MELT_TICKS}（硬钳制，不受倍率突破）。 */
+    public static final double MAX_PER_TICK_PROGRESS = 1.0D / MIN_MELT_TICKS;
     /** 接触容差：熔岩格与方块投影体积的 AABB 距离不超过该值即视为"被岩浆浇着"。 */
     public static final double CONTACT_TOLERANCE = 0.25D;
 
@@ -26,19 +39,24 @@ public final class LavaMeltMath {
     }
 
     /**
-     * 每 tick 熔毁进度（累计到 1.0 熔毁）。硬度 0（火把、草丛类）即熔，
-     * 返回 {@link Double#POSITIVE_INFINITY} 由调用方按当前 tick 立即熔毁处理。
+     * 每 tick 熔毁进度（累计到 1.0 熔毁）。
+     *
+     * <p>硬度负或倍率 {@code <= 0} 返回 0（不累计）；硬度 0（红石线、火把、草丛类）
+     * 返回 {@link #MAX_PER_TICK_PROGRESS}（满 60 tick 才熔，不再瞬熔）；其余正硬度按
+     * {@code speedMultiplier / (destroySpeed × divisor)} 计算后与
+     * {@link #MAX_PER_TICK_PROGRESS} 取小——这是硬下限，倍率再高也突破不了。</p>
      */
     public static double perTickProgress(float destroySpeed, boolean requiresCorrectToolForDrops,
             double speedMultiplier) {
-        if (destroySpeed < 0.0F) {
+        if (destroySpeed < 0.0F || !(speedMultiplier > 0.0D)) {
             return 0.0D;
         }
         if (destroySpeed == 0.0F) {
-            return Double.POSITIVE_INFINITY;
+            return MAX_PER_TICK_PROGRESS;
         }
         double divisor = requiresCorrectToolForDrops ? 100.0D : 30.0D;
-        return speedMultiplier / (destroySpeed * divisor);
+        double rawRate = speedMultiplier / (destroySpeed * divisor);
+        return Math.min(rawRate, MAX_PER_TICK_PROGRESS);
     }
 
     /** 默认倍率（{@link #DEFAULT_SPEED_MULTIPLIER}）下的每 tick 熔毁进度。 */
@@ -46,7 +64,10 @@ public final class LavaMeltMath {
         return perTickProgress(destroySpeed, requiresCorrectToolForDrops, DEFAULT_SPEED_MULTIPLIER);
     }
 
-    /** 熔毁所需 tick 数（硬度 0 为 0，硬度负为无穷大），测试与文档口径核对用。 */
+    /**
+     * 熔毁所需 tick 数：{@code 1 / perTickProgress}。可熔方块恒 {@code >= 60}
+     * （{@link #MIN_MELT_TICKS}，硬度 0 恰为 60）；硬度负为无穷大；倍率 {@code <= 0} 为无穷大。
+     */
     public static double ticksToMelt(float destroySpeed, boolean requiresCorrectToolForDrops,
             double speedMultiplier) {
         double perTick = perTickProgress(destroySpeed, requiresCorrectToolForDrops, speedMultiplier);

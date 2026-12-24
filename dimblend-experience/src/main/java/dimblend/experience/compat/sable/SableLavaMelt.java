@@ -18,7 +18,7 @@ import dimblend.experience.Config;
 import dimblend.experience.advancement.DblAdvancementTriggers;
 import dimblend.experience.DimBlend;
 import dimblend.experience.exploration.RotatingDimension;
-import it.unimi.dsi.fastutil.longs.Long2FloatOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
@@ -63,7 +63,9 @@ import org.joml.Matrix4d;
  * {@link LavaContactScan}）：原先每个方块都多收，岩浆灌进舱内后液面会把地板（隔着
  * +1 的 structure_void）与任意高度侧壁一并判成"被浇着"、同轮一起熔毁。硬度只决定
  * 速度不设阈值：黑曜石级（50）默认倍率下约 62.5 秒持续浇淋才熔，等效抗岩浆；硬度负
- * （基岩等）免疫。</p>
+ * （基岩等）免疫；且任何方块单次熔毁至少 3 秒 = {@value LavaMeltMath#MIN_MELT_TICKS} tick
+ * （需求 7，硬下限不受倍率突破：硬度 0 的红石线/红石火把/中继器等瞬破方块同样从 0
+ * 起累计、浇满 3 秒才熔，不再瞬熔）。</p>
  *
  * <p>免疫清单（2026-10-14 增补）：{@link #LAVA_MELT_IMMUNE} 标签内的方块一律不熔
  * （不进接触、不累计进度、不掉落；中途改标签，存量进度按接触中断自然清零）。标签
@@ -161,9 +163,16 @@ public final class SableLavaMelt {
     private static final BoundingBox3d BOUNDS_PLOT = new BoundingBox3d();
     private static final BoundingBox3d BOUNDS_WORLD = new BoundingBox3d();
 
-    /** 单个载具的熔毁进度：plot 格（BlockPos.asLong）→ 已累计进度，及上次扫描时刻。 */
+    /**
+     * 单个载具的熔毁进度：plot 格（BlockPos.asLong）→ 已累计进度，及上次扫描时刻。
+     *
+     * <p>进度用 {@code double} 累计（{@link Long2DoubleOpenHashMap}）：3 秒下限的速率是
+     * {@code 1/60}，每 5 tick 加 {@code 5 × (1/60)}——{@code float} 累加 12 轮只到
+     * {@code 0.99999994}，会白白多等 1 轮（+5 tick）；{@code double} 下 11 轮（55 tick）
+     * 为 {@code 0.9166…} &lt; 1、第 12 轮（60 tick）恰为 {@code 1.0}，不提前也不拖后。</p>
+     */
     private static final class VehicleMelt {
-        private final Long2FloatOpenHashMap progress = new Long2FloatOpenHashMap();
+        private final Long2DoubleOpenHashMap progress = new Long2DoubleOpenHashMap();
         private long lastScan = -1L;
         /** 上次下发给客户端的 plot 格（已排序）；空数组 = 客户端没有该载具的条目。 */
         private long[] broadcast = NO_POSITIONS;
@@ -310,7 +319,9 @@ public final class SableLavaMelt {
         });
         // 接触中断的进度清零（停手重置）。累计口径：仅在"上轮扫描也有接触"时按真实
         // 间隔累计——新接触从 0 起算，不把发现前的空窗当作既成接触（否则接触刚建立
-        // 就预支整段扫描间隔、熔毁提前发生）；硬度 0 发现即熔
+        // 就预支整段扫描间隔、熔毁提前发生）。硬度 0 不再瞬熔：速率同样是 1/60（见
+        // LavaMeltMath.MAX_PER_TICK_PROGRESS），与其它方块统一走累计（需求 7）。
+        // 进度用 double 累计：3 秒下限下 12 轮 × 5 tick 恰达 1.0，float 会舍成 0.99999994 多等一轮。
         melt.progress.keySet().removeIf((long key) -> !contacted.contains(key));
         List<Contact> melting = new ArrayList<>();
         for (Contact contact : contacts) {
@@ -319,17 +330,18 @@ public final class SableLavaMelt {
             float hardness = state.getDestroySpeed(level, plotPos);
             double rate = LavaMeltMath.perTickProgress(hardness, state.requiresCorrectToolForDrops(),
                     speedMultiplier);
-            if (Double.isInfinite(rate)) {
-                melting.add(contact);
+            if (rate <= 0.0D) {
+                // 不可熔/倍率 <= 0：不累计（不留陈旧进度）
+                melt.progress.remove(contact.plotPos());
                 continue;
             }
             boolean continuing = melt.progress.containsKey(contact.plotPos());
-            double next = melt.progress.getOrDefault(contact.plotPos(), 0.0F)
+            double next = melt.progress.getOrDefault(contact.plotPos(), 0.0D)
                     + (continuing ? elapsed * rate : 0.0D);
             if (next >= 1.0D) {
                 melting.add(contact);
             } else {
-                melt.progress.put(contact.plotPos(), (float) next);
+                melt.progress.put(contact.plotPos(), next);
                 playSizzle(level, contact);
             }
         }
@@ -344,7 +356,7 @@ public final class SableLavaMelt {
 
     /**
      * 熔毁中方块集合有变化（或非空集合到周期重发点、或清空）时下发
-     * {@link SableLavaMeltPayload}。比较用排序后的 {@code long[]}：{@code Long2FloatOpenHashMap}
+     * {@link SableLavaMeltPayload}。比较用排序后的 {@code long[]}：{@code Long2DoubleOpenHashMap}
      * 的迭代序会随删除漂移，不能当「集合未变」的判据。只发给同维度玩家——plot 坐标就是
      * 该 {@code ServerLevel} 的真实存储坐标，跨维度客户端无从解释。
      */
@@ -356,8 +368,8 @@ public final class SableLavaMelt {
         // 下一轮真正累计出进度再画（与 payload 文档的「进度 > 0 但尚未熔毁」一致）。
         long[] active = new long[melt.progress.size()];
         int activeCount = 0;
-        for (var entry : melt.progress.long2FloatEntrySet()) {
-            if (entry.getFloatValue() > 0.0F) {
+        for (var entry : melt.progress.long2DoubleEntrySet()) {
+            if (entry.getDoubleValue() > 0.0D) {
                 active[activeCount++] = entry.getLongKey();
             }
         }

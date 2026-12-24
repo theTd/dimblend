@@ -56,8 +56,14 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  *
  * <p>节律事实（断言窗口的依据）：熔毁扫描每 5 tick 一轮，拟合扫描每 REFIT_TICKS（钉 1）
  * tick 一轮，单扫描预算经 {@link GameTestSableRules} 钉满 64，避免同 batch 载具或
- * 上轮残留载具造成扫描饥饿。石头在默认 4 倍倍率下需 37.5 tick 连续接触，黑曜石需
- * 1250 tick；熔穿断言一律轮询，存活断言取远低于熔穿耗时的固定点。</p>
+ * 上轮残留载具造成扫描饥饿。石头在默认 4 倍倍率下原始耗时 37.5 tick，但 2026-12-24
+ * 起单方块熔毁有 3 秒硬下限（{@link dimblend.experience.compat.sable.LavaMeltMath#MIN_MELT_TICKS}
+ * = 60 tick，硬度 0 的瞬破方块也一视同仁）：首次接触轮记 0、之后每轮按真实 tick 差
+ * 累计 {@code 5 × (1/60)}，第 12 轮（接触后 60 tick）恰好到达 1.0 熔毁——按 5 tick 扫描
+ * 节拍实际落点在浇淋后 60–70 tick（含 ≤5 tick 的首次接触发现延迟）；黑曜石需 1250 tick。
+ * 熔穿断言一律轮询且窗口 ≥ 200 tick（40 次 × 5 tick；屋顶/甲板/宽舱 15 + 60×5 = 315 tick，
+ * 逐层 15 + 80×2 = 175 tick），存活断言取远低于熔穿耗时的固定点（15 tick 看石头、100 tick
+ * 看黑曜石）；改用 3 秒下限后这些窗口与存活点逐条复核过，均无需改数。</p>
  *
  * <p>拟合就绪一律走 {@link #awaitFitted} 门（同步预载 plot 区块、拟合格与物理速度
  * 连续稳定才放行、双超时上限带转储）：GameTestServer 不限速，固定 tick 就绪窗口
@@ -467,6 +473,12 @@ public final class SableLavaMeltGameTests {
     /**
      * 轮询等待 plot 方块熔穿：每 5 tick 一查，熔穿后回调；attempts 耗尽先自清再失败。
      * 不定死窗口——扫描间隔随并发载具数伸缩，固定窗口必然抖动。
+     *
+     * <p>窗口口径（2026-12-24 需求 7 复核）：石头等被钳到 3 秒硬下限的方块（每 tick
+     * {@code 1/60}）首接触轮记 0、第 12 轮（接触后 60 tick）熔穿，按 5 tick 节拍实际落在
+     * 浇淋后 60–70 tick；本方法调用方的窗口 {@code attempts = 40 → 40 × 5 = 200 tick}
+     * （单方块用例在 15 tick 存活点后还剩 200 tick，贴壳用例从 0 起 200 tick），
+     * 余量 ≥ 130 tick。15 tick 存活点远低于 60 tick 下限，不会被新速率打破。</p>
      */
     private static void pollUntilMolten(GameTestHelper helper, ServerLevel level, Assembled assembled,
             int attemptsLeft, Runnable onMolten, Runnable cleanup) {
@@ -563,7 +575,7 @@ public final class SableLavaMeltGameTests {
                 helper.runAfterDelay(15, () -> {
                     if (!plotState(level, assembled).is(Blocks.STONE)) {
                         failAfter(helper, cleanup,
-                                "stone must survive 15 ticks of contact (needs ~37.5) but was "
+                                "stone must survive 15 ticks of contact (needs 60 = 3s floor) but was "
                                         + plotState(level, assembled));
                         return;
                     }
@@ -990,7 +1002,8 @@ public final class SableLavaMeltGameTests {
                 VoidFitTracker.VehicleFit fit = trackedFit(helper, level, assembled);
                 List<BlockPos> poured = placeLavaAboveColumnTops(level, fit, sealed);
                 helper.assertTrue(!poured.isEmpty(), "cabin roof must accept lava poured from above");
-                // 先给接触/扫描一点时间，再进轮询（15 tick 远低于石头 37.5 tick 熔穿点）
+                // 先给接触/扫描一点时间，再进轮询（15 tick 远低于石头 60 tick 熔穿点：
+                // 3 秒硬下限下 12 轮 × 5 tick 才熔；60 次 × 5 tick = 300 tick 窗口，余量充足）
                 helper.runAfterDelay(15, () -> pollCabinRoof(helper, level, assembled, interior,
                         roofRel, floorRel, 60, cleanup));
             } catch (RuntimeException | Error e) {
@@ -1067,6 +1080,7 @@ public final class SableLavaMeltGameTests {
                 VoidFitTracker.VehicleFit fit = trackedFit(helper, level, assembled);
                 List<BlockPos> poured = placeLavaAboveColumnTops(level, fit, sealed);
                 helper.assertTrue(!poured.isEmpty(), "deck must accept lava poured from above");
+                // 15 tick 前置 + 60 次 × 5 tick = 315 tick 窗口（石头 60 tick 下限后落点 60–70 tick）
                 helper.runAfterDelay(15, () -> pollDeckMelt(helper, level, assembled, underside,
                         deckRel, baseTopRel, 60, cleanup));
             } catch (RuntimeException | Error e) {
@@ -1226,6 +1240,7 @@ public final class SableLavaMeltGameTests {
                 helper.assertTrue(!poured.isEmpty(), "wide cabin roof must accept lava poured from above");
                 helper.assertTrue(isLava(level, new BlockPos(roofCell.getX(), topY + 1, roofCell.getZ())),
                         "precondition: lava must rest on the roof column's fitted top");
+                // 15 tick 前置 + 60 次 × 5 tick = 315 tick 窗口（石头 60 tick 下限后落点 60–70 tick）
                 helper.runAfterDelay(15, () -> pollWideCabinRoof(helper, level, assembled, 60, cleanup));
             } catch (RuntimeException | Error e) {
                 cleanup.run();
@@ -1359,6 +1374,7 @@ public final class SableLavaMeltGameTests {
                 helper.assertTrue(lowestLavaY(level, topCell.getX(), topCell.getZ(),
                         oldTopY, oldTopY + 3) != Integer.MAX_VALUE,
                         "lava must rest above the top layer's fitted column");
+                // 15 tick 前置 + 80 次 × 2 tick = 175 tick 窗口（石头 60 tick 下限后 60–70 tick 熔穿，余 ~105 tick）
                 helper.runAfterDelay(15, () -> pollLayerDescent(helper, level, assembled,
                         topRel, belowRel, oldTopY, 80, cleanup));
             } catch (RuntimeException | Error e) {

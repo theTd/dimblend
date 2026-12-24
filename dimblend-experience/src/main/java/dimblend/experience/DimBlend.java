@@ -438,6 +438,8 @@ public class DimBlend {
         if (ModList.get().isLoaded("createdieselgenerators")) {
             event.register(CdgPlacementGuardGameTests.class);
             event.register(CdgTankCapacityGameTests.class);
+            event.register(dimblend.experience.gametest.CdgSmallEngineBalanceGameTests.class);
+            event.register(dimblend.experience.gametest.KineticShutdownSyncGameTests.class);
             event.register(dimblend.experience.gametest.CdgIgnitionGameTests.class);
             event.register(TrainHornCdgGameTests.class);
             if (ModList.get().isLoaded("create") && ModList.get().isLoaded("dimblend_blocks")) {

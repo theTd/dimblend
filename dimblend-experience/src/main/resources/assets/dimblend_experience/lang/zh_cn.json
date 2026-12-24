@@ -936,5 +936,16 @@
   "tip.dimblend_experience.steamer_campfire.too_dirty": "水质太脏，需要生水及以上",
   "jade.dimblend_experience.steamer_campfire.water": "水量: %s / %s mB",
   "jade.dimblend_experience.steamer_campfire.water_empty": "水量: 0 / 1500 mB（缺水）",
-  "tooltip.dimblend_experience.steamer.campfire_water": "放置于篝火上 加水蒸制"
+  "tooltip.dimblend_experience.steamer.campfire_water": "篝火+汤锅+水 点火加燃料开蒸",
+  "dimblend_experience.jei.cdg_diesel_engine_fuel": "柴油引擎",
+  "dimblend_experience.jei.cdg_modular_diesel_engine_fuel": "模块柴油引擎",
+  "dimblend_experience.jei.cdg_huge_diesel_engine_fuel": "大型柴油引擎",
+  "dimblend_experience.jei.cdg_diesel_engine.max_stress": "最大应力: %s",
+  "dimblend_experience.jei.cdg_diesel_engine.max_speed": "最高转速: %s",
+  "dimblend_experience.jei.cdg_diesel_engine.burn_rate": "燃烧速率: %s",
+  "dimblend_experience.jei.cdg_diesel_engine.rated": "单台满载额定值",
+  "dimblend_experience.jei.cdg_diesel_engine.rated_stackable": "单台满载额定值（堆叠可倍增应力与耗油）",
+  "dimblend_experience.jei.cdg_diesel_engine.turbocharger": "可加装涡轮增压器",
+  "dimblend_experience.jei.cdg_diesel_engine.turbocharger_multiplier": "可加装涡轮增压器（应力与转速 ×%s）",
+  "dimblend_experience.jei.cdg_diesel_engine.no_turbocharger": "不可加装涡轮增压器"
 }
