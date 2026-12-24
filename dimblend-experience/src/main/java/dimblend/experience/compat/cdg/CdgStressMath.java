@@ -23,7 +23,8 @@ package dimblend.experience.compat.cdg;
  * <p>口径核对（CDG 1.3.15 柴油燃料：普通 96 rpm/6144、组合式 96 rpm/8192、
  * 巨型 224 rpm/16384）：容量分别为 64 / 8192÷96×段数 / 16384÷224 SU/RPM；
  * 最大 6144 / 8192×段数 / 16384；点火 16 rpm 的实际 1024 / 1365×段数 / 1170。
- * 稳态（到额定且无波动）两行相同，爬梯/波动/闩锁期分开。</p>
+ * 稳态（到额定且无波动）两行相同，爬梯/波动/闩锁期分开。普通机的数字是 CDG 原始数据，
+ * 本模组实际取单台组合式的一半（柴油 48 rpm/4096，见 {@link CdgSmallEngineBalance}）。</p>
  */
 public final class CdgStressMath {
 

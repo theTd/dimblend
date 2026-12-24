@@ -318,7 +318,10 @@ public final class Config {
     public static final ModConfigSpec.DoubleValue SABLE_LAVA_MELT_SPEED = BUILDER
             .comment("G6 熔毁速度倍率（相对徒手挖掘）：默认 4.0 即徒手 16 秒的方块浇 4 秒熔掉；"
                     + "范围 0.5-64.0、步进 0.1（/dbx 调参面板同步可调，运行中改值即时生效，"
-                    + "已累进度不变、后续按新速率累计）；0 即停手的语义由 sableLavaMelt 开关承担")
+                    + "已累进度不变、后续按新速率累计）；0 即停手的语义由 sableLavaMelt 开关承担；"
+                    + "任何方块单次熔毁最快不超过 3 秒（60 tick，LavaMeltMath.MIN_MELT_TICKS）——"
+                    + "每 tick 进度硬钳制在 1/60 以内，倍率调到 64.0 也突破不了这个下限，"
+                    + "硬度 0 的红石线/红石火把等瞬破方块同样至少浇满 3 秒才熔")
             .defineInRange("sableLavaMeltSpeed", LavaMeltMath.DEFAULT_SPEED_MULTIPLIER, 0.5D, 64.0D);
 
     public static final ModConfigSpec.IntValue SABLE_VOID_FIT_SCAN_BUDGET = BUILDER

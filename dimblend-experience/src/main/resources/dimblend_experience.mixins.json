@@ -85,6 +85,7 @@
 		"compat.cdg.HugeDieselEngineMixin",
 		"compat.cdg.HugeDieselEngineSingleShaftMixin",
 		"compat.cdg.PoweredEngineShaftSingleEngineMixin",
+		"compat.cdg.CdgSmallEngineFuelTypeMixin",
 		"compat.cdg.CdgEngineTankCapacityMixin",
 		"compat.cdg.CdgModularEngineTankCapacityMixin",
 		"compat.cdg.EngineThrottleLockMixin",
@@ -440,7 +441,10 @@
 		"compat.cookery.FoodBiteBlockSolMixin",
 		"compat.createitemdrawers.DrawerItemHandlerMixin",
 		"compat.createitemdrawers.DrawerUnpackingHandlerMixin",
-		"FishingHookAbundanceMixin"
+		"FishingHookAbundanceMixin",
+		"compat.copyfox.CopyfoxEdgeCutPrismMixin",
+		"compat.copyfox.CopyfoxEdgeCutCenteredPrismMixin",
+		"compat.copyfox.CopyfoxOcclusionMixin"
 	],
 	"client": [
 		"advancement.client.AdvancementTabDblMixin",

@@ -98,6 +98,12 @@
 > 不再被 `RecipeEditRules` 无条件删除，改为 `ShearPinRecipeGate` 的第三项目标，与上述两项共用
 > `shearPinRecipes`：默认关时三项一起移除，开启后三项同时保留（上游 `create_connected`
 > 的 `feature_enabled` 条件若关掉该功能则配方本就不存在，门控静默跳过）。
+> 2026-12-24（需求 7，G6 岩浆熔毁 3 秒下限 + 蒸笼提示文案）：G6 任何方块单次熔毁不得快于
+> 60 tick（3 秒），每 tick 进度硬钳制 `1/60` 且不受 `sableLavaMeltSpeed` 倍率突破；硬度 0 的
+> 瞬破方块（红石线等）不再瞬熔；`SableLavaMelt` 进度改用 double 累计（`Long2DoubleOpenHashMap`）
+> 使 12 轮 × 5 tick 恰达 1.0。另：蒸笼物品提示文案三语改为「篝火+汤锅+水 点火加燃料开蒸」/
+> 「篝火+湯鍋+水 點火加燃料開蒸」/「Campfire + stockpot + water: light it, add fuel, and steam」
+> （`CookwareTooltipHandler` 回退常量同步，新增 `CookwareTooltipHandlerTest` 锁定）。详见 G6 第 3 条。
 
 ## 0. 环境基线
 
@@ -401,6 +407,13 @@
   原始内容之后追加灰字「提供燃料起转 需要时间达到满功率」和
   「提供更高的转速以更快达到满功率」。非 controller 的组合机跳过外层追加以避免委托重复。
   每个包装恰好匹配一次；实际渲染仍待客户端验证。
+- B13 柴油机双端失步与三机转速音效（2026-12-24 合入 `fix/diesel-desync-1224`）：
+  - `KineticShutdownSyncMixin`：拦截 Create 6.0.10 `KineticBlockEntity#validateKinetics()` 停机 1-tick 竞态，根源清零前先 `detachKinetics()` 再 `setNetwork(null)` / `onSpeedChanged` / `sendData()`，并对 `removeSource()` 停转补 `sendData()`（稳态零流量，与 Simulated `getBlockEntity` redirect 共存）。
+  - `CdgClientFuelDrainGuardMixin`：三款 CDG 柴油机 `tick()` 客户端 `drain` 改 `SIMULATE`，仅服务端扣油。
+  - `CdgEngineRpmAudioMixin` + `CdgEngineAudioMath`：三款 CDG 柴油机客户端运转音按实际同步转速 `0.01` 门控淡出，音高按「沉稳重机档 `0.55–1.15`」随 `|实际 RPM| / 额定 RPM` 与燃料/升级平滑变化（关 `dieselEngineBehavior` 透传原版）。
+- B14 最小柴油引擎折半与三台柴油引擎 JEI 燃料页（2026-12-24 需求 3 & 4）：
+  - `CdgSmallEngineFuelTypeMixin` + `CdgSmallEngineBalance`：动态将所有燃料的 `normal`（最小柴油引擎）最高转速 / 最大应力 / 燃烧速率折算为单台 `modular` 的一半（含数据包新燃料；客户端同步幂等不二次折半；涡轮增压器按整合包 1.5× 正常叠加）。
+  - `CdgDieselEngineJeiPlugin` + `CdgDieselEngineFuelCategory`：仿照 `CdgBurnerHeatCategory`（177×60）为柴油引擎、模块柴油引擎、大型柴油引擎各建独立 JEI 标签页（图标与催化剂换为对应引擎），展示单台满载额定最大应力、最高转速与每秒燃烧速率（`mB/s`），悬停提示补充单台与涡轮倍率说明。
 
 2026-10-16 净水、铜水槽/铜龙头、照片兼容的完整规则与验证见
 [本批兼容规格](compat-water-2026-10-16.md)。
@@ -929,16 +942,27 @@
   `VoidFitVoxelizerTest` 锁远 Z 覆盖与 Y 钳制）
 - 开关 `sableStructureVoidFit`（默认开）+ `sableVoidFitRefitTicks`（默认 5）
 
-### G6 岩浆熔毁 sable 结构方块（2026-10-11 拍板口径，仅 rotating；2026-10-31 车顶截断修订见 §17）
+### G6 岩浆熔毁 sable 结构方块（2026-10-11 拍板口径，仅 rotating；2026-10-31 车顶截断修订见 §17；2026-12-24 3 秒硬下限见本节第 3 条）
 - 岩浆与岩浆流按 **sableLavaMeltSpeed 倍徒手速度**（默认 4 倍；2026-10-14 起经
   /dbx 调参面板与配置可调，0.5-64.0 步进 0.1，逐次扫描读值即时生效、已累进度
   不清零）熔毁位于 sable 结构上的方块并使其掉落：
   熔岩格与方块投影体积（旋转保守半 extent）AABB 距离 ≤0.25 即"被岩浆浇着"
   ——同格（载具驶入熔岩）与贴壳（熔岩流到空位壳边）都覆盖
-- 硬度只决定速度不设阈值：熔毁耗时 = 徒手耗时/倍率（需正确工具的方块徒手术
-  divisor=100、否则 30，同原版 `getDigSpeed` 分支）——黑曜石级（50）默认倍率下
-  约 62.5 秒持续浇淋才熔（等效抗岩浆），硬度负（基岩等）免疫，硬度 0 即熔；
+- 硬度只决定速度不设阈值：熔毁耗时 = max(徒手耗时/倍率, 60 tick)（需正确工具的方块
+  徒手术 divisor=100、否则 30，同原版 `getDigSpeed` 分支）——黑曜石级（50）默认倍率下
+  约 62.5 秒持续浇淋才熔（等效抗岩浆），铁块级（5.0）125 tick，硬度负（基岩等）免疫；
   接触中断进度清零（与徒手停手同型）
+- **3 秒硬下限（2026-12-24 需求 7，用户口径「硬度 0 的红石类也要浇满 3 秒才熔」）**：
+  任何方块单次熔毁都不得快于 60 tick（`LavaMeltMath.MIN_MELT_TICKS = 60`）——每 tick
+  进度硬钳制在 `LavaMeltMath.MAX_PER_TICK_PROGRESS = 1/60` 以内，**不受倍率突破**
+  （`sableLavaMeltSpeed` 调到上限 64.0 也压不到 60 tick 以下：铁块原始 7.8125 tick、
+  石头原始 37.5 tick 都被钳到 60；黑曜石 @64 倍原始 78.125 tick 本就在下限之上不受影响）。
+  硬度 0 的瞬破方块（红石线、红石火把、中继器等）**不再按 `1/0` 即熔**：同样从 0 起累计、
+  每 tick `1/60`、满 60 tick 才熔毁；倍率 ≤0 返回 0 不累计。`SableLavaMelt` 的进度表由
+  `Long2FloatOpenHashMap` 改为 `Long2DoubleOpenHashMap` 并用 double 累计：`1/60` 用 float
+  累加 12 轮只到 `0.99999994` 会多等一轮（65 tick），double 下 11 轮（55 tick）= `0.9166…`
+  < 1、第 12 轮（60 tick）恰为 `1.0`——按 5 tick 扫描节拍实际熔穿落点在首次接触后
+  60–70 tick（含 ≤5 tick 的接触发现延迟）
 - 免疫清单（2026-10-14 增补）：`#dimblend_experience:lava_melt_immune` 内的方块
   一律不熔（不进接触、不累计、不掉落）——标签继承 `#create:non_breakable`
   （打包标为机械不可破坏的车辆关键部件：simurail 转向架/自动车钩）；这些部件靠
@@ -985,17 +1009,27 @@
   投影），熔岩会灌进车斗，但车斗地板在完整时仍挡在下方
 - 实现：`SableLavaMelt`（5 tick 一轮、2 载具/轮游标轮询；连续接触按真实 tick 差
   累计、新接触从 0 起算不预支空窗；开关停摆恢复后首扫重置计时不补发停摆期；
-  倍率逐次扫描读 `Config.SABLE_LAVA_MELT_SPEED`，运行中改值即时生效）
-  → `LavaMeltMath` 纯函数（速率按倍率参数化，两参重载走默认值）；`VoidFitVoxelizer#forEachProjectedBlock` 与体素化共用
+  倍率逐次扫描读 `Config.SABLE_LAVA_MELT_SPEED`，运行中改值即时生效；2026-12-24 起
+  删除 `Double.isInfinite(rate)` 即熔特判，硬度 0 与其它方块统一走累计，`rate <= 0`
+  跳过并清掉该格陈旧进度；进度 `double` 累计）
+  → `LavaMeltMath` 纯函数（速率按倍率参数化，两参重载走默认值；`MIN_MELT_TICKS = 60`、
+  `MAX_PER_TICK_PROGRESS = 1/60` 硬钳制）；`VoidFitVoxelizer#forEachProjectedBlock` 与体素化共用
   投影枚举；plot 读写一律 `level` + 全局存储坐标（`EmbeddedPlotLevelAccessor`
   是中心相对坐标，严禁混用）；免疫守卫在扫描枚举与熔毁执行两处各查一次
   `state.is(LAVA_MELT_IMMUNE)`（执行处复核防枚举后邻接更新改写）；柱顶索引
   `VoidFitColumnTops` 纯函数（柱顶/安全柱顶/封口格；单测 11 条）随 target 同步重建
   存于 `VoidFitTracker.VehicleFit`；refit 分两轮先物化非柱顶（含封口格）再判柱顶
-  保留，补放路径同样两轮、多载具取交集；G6 相关单测 19 条（`LavaMeltMath` 6 +
-  免疫标签 2 + 柱顶 11）+ GameTest 13 条（原 6 条 + 屋顶阻断 7 条：空心车厢/外挑甲板/
-  逐层下降/单格柱/间隙/无碰撞封口回退/缩放 refit；GameTestSableRules 把倍率钉为
-  默认值，套件时序与服务器配置无关）
+  保留，补放路径同样两轮、多载具取交集；G6 相关单测 22 条（`LavaMeltMath` 9 +
+  免疫标签 2 + 柱顶 11）+ GameTest 14 条（文件实际 `@GameTest` 计数：原 6 条 + 屋顶
+  阻断 7 条：空心车厢/外挑甲板/逐层下降/单格柱/间隙/无碰撞封口回退/缩放 refit +
+  免疫标签接线 `lavaMeltImmuneTagIsBound` 1 条；GameTestSableRules 把倍率钉为默认值，
+  套件时序与服务器配置无关）。2026-12-24 需求 7 逐条复核 14 条的轮询窗口与存活点，
+  **均无需改数**：熔穿轮询窗口 200 tick（40×5）、300/315 tick（15+60×5）或 175 tick
+  （15 前置 + 80×2），石头落点 60–70 tick、最短窗口（逐层 175 tick）余量亦 >100 tick；
+  存活点 15 tick < 60 tick 下限、黑曜石 100 tick < 1250 tick 不变；嘶声轮询 40×5 = 200 tick
+  在首次接触轮即响不变。未新增 0 硬度 GameTest：0 硬度与石头同速率 `1/60`，真实载具熔毁
+  路径已由 `lavaMeltsStoneBlockAndKeepsLava` 覆盖，0 硬度本身的 `1/60` 速率与「11 轮
+  （55 tick）< 1.0、第 12 轮（60 tick）≥ 1.0」由 `LavaMeltMathTest` 锁定
 - 开关 `sableLavaMelt`（默认开）+ 倍率 `sableLavaMeltSpeed`（默认 4.0，/dbx 面板
   可调，快照协议随新增选项升版、当前版本以 parameter-tuning 为准）；需要 Sable 在场
 
@@ -1145,7 +1179,7 @@
 | sableVoidFitRefitTicks | G3 配套（拟合扫描周期 1–40 tick） | 5 |
 | portalBan | G4 | true |
 | sableLavaMelt | G6（岩浆按 sableLavaMeltSpeed 倍率（默认 4 倍徒手速）熔毁 sable 结构方块并掉落） | true |
-| sableLavaMeltSpeed | G6 配套（熔毁速度倍率 0.5–64.0 步进 0.1，运行中即时生效；经 /dbx 面板可调） | 4.0 |
+| sableLavaMeltSpeed | G6 配套（熔毁速度倍率 0.5–64.0 步进 0.1，运行中即时生效；经 /dbx 面板可调；单方块熔毁硬下限 3 秒 = 60 tick，倍率调到 64.0 也突破不了） | 4.0 |
 | steamEngineOverload | H（蒸汽引擎过载两阶段） | true |
 | itemDrainIrrigation | N1（分液池保湿：水箱有水即票据维持周围同层耕地湿润，免费、无最低水量门槛） | true |
 | itemDrainCoverageRadius | N1/N2 配套（保湿/催熟半径 1–8，默认 3=7x7；由旧键 itemDrainIrrigationRadius 改名，旧值自动清除） | 3 |

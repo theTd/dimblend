@@ -383,6 +383,10 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         }
         // CDG / CCA 的引擎类在版本之间搬过包：模组在场但目标类改名时按字节码存在性跳过，
         // 而不是让整包在启动期 NoClassDefFoundError（横切约定：单独安装本模组不崩）。
+        if (mixinClassName.endsWith(".compat.cdg.CdgSmallEngineFuelTypeMixin")) {
+            return isLoaded("createdieselgenerators")
+                    && classPresent("com.jesz.createdieselgenerators.fuel_type.FuelType");
+        }
         if (mixinClassName.endsWith(".compat.cdg.DieselEngineRampMixin")
                 || mixinClassName.endsWith(".compat.cdg.HugeDieselEngineMixin")) {
             return isLoaded("createdieselgenerators") && classPresent(targetClassName);
@@ -938,6 +942,21 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                 return isLoaded("create");
             }
             return true;
+        }
+        // CopyFox 兼容（需求 5/6）：切边棱柱 / 居中切边棱柱的扳手拆除修复，以及全部 11 个
+        // CopyFox 方块补回 .noOcclusion() 语义（修相邻方块面被剔除 / 透视）。目标在
+        // copyfoxies-2.0.0.jar 内且不在编译类路径上，必须「模组在场 + 目标类字节码存在」
+        // 才放行；缺席或版本改名时静默跳过，单独安装本模组不崩。
+        if (mixinClassName.endsWith(".compat.copyfox.CopyfoxEdgeCutPrismMixin")) {
+            return isLoaded("copyfoxies")
+                    && classPresent("com.verr1.copyfoxies.content.copycat.edge_cut_prism.CopyFoxEdgeCutPrismBlock");
+        }
+        if (mixinClassName.endsWith(".compat.copyfox.CopyfoxEdgeCutCenteredPrismMixin")) {
+            return isLoaded("copyfoxies")
+                    && classPresent("com.verr1.copyfoxies.content.copycat.edge_cut_centered_prism.CopyFoxEdgeCutCenteredPrismBlock");
+        }
+        if (mixinClassName.endsWith(".compat.copyfox.CopyfoxOcclusionMixin")) {
+            return isLoaded("copyfoxies");
         }
         if (mixinClassName.contains(".compat.bowls.")) {
             return applyBowlMixin(targetClassName);

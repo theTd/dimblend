@@ -183,8 +183,8 @@ class SteamerLidLockTest {
                 "必须精确匹配 steamer 物品 id");
         assertTrue(stripped.contains("Component.translatableWithFallback("),
                 "描述行使用 translatableWithFallback，无需改 lang 文件即可立即生效");
-        assertTrue(stripped.contains("\"放置于篝火上 加水蒸制\""),
-                "回退文案必须逐字为 放置于篝火上 加水蒸制");
+        assertTrue(stripped.contains("\"篝火+汤锅+水 点火加燃料开蒸\""),
+                "回退文案必须逐字为 篝火+汤锅+水 点火加燃料开蒸");
         assertTrue(stripped.contains("ChatFormatting.GRAY"),
                 "描述行必须为灰色（ChatFormatting.GRAY）");
         assertTrue(stripped.contains("event.getToolTip().add("),

@@ -1925,12 +1925,16 @@ class SteamerCampfireRulesTest {
         assertEquals("水量: %s / %s mB", zhCn.get("jade.dimblend_experience.steamer_campfire.water").getAsString());
         assertEquals("水量: 0 / 1500 mB（缺水）",
                 zhCn.get("jade.dimblend_experience.steamer_campfire.water_empty").getAsString());
-        assertEquals("放置于篝火上 加水蒸制",
+        assertEquals("篝火+汤锅+水 点火加燃料开蒸",
                 zhCn.get("tooltip.dimblend_experience.steamer.campfire_water").getAsString());
         JsonObject zhTw = readJson(ASSETS + "lang/zh_tw.json");
         assertEquals("熱量不夠", zhTw.get("tip.dimblend_experience.cookware.insufficient_heat").getAsString());
+        assertEquals("篝火+湯鍋+水 點火加燃料開蒸",
+                zhTw.get("tooltip.dimblend_experience.steamer.campfire_water").getAsString());
         JsonObject enUs = readJson(ASSETS + "lang/en_us.json");
         assertEquals("Not enough heat", enUs.get("tip.dimblend_experience.cookware.insufficient_heat").getAsString());
         assertEquals("Water: %s / %s mB", enUs.get("jade.dimblend_experience.steamer_campfire.water").getAsString());
+        assertEquals("Campfire + stockpot + water: light it, add fuel, and steam",
+                enUs.get("tooltip.dimblend_experience.steamer.campfire_water").getAsString());
     }
 }

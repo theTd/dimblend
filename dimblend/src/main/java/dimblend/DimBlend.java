@@ -8,6 +8,7 @@ import dimblend.band.BandLanePayload;
 import dimblend.band.BandTrainPayload;
 import dimblend.command.DimBlendCommands;
 import dimblend.coop.CoopPlayerSpawning;
+import dimblend.coop.TrainRelogRecovery;
 import dimblend.coop.WarpGateReturnHandler;
 import dimblend.diagnostics.HangWatchdog;
 import dimblend.mirage.BandSeamInfoPayload;
@@ -51,6 +52,7 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
 import net.neoforged.fml.loading.FMLEnvironment;
@@ -100,6 +102,7 @@ public final class DimBlend {
         CorePlayerSync.register(NeoForge.EVENT_BUS);
         CoopPlayerSpawning.register(NeoForge.EVENT_BUS);
         WarpGateReturnHandler.register(NeoForge.EVENT_BUS);
+        TrainRelogRecovery.register(NeoForge.EVENT_BUS);
         NeoForge.EVENT_BUS.addListener(ServerGlobalWeatherLock::onLevelTick);
         if (FMLEnvironment.dist == Dist.CLIENT) {
             dimblend.client.DimBlendClient.register(modBus);
@@ -241,6 +244,9 @@ public final class DimBlend {
     private static void onRegisterGameTests(RegisterGameTestsEvent event) {
         event.register(dimblend.gametest.CorridorLavaSourceGameTests.class);
         event.register(dimblend.gametest.WildEndGatewayGameTests.class);
+        if (ModList.get().isLoaded("sable")) {
+            event.register(dimblend.gametest.TrainRelogGameTests.class);
+        }
     }
 
     /**

@@ -14,6 +14,9 @@ import org.junit.jupiter.api.Test;
  * {@code getCapacity(strength × segments × capMultiplier) / max(0.01, getSpeed(speed) × speedMultiplier × throttle)}；
  * 燃料数取自 {@code data/createdieselgenerators/createdieselgenerators/fuel_type/diesel.json}：
  * 普通 96 rpm / 6144、组合式 96 rpm / 8192、巨型 224 rpm / 16384（throttle 由 B11 恒锁 1）。</p>
+ *
+ * <p>普通机数字是 CDG 原始数据，这里只作公式输入；游戏内的折半值由
+ * {@link CdgSmallEngineBalanceTest} 覆盖。</p>
  */
 class CdgStressMathTest {
 
