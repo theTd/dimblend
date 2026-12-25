@@ -277,6 +277,106 @@ public final class GuideTriggerRules {
         return mainSneakBypass && offSneakBypass;
     }
 
+    // ---- Guide (7): A1 / A3 / A5 / A7 --------------------------------------------------
+
+    /** 生存「其他模组武器」：机械师之剑（creatorsword 0.2.8b）。 */
+    public static final String CREATOR_SWORD_ID = "creatorsword:creator_sword";
+    /**
+     * 决策开关（批次 1225 A1 锁定为 {@code true}）：接受 {@code creatorsword} 命名空间下所有真正的
+     * 机械师之剑变体——{@link #CREATOR_SWORD_ID} 以及 {@code netherite_creator_sword}、
+     * {@code cny_creator_sword}、{@code trial_creator_sword} 与未来的 {@code *creator_sword} 升级。
+     * 半成品剑坯（{@code incomplete_creator_sword}、{@code incomplete_netherite_creator_sword}）与
+     * 同模组的非剑物品（{@code frogport_grapple}、{@code capture_box}、{@code cogwheel_shield}、
+     * {@code crimson_afterglow_smithing_template} 等）一律不算。翻回 {@code false} 时只认精确 id
+     * {@link #CREATOR_SWORD_ID}（物品中文名逐字「机械师之剑」）。
+     */
+    public static final boolean INCLUDE_CREATOR_SWORD_VARIANTS = true;
+    public static final String CREATOR_SWORD_NAMESPACE = "creatorsword";
+
+    /** 区域「探险装备」：暮色森林的 5 个符咒（与 curios:charm 标签一致：生命/保管 I–III）。 */
+    public static final Set<String> TWILIGHT_CHARM_IDS = Set.of(
+            "twilightforest:charm_of_life_1",
+            "twilightforest:charm_of_life_2",
+            "twilightforest:charm_of_keeping_1",
+            "twilightforest:charm_of_keeping_2",
+            "twilightforest:charm_of_keeping_3");
+    /**
+     * 决策开关（默认 {@code false}）：立方护符 {@code twilightforest:cube_talisman} 不算「暮色旗下的护符」
+     * （不在符咒家族/curios:charm 标签里）。翻转为 {@code true} 时一并接受。
+     */
+    public static final boolean INCLUDE_CUBE_TALISMAN = false;
+    public static final String TWILIGHT_CUBE_TALISMAN_ID = "twilightforest:cube_talisman";
+
+    /** 生存「落地喷射」：客户端重置前的 {@code fallDistance} 严格大于 16 格才触发。 */
+    public static final float LANDING_BOOST_FALL_DISTANCE = 16.0F;
+
+    /** 列车「实体不友好」：原版物品展示框 / 荧光物品展示框。 */
+    public static final String ITEM_FRAME_ID = "minecraft:item_frame";
+    public static final String GLOW_ITEM_FRAME_ID = "minecraft:glow_item_frame";
+    /** 决策开关（默认 {@code true}）：荧光物品展示框同为 {@code ItemFrameItem}/ItemFrame，一并算「摆出物品展示框」。 */
+    public static final boolean INCLUDE_GLOW_ITEM_FRAME = true;
+    /**
+     * 决策开关（批次 1225 A7 锁定为 {@code true}）：只在 Sable 子世界（列车）上摆出物品展示框才触发
+     * 「实体不友好」；普通与荧光展示框均计入（见 {@link #INCLUDE_GLOW_ITEM_FRAME}）。翻回 {@code false}
+     * 时任意位置摆出都算。
+     */
+    public static final boolean ITEM_FRAME_ON_SABLE_ONLY = true;
+    /** 展示框放置候选的有效期（tick）：RightClickBlock 登记后，同 tick 的 EntityJoinLevelEvent 确认。 */
+    public static final int ITEM_FRAME_PENDING_MAX_AGE_TICKS = 2;
+    /** 展示框实体落点与点击方块的距离平方上限（贴在点击面外侧=1，留旋转/边角余量到 1.5²）。 */
+    public static final double ITEM_FRAME_MATCH_DISTANCE_SQ = 2.25D;
+
+    /**
+     * 生存「其他模组武器」：机械师之剑（见 {@link #INCLUDE_CREATOR_SWORD_VARIANTS}）。开启变体时只认
+     * {@code creatorsword} 命名空间里路径以 {@code creator_sword} 结尾、且不以 {@code incomplete_}
+     * 开头的物品——4 个真实变体与未来的 {@code *creator_sword} 升级都算，半成品剑坯与非剑物品不算。
+     */
+    public static boolean isCreatorSwordId(@Nullable String itemId) {
+        if (INCLUDE_CREATOR_SWORD_VARIANTS) {
+            String path = path(itemId);
+            return namespace(itemId).equals(CREATOR_SWORD_NAMESPACE)
+                    && path.endsWith("creator_sword")
+                    && !path.startsWith("incomplete_");
+        }
+        return CREATOR_SWORD_ID.equals(itemId);
+    }
+
+    /** 区域「探险装备」：暮色森林符咒白名单（见 {@link #INCLUDE_CUBE_TALISMAN}）。 */
+    public static boolean isTwilightCharmId(@Nullable String itemId) {
+        if (itemId == null) {
+            return false;
+        }
+        return TWILIGHT_CHARM_IDS.contains(itemId)
+                || (INCLUDE_CUBE_TALISMAN && TWILIGHT_CUBE_TALISMAN_ID.equals(itemId));
+    }
+
+    /** 生存「落地喷射」：客户端进入二段跳前累计的下落高度严格超过 16 格（NaN/无穷不算）。 */
+    public static boolean qualifiesForLandingBoost(float fallDistance) {
+        return Float.isFinite(fallDistance) && fallDistance > LANDING_BOOST_FALL_DISTANCE;
+    }
+
+    /** 列车「实体不友好」：手持/实体 id 是否为物品展示框（见 {@link #INCLUDE_GLOW_ITEM_FRAME}）。 */
+    public static boolean isItemFrameItem(@Nullable String id) {
+        return ITEM_FRAME_ID.equals(id) || (INCLUDE_GLOW_ITEM_FRAME && GLOW_ITEM_FRAME_ID.equals(id));
+    }
+
+    /**
+     * 列车「实体不友好」：RightClickBlock 登记的展示框放置候选，是否被这次 EntityJoinLevelEvent 确认。
+     * 仅当实体不是读盘/结构生成加载（{@code loadedFromDisk=false}）、确实是物品展示框实体、同维度、
+     * 落点在点击方块旁（{@link #ITEM_FRAME_MATCH_DISTANCE_SQ}）且候选年龄在
+     * {@link #ITEM_FRAME_PENDING_MAX_AGE_TICKS} 之内时才确认。
+     */
+    public static boolean itemFramePlacementConfirmed(boolean loadedFromDisk, @Nullable String entityTypeId,
+                                                      boolean sameDimension, double distanceSq, int ageTicks) {
+        if (loadedFromDisk || !isItemFrameItem(entityTypeId) || !sameDimension) {
+            return false;
+        }
+        if (ageTicks < 0 || ageTicks > ITEM_FRAME_PENDING_MAX_AGE_TICKS) {
+            return false;
+        }
+        return Double.isFinite(distanceSq) && distanceSq <= ITEM_FRAME_MATCH_DISTANCE_SQ;
+    }
+
     private static String namespace(@Nullable String id) {
         if (id == null) {
             return "";

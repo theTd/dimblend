@@ -34,7 +34,7 @@ class GuideAdvancementDataTest {
         try (Stream<Path> walk = Files.walk(root)) {
             files = walk.filter(p -> p.toString().endsWith(".json")).toList();
         }
-        assertEquals(188, files.size(), "183 cards + 5 roots");
+        assertEquals(195, files.size(), "190 cards + 5 roots");
         int roots = 0;
         int cards = 0;
         for (Path file : files) {
@@ -67,9 +67,9 @@ class GuideAdvancementDataTest {
             }
         }
         assertEquals(5, roots);
-        assertEquals(183, cards);
-        assertEquals(183, GuideAdvancementData.CARD_COUNT);
-        assertEquals(183, GuideAdvancementData.CARDS.size());
+        assertEquals(190, cards);
+        assertEquals(190, GuideAdvancementData.CARD_COUNT);
+        assertEquals(190, GuideAdvancementData.CARDS.size());
         assertEquals(5, GuideAdvancementData.TAB_ROOTS.size());
     }
 
@@ -199,7 +199,7 @@ class GuideAdvancementDataTest {
                 assertFalse(containsCjk(enUs.get(key)), "English contains CJK: " + key);
             }
         }
-        assertEquals(376, keys, "188 advancements * 2 keys");
+        assertEquals(390, keys, "195 advancements * 2 keys");
     }
 
     @Test
@@ -215,7 +215,7 @@ class GuideAdvancementDataTest {
             assertTrue(usedPerTab.computeIfAbsent(card.tab(), k -> new HashSet<>()).add(key),
                     "layout overlap in " + card.tab() + " at " + key + " (" + card.id() + ")");
         }
-        assertEquals(183, GuideAdvancementData.GRID.size());
+        assertEquals(190, GuideAdvancementData.GRID.size());
     }
 
     @Test
@@ -282,6 +282,30 @@ class GuideAdvancementDataTest {
         assertCard("guide/train/recipe_filter", "train", 4, 3, null);
     }
 
+    @Test
+    void guide7NewCardsSitAtTheirExcelCoordinates() {
+        // 生存：机械师之剑（7,3 光剑）右侧；二段跳（8,0）与落地喷射（8,1）。
+        assertCard("guide/survival/other_mod_weapons", "survival", 7, 4, null);
+        assertCard("guide/survival/double_jump", "survival", 8, 0, null);
+        assertCard("guide/survival/fall_jet", "survival", 8, 1, null);
+        // 区域：暮色考察装备（8,2 魔法地图）右侧；晶生催化器（10,3 星辉板条箱）右侧。
+        assertCard("guide/regions/twilight_expedition_gear", "regions", 8, 3, "twilight");
+        assertCard("guide/regions/starlight_crystalborn_catalyst", "regions", 10, 4, "starlight");
+        // 列车：实体不友好（6,0 始终加载）右侧。
+        assertCard("guide/train/entity_unfriendly", "train", 6, 1, null);
+        // 威胁：保持安静II（6,1 深暗感测体）右侧，深暗守卫者（6,2 → 6,3）右移让位。
+        assertCard("guide/threats/keep_quiet_ii", "threats", 6, 2, "deeperdarker");
+        assertCard("guide/threats/deeper_warden", "threats", 6, 3, "deeperdarker");
+        // 威胁「深暗」行组员：感测体 / 保持安静II / 守卫者。
+        List<ResourceLocation> deeperMembers = GuideAdvancementData.THREAT_ROLLUP.get(
+                ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/deeper_threat"));
+        assertEquals(List.of(
+                ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/deeper_sensor"),
+                ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/keep_quiet_ii"),
+                ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/deeper_warden")),
+                deeperMembers);
+    }
+
     private static void assertCard(String path, String tab, int row, int col, String lane) {
         GuideAdvancementData.Card card = GuideAdvancementData.CARDS.get(
                 ResourceLocation.fromNamespaceAndPath("dimblend_experience", path));
@@ -312,8 +336,8 @@ class GuideAdvancementDataTest {
                 allMembers.add(member);
             }
         }
-        assertEquals(25, allMembers.size(), "25 张威胁组员卡");
-        assertEquals(25, GuideAdvancementData.THREAT_MEMBER_COUNT);
+        assertEquals(26, allMembers.size(), "26 张威胁组员卡");
+        assertEquals(26, GuideAdvancementData.THREAT_MEMBER_COUNT);
         assertTrue(rollup.get(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_threat"))
                         .contains(ResourceLocation.fromNamespaceAndPath("dimblend_experience",
                                 "guide/threats/end_ender_brake")),
@@ -336,7 +360,7 @@ class GuideAdvancementDataTest {
                 threatCards.add(c.id());
             }
         }
-        assertEquals(34, threatCards.size());
+        assertEquals(35, threatCards.size());
         threatCards.removeAll(rollup.keySet());
         assertEquals(new HashSet<>(allMembers), threatCards, "除 9 个组长外全是组员");
     }

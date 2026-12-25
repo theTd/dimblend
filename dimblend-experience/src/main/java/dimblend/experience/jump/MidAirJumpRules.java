@@ -46,6 +46,11 @@ public final class MidAirJumpRules {
         return currentJumping && !prevJumping && autoJumpTime <= 0;
     }
 
+    /** 上报/保存下落高度前的净化：负值、NaN、无穷一律按 0 处理。 */
+    public static float sanitizeFallDistance(float fallDistance) {
+        return Float.isFinite(fallDistance) && fallDistance > 0.0F ? fallDistance : 0.0F;
+    }
+
     private MidAirJumpRules() {
     }
 }

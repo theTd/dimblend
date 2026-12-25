@@ -85,7 +85,17 @@ class ExperienceCommonSideIsolationTest {
                 "compat/starlight/alloyfurnace/AlloyFurnaceAutoService.java",
                 "compat/starlight/alloyfurnace/network/AlloyFurnaceAutoSyncPayload.java",
                 "compat/starlight/alloyfurnace/network/AlloyFurnaceFilterPayload.java",
-                "compat/starlight/alloyfurnace/network/AlloyFurnaceAutoPayloads.java");
+                "compat/starlight/alloyfurnace/network/AlloyFurnaceAutoPayloads.java",
+                // Batch 1225: bogey Jade status (sync/payload/client cache), sculk sensor whistle rules,
+                // kitchen ingredient bowls, pending item-frame placements
+                "compat/simurail/BogeyJadeStatus.java",
+                "compat/simurail/BogeyJadeStatusPayload.java",
+                "compat/simurail/BogeyJadeStatusSync.java",
+                "compat/simurail/ClientBogeyJadeStatus.java",
+                "compat/create/WhistleSculkRules.java",
+                "compat/create/WhistleSculkActivation.java",
+                "compat/bowls/KitchenIngredientBowls.java",
+                "advancement/guide/PendingItemFramePlacements.java");
         for (String relative : classes) {
             Path source = moduleRoot.resolve("src/main/java/dimblend/experience/" + relative);
             assertTrue(Files.exists(source), "Missing common class: " + source);

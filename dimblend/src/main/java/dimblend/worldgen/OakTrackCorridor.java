@@ -1,10 +1,13 @@
 package dimblend.worldgen;
 
+import com.mojang.logging.LogUtils;
 import com.simibubi.create.content.trains.track.TrackBlock;
 import com.simibubi.create.content.trains.track.TrackShape;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -22,9 +25,11 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
+import org.slf4j.Logger;
 
 
 public final class OakTrackCorridor {
+    private static final Logger LOGGER = LogUtils.getLogger();
     public static final int CORRIDOR_Z = 0;
     public static final int TRACK_Y = 64;
     /** Inclusive |dz| of the tunnel midsection. Width 19 = Z[-9, +9]. */
@@ -48,6 +53,13 @@ public final class OakTrackCorridor {
      */
     static final ResourceLocation LEGACY_STARLIGHT_ROADBED =
             ResourceLocation.fromNamespaceAndPath("eternal_starlight", "polished_voidstone");
+
+    /**
+     * Primary track ids whose optional fallback has already been reported. Worldgen workers carve
+     * chunks in parallel and a fallback applies to every chunk of the lane, so logging is keyed by
+     * primary id: one informative line per lane per process instead of one per chunk.
+     */
+    private static final Set<ResourceLocation> REPORTED_TRACK_FALLBACKS = ConcurrentHashMap.newKeySet();
 
     private OakTrackCorridor() {
     }
@@ -186,7 +198,7 @@ public final class OakTrackCorridor {
             Block trackBlock = trackBlock(access, trackBlocks, profile);
             boolean carveBedrock = BandLayout.isVoidscape(delegate);
             if (chunkZ == 0 && !(starterDepot && StarterDepot.removesTrack(x))) {
-                writeTrack(chunk, cursor, x, trackBlock, carveBedrock, live);
+                writeTrack(chunk, cursor, x, trackBlock, profile, recarving, carveBedrock, live);
             }
             int maxDy = fixedDelegate != null
                     ? fixedMaxDy
@@ -230,21 +242,37 @@ public final class OakTrackCorridor {
     }
 
     /**
-     * Resolves (and caches per carve call) the track block of one lane profile.
-     * All variants are base Steam 'n' Rails blocks — no optional-mod gates — so
-     * a missing id is a hard misconfiguration, same as the previous single
-     * TRACK_ID requirement. {@code Registries.BLOCK} is a {@code DefaultedRegistry}:
-     * {@code get()} hands back {@code Blocks.AIR} for an unknown id, so the
-     * lookup goes through {@code getOptional()} to make the miss observable.
+     * Resolves (and caches per carve call) the track block of one lane profile through the
+     * profile's registry-aware resolution ({@link CorridorTrackProfile#resolveTrackId}): the
+     * primary id when the registry has it, otherwise the profile's optional fallback id
+     * (Deep Dark's {@code railways:track_byg_ebony_wide} exists only while BYG is loaded, so
+     * environments without BYG fall back to {@code railways:track_create_andesite_wide}).
+     * A missing id with no fallback — or a missing fallback too — is still a hard
+     * misconfiguration. {@code Registries.BLOCK} is a {@code DefaultedRegistry}: {@code get()}
+     * hands back {@code Blocks.AIR} for an unknown id, so the lookup goes through
+     * {@code getOptional()} to make the miss observable. A fallback logs one informative line
+     * per lane, never per chunk.
      */
     private static Block trackBlock(
             RegistryAccess access,
             Map<CorridorTrackProfile, Block> cache,
             CorridorTrackProfile profile
     ) {
-        return cache.computeIfAbsent(profile, p -> access.registryOrThrow(Registries.BLOCK)
-                .getOptional(p.trackId())
-                .orElseThrow(() -> new IllegalStateException("missing required block " + p.trackId())));
+        return cache.computeIfAbsent(profile, p -> {
+            var registry = access.registryOrThrow(Registries.BLOCK);
+            ResourceLocation resolved = p.resolveTrackId(id -> registry.getOptional(id).isPresent());
+            Block block = registry.getOptional(resolved)
+                    .orElseThrow(() -> new IllegalStateException(
+                            "missing required block " + resolved
+                                    + (resolved.equals(p.trackId())
+                                            ? ""
+                                            : " (fallback for " + p.trackId() + ")")));
+            if (!resolved.equals(p.trackId()) && REPORTED_TRACK_FALLBACKS.add(p.trackId())) {
+                LOGGER.warn("[dimblend] corridor track {} is not registered (optional mod absent?); "
+                        + "lane {} falls back to {}", p.trackId(), p, resolved);
+            }
+            return block;
+        });
     }
 
     private static Block foundationBlock(
@@ -698,6 +726,8 @@ public final class OakTrackCorridor {
             BlockPos.MutableBlockPos cursor,
             int x,
             Block trackBlock,
+            CorridorTrackProfile profile,
+            boolean recarving,
             boolean carveBedrock,
             @javax.annotation.Nullable ServerLevel live
     ) {
@@ -710,6 +740,14 @@ public final class OakTrackCorridor {
             dryTrack(chunk, live, cursor, current);
             return;
         }
+        // 邻块重刻碰到已生成的老深暗 chunk：轨道仍是旧口径 id（安山岩宽轨）时原样保留，与
+        // LEGACY_STARLIGHT_ROADBED 的邻块保留同一思路；首轮生成与 mirage 照当前解析结果写。
+        if (preservesLegacyTrack(recarving, profile,
+                BuiltInRegistries.BLOCK.getKey(current.getBlock()),
+                BuiltInRegistries.BLOCK.getKey(trackBlock))) {
+            dryTrack(chunk, live, cursor, current);
+            return;
+        }
         BlockState track = trackBlock.defaultBlockState()
                 .setValue(TrackBlock.SHAPE, TrackShape.XO)
                 .setValue(TrackBlock.HAS_BE, false);
@@ -717,6 +755,24 @@ public final class OakTrackCorridor {
             track = track.setValue(TrackBlock.WATERLOGGED, false);
         }
         setCell(chunk, live, cursor, track);
+    }
+
+    /**
+     * True when a neighbor re-carve meets an already generated chunk whose track cell still holds
+     * an accepted generated track of this lane that differs from the block being materialised now
+     * — e.g. Deep Dark's pre-2026-12-25 {@code railways:track_create_andesite_wide} while the
+     * registry resolves the lane to {@code railways:track_byg_ebony_wide}. Old chunks keep their
+     * track (generation changes only affect new chunks); first-time generation, mirage and a cell
+     * that is not this lane's track are written normally.
+     */
+    static boolean preservesLegacyTrack(
+            boolean recarving,
+            CorridorTrackProfile lane,
+            @javax.annotation.Nullable ResourceLocation existingId,
+            ResourceLocation replacementId
+    ) {
+        return recarving && existingId != null && !existingId.equals(replacementId)
+                && lane.matchesGeneratedTrackId(existingId);
     }
 
     private static void dryTrack(

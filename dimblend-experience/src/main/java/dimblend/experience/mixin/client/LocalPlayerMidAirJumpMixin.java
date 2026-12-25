@@ -100,8 +100,10 @@ public abstract class LocalPlayerMidAirJumpMixin extends AbstractClientPlayer {
         Vec3 movement = player.getDeltaMovement();
         player.setDeltaMovement(movement.x, (double) power, movement.z);
         player.hasImpulse = true;
+        // 服务端要在 fallDistance 被本 tick 向上位移包清零之前拿到真实下落高度（「落地喷射」判定）。
+        float fallDistanceBeforeReset = player.fallDistance;
         player.resetFallDistance();
         MidAirJumpEffects.spawnClientCloud(player);
-        PacketDistributor.sendToServer(new MidAirJumpPayload());
+        PacketDistributor.sendToServer(new MidAirJumpPayload(fallDistanceBeforeReset));
     }
 }

@@ -135,7 +135,7 @@ class GuideTriggerRulesTest {
                     criteria.getAsJsonObject("impossible").get("trigger").getAsString());
             members += entry.getValue().size();
         }
-        assertEquals(25, members);
+        assertEquals(26, members);
     }
 
     @Test
@@ -146,7 +146,7 @@ class GuideTriggerRulesTest {
             assertTrue(Files.isRegularFile(DATA.resolve(card.tab()).resolve(slugOf(card.id()) + ".json")),
                     "missing json for " + card.id());
         }
-        assertEquals(183, seen.size());
+        assertEquals(190, seen.size());
         int regional = 0;
         int threats = 0;
         int survival = 0;
@@ -162,12 +162,12 @@ class GuideTriggerRulesTest {
                 default -> throw new AssertionError("unknown tab " + card.tab());
             }
         }
-        assertEquals(63, regional);
-        assertEquals(34, threats);
-        assertEquals(41, survival);
-        assertEquals(28, train);
+        assertEquals(65, regional);
+        assertEquals(35, threats);
+        assertEquals(44, survival);
+        assertEquals(29, train);
         assertEquals(17, power);
-        assertEquals(183, regional + threats + survival + train + power);
+        assertEquals(190, regional + threats + survival + train + power);
     }
 
     @Test
@@ -1276,6 +1276,116 @@ class GuideTriggerRulesTest {
     private static String slugOf(ResourceLocation id) {
         String path = id.getPath();
         return path.substring(path.lastIndexOf('/') + 1);
+    }
+
+    // ---- Guide (7): A1 / A3 / A5 / A7 规则 ----
+
+    @Test
+    void creatorSwordRuleAcceptsAllRealVariantsAndRejectsIncompleteParts() {
+        assertEquals("creatorsword:creator_sword", GuideTriggerRules.CREATOR_SWORD_ID);
+        assertTrue(GuideTriggerRules.INCLUDE_CREATOR_SWORD_VARIANTS, "A1 决策：所有机械师之剑变体都算");
+        // creatorsword-0.2.8b 的 4 个真实剑变体
+        assertTrue(GuideTriggerRules.isCreatorSwordId("creatorsword:creator_sword"));
+        assertTrue(GuideTriggerRules.isCreatorSwordId("creatorsword:netherite_creator_sword"));
+        assertTrue(GuideTriggerRules.isCreatorSwordId("creatorsword:cny_creator_sword"));
+        assertTrue(GuideTriggerRules.isCreatorSwordId("creatorsword:trial_creator_sword"));
+        // 未来的 *creator_sword 升级也放行
+        assertTrue(GuideTriggerRules.isCreatorSwordId("creatorsword:starlight_creator_sword"));
+        // 半成品剑坯（非完整剑）必须排除
+        assertFalse(GuideTriggerRules.isCreatorSwordId("creatorsword:incomplete_creator_sword"));
+        assertFalse(GuideTriggerRules.isCreatorSwordId("creatorsword:incomplete_netherite_creator_sword"));
+        // 同模组非剑物品与其它命名空间一律不算
+        assertFalse(GuideTriggerRules.isCreatorSwordId("creatorsword:frogport_grapple"));
+        assertFalse(GuideTriggerRules.isCreatorSwordId("creatorsword:capture_box"));
+        assertFalse(GuideTriggerRules.isCreatorSwordId("creatorsword:cogwheel_shield"));
+        assertFalse(GuideTriggerRules.isCreatorSwordId("creatorsword:crimson_afterglow_smithing_template"));
+        assertFalse(GuideTriggerRules.isCreatorSwordId("create_sabers:brass_saber"));
+        assertFalse(GuideTriggerRules.isCreatorSwordId("other:creator_sword"));
+        assertFalse(GuideTriggerRules.isCreatorSwordId(""));
+        assertFalse(GuideTriggerRules.isCreatorSwordId(null));
+    }
+
+    @Test
+    void twilightCharmRuleCoversLifeAndKeepingTiersOnly() {
+        assertFalse(GuideTriggerRules.INCLUDE_CUBE_TALISMAN);
+        assertEquals(Set.of(
+                "twilightforest:charm_of_life_1", "twilightforest:charm_of_life_2",
+                "twilightforest:charm_of_keeping_1", "twilightforest:charm_of_keeping_2",
+                "twilightforest:charm_of_keeping_3"), GuideTriggerRules.TWILIGHT_CHARM_IDS);
+        for (String id : GuideTriggerRules.TWILIGHT_CHARM_IDS) {
+            assertTrue(GuideTriggerRules.isTwilightCharmId(id), id);
+        }
+        assertFalse(GuideTriggerRules.isTwilightCharmId("twilightforest:cube_talisman"));
+        assertFalse(GuideTriggerRules.isTwilightCharmId("twilightforest:carminite"));
+        assertFalse(GuideTriggerRules.isTwilightCharmId(""));
+        assertFalse(GuideTriggerRules.isTwilightCharmId(null));
+    }
+
+    @Test
+    void landingBoostNeedsStrictlyMoreThanSixteenBlocksOfFalling() {
+        assertEquals(16.0F, GuideTriggerRules.LANDING_BOOST_FALL_DISTANCE);
+        assertFalse(GuideTriggerRules.qualifiesForLandingBoost(0.0F));
+        assertFalse(GuideTriggerRules.qualifiesForLandingBoost(12.0F));
+        assertFalse(GuideTriggerRules.qualifiesForLandingBoost(16.0F), "严格大于 16 格");
+        assertTrue(GuideTriggerRules.qualifiesForLandingBoost(16.01F));
+        assertTrue(GuideTriggerRules.qualifiesForLandingBoost(40.0F));
+        assertFalse(GuideTriggerRules.qualifiesForLandingBoost(-5.0F));
+        assertFalse(GuideTriggerRules.qualifiesForLandingBoost(Float.NaN));
+        assertFalse(GuideTriggerRules.qualifiesForLandingBoost(Float.POSITIVE_INFINITY));
+    }
+
+    @Test
+    void itemFrameRuleMatchesVanillaAndGlowItemFrames() {
+        assertTrue(GuideTriggerRules.INCLUDE_GLOW_ITEM_FRAME);
+        assertTrue(GuideTriggerRules.ITEM_FRAME_ON_SABLE_ONLY, "A7 决策：仅限在列车（Sable）上摆出");
+        assertEquals("minecraft:item_frame", GuideTriggerRules.ITEM_FRAME_ID);
+        assertTrue(GuideTriggerRules.isItemFrameItem("minecraft:item_frame"));
+        assertTrue(GuideTriggerRules.isItemFrameItem("minecraft:glow_item_frame"));
+        assertFalse(GuideTriggerRules.isItemFrameItem("minecraft:painting"));
+        assertFalse(GuideTriggerRules.isItemFrameItem("minecraft:armor_stand"));
+        assertFalse(GuideTriggerRules.isItemFrameItem(""));
+        assertFalse(GuideTriggerRules.isItemFrameItem(null));
+    }
+
+    @Test
+    void itemFramePlacementConfirmationRejectsLoadedStaleForeignAndFarFrames() {
+        assertTrue(GuideTriggerRules.itemFramePlacementConfirmed(
+                false, "minecraft:item_frame", true, 1.0D, 0));
+        assertTrue(GuideTriggerRules.itemFramePlacementConfirmed(
+                false, "minecraft:glow_item_frame", true, 1.0D, GuideTriggerRules.ITEM_FRAME_PENDING_MAX_AGE_TICKS));
+        // 读盘/结构生成（loadedFromDisk）、非展示框实体、跨维度、过期候选、距离过远、坏数据一律不确认
+        assertFalse(GuideTriggerRules.itemFramePlacementConfirmed(
+                true, "minecraft:item_frame", true, 1.0D, 0));
+        assertFalse(GuideTriggerRules.itemFramePlacementConfirmed(
+                false, "minecraft:painting", true, 1.0D, 0));
+        assertFalse(GuideTriggerRules.itemFramePlacementConfirmed(
+                false, "minecraft:item_frame", false, 1.0D, 0));
+        assertFalse(GuideTriggerRules.itemFramePlacementConfirmed(
+                false, "minecraft:item_frame", true, 1.0D, GuideTriggerRules.ITEM_FRAME_PENDING_MAX_AGE_TICKS + 1));
+        assertFalse(GuideTriggerRules.itemFramePlacementConfirmed(
+                false, "minecraft:item_frame", true, 1.0D, -1));
+        assertFalse(GuideTriggerRules.itemFramePlacementConfirmed(
+                false, "minecraft:item_frame", true, 4.0D, 0));
+        assertFalse(GuideTriggerRules.itemFramePlacementConfirmed(
+                false, "minecraft:item_frame", true, Double.NaN, 0));
+    }
+
+    @Test
+    void guide7WiringIsPresentInHandlerAndJumpNetwork() throws IOException {
+        String handler = readSource("src/main/java/dimblend/experience/advancement/guide/GuideTriggerHandler.java");
+        assertTrue(handler.contains("GuideTriggerHandler::onRightClickBlockItemFrame"));
+        assertTrue(handler.contains("GuideTriggerHandler::onEntityJoinLevel"));
+        assertTrue(handler.contains("grant(player, \"survival\", \"other_mod_weapons\")"));
+        assertTrue(handler.contains("grantLane(player, lane, \"regions\", \"twilight_expedition_gear\")"));
+        assertTrue(handler.contains("grantLane(player, lane, \"regions\", \"starlight_crystalborn_catalyst\")"));
+        assertTrue(handler.contains("grant(player, \"train\", \"entity_unfriendly\")"));
+        assertTrue(handler.contains("PENDING_ITEM_FRAMES.clear(player.getUUID())"));
+        String jump = readSource("src/main/java/dimblend/experience/jump/MidAirJumpNetwork.java");
+        assertTrue(jump.contains("guide/survival/double_jump"));
+        assertTrue(jump.contains("guide/survival/fall_jet"));
+        assertTrue(jump.contains("qualifiesForLandingBoost"));
+        String horn = readSource("src/main/java/dimblend/experience/compat/create/TrainHorn.java");
+        assertTrue(horn.contains("WhistleSculkActivation.onSpecialWhistleHorn"));
     }
 
     private static JsonObject read(String tab, String slug) throws IOException {

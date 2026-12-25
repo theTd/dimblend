@@ -13,6 +13,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -33,6 +34,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.animal.Animal;
+import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.VillagerProfession;
@@ -68,6 +70,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.player.AdvancementEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
@@ -94,6 +97,8 @@ public final class GuideTriggerHandler {
             TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("electroenergetics", "wire_spools"));
     /** 车辆装甲放置候选：onPlace 只登记，玩家下一 tick 的 {@code PlayerTickEvent.Post} 才按世界状态结算。 */
     private static final PendingCopycatPlacements PENDING_COPYCAT_PLACEMENTS = new PendingCopycatPlacements();
+    /** 列车「实体不友好」的展示框放置候选：RightClickBlock 登记，同 tick 的 EntityJoinLevelEvent 确认。 */
+    private static final PendingItemFramePlacements PENDING_ITEM_FRAMES = new PendingItemFramePlacements();
 
     private GuideTriggerHandler() {
     }
@@ -114,6 +119,11 @@ public final class GuideTriggerHandler {
         // 计数，只登记候选落点，等玩家下一 tick（回滚已结束）再按世界真实方块状态结算。
         NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, false, BlockEvent.EntityPlaceEvent.class,
                 GuideTriggerHandler::onPlace);
+        // 列车「实体不友好」：物品展示框走 HangingEntityItem#useOn → level.addFreshEntity，不触发 EntityPlaceEvent。
+        // 右键回调只登记候选（LOWEST + 不收已取消事件），同 tick 的 EntityJoinLevelEvent 确认展示框真的落地。
+        NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, false, PlayerInteractEvent.RightClickBlock.class,
+                GuideTriggerHandler::onRightClickBlockItemFrame);
+        NeoForge.EVENT_BUS.addListener(GuideTriggerHandler::onEntityJoinLevel);
         NeoForge.EVENT_BUS.addListener(GuideTriggerHandler::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(GuideTriggerHandler::onBreak);
         NeoForge.EVENT_BUS.addListener(GuideTriggerHandler::onDimensionChange);
@@ -910,6 +920,53 @@ public final class GuideTriggerHandler {
     private static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             PENDING_COPYCAT_PLACEMENTS.clear(player.getUUID());
+            PENDING_ITEM_FRAMES.clear(player.getUUID());
+        }
+    }
+
+    /**
+     * 列车「实体不友好」放置候选登记：{@code RightClickBlock} 发生在 {@code HangingEntityItem#useOn} 之前，
+     * 这里只登记「该玩家这一 tick 拿着物品展示框点了哪个方块」，由同 tick 稍后触发的
+     * {@link #onEntityJoinLevel(EntityJoinLevelEvent)} 确认展示框真正落地后才授予。
+     */
+    private static void onRightClickBlockItemFrame(PlayerInteractEvent.RightClickBlock event) {
+        if (!(event.getEntity() instanceof ServerPlayer player) || player.isSpectator()
+                || !(event.getLevel() instanceof ServerLevel level)) {
+            return;
+        }
+        if (!GuideAdvancements.isPending(player, card("train", "entity_unfriendly"))) {
+            return;
+        }
+        if (!GuideTriggerRules.isItemFrameItem(itemId(event.getItemStack()))) {
+            return;
+        }
+        if (GuideTriggerRules.ITEM_FRAME_ON_SABLE_ONLY && !SableCompat.onSubLevel(level, event.getPos())) {
+            return;
+        }
+        PENDING_ITEM_FRAMES.enqueue(player.getUUID(), level.dimension(), event.getPos(),
+                SableCompat.projectToWorld(level, Vec3.atCenterOf(event.getPos())),
+                level.getServer().getTickCount());
+    }
+
+    /**
+     * 列车「实体不友好」确认：展示框真正加入世界（{@code HangingEntityItem#useOn} → {@code level.addFreshEntity}）
+     * 时触发。{@code loadedFromDisk=true} 的读盘/结构生成加载直接忽略；即使同 tick 有玩家右键过，
+     * 也要求同维度、落点在点击方块旁且候选仍在有效期内（见 {@link GuideTriggerRules#itemFramePlacementConfirmed}）。
+     */
+    private static void onEntityJoinLevel(EntityJoinLevelEvent event) {
+        if (event.loadedFromDisk() || !(event.getLevel() instanceof ServerLevel level)
+                || !(event.getEntity() instanceof ItemFrame frame)) {
+            return;
+        }
+        UUID owner = PENDING_ITEM_FRAMES.takeMatch(level, frame,
+                SableCompat.projectToWorld(level, frame.position()),
+                level.getServer().getTickCount());
+        if (owner == null) {
+            return;
+        }
+        ServerPlayer player = level.getServer().getPlayerList().getPlayer(owner);
+        if (player != null && !player.isSpectator()) {
+            grant(player, "train", "entity_unfriendly");
         }
     }
 
@@ -1027,6 +1084,9 @@ public final class GuideTriggerHandler {
         boolean elytra = false;
         boolean voidCore = false;
         boolean lightsaber = false;
+        boolean creatorSword = false;
+        boolean twilightCharm = false;
+        boolean crystalborn = false;
         boolean firearm = false;
         boolean portableEngine = false;
         boolean blueIce = false;
@@ -1059,6 +1119,9 @@ public final class GuideTriggerHandler {
             if (id.equals("minecraft:elytra")) elytra = true;
             if (id.equals("voidscape:machine_core")) voidCore = true;
             if (GuideTriggerRules.isLightsaberId(id)) lightsaber = true;
+            if (GuideTriggerRules.isCreatorSwordId(id)) creatorSword = true;
+            if (GuideTriggerRules.isTwilightCharmId(id)) twilightCharm = true;
+            if (id.equals("eternal_starlight:crystalborn_catalyst")) crystalborn = true;
             if (UnderwaterGunHands.isGunItem(stack)) firearm = true;
             if (ns.equals("simulated") && path.endsWith("_portable_engine")) portableEngine = true;
             if (id.equals("minecraft:blue_ice")) blueIce = true;
@@ -1086,6 +1149,9 @@ public final class GuideTriggerHandler {
             if (id.equals("minecraft:elytra")) elytra = true;
             if (id.equals("voidscape:machine_core")) voidCore = true;
             if (GuideTriggerRules.isLightsaberId(id)) lightsaber = true;
+            if (GuideTriggerRules.isCreatorSwordId(id)) creatorSword = true;
+            if (GuideTriggerRules.isTwilightCharmId(id)) twilightCharm = true;
+            if (id.equals("eternal_starlight:crystalborn_catalyst")) crystalborn = true;
             if (UnderwaterGunHands.isGunItem(stack)) firearm = true;
             if (ns.equals("simulated") && path.endsWith("_portable_engine")) portableEngine = true;
             if (id.equals("minecraft:blue_ice")) blueIce = true;
@@ -1108,6 +1174,9 @@ public final class GuideTriggerHandler {
         if (elytra) grantLane(player, lane, "regions", "end_elytra");
         if (voidCore) grantLane(player, lane, "regions", "void_crystallizer");
         if (lightsaber) grant(player, "survival", "lightsaber");
+        if (creatorSword) grant(player, "survival", "other_mod_weapons");
+        if (twilightCharm) grantLane(player, lane, "regions", "twilight_expedition_gear");
+        if (crystalborn) grantLane(player, lane, "regions", "starlight_crystalborn_catalyst");
         if (firearm) grant(player, "survival", "firearm");
         if (portableEngine) grant(player, "power", "portable_engine");
         for (String criterion : GuideTriggerRules.CARRY_ANIMAL_CRITERIA) {
@@ -1210,6 +1279,18 @@ public final class GuideTriggerHandler {
     }
 
     private static final class SableCompat {
+        private static Vec3 projectToWorld(ServerLevel level, Vec3 point) {
+            if (!ModList.get().isLoaded("sable")) {
+                return point;
+            }
+            try {
+                Vec3 projected = dev.ryanhcode.sable.Sable.HELPER.projectOutOfSubLevel(level, point);
+                return projected == null ? point : projected;
+            } catch (Throwable missing) {
+                return point;
+            }
+        }
+
         private static boolean onSubLevel(ServerLevel level, BlockPos pos) {
             if (!ModList.get().isLoaded("sable")) {
                 return false;

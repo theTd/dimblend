@@ -1999,11 +1999,12 @@ localRuntime，默认不加，dev 运行仍与实例对齐）。
 - 修法：`data/minecraft/tags/block/mineable/pickaxe.json` 追加 `{"id":"eternal_starlight:raw_deepsilver_block","required":false}`，新增 `data/minecraft/tags/block/needs_stone_tool.json` 只含这一条 optional entry；两文件均 `replace=false`，保留原有 `yet_another_thirst:filter_frame` 与 `dimblend_experience:mob_display_catalyst`。
 - 验证：`RawDeepsilverTagsTest` 3 项（原条目仍在、pickaxe optional 新增、needs_stone_tool 唯一且 optional）与 `Batch1203CompatibilityGameTests.RawDeepsilver` 2 项 GameTest（两个标签 + 木/石/铁镐 `isCorrectToolForDrops` 三档 + 五种矿对照；木镐/空手零掉落、石镐恰好一块粗深银块）通过。注：工具档位不在战利品表里——`ServerPlayerGameMode#destroyBlock` 先按选中槽的 `Player#hasCorrectToolForDrops` 判一次，够了才 `Block#playerDestroy` 掉东西；因此掉落断言走真实挖掘路径（工具塞进选中槽后 `player.gameMode.destroyBlock`，数落地 `ItemEntity`）。`Block#getDrops` 不看工具，`Level#destroyBlock` 又把 `ItemStack.EMPTY` 写死成 `LootContextParams.TOOL`，两者都区分不了档位。
 
-### 21.3 森罗厨房米饭吃完还一只碗（`cooked-rice-bowl-return`）
+### 21.3 森罗厨房米饭按碗型返还碗（`cooked-rice-bowl-return`）
+- 口径备注：Batch 1210 起并入统一陶瓷碗体系，1204 版的「改 `cooked_rice` 默认 `FOOD` 组件（`ModifyDefaultComponentsEvent`）」已撤除，本节按现行实现改写；烹饪输入路径（碗装食物进锅）见 §23。
 - 根因：`kaleidoscopecookery 1.4.1` 里只有 `kaleidoscope_cookery:cooked_rice` 走 `new BowlFoodOnlyItem(food, Items.BOWL)` 双参构造；该重载只给 `Item.Properties#craftRemainder` 加了碗（合成用），没写 `FOOD.usingConvertsTo`。原版 `Player#eat` 只认 `FoodProperties#usingConvertsTo`，于是碗被一起吃掉了。蛋炒饭等单参构造的同族食物早已自带转换物，不受影响。
-- 修法：`CookedRiceBowlReturn#modifyDefaultComponents`（`ModifyDefaultComponentsEvent`，`EventPriority.LOWEST`，`kaleidoscope_cookery` 在场才注册，无 Mixin）：`BuiltInRegistries.ITEM.getOptional` 取米饭，读 `getDefaultInstance()` 的 `FOOD`；缺物品 / 缺 FOOD / 已有 `usingConvertsTo` 一律跳过；否则重建 `FoodProperties`，营养 6、饱和度 12.0、`canAlwaysEat`、`eatSeconds`、概率效果原样保留，只把 `usingConvertsTo` 换成一只空碗（count 1）。`craftRemainder` 不动，重复调用幂等。
-- 玩家可见口径：普通与品质米饭吃完都只多一只碗；只剩最后一个时手里那格直接变成碗，余栈时碗进背包；创造模式不额外给碗（原版 `hasInfiniteMaterials` 分支）。改的是物品默认组件，老存档里没写过 `FOOD` override 的旧堆即刻生效；管理员/datapack 显式覆盖过 `FOOD` 的堆仍遵循自己的转换物。
-- 验证：`CookedRiceBowlReturnTest` 2 项（`needsBowlPatch` 判定：有物品 + 有 FOOD + 无转换物才补，已有转换物不改，缺物品 / 缺 FOOD 不凭空造；字段拷贝需要 `FoodProperties.<clinit>` → `ItemStack` → `BuiltInRegistries`，纯 JUnit 未 bootstrap（"Not bootstrapped"）跑不了，因此字段保留改由 GameTest 断）与 `Batch1203CompatibilityGameTests.CookedRice` 2 项 GameTest（组件是 count 1 的碗且 6/12.0 不变；生存玩家空手单件与余栈各只多一只碗）通过。
+- 现行修法（不再改默认组件）：`CookedRiceBowlReturn` 只剩 `isCookedRice(ItemStack)`（按注册名比对 `kaleidoscope_cookery:cooked_rice`），米饭默认 `FOOD` 原样保留（营养 6、饱和 12.0、`usingConvertsTo` 为空）。吃完路径由 `PlayerBowlReturnMixin`（`@WrapMethod Player#eat`）统一接管：先经 `CeramicBowls.withoutWoodReturn` 剥掉 `FOOD` 里指向普通木碗的 `usingConvertsTo`（木碗一次性、不返），再按「吃之前栈上是否带 `dimblend_experience:ceramic_bowl` 标记」调 `CeramicBowls.returnBowl`：带标记（陶碗盛装，`CeramicBowls.serve` / `mark` 打标）且非创造模式时返 1 只 `yet_another_thirst:terracotta_bowl`（手里那格吃完变空就直接换成碗；余栈则碗进背包、满则掉落）；无标记（木碗）与创造模式（`hasInfiniteMaterials`）不返。
+- 玩家可见口径：木碗盛的食物吃完不返碗；陶碗盛的（带陶瓷标记）吃完返一只陶碗，创造不返；默认 `cooked_rice` 仍不返木碗，老存档旧堆因不再改默认组件也无迁移问题。
+- 验证：`CookedRiceBowlReturnTest` 现 1 项（米饭缺席时 `isCookedRice` 不匹配其它食物与空堆）；`BowlPolicyTest` 4 项（木碗/陶碗同模板互不污染、标记持久与复制、合成返碗、木碗转换剥离）；`Batch1203CompatibilityGameTests.CookedRice` 2 项 GameTest（默认米饭 6/12.0/无 `usingConvertsTo`；生存玩家未标记不返碗、标记单件吃完手变 1 陶碗、标记三件余 2 米饭且背包只多 1 陶碗）。
 
 **GameTest 接线。** 新增测试专用 `-PwithBatch1203Experience`：仅在 `:dimblend-experience` 的 `localRuntime` 纳入 `eternal-starlight 0.9.0+1.21.1+neoforge` 与 `kaleidoscope-cookery`（均 `transitive = false`），并让 `runGameTestServer` 只加载 `dimblend_compat_batch` 命名空间。命令：`./gradlew :dimblend-experience:test :dimblend-experience:jar`、`./gradlew :dimblend-experience:runGameTestServer -PwithBatch1203Experience`；新增两例须单独通过，sable void-fit/lava-melt 既有整轮时序抖动按 `8278e40` 对照。
 
@@ -2024,3 +2025,41 @@ YAT 1.5.2 高度基准为 `y > MOUNTAINS_Y || (y < CAVES_Y && y < MOUNTAINS_Y - 
 ### 22.3 流水与显示
 
 取水与 Jade 的流水查询仅走已加载区块。在可穿透的相邻面上向正上方和水平更高水量格逆向搜索，下落列只查上方。水源为终点，取可达源水有效档的最小值，遇 0 即停，不加流水净化奖励。找不到源水按起点世界高度回退。杀菌泉单独供水为 2，汇入过滤或肮脏水分别降至 1 或 0，切断污染当 tick 服务端恢复。客户端按维度、位置和 5 tick 时间桶缓存，附件同步使旧缓存立即失效。
+
+## 23. 2026-12-25 批次：盛装食物用于烹饪时按碗型返还碗（`cooking-ingredient-bowl-return`）
+
+实装口径：Kaleidoscope Cookery `1.4.1`，Kaleidoscope Contraption `1.0.2`，Create `1.21.1-6.0.10`。
+
+### 23.1 现象与根因
+- 需求：带 `dimblend_experience:ceramic_bowl` 标记的碗装食物（陶碗盛的 `kaleidoscope_cookery:cooked_rice` 等）放进森罗厨房的汤锅/炖锅作烹饪输入时，本应和吃完路径一样按碗型返碗。
+- 现象：改前锅内陶碗米饭不返陶碗，且标记随未烹饪输入留在锅里（原料取出可带标记复得，有复制陶碗风险）；`container == Items.BOWL` 的碗装食物（原版汤/炖菜、单参构造的同族食物）本来正常返 `Items.BOWL`。
+- 根因：cookery `ItemUtils.getContainerItem(ItemStack)` 只要物品带 `DataComponents.FOOD` 就直接返回 `FOOD.usingConvertsTo().orElse(AIR)`，不再看 `getCraftingRemainingItem` / `IHasContainer` / `BOWL_CONTAINER` 标签；`cooked_rice` 是双参 `new BowlFoodOnlyItem(food, Items.BOWL)`，只设了 `Item.Properties#craftRemainder(Items.BOWL)`（合成用），`FOOD.usingConvertsTo` 为空，锅因此判成「无容器」`AIR`。改前 `KitchenIngredientBowlMixin` / `KitchenBulkIngredientBowlMixin` 只在 `container == Items.BOWL` 时认碗，`AIR` 既没把 `ceramic` 置真也没返陶碗，`storeIngredient` 里的 `withoutMarker` 也没被触发。
+- 口径决策：不动 `cooked_rice` 默认 `FOOD` 组件（改默认组件会破「默认米饭不返木碗」的 `Batch1203CompatibilityGameTests.CookedRice` 断言、并让木碗饭吃完也返木碗，与 §21.3 已定口径冲突）；只在锅的容器判定处补「碗装食物」识别：带陶瓷标记 → 返 1 只陶碗并把锅内输入剥标记；无标记（木碗）→ 不返碗（`AIR`，一次性）；非碗容器（铁桶、玻璃瓶、普通食物）→ 原样透传。
+
+### 23.2 修法
+- 新增纯策略类 `dimblend.experience.compat.bowls.KitchenIngredientBowls`（无 cookery / contraption 的编译期 import）：
+  - `record Resolution(Item container, boolean ceramicBowl)` 与 `boolean stripMarker()`（`ceramicBowl` 为真时才需剥标记）。
+  - `resolve(ItemStack ingredient, Item container)`：`container != AIR` 或非碗装 → `Resolution(container, false)` 原样透传（铁桶、玻璃瓶、普通食物；空堆不受理）；碗装且无标记 → `Resolution(AIR, false)`（木碗不返）；碗装且带标记 → `Resolution(CeramicBowls.emptyBowl(1).getItem(), true)`。
+  - `isBowlServed(ingredient, container)`：`container == Items.BOWL`，或 `container == AIR` 且（`CookedRiceBowlReturn.isCookedRice(ingredient)` 或 `ingredient.getItem().getCraftingRemainingItem(ingredient).is(Items.BOWL)`）——覆盖双参 `BowlFoodOnlyItem` 等只设 `craftRemainder = Items.BOWL` 的碗装食物（NeoForge `Item#getCraftingRemainingItem(ItemStack)` 默认方法；1.21.1 无 `ItemStack` 同名方法）。
+- 两个 mixin 的 `dimblend$ingredientContainer`（`@WrapOperation` `ItemUtils.getContainerItem`，`require = 1, allow = 1`）改为 `KitchenIngredientBowls.resolve(ingredient, original.call(ingredient))`，按 `Resolution.ceramicBowl()` 写 `ceramic`；`dimblend$giveContainer`、`dimblend$storeIngredient` 未改（创造模式不返碗仍由既有 `!isEmptyCeramic(container) || !user.hasInfiniteMaterials()` 保证，剥标记仍由 `withoutMarker` 保证）。
+- 覆盖目标（各 `require = 1, allow = 1`，契约测试用真实 jar ASM 校验）：
+  - `KitchenIngredientBowlMixin`：`PotBlockEntity#addIngredient`、`StockpotBlockEntity#addIngredient`、`PotBlockMovingInteraction#addIngredient`、`StockpotBlockInteraction#addIngredient`（四类各恰 1 次 `ItemUtils.getContainerItem`、1 次 `ItemUtils.getItemToLivingEntity`、1 次 `ItemStack.split`）。
+  - `KitchenBulkIngredientBowlMixin`：`PotBlockEntity#addAllIngredients`、`StockpotBlockEntity#addAllIngredients`（潜行批量投料：逐个求容器、非 `AIR` 才发到玩家、入锅每项 `copyWithCount(1)` 不改调用方原堆；各恰 1 次 `getContainerItem` / `getItemToLivingEntity` / `copyWithCount`）。
+
+### 23.3 不变量
+- 默认 `cooked_rice` 的 `FOOD` 组件不动（营养 6、饱和 12.0、`usingConvertsTo` 为空），吃完路径（§21.3）不变。
+- 带标记的碗装食物作输入：生存玩家返 1 只 `yet_another_thirst:terracotta_bowl`；入锅的输入与锅内已有输入都经 `withoutMarker` 剥掉 `ceramic_bowl`；创造玩家不返碗但仍剥标记。
+- 木碗/无标记碗装食物：不返碗（本无标记）；铁桶/玻璃瓶等非碗容器与普通食物：容器原样返回；批量投料逐项独立判定，且不改调用方手里原堆。
+
+### 23.4 其它烹饪站审计
+- cookery 全 jar 扫描 `ItemUtils.getContainerItem(` 调用方只有 `PotBlockEntity`、`StockpotBlockEntity`、`TransmutationLunchBagItem`（吃便当袋，属进食路径非烹饪，未动）。`Steamer`、`ChoppingBoard`、`KitchenwareRacks`、`ShawarmaSpit`、`Teapot` 均不调用（0 命中）→ 无其它烹饪站需要改。
+- 配方全 mods 扫描：以 `cooked_rice` 为烹饪输入只有 14 张锅类配方（pot/flex_pot）；另 6 张把 `cooked_rice` 当合成载体（carrier）的锅配方由 `PotTakeoutBowlMixin` 管，不属本需求。`farmersdelight/recipe/honey_glazed_ham_block_from_kaleidoscope.json` 与 `createlowheated` 的 mixing 配方由 `mod_loaded` 条件门控且目标 mod 未装；无 crafting / steamer / basin / chopping 配方消费 `cooked_rice`。
+- Create `Basin`：`BasinRecipe.apply` 的 BasinRecipe 分支走 `Recipe#getRemainingItems(CraftingInput)`（已被 `CraftingBowlRemaindersMixin` 接到 `BowlCrafting.remainders`，合成返陶碗已覆盖）；非 BasinRecipe 分支走原版 crafting 不调 assemble（既有行为）。`BasinBowlMixin` 只管产物标记；`SteamerBowlMixin` / `FreezerBowlMixin` / `PotTakeoutBowlMixin` / `StockpotTakeoutBowlMixin` 管的是产物与取餐，均不经过 `getContainerItem`。
+- 其它 `IHasContainer` 实现（`TeacupItem`、`BambooTubeRiceBlockItem`、`ShulkerShellFoodItem`、`StickReturnFoodItem`、`BowlFoodBlockItem`）均不作锅输入，无影响。
+
+### 23.5 验证
+- 单测 `KitchenIngredientBowlsTest` 6 项：标记米饭（`getContainerItem` 报 `AIR`）→ 陶碗 + 需剥标记且不改入参；无标记米饭 → `AIR`/不剥；通用 `craftRemainder = BOWL` 食物同规则；木碗炖菜 `container == BOWL` → `AIR`、标记版 → 陶碗；非碗容器（桶/瓶/苹果/带标记苹果）透传；空堆不受理。
+- 契约测试 `KitchenIngredientBowlContractTest` 6 项：两 mixin 在 `dimblend_experience.mixins.json` common 列表各注册一次；`DimBlendMixinPlugin` 按 `kaleidoscope_cookery` + `kaleidoscope_contraption` 在场门控；两 mixin 目标数（4 / 2）、`remap = false`、各 2 个 `@WrapOperation` + 1 个 `@ModifyExpressionValue` 且均 `require = 1, allow = 1`；容器注入体委托 `KitchenIngredientBowls.resolve(ingredient, original.call(ingredient))` 且不直接引用 `Items.` / `CeramicBowls.`；`store`/`give` 未被改；无 public/protected/static 成员；策略类无 cookery 类型；真实 jar ASM 校验 6 个目标方法各恰 1 次 `getContainerItem` / `getItemToLivingEntity` / `split`（批量为 `copyWithCount`）。
+- GameTest（`BowlGameTests.Cookery`，仅编译，待 controller 实跑）：`potSingleIngredientReturnsBowlByType`（生存 + 标记米饭 → 返 1 陶碗且存 1 米饭去标记；创造 + 标记 → 0 碗但去标记；生存 + 无标记 → 0 碗；生存 + 牛奶桶 → 返 1 铁桶）与 `potBulkIngredientsReturnBowlsOnlyForCeramicServings`（[标、无、标] 生存返 2 碗、3 槽各 1 米饭无标记、调用方原堆仍带标记；创造批量 0 碗且去标记）。
+- 运行命令由 controller 执行：`./gradlew :dimblend-experience:test`、`./gradlew :dimblend-experience:runGameTestServer`（厨房 / contraption 在场）。本批开发遵守简报未跑 `gradlew`，编译与单测以脱离 Gradle 的 javac + 临时 runner 验证通过（`KitchenIngredientBowlsTest` 6 + `KitchenIngredientBowlContractTest` 6 + `BowlPolicyTest` 4 = 16/16；另 `CookedRiceBowlReturnTest` 1、`MixinHygieneContractTest` 3、`TeapotWaterBoilingMixinContractTest` 4 回归通过）。
+- 版本号：本批未改 `dimblend-experience/gradle.properties` 的 `mod_version`（受简报写范围限制），由 controller 按 SemVer 递增后再打包。

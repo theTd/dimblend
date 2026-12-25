@@ -28,6 +28,10 @@ class SupplementSurfaceLaneMathTest {
         assertFalse(surface(lanes, 7 * width, width));  // nether
         assertFalse(surface(lanes, 32 * width, width)); // end
         assertFalse(surface(lanes, 33 * width, width)); // voidscape
+        assertTrue(surface(lanes, 20 * width, width));  // fixed surface 20
+        assertTrue(surface(lanes, 21 * width, width));  // fixed surface 21 (B5 locked batch 1225)
+        assertTrue(surface(lanes, -21 * width, width)); // mirrored -21
+        assertFalse(surface(lanes, 22 * width, width)); // 22 capped by the fixed 20|21 pair, never surface
     }
 
     @Test
@@ -48,7 +52,8 @@ class SupplementSurfaceLaneMathTest {
         for (long seed = 0; seed < 64; seed++) {
             var lanes = new BandLaneAssigner(KINDS, seed);
             for (int sign : new int[] {-1, 1}) {
-                int region = 21 * sign;
+                // 23 is inside the mid random window 22..31 and may open a surface run on some seeds.
+                int region = 23 * sign;
                 int blockX = region * 2048 + 1024;
                 boolean actual = surface(lanes, blockX, 2048);
                 sawSurface |= actual;

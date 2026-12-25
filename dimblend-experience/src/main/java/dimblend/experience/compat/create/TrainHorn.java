@@ -201,6 +201,13 @@ public final class TrainHorn {
         SignalHistory signal = signals == null ? NO_SIGNAL : signals.getOrDefault(pos, NO_SIGNAL);
         broadcast(level, new TrainHornPayload(pos, (byte) kind.ordinal(), pitch, true,
                 RotatingDimension.is(level), signal.riseFadeInTicks(now)));
+        // B3：特殊模式汽笛（已去抖、已确认邻接引擎）宣告式激活质心 128 格内的收起感测体，
+        // 一次激活 > 8 个时给同车乘客授予「保持安静II」。失败只记日志，绝不影响汽笛起播。
+        try {
+            WhistleSculkActivation.onSpecialWhistleHorn(level, pos);
+        } catch (RuntimeException | LinkageError failure) {
+            DimBlend.LOGGER.warn("whistle sculk activation failed at {}", pos, failure);
+        }
     }
 
     /**

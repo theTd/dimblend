@@ -27,12 +27,15 @@ class BandLaneAssignerTest {
         int[] expected = {
             0, 0, 1, 0, 0, 1, 1, 2,
             0, 0, 1, 2, 2, 1, 0, 0,
-            4, 5, 6, 7, 0
+            4, 5, 6, 7, 0, 0
         };
-        for (int region = 0; region <= 20; region++) {
+        for (int region = 0; region <= 21; region++) {
             assertEquals(expected[region], assigner.delegateIndex(region), "region " + region);
             assertEquals(expected[region], assigner.delegateIndex(-region), "region -" + region);
         }
+        assertEquals(BandLaneAssigner.SURFACE, BandLaneAssigner.fixedKind(21));
+        assertEquals(BandLaneAssigner.SURFACE, BandLaneAssigner.fixedKind(20));
+        assertEquals(-1, BandLaneAssigner.fixedKind(22), "22 起为随机区（中窗 22..31）");
         assertEquals(3, assigner.delegateIndex(32));
         assertEquals(3, assigner.delegateIndex(-32));
         assertEquals(8, assigner.delegateIndex(33));
@@ -48,37 +51,53 @@ class BandLaneAssignerTest {
 
     @Test
     void coverageAndAdjacencyHoldAcrossSeeds() {
-        boolean sawSurfaceAt21 = false;
-        boolean sawNonSurfaceAt21 = false;
-        for (long seed = 0; seed < 256; seed++) {
+        for (long seed = 0; seed < 1000; seed++) {
             BandLaneAssigner assigner = new BandLaneAssigner(PRODUCTION_KINDS, seed);
-            assertSurfaceRunsAndDistinctOthers(assigner, PRODUCTION_KINDS, 21, 81, seed);
-            assertSurfaceRunsAndDistinctOthers(assigner, PRODUCTION_KINDS, -81, -21, seed);
+            assertFixedSurfacePairAt20And21(assigner, PRODUCTION_KINDS, seed);
+            assertSurfaceRunsAndDistinctOthers(assigner, PRODUCTION_KINDS, 22, 81, seed);
+            assertSurfaceRunsAndDistinctOthers(assigner, PRODUCTION_KINDS, -81, -22, seed);
             assertFixedEndBoundariesDistinct(assigner, seed);
-            assertWindowCoverage(assigner, PRODUCTION_KINDS, 21, 31, seed);
-            assertWindowCoverage(assigner, PRODUCTION_KINDS, -31, -21, seed);
+            assertWindowCoverage(assigner, PRODUCTION_KINDS, 22, 31, seed);
+            assertWindowCoverage(assigner, PRODUCTION_KINDS, -31, -22, seed);
             assertWindowCoverage(assigner, PRODUCTION_KINDS, 34, 49, seed);
             assertWindowCoverage(assigner, PRODUCTION_KINDS, 50, 65, seed);
             assertWindowCoverage(assigner, PRODUCTION_KINDS, 66, 81, seed);
             assertWindowCoverage(assigner, PRODUCTION_KINDS, -49, -34, seed);
             assertWindowCoverage(assigner, PRODUCTION_KINDS, -65, -50, seed);
-            assertPool(assigner, 21, 31, BandLaneAssigner.pool(21), seed);
+            assertPool(assigner, 22, 31, BandLaneAssigner.pool(22), seed);
             assertPool(assigner, 34, 49, BandLaneAssigner.pool(34), seed);
-            if (PRODUCTION_KINDS[assigner.delegateIndex(21)] == BandLaneAssigner.SURFACE) {
-                sawSurfaceAt21 = true;
-            } else {
-                sawNonSurfaceAt21 = true;
+            // 中窗 22..31 里地表必须出现（且只能是两连），22 本身永远不是地表
+            assertTrue(hasSurfaceInRange(assigner, PRODUCTION_KINDS, 22, 31), "mid window missing surface, seed " + seed);
+            assertTrue(hasSurfaceInRange(assigner, PRODUCTION_KINDS, -31, -22), "negative mid window missing surface, seed " + seed);
+        }
+    }
+
+    /** 20|21 固定地表两连（含负侧），22 必须被 cap 掉、永远不是地表。 */
+    private static void assertFixedSurfacePairAt20And21(BandLaneAssigner assigner, byte[] kinds, long seed) {
+        for (int region : new int[] {20, 21, -20, -21}) {
+            assertEquals(BandLaneAssigner.SURFACE, kinds[assigner.delegateIndex(region)],
+                    "fixed surface expected at region " + region + " seed " + seed);
+        }
+        for (int region : new int[] {22, -22}) {
+            assertNotEquals(BandLaneAssigner.SURFACE, kinds[assigner.delegateIndex(region)],
+                    "region " + region + " must not extend the fixed 20|21 surface pair, seed " + seed);
+        }
+    }
+
+    private static boolean hasSurfaceInRange(BandLaneAssigner assigner, byte[] kinds, int from, int to) {
+        for (int region = from; region <= to; region++) {
+            if (kinds[assigner.delegateIndex(region)] == BandLaneAssigner.SURFACE) {
+                return true;
             }
         }
-        assertTrue(sawSurfaceAt21, "expected some seed to attach region 21 to fixed surface 20");
-        assertTrue(sawNonSurfaceAt21, "expected some seed to leave region 21 non-surface");
+        return false;
     }
 
     /**
      * 地表连段硬上限两格。旧的 {@code sawLongSurfaceRun} 断言方向是反的（要求样本里出现 ≥3 连），
      * 现在逐 seed 逐格压死：出生点固定剧本 {@code -1, 0, 1} 之外，任何三连都不许出现。
-     * 1000 个种子 × [-200, 200] 覆盖 mid 窗口、七个 far 窗口、固定 32/33 和两侧对称面，
-     * 20-21-22（固定 20 + 随机 21、22）这种旧实现必炸的位置自然也在里面。
+     * 1000 个种子 × [-200, 200] 覆盖中窗 22..31、七个 far 窗口、固定 32/33 和两侧对称面，
+     * 固定 20|21 两连 + 随机 22 这种最容易长成三连的位置自然也在里面。
      */
     @Test
     void surfaceRunsNeverExceedTwoOutsideTheFixedSpawn() {
@@ -88,9 +107,9 @@ class BandLaneAssignerTest {
         }
     }
 
-    /** 固定 20 是地表，21 可以附着成对，22 必须被 cap 掉——旧实现 74/1000 个种子会在这里三连。 */
+    /** 20|21 已固定为地表两连，22 永远不能是地表——旧实现（21 随机可附着）会在这里长出 20-21-22 三连。 */
     @Test
-    void fixedSurfaceAt20NeverGrowsATriple() {
+    void fixedSurfacePairAt20And21NeverGrowsATriple() {
         for (long seed = 0; seed < 1000; seed++) {
             BandLaneAssigner assigner = new BandLaneAssigner(PRODUCTION_KINDS, seed);
             boolean triple = PRODUCTION_KINDS[assigner.delegateIndex(20)] == BandLaneAssigner.SURFACE
@@ -108,7 +127,7 @@ class BandLaneAssignerTest {
     void midWindowExcludesEndAndVoidscape() {
         for (long seed = 0; seed < 64; seed++) {
             BandLaneAssigner assigner = new BandLaneAssigner(PRODUCTION_KINDS, seed);
-            for (int region = 21; region <= 31; region++) {
+            for (int region = 22; region <= 31; region++) {
                 int kind = PRODUCTION_KINDS[assigner.delegateIndex(region)];
                 assertNotEquals(BandLaneAssigner.END, kind, "end leaked into mid window seed " + seed);
                 assertNotEquals(BandLaneAssigner.VOIDSCAPE, kind, "voidscape leaked into mid window seed " + seed);
@@ -119,34 +138,38 @@ class BandLaneAssignerTest {
     @Test
     void scriptedOutwardFollowsFixedScriptOnBothSides() {
         BandLaneAssigner assigner = new BandLaneAssigner(PRODUCTION_KINDS, 7L);
-        // 0 → 1（固定地表）；19 → 20（固定地表）；31 → 32（固定末地，delegate 3）；32 → 33（固定虚空，delegate 8）
+        // 0 → 1（固定地表）；19 → 20 → 21（固定地表两连用同一个 delegate）；31 → 32（固定末地，delegate 3）；32 → 33（固定虚空，delegate 8）
         assertEquals(assigner.delegateIndex(1), assigner.scriptedOutwardDelegate(0));
         assertEquals(assigner.delegateIndex(20), assigner.scriptedOutwardDelegate(19));
+        assertEquals(assigner.delegateIndex(21), assigner.scriptedOutwardDelegate(20));
+        assertEquals(assigner.delegateIndex(20), assigner.delegateIndex(21), "20|21 固定地表同一 delegate");
         assertEquals(3, assigner.scriptedOutwardDelegate(31));
         assertEquals(8, assigner.scriptedOutwardDelegate(32));
-        // 负侧镜像同一剧本：-19 → -20；-31 → -32；-32 → -33
+        // 负侧镜像同一剧本：-19 → -20 → -21；-31 → -32；-32 → -33
         assertEquals(assigner.delegateIndex(-20), assigner.scriptedOutwardDelegate(-19));
+        assertEquals(assigner.delegateIndex(-21), assigner.scriptedOutwardDelegate(-20));
+        assertEquals(assigner.delegateIndex(-20), assigner.delegateIndex(-21), "-20|-21 固定地表同一 delegate");
         assertEquals(3, assigner.scriptedOutwardDelegate(-31));
         assertEquals(8, assigner.scriptedOutwardDelegate(-32));
     }
 
     @Test
     void scriptedOutwardIsMinusOneForRandomDraws() {
-        // 固定地表 20 向外不强制连段（附着只是可选项），21 为随机抽选 → -1
+        // 固定地表 20|21 两连之后，22 起为随机抽选：站在 21 时前方是随机 → -1（HUD 显示「未知」）
         BandLaneAssigner assigner = new BandLaneAssigner(PRODUCTION_KINDS, 7L);
-        assertEquals(-1, assigner.scriptedOutwardDelegate(20));
-        assertEquals(-1, assigner.scriptedOutwardDelegate(-20));
+        assertEquals(-1, assigner.scriptedOutwardDelegate(21));
+        assertEquals(-1, assigner.scriptedOutwardDelegate(-21));
     }
 
     @Test
     void scriptedOutwardFollowsFreshSurfaceRunsAcrossSeeds() {
         for (long seed = 0; seed < 64; seed++) {
-            assertFreshSurfaceRunsCloseOutward(new BandLaneAssigner(PRODUCTION_KINDS, seed), 21, 30, seed);
-            assertFreshSurfaceRunsCloseOutward(new BandLaneAssigner(PRODUCTION_KINDS, seed), -21, -30, seed);
+            assertFreshSurfaceRunsCloseOutward(new BandLaneAssigner(PRODUCTION_KINDS, seed), 22, 30, seed);
+            assertFreshSurfaceRunsCloseOutward(new BandLaneAssigner(PRODUCTION_KINDS, seed), -22, -30, seed);
         }
     }
 
-    /** 正侧 from=21,to=30；负侧 from=-21,to=-30。开段格 = 本地表且靠出生点侧邻居非地表。 */
+    /** 正侧 from=22,to=30；负侧 from=-22,to=-30（22 被 20|21 上限锁死，不会成为开段格）。开段格 = 本地表且靠出生点侧邻居非地表。 */
     private static void assertFreshSurfaceRunsCloseOutward(BandLaneAssigner assigner, int from, int to, long seed) {
         int step = from < 0 ? -1 : 1;
         for (int region = from; ; region += step) {
@@ -184,8 +207,8 @@ class BandLaneAssignerTest {
             assertEquals(0, assigner.delegateIndex(16), "region 16 without aether seed " + seed);
             assertEquals(0, assigner.delegateIndex(-16), "region -16 without aether seed " + seed);
             assertEquals(4, assigner.delegateIndex(17), "twilight still present seed " + seed);
-            assertSurfaceRunsAndDistinctOthers(assigner, kinds, 21, 48, seed);
-            assertWindowCoverage(assigner, kinds, 21, 31, seed);
+            assertSurfaceRunsAndDistinctOthers(assigner, kinds, 22, 48, seed);
+            assertWindowCoverage(assigner, kinds, 22, 31, seed);
             assertWindowCoverage(assigner, kinds, 34, 49, seed);
         }
     }
@@ -204,18 +227,18 @@ class BandLaneAssignerTest {
             BandLaneAssigner.VOIDSCAPE,
             BandLaneAssigner.MOD
         };
-        for (byte kind : BandLaneAssigner.pool(21)) {
+        for (byte kind : BandLaneAssigner.pool(22)) {
             assertNotEquals(BandLaneAssigner.MOD, kind, "MOD must stay out of the mid pool");
         }
         for (long seed = 0; seed < 64; seed++) {
             BandLaneAssigner assigner = new BandLaneAssigner(kinds, seed);
-            for (int region = 21; region <= 31; region++) {
+            for (int region = 22; region <= 31; region++) {
                 assertNotEquals(
                         BandLaneAssigner.MOD, kinds[assigner.delegateIndex(region)],
                         "MOD leaked into mid window seed " + seed);
             }
             assertWindowCoverage(assigner, kinds, 34, 49, seed);
-            assertSurfaceRunsAndDistinctOthers(assigner, kinds, 21, 49, seed);
+            assertSurfaceRunsAndDistinctOthers(assigner, kinds, 22, 49, seed);
         }
     }
 
@@ -224,12 +247,12 @@ class BandLaneAssignerTest {
         boolean differed = false;
         for (long seed = 0; seed < 256; seed++) {
             BandLaneAssigner assigner = new BandLaneAssigner(PRODUCTION_KINDS, seed);
-            if (assigner.delegateIndex(21) != assigner.delegateIndex(-21)) {
+            if (assigner.delegateIndex(22) != assigner.delegateIndex(-22)) {
                 differed = true;
                 break;
             }
         }
-        assertTrue(differed, "signed-region mix should let +21 and -21 diverge on some seeds");
+        assertTrue(differed, "signed-region mix should let +22 and -22 diverge on some seeds");
     }
 
     @Test
