@@ -6,6 +6,8 @@ import dimblend.experience.chassis.ChassisEvents;
 import dimblend.experience.chassis.ChassisNetwork;
 import dimblend.experience.chassis.ChassisSelection;
 import dimblend.experience.compat.create.TrainHornNetwork;
+import dimblend.experience.compat.simurail.BogeyJadeStatusSync;
+import dimblend.experience.compat.simurail.ClientBogeyJadeStatus;
 import dimblend.experience.compat.simurail.ClientDeadmanLatch;
 import dimblend.experience.compat.simurail.ClientMinimumSpeedState;
 import dimblend.experience.compat.simurail.MinimumSpeedSync;
@@ -54,6 +56,7 @@ public final class DimBlendClient {
         TrainDeadmanNetwork.BRAKE_SOUND_RECEIVER.install(TrainBrakeSoundClient::apply);
         TrainDeadmanNetwork.GLOBAL_SOUND_RECEIVER.install(TrainBrakeSoundClient::playGlobal);
         MinimumSpeedSync.ACTIVE_RECEIVER.install(ClientMinimumSpeedState::accept);
+        BogeyJadeStatusSync.RECEIVER.install(ClientBogeyJadeStatus::accept);
         NicknameNetwork.SYNC_RECEIVER.install(payload -> ClientNicknames.replaceAll(payload.nicknames()));
         ExplorationNetwork.TIER_RECEIVER.install(payload -> ClientFarCurseTier.set(payload.tier()));
         // 批次 1219：击杀信息全局广播的客户端收件人（缺 tacz_kill_feed 时 receive 自己静默丢弃）
@@ -201,6 +204,7 @@ public final class DimBlendClient {
                         dimblend.experience.compat.tacz.TaczReloadInspectClient.resetAll();
                     }
                     ClientMinimumSpeedState.reset();
+                    ClientBogeyJadeStatus.reset();
                     if (net.neoforged.fml.ModList.get().isLoaded("create")) {
                         TrainHornClient.reset();
                     }

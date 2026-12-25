@@ -1,0 +1,29 @@
+{
+  "parent": "dimblend_experience:guide/survival/lightsaber",
+  "display": {
+    "icon": {
+      "id": "creatorsword:creator_sword"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.survival.other_mod_weapons.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.survival.other_mod_weapons.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "impossible": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "impossible"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

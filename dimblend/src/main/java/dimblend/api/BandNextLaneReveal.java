@@ -7,7 +7,7 @@ import java.util.function.BooleanSupplier;
  *
  * <p>The seeded band layout is never synced to the client, so a random outward draw is pushed as
  * "unknown" (「未知」) and only creative players see the real lane (build/debug view wants the
- * spoiler). Fixed scripted lanes — 0–20 and 32–33, and a region forced to barren End by the dragon
+ * spoiler). Fixed scripted lanes — 0–21 and 32–33, and a region forced to barren End by the dragon
  * chase — are public knowledge and are always named, independent of this flag.
  *
  * <p>The dragon chase owns the switch: its {@code reveal_end_region} tuning option (default on) is

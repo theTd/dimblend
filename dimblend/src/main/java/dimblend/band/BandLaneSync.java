@@ -19,7 +19,7 @@ import net.neoforged.neoforge.event.tick.PlayerTickEvent;
  * Server side of the per-player band-lane push: each player in the rotating
  * dimension is told the {@link BandLayout#laneName} of the band they stand in,
  * plus the outward neighbor's lane when that neighbor is scripted (fixed
- * 0–20/32–33 or the forced closer of a freshly opened surface run) — random
+ * 0–21/32–33 or the forced closer of a freshly opened surface run) — random
  * draws are pushed as "" so the HUD shows "未知" without ever leaking the
  * seeded outcome. Creative players are the exception: they get the real lane
  * name of a random-drawn neighbor (build/debug view wants the spoiler), and the
@@ -117,7 +117,7 @@ public final class BandLaneSync {
      * Outward-neighbor lane: scripted neighbors give their name; a random draw gives "" for
      * survival/adventure (HUD 显示「未知」, 不剧透抽选结果). A forced barren End region counts as
      * known ({@link BandLayout#scriptedOutwardLaneName} returns "end"), because the chase must
-     * announce 「末地」 ahead, and the fixed 0–20/32–33 scripted lanes are public too. The two
+     * announce 「末地」 ahead, and the fixed 0–21/32–33 scripted lanes are public too. The two
      * exceptions to "random draws stay unknown": creative players get the real lane name
      * (build/debug view wants the spoiler), and a random draw that lands on End is named when the
      * {@code reveal_end_region} tune ({@link BandNextLaneReveal}) is on.

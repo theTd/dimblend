@@ -223,6 +223,7 @@ public class DimBlend {
             dimblend.experience.compat.simurail.TrainBrakeBroadcast.register();
         }
         dimblend.experience.compat.simurail.MinimumSpeedSync.register();
+        dimblend.experience.compat.simurail.BogeyJadeStatusSync.register();
         if (ModList.get().isLoaded("create") && ModList.get().isLoaded("simurail")) {
             dimblend.experience.compat.simurail.TractionDisplaySources.register(modEventBus);
         }

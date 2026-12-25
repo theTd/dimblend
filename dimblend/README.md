@@ -22,17 +22,17 @@ generators, picked by a seeded lane layout:
 | `dimblend:y_shifted` wrapping `voidscape:void` | Voidscape void islands, terrain lowered −64 |
 | `dimblend:y_shifted_noise` | Twilight Forest's own noise settings, terrain lifted +64 |
 
-The lane layout is deterministic per seed and distance-aware: regions 0–20 from
+The lane layout is deterministic per seed and distance-aware: regions 0–21 from
 spawn follow a fixed script (surface / underground / nether, then one band each
-of Aether, Twilight, Starlight and Otherside, closing with surface), region 32 is always
-the End and region 33 is always Voidscape; regions 21–31 draw from the above lanes
+of Aether, Twilight, Starlight and Otherside, closing with surface 20–21), region 32 is always
+the End and region 33 is always Voidscape; regions 22–31 draw from the above lanes
 (excluding End and Voidscape), and regions 34+ draw from the full pool including
 End and Voidscape (surface weighted 2×). Non-surface lanes never repeat on
-adjacent regions. Surface bands in the random stretch occur in runs of at least
-two — longer runs are allowed — so a random surface band is never isolated; a
-run may attach to the fixed surface at region 20 or cross a far-window boundary.
-Each eligible terrain
-is guaranteed at least once per random window (21–31, then every 16 regions
+adjacent regions. Surface bands in the random stretch occur in runs of exactly
+two — the hard cap blocks a third — so a random surface band is never isolated
+and the fixed 20–21 pair can never grow into a triple at 22. A random run may
+cross a far-window boundary. Each eligible terrain
+is guaranteed at least once per random window (22–31, then every 16 regions
 from 34; positive and negative sides independently). Changing this layout does
 not rewrite already-generated chunks — exploring an old rotating world can
 meet a seam between the previous sequence and the new one; start a new world
@@ -42,9 +42,10 @@ for a consistent map. Adjacent surface/Twilight bands are merged across a
 A vaulted **railway corridor** runs along Z = 0 through every band at
 Y = 64: a wide-gauge Steam 'n' Rails track whose material follows the band's
 lane — birch (surface), dark oak (underground), blackstone (Nether), phantom
-(End), andesite (Twilight/Starlight/Otherside) or tieless (Aether/Voidscape)
-wide gauge, with a cobblestone roadbed under the surface, underground and
-twilight lanes (`CorridorTrackProfile`) — carved through whatever terrain the
+(End), andesite (Twilight/Starlight), ebony (Otherside, falling back to
+andesite if BYG is absent) or tieless (Aether/Voidscape) wide gauge, with a
+cobblestone roadbed under the surface, underground and twilight lanes
+(`CorridorTrackProfile`) — carved through whatever terrain the
 band generates, including Voidscape bedrock. Structure generation (and building-like biome features) is
 suppressed within 16 chunks of the corridor and on both sides of each
 partition wall — same-name continuous bands have no wall and no suppression —

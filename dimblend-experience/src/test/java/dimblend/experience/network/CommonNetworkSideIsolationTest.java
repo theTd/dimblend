@@ -14,7 +14,7 @@ class CommonNetworkSideIsolationTest {
             Pattern.compile("(dimblend[.]experience[.]client|net[.]minecraft[.]client|com[.]mojang[.]blaze3d)[.]");
     private static final Set<String> COMMON_NETWORK_SUPPORT = Set.of(
             "DimBlend.java", "ClientPayloadReceiver.java", "MinimumSpeedSync.java",
-            "TrainDeadmanSync.java", "NicknameSync.java");
+            "BogeyJadeStatusSync.java", "TrainDeadmanSync.java", "NicknameSync.java");
 
     @Test
     void commonNetworkSourcesDoNotReferenceClientPackages() throws IOException {

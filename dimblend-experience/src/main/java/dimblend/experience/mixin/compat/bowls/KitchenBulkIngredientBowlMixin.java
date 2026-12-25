@@ -5,10 +5,10 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Share;
 import dimblend.experience.compat.bowls.CeramicBowls;
+import dimblend.experience.compat.bowls.KitchenIngredientBowls;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
@@ -26,12 +26,10 @@ abstract class KitchenBulkIngredientBowlMixin {
             require = 1, allow = 1)
     private Item dimblend$ingredientContainer(ItemStack ingredient, Operation<Item> original,
                                                @Share("ceramic") LocalBooleanRef ceramic) {
-        Item container = original.call(ingredient);
-        ceramic.set(container == Items.BOWL && CeramicBowls.isMarked(ingredient));
-        if (container != Items.BOWL) {
-            return container;
-        }
-        return ceramic.get() ? CeramicBowls.emptyBowl(1).getItem() : Items.AIR;
+        KitchenIngredientBowls.Resolution resolution =
+                KitchenIngredientBowls.resolve(ingredient, original.call(ingredient));
+        ceramic.set(resolution.ceramicBowl());
+        return resolution.container();
     }
 
     @WrapOperation(method = "addAllIngredients", at = @At(value = "INVOKE",

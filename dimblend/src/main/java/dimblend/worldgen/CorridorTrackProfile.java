@@ -1,5 +1,9 @@
 package dimblend.worldgen;
 
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.util.function.Predicate;
+import javax.annotation.Nullable;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 
@@ -11,7 +15,8 @@ import net.minecraft.world.level.chunk.ChunkGenerator;
  *   <li>地表 / 地下：桦木 / 深色橡木宽轨，有 7 格宽路基</li>
  *   <li>下界：黑石宽轨，有黑石地基（3 格宽）</li>
  *   <li>末地：幻纱宽轨，无路基</li>
- *   <li>暮色：标准宽轨，有 7 格宽路基；星光：标准宽轨，1 格宽虚空石地基；深暗：标准宽轨，1 格宽磨制深板岩地基</li>
+ *   <li>暮色：标准宽轨，有 7 格宽路基；星光：标准宽轨，1 格宽虚空石地基；
+ *       深暗：乌木列车宽轨（{@code railways:track_byg_ebony_wide}），1 格宽磨制深板岩地基</li>
  *   <li>天域 / 深渊：无枕木宽轨，无路基</li>
  * </ul>
  *
@@ -24,6 +29,20 @@ import net.minecraft.world.level.chunk.ChunkGenerator;
  * {@link #foundationHalfWidth()} derives −1 from it so the corridor writer can
  * keep using an inclusive half-width.
  * Unknown modded lanes fall back to the standard track without a foundation.
+ *
+ * <p>2026-12-25 Deep Dark re-skin: {@link #OTHERSIDE} writes the BYG ebony wide track
+ * ({@code railways:track_byg_ebony_wide}, 乌木列车宽轨). Steam 'n' Rails registers that
+ * block only when BYG ({@code biomeswevegone}) is loaded, so the profile also carries
+ * an explicit optional {@link #fallbackTrackId()} — the old andesite wide track — that
+ * registry-aware callers use when the primary id is absent (dev, GameTest, stripped
+ * modpacks). Already-generated Deep Dark chunks still hold the andesite wide track;
+ * {@link #acceptedTrackIds()} / {@link #matchesGeneratedTrackId(ResourceLocation)}
+ * recognise both ids read-only, without ever rewriting old chunks.
+ *
+ * <p><b>Pure on purpose.</b> This enum never touches a registry: callers pass a
+ * {@code Predicate<ResourceLocation>} to {@link #resolveTrackId(Predicate)}, so plain
+ * unit tests can exercise the fallback and legacy rules without a bootstrapped
+ * Minecraft registry.
  *
  * <p>Roadbed material used to be hardcoded to cobblestone in
  * {@link OakTrackCorridor}; it is now a lane property because the nether band
@@ -49,26 +68,97 @@ public enum CorridorTrackProfile {
     // 星光 lane 2026-12-04 起新生成铺雕纹虚空石；旧世界已铺过的磨制虚空石只在
     // OakTrackCorridor.placeLoadedVaultNeighbors 的邻块重刻里保留（见该类 LEGACY_STARLIGHT_ROADBED）。
     STARLIGHT(wide("track_create_andesite_wide"), mod("eternal_starlight", "chiseled_voidstone"), 1),
-    OTHERSIDE(wide("track_create_andesite_wide"), vanilla("polished_deepslate"), 1),
+    // 深暗 lane 2026-12-25 起新生成铺乌木列车宽轨（BYG）；BYG 缺席时回退标准宽轨（= 旧口径 id），
+    // 已生成老区块里的标准宽轨作为 legacy id 只读兼容（matchesGeneratedTrackId）。
+    OTHERSIDE(wide("track_byg_ebony_wide"), vanilla("polished_deepslate"), 1,
+            wide("track_create_andesite_wide"), Set.of(wide("track_create_andesite_wide"))),
     AETHER(wide("track_tieless_wide"), vanilla("cobblestone"), 0),
     VOIDSCAPE(wide("track_tieless_wide"), vanilla("cobblestone"), 0),
     MOD(wide("track_create_andesite_wide"), vanilla("cobblestone"), 0);
 
     private final ResourceLocation trackId;
+    @Nullable
+    private final ResourceLocation fallbackTrackId;
+    private final Set<ResourceLocation> acceptedTrackIds;
     private final ResourceLocation foundationBlockId;
     private final int foundationWidth;
 
     CorridorTrackProfile(ResourceLocation trackId, ResourceLocation foundationBlockId, int foundationWidth) {
+        this(trackId, foundationBlockId, foundationWidth, null, Set.of());
+    }
+
+    CorridorTrackProfile(
+            ResourceLocation trackId,
+            ResourceLocation foundationBlockId,
+            int foundationWidth,
+            @Nullable ResourceLocation fallbackTrackId,
+            Set<ResourceLocation> legacyTrackIds
+    ) {
         if (foundationWidth < 0 || (foundationWidth > 0 && (foundationWidth & 1) == 0)) {
             throw new IllegalArgumentException("Invalid foundationWidth: " + foundationWidth);
         }
         this.trackId = trackId;
+        this.fallbackTrackId = fallbackTrackId;
+        LinkedHashSet<ResourceLocation> accepted = new LinkedHashSet<>();
+        accepted.add(trackId);
+        if (fallbackTrackId != null) {
+            accepted.add(fallbackTrackId);
+        }
+        accepted.addAll(legacyTrackIds);
+        this.acceptedTrackIds = Set.copyOf(accepted);
         this.foundationBlockId = foundationBlockId;
         this.foundationWidth = foundationWidth;
     }
 
+    /**
+     * Primary track block id this lane writes in new chunks when the registry has it.
+     * Deep Dark returns {@code railways:track_byg_ebony_wide}; a missing optional BYG block
+     * is handled through {@link #fallbackTrackId()} and {@link #resolveTrackId(Predicate)}.
+     */
     public ResourceLocation trackId() {
         return this.trackId;
+    }
+
+    /**
+     * Optional track id written instead when {@link #trackId()} is not in the block registry.
+     * {@code railways:track_create_andesite_wide} for {@link #OTHERSIDE} (Steam 'n' Rails only
+     * registers the BYG ebony track while BYG is loaded); {@code null} for base Steam 'n' Rails
+     * tracks, which have no optional-mod gate and stay hard requirements.
+     */
+    @Nullable
+    public ResourceLocation fallbackTrackId() {
+        return this.fallbackTrackId;
+    }
+
+    /**
+     * Every block id that counts as this lane's generated main line: the primary {@link #trackId()},
+     * its optional {@link #fallbackTrackId()}, and legacy ids kept for already-generated chunks
+     * (Deep Dark: the pre-2026-12-25 {@code railways:track_create_andesite_wide}). Immutable.
+     */
+    public Set<ResourceLocation> acceptedTrackIds() {
+        return this.acceptedTrackIds;
+    }
+
+    /**
+     * True when {@code id} is an accepted generated main-line track for this lane — primary,
+     * fallback or legacy. Used by natural-mainline checks ({@code CorridorRails.isGeneratedTrack},
+     * chassis placement/validation, client prediction) so old Deep Dark chunks stay valid.
+     */
+    public boolean matchesGeneratedTrackId(@Nullable ResourceLocation id) {
+        return id != null && this.acceptedTrackIds.contains(id);
+    }
+
+    /**
+     * Pure registry-aware resolution: {@link #trackId()} when {@code isRegistered} accepts it,
+     * otherwise {@link #fallbackTrackId()} when the lane has one. If the fallback is missing too
+     * the fallback id is still returned so the caller's hard failure names the id it actually
+     * looked for; a lane without a fallback keeps returning {@link #trackId()}.
+     */
+    public ResourceLocation resolveTrackId(Predicate<ResourceLocation> isRegistered) {
+        if (isRegistered.test(this.trackId)) {
+            return this.trackId;
+        }
+        return this.fallbackTrackId != null ? this.fallbackTrackId : this.trackId;
     }
 
     /**

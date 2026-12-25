@@ -60,7 +60,13 @@ public abstract class PhysicsBogeyBrakeSignalCapMixin {
         if (!chaseBrakeBogey) {
             chaseBrakeBogey = this.dimblend$isBrakeCarCircuit();
         }
-        return ChaseBrakeSignalRules.applyCap(original, Config.TRAIN_BRAKE_SIGNAL_CAP.get(), chaseBrakeBogey);
+        // 客户端 Jade（PhysicsBogeyJadeProvider.computeLocal）与登录/同步路径都会读
+        // getControlStrength()，此时 SERVER 配置可能尚未加载/同步：未加载时 Value#get() 会抛
+        // IllegalStateException，退回默认上限（1 级）而不是炸掉调用方。
+        int signalCap = Config.isLoaded()
+                ? Config.TRAIN_BRAKE_SIGNAL_CAP.get()
+                : Config.TRAIN_BRAKE_SIGNAL_CAP.getDefault();
+        return ChaseBrakeSignalRules.applyCap(original, signalCap, chaseBrakeBogey);
     }
 
     /**

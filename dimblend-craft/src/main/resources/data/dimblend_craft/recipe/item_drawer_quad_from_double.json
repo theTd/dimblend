@@ -1,0 +1,34 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "create"
+    },
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "create_item_drawers"
+    }
+  ],
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "H",
+    "D",
+    "H"
+  ],
+  "key": {
+    "H": {
+      "item": "create:item_hatch"
+    },
+    "D": {
+      "type": "neoforge:components",
+      "items": "create_item_drawers:item_drawer_double",
+      "components": {},
+      "strict": true
+    }
+  },
+  "result": {
+    "id": "create_item_drawers:item_drawer_quad",
+    "count": 1
+  }
+}

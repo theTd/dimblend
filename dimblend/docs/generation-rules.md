@@ -32,8 +32,8 @@
 | 17 | 暮色 |
 | 18 | 星光 |
 | 19 | 深暗 |
-| 20 | 地表 |
-| 21–31 | 随机（见 1.2） |
+| 20–21 | 地表 |
+| 22–31 | 随机（见 1.2） |
 | 32 | 末地 |
 | 33 | 深渊 |
 | 34 以上 | 随机（见 1.2） |
@@ -42,16 +42,16 @@
 
 | 区域范围 | 随机池 |
 |---|---|
-| 21–31 | 以上纬度（0–20 已出现的类型：地表 / 地下 / 地狱 / 天域 / 暮色 / 星光 / 深暗；不含末地、深渊） |
+| 22–31 | 以上纬度（0–21 已出现的类型：地表 / 地下 / 地狱 / 天域 / 暮色 / 星光 / 深暗；不含末地、深渊） |
 | 34 以上 | 全纬度随机：全部纬度（含末地、深渊） |
 
 ### 1.3 随机约束
 
-- **随机区段**的非地表 delegate 不得与相邻区相同（含 31|32、34|33，负侧对称）。固定 0–20 仍允许连续同类型（如 8/9 地表、5/6 地下、11/12 地狱）。
-- 随机区地表不得孤立：连续长度至少 2，允许更长。可以接在固定地表 |20| 上（20|21 同为地表合法），也可以跨远窗边界（49|50 及负侧对称）。31 与 −31 不能新开一段，因为向外是固定末地，接不上；30|31 作为一段的结尾合法。
-- 地表具有 **2 倍随机权重**。权重只作用于新开一段、或在已经合法的段上再加一格的那一次抽签；用来凑满两格的下一格直接沿用同一地表 delegate，不再抽签。
-- 每个随机窗口内，当前池里的**每一种地形**（按 delegate，暮色/星光/天域等分开计）至少出现一次：21–31（池为 1.2 的 7 种以上纬度），以及 34 起每 16 区一段（池为全纬度）。正负两侧窗口独立保底。
-- 保底按代价强制，不回溯。未出现的非地表每个占 1 格；未出现的地表在能接上已有地表时占 1 格，否则占 2 格（窗内只剩 1 格且向外仍是随机区时占 1 格，另一格跨到下一窗）。剩余格数 ≤ 总代价时只在未出现种类里抽。窗口比最低代价宽（中窗余 3，远窗余 6），不会抽到死结。
+- **随机区段**的非地表 delegate 不得与相邻区相同（含 31|32、34|33，负侧对称）。固定 0–21 仍允许连续同类型（如 8/9 地表、14/15 地表、20/21 地表、5/6 地下、11/12 地狱）。
+- 随机区地表不得孤立，且**最多连续 2 格**（硬上限）：随机段恒为两连——开段格抽中地表后，下一格强制沿用同一地表 delegate 收尾、不再抽签；再下一格的靠内两格已是地表，地表直接退出抽签，所以随机区不会出现三连（出生点固定 `-1, 0, 1` 是北星剧本特例，不归上限管）。`20|21` 为固定地表两连，因此 `22` 永远不能抽到地表（不会长成 20-21-22 三连，站在 21 时前方按随机抽选显示「未知」）；站在 20 时前方 21 是固定剧本，显示「前方到达：地表」。随机段可跨远窗边界（49|50 及负侧对称）。31 与 −31 不能新开一段，因为向外是固定末地，接不上；30|31 作为一段的结尾合法。
+- 地表具有 **2 倍随机权重**。权重只作用于新开一段的那一次抽签；用来凑满两格的下一格直接沿用同一地表 delegate，不再抽签。
+- 每个随机窗口内，当前池里的**每一种地形**（按 delegate，暮色/星光/天域等分开计）至少出现一次：22–31（中窗 10 格，池为 1.2 的 7 种以上纬度，最低代价 8 格 = 6 个非地表格 + 地表两连 2 格，余 2 格），以及 34 起每 16 区一段（池为全纬度）。正负两侧窗口独立保底。
+- 保底按代价强制，不回溯。未出现的非地表每个占 1 格；未出现的地表占 2 格（能接上窗外已有地表时占 1 格；窗内只剩 1 格且向外仍是随机区时占 1 格，另一格跨到下一窗；中窗首格 22 因 `20|21` 已两连被上限禁止，代价记 0）。剩余格数 ≤ 总代价时只在未出现种类里抽；新开地表还要求扣掉 2 格后仍装得下所有未出现非地表。窗口比最低代价宽（中窗 10 ≥ 8，余 2；远窗 16 ≥ 10，含 mod 纬度 16 ≥ 11），不会抽到死结。
 - 布局算法变更不会重写已生成 chunk。继续探索旧世界会在新旧交界处错位；全图一致需要新世界。
 
 ## 二、全局规则
@@ -70,7 +70,7 @@
 - [x] 走廊拱洞外 1 格壳内流体替换为玻璃（`OakTrackCorridor.sealVaultShell` / `glassForFluid`：与拱洞空气相邻的流体格全部玻璃化，含顶部 dy=maxDy+1；水/岩浆用蓝/红染色玻璃，其余流体用普通玻璃；不替换路基（Y=63）及以下）
 - [x] 起始站场（`StationDepot`）延后到全部 3×3 邻区 `FEATURES` 完成后于 `INITIALIZE_LIGHT` 头部再次清腔与复写（`StationDepotChunkStatusTasksMixin` + `StationDepot.placeLoadedDepotNeighbors`），并在 `ConfiguredFeature.place` 对 `|z| ≤ 15` 站场全宽退让树/巨型菌类起点、清理残余方块实体及顶棚上方失去支撑的竹子等竖直茎秆类植物，杜绝邻区装饰回写站场内部（仅影响新生成区块）
 - [x] 左下角物品栏左侧显示当前区域序号 + 以玩家当前位置为准的行进进度（`BandProgressHud`：护甲行上方的进度条，区域序号居中，`BandInfoSync` 推送 band_size；生存/冒险/创造显示，旁观隐藏）
-- [x] 进度条正上方再挂两行居中文字（2026-10-23）：上「当前区域编号-区域名」、下「前方到达：…」；区域名映射 地表/地下/下界/天域/暮色/星光/末地/深暗/虚空（`BandLaneNames`，不识别的 mod 区域兜底「异界」）。「前方」只按位置取远离出生点一格（0→+1、负→-1、正→+1），与移动方向无关；下一格是固定剧本（0-20/32/33）或刚开地表连段的强制收尾格 → 显示具体名，随机抽选 → 生存/冒险显示「未知」（`BandLaneAssigner.scriptedOutwardDelegate`，随机结果不下发）；**2026-11-02 起创造模式对随机抽选也下发真实区域名**（`BandLaneSync.nextLaneAt`），去重 key 带上创造标志以便原地切模式重发；`BandLaneSync` 按区域变化推送 当前lane+下一lane。白线（列车标记）同日改为服务端判定：只认有 force-load 票据、包围盒中心 |z|≤7、且与玩家距离 ≤320 格的 sable，走 `BandTrainPayload` 下发，客户端保留最后一次结果
+- [x] 进度条正上方再挂两行居中文字（2026-10-23）：上「当前区域编号-区域名」、下「前方到达：…」；区域名映射 地表/地下/下界/天域/暮色/星光/末地/深暗/虚空（`BandLaneNames`，不识别的 mod 区域兜底「异界」）。「前方」只按位置取远离出生点一格（0→+1、负→-1、正→+1），与移动方向无关；下一格是固定剧本（0-21/32/33）或刚开地表连段的强制收尾格 → 显示具体名，随机抽选 → 生存/冒险显示「未知」（`BandLaneAssigner.scriptedOutwardDelegate`，随机结果不下发）；**2026-11-02 起创造模式对随机抽选也下发真实区域名**（`BandLaneSync.nextLaneAt`），去重 key 带上创造标志以便原地切模式重发；`BandLaneSync` 按区域变化推送 当前lane+下一lane。白线（列车标记）同日改为服务端判定：只认有 force-load 票据、包围盒中心 |z|≤7、且与玩家距离 ≤320 格的 sable，走 `BandTrainPayload` 下发，客户端保留最后一次结果
 
 - [x] 区域强制改道与荒岛（2026-11-13，末影龙追逐）：外部模组经 `RegionOverrides.forceLane` 把 34 号及以后的正向随机区写成 `END_BARREN`（脚本区 32/33 与负侧一律拒绝），覆盖表存主世界 `dimblend_region_overrides`（`RegionOverrideStore`：不可变表 + volatile 引用，worldgen 线程无锁读；主世界 `LevelEvent.Load` 时读入——它在 `createLevels` 里早于其它维度构造与 `prepareLevels`，见 `MinecraftServer.java:375`；`ServerStoppedEvent` 清空）。生效点只有一处：`BandLayout.delegateIndex`（无 layout 时的 `fixedDelegateIndex` 同样处理）把该区解析到第一个末地 delegate，于是隔墙/折越门（`sameLaneAcrossBoundary`）、禁结构带、`BandLaneSync` 的区域名、站场与奖励车厢的区域查询全部看到「末地」，末地↔末地边界不建墙；`scriptedOutwardLaneName` 对已强制的前方区直接返回 `end`，`BandLaneSync` 去重 key 带本区/前方区强制位，玩家原地不动也会重发。区块本体（`BarrenRegionGeneration` + `RotatingChunkGenerator`）：地形走末地噪声（末地石荒岛），`createBiomes` 后整块群系调色板改为 `minecraft:end_barrens`，跳过 delegate 的 `applyBiomeDecoration`/`createStructures`/`createReferences`/`spawnOriginalMobs`（原版结构件就在 decoration 里落地），`RotatingBiomeSource.getNoiseBiome` 对强制区也一律回 `end_barrens`（结构定位、刷怪判定与未生成区块的查询看不到末地高地），走廊的轨道/拱洞/玻璃壳/隔墙/折越门由 `OakTrackCorridor`/`RegionBoundaryWall` 照旧写。只影响覆盖写入之后生成的区块，已生成的荒岛永久保留
 
@@ -133,7 +133,9 @@
 
 ### 深暗（Deeper & Darker Otherside）
 
-- [x] 生成轨道：**标准宽轨**，1 格宽路基（`CorridorTrackProfile.OTHERSIDE` = `minecraft:polished_deepslate` + 宽度 1，只写 Y=63、z=0 一格；2026-11-02 用户口径，此前为「无路基」，仅影响新生成区块）
+- [x] 生成轨道：**乌木列车宽轨**（`railways:track_byg_ebony_wide`），1 格宽路基（`CorridorTrackProfile.OTHERSIDE` = `minecraft:polished_deepslate` + 宽度 1，只写 Y=63、z=0 一格；2026-11-02 用户口径，此前为「无路基」；2026-12-25 起轨道由标准宽轨换为乌木列车宽轨，仅影响新生成区块）
+  - BYG 缺席回退：`railways:track_byg_ebony_wide` 由 Steam 'n' Rails 的 `BygTrackCompat` 仅在加载 `biomeswevegone`（BYG）时注册；缺 BYG 的 dev / GameTest / 裁包环境里 `CorridorTrackProfile.resolveTrackId` 回退写 `railways:track_create_andesite_wide`（标准宽轨），`OakTrackCorridor.trackBlock` 每个 lane 只打一条 warn 日志；连回退 id 也缺失才抛错
+  - 旧区块只读兼容：已生成的深暗区块里仍是 `railways:track_create_andesite_wide`，`CorridorTrackProfile.matchesGeneratedTrackId` 同时接受乌木宽轨与旧安山岩宽轨；`CorridorRails.isGeneratedTrack`、底盘放置/校验与客户端 `ChassisClientTrackRule` 均按此判定，`OakTrackCorridor.placeLoadedVaultNeighbors` 的 3×3 邻块重刻也保留旧轨道（`preservesLegacyTrack`），不重写已生成区块
 - [x] 时间锁定 18000
 - [x] 天空套用末地天空盒（与末地相同：`ClientBandLane.endSky()` → `SkyType.END` / `end_sky.png`；地下/下界已改走 `netherSky`）
 - [x] 天气锁定晴

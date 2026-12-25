@@ -15,7 +15,9 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.BlockPlaceContext;
@@ -24,6 +26,7 @@ import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.item.crafting.SuspiciousStewRecipe;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -35,6 +38,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.items.ItemStackHandler;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -121,6 +125,143 @@ public final class BowlGameTests {
             } finally {
                 GameTestPlayers.removeAll(helper, players);
             }
+        }
+
+        @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
+        public static void potSingleIngredientReturnsBowlByType(GameTestHelper helper) {
+            ServerLevel level = helper.getLevel();
+            BlockPos pos = helper.absolutePos(TEST_POS);
+            Block potBlock = BuiltInRegistries.BLOCK.get(ResourceLocation.parse("kaleidoscope_cookery:pot"));
+            Item rice = BuiltInRegistries.ITEM.get(ResourceLocation.parse("kaleidoscope_cookery:cooked_rice"));
+            helper.assertTrue(potBlock != Blocks.AIR && rice != Items.AIR, "森罗厨房的锅与米饭应已注册");
+            Item terracotta = CeramicBowls.emptyBowl(1).getItem();
+            helper.assertTrue(terracotta != Items.AIR, "陶碗物品应已注册");
+            ServerPlayer survival = GameTestPlayers.create(helper, GameType.SURVIVAL, Vec3.atCenterOf(pos.above()));
+            ServerPlayer creative = GameTestPlayers.create(helper, GameType.CREATIVE, Vec3.atCenterOf(pos.above()));
+            List<ServerPlayer> players = new ArrayList<>(List.of(survival, creative));
+            try {
+                // 1) 生存玩家 + 陶碗标记米饭：锅的 getContainerItem 对米饭报 AIR，修复后应返一只陶碗并去掉锅中标记
+                Object pot = placePot(helper, level, pos, potBlock);
+                ItemStack marked = CeramicBowls.mark(new ItemStack(rice, 2));
+                helper.assertTrue(addIngredient(pot, level, survival, marked), "生存玩家放入陶碗米饭应成功");
+                helper.assertTrue(countItem(survival, terracotta) == 1,
+                        "陶碗米饭应返还一只陶碗，实际 " + countItem(survival, terracotta));
+                helper.assertTrue(marked.getCount() == 1, "手里只消耗一件米饭");
+                ItemStack stored = potInputs(pot).get(0);
+                helper.assertTrue(stored.is(rice) && stored.getCount() == 1, "锅里存入 1 件米饭");
+                helper.assertTrue(!CeramicBowls.isMarked(stored), "锅里存的米饭不得带陶碗标记");
+
+                // 2) 创造玩家 + 陶碗标记米饭：不返碗，但同样去标记
+                pot = placePot(helper, level, pos, potBlock);
+                helper.assertTrue(addIngredient(pot, level, creative, CeramicBowls.mark(new ItemStack(rice))),
+                        "创造玩家放入陶碗米饭应成功");
+                helper.assertTrue(countItem(creative, terracotta) == 0, "创造模式不返还陶碗");
+                helper.assertTrue(!CeramicBowls.isMarked(potInputs(pot).get(0)), "创造放入后锅里也不带标记");
+
+                // 3) 生存玩家 + 无标记米饭（木碗）：不返任何碗
+                pot = placePot(helper, level, pos, potBlock);
+                helper.assertTrue(addIngredient(pot, level, survival, new ItemStack(rice)), "生存玩家放入无标记米饭应成功");
+                helper.assertTrue(countItem(survival, terracotta) == 1, "无标记米饭不返还陶碗");
+                ItemStack woodenStored = potInputs(pot).get(0);
+                helper.assertTrue(woodenStored.is(rice) && !CeramicBowls.isMarked(woodenStored), "无标记米饭原样存入锅里");
+
+                // 4) 非碗容器照旧：牛奶桶仍返铁桶
+                pot = placePot(helper, level, pos, potBlock);
+                helper.assertTrue(addIngredient(pot, level, survival, new ItemStack(Items.MILK_BUCKET)), "牛奶桶可放入锅");
+                helper.assertTrue(countItem(survival, Items.BUCKET) == 1, "牛奶桶照常返还铁桶");
+                helper.succeed();
+            } finally {
+                GameTestPlayers.removeAll(helper, players);
+            }
+        }
+
+        @GameTest(template = "empty", templateNamespace = NS, timeoutTicks = 40)
+        public static void potBulkIngredientsReturnBowlsOnlyForCeramicServings(GameTestHelper helper) {
+            ServerLevel level = helper.getLevel();
+            BlockPos pos = helper.absolutePos(TEST_POS);
+            Block potBlock = BuiltInRegistries.BLOCK.get(ResourceLocation.parse("kaleidoscope_cookery:pot"));
+            Item rice = BuiltInRegistries.ITEM.get(ResourceLocation.parse("kaleidoscope_cookery:cooked_rice"));
+            helper.assertTrue(potBlock != Blocks.AIR && rice != Items.AIR, "森罗厨房的锅与米饭应已注册");
+            Item terracotta = CeramicBowls.emptyBowl(1).getItem();
+            helper.assertTrue(terracotta != Items.AIR, "陶碗物品应已注册");
+            ServerPlayer survival = GameTestPlayers.create(helper, GameType.SURVIVAL, Vec3.atCenterOf(pos.above()));
+            ServerPlayer creative = GameTestPlayers.create(helper, GameType.CREATIVE, Vec3.atCenterOf(pos.above()));
+            List<ServerPlayer> players = new ArrayList<>(List.of(survival, creative));
+            try {
+                Object pot = placePot(helper, level, pos, potBlock);
+                List<ItemStack> bulk = new ArrayList<>(List.of(
+                        CeramicBowls.mark(new ItemStack(rice)),
+                        new ItemStack(rice),
+                        CeramicBowls.mark(new ItemStack(rice))));
+                addAllIngredients(pot, bulk, survival);
+                helper.assertTrue(countItem(survival, terracotta) == 2,
+                        "三份里两份陶碗米饭应返还两只陶碗，实际 " + countItem(survival, terracotta));
+                List<ItemStack> stored = potInputs(pot);
+                for (int slot = 0; slot < bulk.size(); slot++) {
+                    helper.assertTrue(stored.get(slot).is(rice) && stored.get(slot).getCount() == 1,
+                            "第 " + slot + " 槽应存入 1 件米饭");
+                    helper.assertTrue(!CeramicBowls.isMarked(stored.get(slot)), "第 " + slot + " 槽米饭不得带陶碗标记");
+                }
+                helper.assertTrue(CeramicBowls.isMarked(bulk.get(0)) && CeramicBowls.isMarked(bulk.get(2)),
+                        "批量添加不改调用方原堆");
+
+                pot = placePot(helper, level, pos, potBlock);
+                addAllIngredients(pot, new ArrayList<>(List.of(CeramicBowls.mark(new ItemStack(rice)))), creative);
+                helper.assertTrue(countItem(creative, terracotta) == 0, "创造模式批量添加不返碗");
+                helper.assertTrue(!CeramicBowls.isMarked(potInputs(pot).get(0)), "创造批量添加同样去标记");
+                helper.succeed();
+            } finally {
+                GameTestPlayers.removeAll(helper, players);
+            }
+        }
+
+        private static Object placePot(GameTestHelper helper, ServerLevel level, BlockPos pos, Block potBlock) {
+            level.removeBlock(pos, false);
+            helper.assertTrue(level.setBlockAndUpdate(pos, potBlock.defaultBlockState()), "测试位应能放置锅");
+            BlockEntity entity = level.getBlockEntity(pos);
+            helper.assertTrue(entity != null && entity.getClass().getName().endsWith(".PotBlockEntity"),
+                    "锅方块实体应已创建");
+            return entity;
+        }
+
+        private static boolean addIngredient(Object pot, ServerLevel level, LivingEntity user, ItemStack stack) {
+            try {
+                Method method = pot.getClass().getMethod(
+                        "addIngredient", Level.class, LivingEntity.class, ItemStack.class);
+                return (Boolean) method.invoke(pot, level, user, stack);
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError("反射调用 PotBlockEntity#addIngredient 失败", e);
+            }
+        }
+
+        private static void addAllIngredients(Object pot, List<ItemStack> stacks, LivingEntity user) {
+            try {
+                Method method = pot.getClass().getMethod("addAllIngredients", List.class, LivingEntity.class);
+                method.invoke(pot, stacks, user);
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError("反射调用 PotBlockEntity#addAllIngredients 失败", e);
+            }
+        }
+
+        @SuppressWarnings("unchecked")
+        private static List<ItemStack> potInputs(Object pot) {
+            try {
+                Method method = pot.getClass().getMethod("getInputs");
+                return (List<ItemStack>) method.invoke(pot);
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError("反射调用 PotBlockEntity#getInputs 失败", e);
+            }
+        }
+
+        private static int countItem(ServerPlayer player, Item item) {
+            int total = 0;
+            for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) {
+                ItemStack stack = player.getInventory().getItem(slot);
+                if (stack.is(item)) {
+                    total += stack.getCount();
+                }
+            }
+            return total;
         }
     }
 

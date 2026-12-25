@@ -10,7 +10,6 @@ import dimblend.worldgen.BandLayout;
 import dimblend.worldgen.OakTrackCorridor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -36,13 +35,13 @@ public final class ChassisClientTrackRule {
                 != BandLayout.regionOfBlockX(player.getBlockX(), bandSize)) {
             return false;
         }
-        ResourceLocation expected = ChassisLaneRule.trackId(ClientBandLane.lane());
-        if (expected == null) {
+        if (!(below.getBlock() instanceof TrackBlock) || below.getValue(TrackBlock.SHAPE) != TrackShape.XO) {
             return false;
         }
-        return below.getBlock() instanceof TrackBlock
-                && below.getValue(TrackBlock.SHAPE) == TrackShape.XO
-                && BuiltInRegistries.BLOCK.getKey(below.getBlock()).equals(expected)
+        // Lane 尚未同步 / unknown 时 ChassisLaneRule.matches 返回 false（不取消点击）；
+        // 深暗 lane 同时接受 railways:track_byg_ebony_wide 与旧区块里的
+        // railways:track_create_andesite_wide，与 CorridorRails.isGeneratedTrack 同一判据。
+        return ChassisLaneRule.matches(ClientBandLane.lane(), BuiltInRegistries.BLOCK.getKey(below.getBlock()))
                 && pos.below().getY() == OakTrackCorridor.TRACK_Y
                 && pos.getZ() == OakTrackCorridor.CORRIDOR_Z;
     }

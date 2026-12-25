@@ -31,7 +31,7 @@ public final class TrainDeadmanNetwork {
 
     @SubscribeEvent
     public static void onRegisterPayloads(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("4");
+        PayloadRegistrar registrar = event.registrar("5");
         registrar.playToClient(DeadmanLatchPayload.TYPE, DeadmanLatchPayload.STREAM_CODEC,
                 LATCH_RECEIVER::handle);
         registrar.playToClient(TrainBrakeSoundPayload.TYPE, TrainBrakeSoundPayload.STREAM_CODEC,
@@ -39,6 +39,7 @@ public final class TrainDeadmanNetwork {
         registrar.playToClient(GlobalTrainSoundPayload.TYPE, GlobalTrainSoundPayload.STREAM_CODEC,
                 GLOBAL_SOUND_RECEIVER::handle);
         MinimumSpeedSync.registerPayloads(registrar);
+        BogeyJadeStatusSync.registerPayloads(registrar);
     }
 
     private TrainDeadmanNetwork() {
