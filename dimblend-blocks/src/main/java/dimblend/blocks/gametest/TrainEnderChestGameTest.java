@@ -6,6 +6,8 @@ import java.util.Optional;
 
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.AllItems;
+import com.simibubi.create.content.contraptions.OrientedContraptionEntity;
+import com.simibubi.create.content.contraptions.bearing.BearingContraption;
 
 import codechicken.enderstorage.api.Frequency;
 import codechicken.enderstorage.init.EnderStorageModContent;
@@ -14,11 +16,14 @@ import codechicken.lib.colour.EnumColour;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.api.sublevel.ticket.SubLevelLoadingTicketType;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
+import dimblend.blocks.compat.enderstorage.TrainChestStatus;
 import dimblend.blocks.compat.enderstorage.TrainEnderChestBlockEntity;
 import dimblend.blocks.compat.enderstorage.TrainEnderChestGuard;
+import dimblend.blocks.compat.enderstorage.TrainEnderChestMountedStorage;
 import dimblend.blocks.compat.enderstorage.TrainEnderChests;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -28,6 +33,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Unit;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
@@ -44,8 +50,10 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.util.BlockSnapshot;
@@ -154,8 +162,30 @@ public final class TrainEnderChestGameTest {
     public static void sameFrequencySharesItemsWhileIsolatedFromOtherFrequenciesAndVanillaEnderStorage(
             GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
-        BlockPos posA = helper.absolutePos(new BlockPos(0, 1, 0));
-        BlockPos posB = helper.absolutePos(new BlockPos(2, 1, 0));
+        BlockPos anchor = helper.absolutePos(new BlockPos(1, 1, 1));
+        level.setBlockAndUpdate(anchor, Blocks.STONE.defaultBlockState());
+        ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+        if (container == null) {
+            throw new GameTestAssertException("Sable ServerSubLevelContainer 未初始化");
+        }
+        ServerSubLevel subLevel = SubLevelAssemblyHelper.assembleBlocks(
+                level, anchor, List.of(anchor), new BoundingBox3i(new BoundingBox(anchor)));
+        try {
+            verifyChannel(helper, subLevel, anchor);
+        } finally {
+            container.removeForceLoadTicket(subLevel, SubLevelLoadingTicketType.COMMAND_FORCED, Unit.INSTANCE);
+            if (!subLevel.isRemoved()) {
+                container.removeSubLevel(subLevel, SubLevelRemovalReason.REMOVED);
+            }
+        }
+        helper.succeed();
+    }
+
+    private static void verifyChannel(GameTestHelper helper, ServerSubLevel train, BlockPos ground) {
+        var container = SubLevelContainer.getContainer(helper.getLevel());
+        BlockPos posA = train.getPlot().getCenterBlock().above();
+        ServerLevel level = helper.getLevel();
+        BlockPos posB = posA.above();
         BlockPos posRegularEnder = helper.absolutePos(new BlockPos(1, 1, 2));
 
         level.setBlockAndUpdate(posA, TrainEnderChests.TRAIN_ENDER_CHEST.get().defaultBlockState());
@@ -173,6 +203,13 @@ public final class TrainEnderChestGameTest {
         beA.setFreq(sharedFreq);
         beB.setFreq(sharedFreq);
         beRegular.setFreq(sharedFreq);
+        if (beA.status() != TrainChestStatus.UNAVAILABLE_POSITION || beB.status() != TrainChestStatus.UNAVAILABLE_POSITION) {
+            throw new GameTestAssertException("普通加载的车厢不可使用列车频道");
+        }
+        container.addForceLoadTicket(train, SubLevelLoadingTicketType.COMMAND_FORCED, Unit.INSTANCE);
+        if (beA.status() != TrainChestStatus.NORMAL) {
+            throw new GameTestAssertException("强加载后列车箱未自动接入频道");
+        }
         beA.getStorage().clearStorage();
         beRegular.getStorage().clearStorage();
 
@@ -201,9 +238,46 @@ public final class TrainEnderChestGameTest {
             throw new GameTestAssertException("非空列车末影物流箱应输出大于 0 的红石比较器信号");
         }
 
+        // A ground chest never joins the channel.
+        level.setBlockAndUpdate(ground, TrainEnderChests.TRAIN_ENDER_CHEST.get().defaultBlockState());
+        TrainEnderChestBlockEntity groundChest = (TrainEnderChestBlockEntity) level.getBlockEntity(ground);
+        groundChest.setFreq(sharedFreq);
+        ItemStack attempted = new ItemStack(Items.DIAMOND);
+        if (beA.status() != TrainChestStatus.NORMAL || groundChest.status() != TrainChestStatus.UNAVAILABLE_POSITION
+                || capA.getStackInSlot(0).getCount() != 7 || groundChest.comparatorOutput() != 0
+                || groundChest.getItemHandler().insertItem(0, attempted, false) != attempted
+                || !groundChest.getStorage().removeItem(0, 1).isEmpty()) {
+            throw new GameTestAssertException("同频地面箱应独立且不能读取频道物品");
+        }
+        level.removeBlock(ground, false);
+        container.removeForceLoadTicket(train, SubLevelLoadingTicketType.COMMAND_FORCED, Unit.INSTANCE);
+        if (beA.status() != TrainChestStatus.UNAVAILABLE_POSITION || !capA.getStackInSlot(0).isEmpty()
+                || !capB.extractItem(0, 1, false).isEmpty() || beA.comparatorOutput() != 0
+                || beA.getUpdateTag(level.registryAccess()).getByte("TrainChestStatus") != 2) {
+            throw new GameTestAssertException("失去强加载后必须切断已缓存的频道访问");
+        }
+        beA.getStorage().setItem(0, ItemStack.EMPTY);
+        container.addForceLoadTicket(train, SubLevelLoadingTicketType.COMMAND_FORCED, Unit.INSTANCE);
+        if (beA.status() != TrainChestStatus.NORMAL || capA.getStackInSlot(0).getCount() != 7) {
+            throw new GameTestAssertException("重新强加载后未自动恢复或库存发生变化");
+        }
+
+        if (ModList.get().isLoaded("simurail")) {
+            Coupling.verify(level, ground, posB.above(), sharedFreq, capA);
+        }
+
+        verifyMountedHandler(level, train, beB, ground, capA);
+        capB = beB.getItemHandler(); // unmount restored B's frequency and invalidated its previous binding
+        if (capB.getStackInSlot(0).getCount() != 7) {
+            throw new GameTestAssertException("解除挂载后 B 应再次绑定同频库存");
+        }
+
         // 改频后 B 立即切到新通道（为空），A 仍保留 7 颗钻石。
         Frequency otherFreq = new Frequency(EnumColour.YELLOW, EnumColour.YELLOW, EnumColour.YELLOW);
         beB.setFreq(otherFreq);
+        if (!capB.extractItem(0, 1, false).isEmpty() || capB.insertItem(0, attempted, false) != attempted) {
+            throw new GameTestAssertException("改频前的缓存能力仍可访问库存");
+        }
         beB.getStorage().clearStorage();
         IItemHandler capBAfter = level.getCapability(Capabilities.ItemHandler.BLOCK, posB, Direction.DOWN);
         if (capBAfter == null || !capBAfter.getStackInSlot(0).isEmpty() || capA.getStackInSlot(0).getCount() != 7) {
@@ -219,7 +293,6 @@ public final class TrainEnderChestGameTest {
         }
 
         beA.getStorage().clearStorage();
-        helper.succeed();
     }
 
     /** 玩家手持染料对准顶部三枚垫片（subHit 1..3）右键可逐格独立染色。 */
@@ -316,6 +389,106 @@ public final class TrainEnderChestGameTest {
             throw new GameTestAssertException("物品悬浮提示缺少列车专属描述或三色频率：" + tooltip);
         }
         helper.succeed();
+    }
+
+    private static void verifyMountedHandler(ServerLevel level, ServerSubLevel train, TrainEnderChestBlockEntity source,
+            BlockPos ground, IItemHandler fixed) {
+        var contraption = new BearingContraption(false, Direction.UP);
+        var pos = source.getBlockPos();
+        contraption.anchor = pos;
+        contraption.bounds = new AABB(BlockPos.ZERO);
+        contraption.getStorage().addBlock(level, source.getBlockState(), pos, BlockPos.ZERO, source);
+        var moving = OrientedContraptionEntity.create(level, contraption, Direction.NORTH);
+        moving.setPos(pos.getCenter());
+        if (!level.addFreshEntity(moving)) {
+            throw new GameTestAssertException("测试动态装置未能加入世界");
+        }
+        try {
+            var mounted = (TrainEnderChestMountedStorage)
+                    contraption.getStorage().getAllItemStorages().get(BlockPos.ZERO);
+            var cached = mounted.getItemHandler();
+            if (mounted.getStackInSlot(0).getCount() != 7 || !mounted.isDirty()) {
+                throw new GameTestAssertException("动态装置在来源车厢上应能访问同频库存");
+            }
+            mounted.markClean();
+            if (mounted.isDirty()) {
+                throw new GameTestAssertException("未变更的挂载箱不应重复同步");
+            }
+            var container = SubLevelContainer.getContainer(level);
+            container.removeForceLoadTicket(train, SubLevelLoadingTicketType.COMMAND_FORCED, Unit.INSTANCE);
+            if (mounted.status() != TrainChestStatus.UNAVAILABLE_POSITION || !cached.getStackInSlot(0).isEmpty()
+                    || !mounted.isDirty()) {
+                throw new GameTestAssertException("挂载箱失去强加载后必须与频道隔离");
+            }
+            container.addForceLoadTicket(train, SubLevelLoadingTicketType.COMMAND_FORCED, Unit.INSTANCE);
+            if (mounted.status() != TrainChestStatus.NORMAL || cached.getStackInSlot(0).getCount() != 7) {
+                throw new GameTestAssertException("挂载箱重新强加载后未恢复");
+            }
+            moving.setPos(ground.getCenter());
+            ItemStack input = new ItemStack(Items.APPLE);
+            mounted.setStackInSlot(0, input);
+            if (fixed.getStackInSlot(0).getCount() != 7 || !mounted.getStackInSlot(0).isEmpty()
+                    || mounted.status() != TrainChestStatus.UNAVAILABLE_POSITION
+                    || mounted.insertItem(1, input, false) != input || !cached.extractItem(0, 1, false).isEmpty()) {
+                throw new GameTestAssertException("脱离来源车厢后挂载箱应独立且不影响固定箱");
+            }
+            moving.setPos(pos.getCenter());
+            if (cached.getStackInSlot(0).getCount() != 7) {
+                throw new GameTestAssertException("回到来源车厢后挂载库存未恢复");
+            }
+            mounted.unmount(level, source.getBlockState(), pos, source);
+            if (!cached.getStackInSlot(0).isEmpty() || fixed.getStackInSlot(0).getCount() != 7) {
+                throw new GameTestAssertException("解除挂载后旧接口未失效或固定箱未恢复");
+            }
+        } finally {
+            moving.discard();
+        }
+    }
+
+    /** Optional live check for the exact mixin target. No chest interaction between graph transitions. */
+    private static final class Coupling {
+        static void verify(ServerLevel level, BlockPos anchor, BlockPos first, Frequency frequency, IItemHandler cached) {
+            level.setBlockAndUpdate(anchor, Blocks.STONE.defaultBlockState());
+            ServerSubLevel other = SubLevelAssemblyHelper.assembleBlocks(
+                    level, anchor, List.of(anchor), new BoundingBox3i(new BoundingBox(anchor)));
+            try {
+                SubLevelContainer.getContainer(level).addForceLoadTicket(
+                        other, SubLevelLoadingTicketType.COMMAND_FORCED, Unit.INSTANCE);
+                BlockPos second = other.getPlot().getCenterBlock().above();
+                var coupler = com.crystaelix.simurail.content.SimurailBlocks.AUTOMATIC_COUPLER.get().defaultBlockState();
+                level.setBlockAndUpdate(first, coupler);
+                level.setBlockAndUpdate(second, coupler);
+                level.setBlockAndUpdate(second.above(), TrainEnderChests.TRAIN_ENDER_CHEST.get().defaultBlockState());
+                var remote = (TrainEnderChestBlockEntity) level.getBlockEntity(second.above());
+                remote.setFreq(frequency);
+                var head = (com.crystaelix.simurail.content.automatic_coupler.AutomaticCouplerBlockEntity)
+                        level.getBlockEntity(first);
+                if (!cached.getStackInSlot(0).isEmpty() || remote.status() != TrainChestStatus.CHANNEL_SPLIT
+                        || remote.comparatorOutput() <= 0
+                        || remote.getUpdateTag(level.registryAccess()).getByte("TrainChestStatus") != 1) {
+                    throw new GameTestAssertException("未连挂车厢应锁定频道");
+                }
+                head.setPartner(second);
+                if (cached.getStackInSlot(0).getCount() != 7) {
+                    throw new GameTestAssertException("连挂后未恢复物流");
+                }
+                head.removePartner();
+                if (!cached.extractItem(0, 1, false).isEmpty()) {
+                    throw new GameTestAssertException("断钩后缓存仍可提取");
+                }
+                head.setPartner(second);
+                if (cached.getStackInSlot(0).getCount() != 7) {
+                    throw new GameTestAssertException("重新连挂未恢复库存");
+                }
+                head.removePartner();
+            } finally {
+                SubLevelContainer.getContainer(level).removeForceLoadTicket(
+                        other, SubLevelLoadingTicketType.COMMAND_FORCED, Unit.INSTANCE);
+                if (!other.isRemoved()) {
+                    SubLevelContainer.getContainer(level).removeSubLevel(other, SubLevelRemovalReason.REMOVED);
+                }
+            }
+        }
     }
 
     private TrainEnderChestGameTest() {

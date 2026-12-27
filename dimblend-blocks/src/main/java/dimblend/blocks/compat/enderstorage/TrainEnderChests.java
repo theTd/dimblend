@@ -5,7 +5,9 @@ import java.util.function.Supplier;
 import codechicken.enderstorage.manager.EnderStorageManager;
 import dimblend.blocks.DimBlendBlocks;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.level.block.SoundType;
+import net.neoforged.neoforge.common.extensions.IMenuTypeExtension;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.material.MapColor;
@@ -40,6 +42,11 @@ public final class TrainEnderChests {
     private static final DeferredRegister<BlockEntityType<?>> BLOCK_ENTITIES =
             DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, DimBlendBlocks.MODID);
 
+    private static final DeferredRegister<MenuType<?>> MENUS =
+            DeferredRegister.create(Registries.MENU, DimBlendBlocks.MODID);
+    public static final DeferredHolder<MenuType<?>, MenuType<TrainEnderChestMenu>> MENU =
+            MENUS.register("train_ender_chest", () -> IMenuTypeExtension.create(TrainEnderChestMenu::new));
+
     private static BlockBehaviour.Properties chestProps() {
         return BlockBehaviour.Properties.of()
                 .mapColor(MapColor.METAL)
@@ -48,7 +55,8 @@ public final class TrainEnderChests {
     }
 
     public static final DeferredBlock<BlockTrainEnderChest> TRAIN_ENDER_CHEST =
-            DimBlendBlocks.BLOCKS.register("train_ender_chest", () -> new BlockTrainEnderChest(chestProps()));
+            DimBlendBlocks.BLOCKS.register("train_ender_chest", () -> ModList.get().isLoaded("sable")
+                    ? TrainChestSables.block(chestProps()) : new BlockTrainEnderChest(chestProps()));
 
     public static final DeferredItem<TrainEnderChestItem> TRAIN_ENDER_CHEST_ITEM =
             DimBlendBlocks.ITEMS.register("train_ender_chest",
@@ -63,7 +71,10 @@ public final class TrainEnderChests {
     }
 
     public static void register(IEventBus modEventBus) {
+        MENUS.register(modEventBus);
         BLOCK_ENTITIES.register(modEventBus);
+        NeoForge.EVENT_BUS.addListener(TrainChestCoordinator::tick);
+        NeoForge.EVENT_BUS.addListener(TrainChestCoordinator::levelUnloaded);
         EnderStorageManager.registerPlugin(new TrainEnderItemStoragePlugin());
         modEventBus.addListener(TrainEnderChests::onRegisterCapabilities);
         NeoForge.EVENT_BUS.addListener(TrainEnderChestGuard::onEntityPlace);

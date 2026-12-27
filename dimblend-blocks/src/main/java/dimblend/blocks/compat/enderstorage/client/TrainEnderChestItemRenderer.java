@@ -30,7 +30,7 @@ public class TrainEnderChestItemRenderer implements IItemRenderer {
         Frequency freq = Frequency.readFromStack(stack);
         ccrs.brightness = packedLight;
         ccrs.overlay = packedOverlay;
-        this.tileRender.renderChest(ccrs, poseStack, source, 2, freq, 0.0f, 0);
+        this.tileRender.renderChest(ccrs, poseStack, source, 2, freq, 0.0f, 0, false);
     }
 
     @Override

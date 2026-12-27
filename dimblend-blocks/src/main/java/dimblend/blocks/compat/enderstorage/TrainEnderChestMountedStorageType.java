@@ -23,7 +23,7 @@ public class TrainEnderChestMountedStorageType extends MountedItemStorageType<Tr
     public TrainEnderChestMountedStorage mount(
             Level level, BlockState blockState, BlockPos blockPos, @Nullable BlockEntity blockEntity) {
         if (blockEntity instanceof TrainEnderChestBlockEntity enderChest) {
-            return new TrainEnderChestMountedStorage(enderChest.getFrequency(), enderChest.rotation);
+            return TrainEnderChestMountedStorage.mount(level, blockPos, enderChest);
         }
         return null;
     }

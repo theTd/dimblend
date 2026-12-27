@@ -88,19 +88,42 @@ class TrainEnderChestUnlockContractTest {
     }
 
     @Test
-    void rendererOnlyDrawsTheIronLockAndHasNoDiamondLockBranch() throws IOException {
+    void rendererTintsOnlyTheWorldLatchAndHasNoDiamondLockBranch() throws IOException {
         String renderer = read(JAVA_ROOT + "client/TrainEnderChestRenderer.java");
         assertFalse(renderer.contains("diamondLock"), "no diamondLock model field or branch may remain");
         assertFalse(renderer.contains("diamond_lock"), "the diamond_lock child must not be looked up");
         assertFalse(renderer.contains("hasOwner"), "rendering must not depend on an owner");
         assertTrue(renderer.contains("this.lock = chestRoot.getChild(\"lock\");"));
-        assertTrue(renderer.contains("this.lock.render(pose, chestCons, ccrs.brightness, ccrs.overlay);"),
+        assertTrue(renderer.contains("this.lock.render(pose, chestCons, ccrs.brightness, ccrs.overlay,"),
                 "the single iron lock is always drawn");
+        assertTrue(renderer.contains("chest.status().locked()"));
+        assertTrue(renderer.contains("channelLocked ? 0xFFFF2020 : 0xFFFFFFFF"));
         assertTrue(renderer.contains("铁灰色锁扣"), "the renderer doc describes the iron lock");
 
         String itemRenderer = read(JAVA_ROOT + "client/TrainEnderChestItemRenderer.java");
+        assertTrue(itemRenderer.contains("source, 2, freq, 0.0f, 0, false)"));
         assertTrue(itemRenderer.contains("铁灰色锁扣"));
         assertFalse(itemRenderer.contains("钻石锁"), "the item renderer doc must not mention a diamond lock");
+    }
+
+    @Test
+    void statusWireValuesLatchTintAndWarningTranslations() throws IOException {
+        assertEquals(TrainChestStatus.NORMAL, TrainChestStatus.fromId(0));
+        assertEquals(TrainChestStatus.CHANNEL_SPLIT, TrainChestStatus.fromId(1));
+        assertEquals(TrainChestStatus.UNAVAILABLE_POSITION, TrainChestStatus.fromId(2));
+        assertFalse(TrainChestStatus.NORMAL.locked());
+        assertTrue(TrainChestStatus.CHANNEL_SPLIT.locked());
+        assertTrue(TrainChestStatus.UNAVAILABLE_POSITION.locked());
+        String screen = read(JAVA_ROOT + "client/TrainEnderChestScreen.java");
+        assertTrue(screen.contains("case CHANNEL_SPLIT -> SPLIT"));
+        assertTrue(screen.contains("case UNAVAILABLE_POSITION -> UNAVAILABLE"));
+        String lang = "src/main/resources/assets/dimblend_blocks/lang/";
+        var zh = com.google.gson.JsonParser.parseString(read(lang + "zh_cn.json")).getAsJsonObject();
+        var en = com.google.gson.JsonParser.parseString(read(lang + "en_us.json")).getAsJsonObject();
+        String prefix = "gui.dimblend_blocks.train_ender_chest.";
+        assertEquals("频道未处于同一列车", zh.get(prefix + "channel_not_same_train").getAsString());
+        assertEquals("此位置不可用", zh.get(prefix + "position_unavailable").getAsString());
+        assertEquals("Position unavailable", en.get(prefix + "position_unavailable").getAsString());
     }
 
     @Test

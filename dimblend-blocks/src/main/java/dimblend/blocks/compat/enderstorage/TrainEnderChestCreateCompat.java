@@ -2,8 +2,16 @@ package dimblend.blocks.compat.enderstorage;
 
 import com.simibubi.create.api.contraption.storage.item.MountedItemStorageType;
 import com.simibubi.create.api.registry.CreateRegistries;
+import com.simibubi.create.content.contraptions.AbstractContraptionEntity;
+
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
+import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 
 import dimblend.blocks.DimBlendBlocks;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.neoforge.registries.DeferredHolder;
@@ -24,7 +32,33 @@ public final class TrainEnderChestCreateCompat {
 
     public static void register(IEventBus modEventBus) {
         MOUNTED_STORAGE_TYPES.register(modEventBus);
+        NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, TrainEnderChestCreateCompat::onJoin);
+        NeoForge.EVENT_BUS.addListener(TrainEnderChestCreateCompat::onLeave);
         modEventBus.addListener(TrainEnderChestCreateCompat::onCommonSetup);
+    }
+
+    private static void onJoin(EntityJoinLevelEvent event) {
+        if (event.getLevel() instanceof ServerLevel level
+                && event.getEntity() instanceof AbstractContraptionEntity entity && entity.getContraption() != null) {
+            entity.getContraption().getStorage().getAllItemStorages().forEach((pos, storage) -> {
+                if (storage instanceof TrainEnderChestMountedStorage chest) {
+                    chest.attach(level, entity, pos);
+                }
+            });
+        }
+    }
+
+    private static void onLeave(EntityLeaveLevelEvent event) {
+        if (event.getLevel() instanceof ServerLevel
+                && event.getEntity() instanceof AbstractContraptionEntity entity && entity.getContraption() != null) {
+            Entity.RemovalReason reason = entity.getRemovalReason();
+            boolean destroyed = reason != null && (reason.shouldDestroy() || reason == Entity.RemovalReason.CHANGED_DIMENSION);
+            for (var storage : entity.getContraption().getStorage().getAllItemStorages().values()) {
+                if (storage instanceof TrainEnderChestMountedStorage chest) {
+                    chest.leave(entity, destroyed);
+                }
+            }
+        }
     }
 
     private static void onCommonSetup(FMLCommonSetupEvent event) {
