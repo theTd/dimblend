@@ -2,6 +2,7 @@ package dimblend.worldgen;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -257,6 +258,33 @@ class BandSeamTest {
             return 0;
         }
         throw new AssertionError("test layout has no same-lane boundary");
+    }
+
+    @Test
+    void naturalFeaturesStayOnTheirOwnSideOfRealWallsWithinWriteReach() {
+        BandLayout layout = layout();
+        for (int sign : new int[]{-1, 1}) {
+            int wall = sign * BAND;
+            while (layout.sameLaneAcrossBoundary(wall, BAND) && Math.abs(wall) < 8 * BAND) {
+                wall += sign * BAND;
+            }
+            assertTrue(RegionBoundaryWall.ownsBoundaryColumn(layout, BAND, wall));
+            var west = FeatureWallClamp.bounds(layout, BAND, wall - 16);
+            assertTrue(west.contains(wall - 1));
+            assertFalse(west.contains(wall));
+            assertFalse(west.contains(wall + 1));
+            for (int minX : new int[]{wall, wall + 16}) {
+                var east = FeatureWallClamp.bounds(layout, BAND, minX);
+                assertFalse(east.contains(wall - 1));
+                assertFalse(east.contains(wall));
+                assertTrue(east.contains(wall + 1));
+            }
+            assertNull(FeatureWallClamp.bounds(layout, BAND, wall - 32));
+            assertNull(FeatureWallClamp.bounds(layout, BAND, wall + 32));
+        }
+        assertNull(FeatureWallClamp.bounds(layout, BAND, sameLaneSeam(layout)));
+        BandSeam.setFramelessSeam(true);
+        assertNull(FeatureWallClamp.bounds(layout, BAND, differentLaneSeam(layout)));
     }
 
     private static BandLayout layout() {

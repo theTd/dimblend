@@ -43,8 +43,8 @@ import net.minecraft.world.level.levelgen.structure.Structure;
 
 /**
  * Vanilla {@code ChunkGenerator.applyBiomeDecoration} for {@code dimblend:rotating} only.
- * Two deltas: neighbor chunks in another band do not contribute biomes, and a feature
- * missing from the identity index is resolved by {@code equals} or skipped.
+ * Neighbor chunks in another band do not contribute biomes. Natural decoration respects
+ * real boundary walls. A feature missing from the identity index is resolved by {@code equals} or skipped.
  */
 public final class BiomeDecoration {
     private BiomeDecoration() {
@@ -68,6 +68,7 @@ public final class BiomeDecoration {
         Set<Holder<Biome>> biomes = biomesInRange(level, generator, sectionPos);
         biomes.retainAll(generator.getBiomeSource().possibleBiomes());
         int stepCount = steps.size();
+        FeatureWallClamp.Bounds bounds = FeatureWallClamp.forDecoration(level, chunkPos);
 
         try {
             Registry<PlacedFeature> placedFeatures = level.registryAccess().registryOrThrow(Registries.PLACED_FEATURE);
@@ -112,19 +113,21 @@ public final class BiomeDecoration {
                 }
                 int[] ordered = featureIndices.toIntArray();
                 Arrays.sort(ordered);
-                for (int featureIndex : ordered) {
-                    PlacedFeature feature = stepData.features().get(featureIndex);
-                    Supplier<String> featureName = () -> placedFeatures.getResourceKey(feature)
-                            .map(Object::toString)
-                            .orElseGet(feature::toString);
-                    random.setFeatureSeed(decorationSeed, featureIndex, step);
-                    try {
-                        level.setCurrentlyGenerating(featureName);
-                        feature.placeWithBiomeCheck(level, generator, random, origin);
-                    } catch (Exception exception) {
-                        CrashReport report = CrashReport.forThrowable(exception, "Feature placement");
-                        report.addCategory("Feature").setDetail("Description", featureName::get);
-                        throw new ReportedException(report);
+                try (var ignored = FeatureWallClamp.enter(level, bounds)) {
+                    for (int featureIndex : ordered) {
+                        PlacedFeature feature = stepData.features().get(featureIndex);
+                        Supplier<String> featureName = () -> placedFeatures.getResourceKey(feature)
+                                .map(Object::toString)
+                                .orElseGet(feature::toString);
+                        random.setFeatureSeed(decorationSeed, featureIndex, step);
+                        try {
+                            level.setCurrentlyGenerating(featureName);
+                            feature.placeWithBiomeCheck(level, generator, random, origin);
+                        } catch (Exception exception) {
+                            CrashReport report = CrashReport.forThrowable(exception, "Feature placement");
+                            report.addCategory("Feature").setDetail("Description", featureName::get);
+                            throw new ReportedException(report);
+                        }
                     }
                 }
             }

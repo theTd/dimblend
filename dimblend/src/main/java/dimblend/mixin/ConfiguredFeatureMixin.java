@@ -8,6 +8,7 @@ import dimblend.worldgen.RegionBoundaryNoStructureZone;
 import dimblend.worldgen.StationDepot;
 import dimblend.worldgen.StationDepotGeometry;
 import dimblend.worldgen.TreeLikeFeatures;
+import dimblend.worldgen.UndergroundTrees;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.WorldGenLevel;
@@ -16,7 +17,6 @@ import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
 import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.feature.configurations.FeatureConfiguration;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
@@ -35,13 +35,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(ConfiguredFeature.class)
 public abstract class ConfiguredFeatureMixin {
 
-    @Shadow
-    public abstract Feature<?> feature();
-
-    @Shadow
-    public abstract FeatureConfiguration config();
-
-    @Inject(method = "place", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "place", at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
     private void dimblend$retreatBlockedFeatureOrigins(
             WorldGenLevel level,
             ChunkGenerator generator,
@@ -49,17 +43,24 @@ public abstract class ConfiguredFeatureMixin {
             BlockPos pos,
             CallbackInfoReturnable<Boolean> cir
     ) {
-        Boolean geode = GeodeRules.intercept(config(), level, pos);
+        ConfiguredFeature<?, ?> configured = (ConfiguredFeature<?, ?>) (Object) this;
+        Feature<?> feature = configured.feature();
+        FeatureConfiguration config = configured.config();
+        if (UndergroundTrees.suppress(level, pos.getY(), feature, config)) {
+            cir.setReturnValue(false);
+            return;
+        }
+        Boolean geode = GeodeRules.intercept(config, level, pos);
         if (geode != null) {
             cir.setReturnValue(geode);
             return;
         }
-        Boolean orePile = OrePileRules.intercept(feature(), config(), level, generator, random, pos);
+        Boolean orePile = OrePileRules.intercept(feature, config, level, generator, random, pos);
         if (orePile != null) {
             cir.setReturnValue(orePile);
             return;
         }
-        if (BuildingLikeFeatures.isBuildingLike(feature())) {
+        if (BuildingLikeFeatures.isBuildingLike(feature)) {
             if (OakTrackCorridor.blocksBuildingOrigin(level, pos)
                     || RegionBoundaryNoStructureZone.blocksBuildingOrigin(level, pos)) {
                 cir.setReturnValue(false);
@@ -70,7 +71,7 @@ public abstract class ConfiguredFeatureMixin {
         if (dz > StationDepotGeometry.PLATFORM_HALF_WIDTH) {
             return;
         }
-        if (!TreeLikeFeatures.isTreeLike(feature())) {
+        if (!TreeLikeFeatures.isTreeLike(feature)) {
             return;
         }
         if (OakTrackCorridor.blocksTreeLikeOrigin(level, pos)

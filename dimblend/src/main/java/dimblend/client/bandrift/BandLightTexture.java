@@ -42,16 +42,16 @@ public final class BandLightTexture {
     }
 
     /** Lane atmosphere feeding the lightmap curve. */
-    private record Profile(float ambient, boolean bright, float skyDarken) {
+    record Profile(float ambient, boolean bright, float skyDarken) {
     }
 
-    private static Profile profile(@Nullable String laneName) {
+    static Profile profile(@Nullable String laneName) {
         return switch (laneName == null ? "" : laneName) {
             // Nether-family lanes: vanilla's constant ambient light, no usable sky term.
             case "underground" -> new Profile(0.10F, false, 0.12F);
-            case "nether" -> new Profile(0.10F, false, 0.08F);
+            case "nether", "deeperdarker" -> new Profile(0.10F, false, 0.08F);
             // End-family lanes: forceBrightLightmap, exactly like DimensionType.END_EFFECTS.
-            case "end", "deeperdarker" -> new Profile(0.0F, true, 0.0F);
+            case "end" -> new Profile(0.0F, true, 0.0F);
             case "voidscape" -> new Profile(0.0F, false, 0.02F);
             case "twilight" -> new Profile(0.0F, false, 0.35F);
             case "starlight" -> new Profile(0.0F, false, 0.20F);

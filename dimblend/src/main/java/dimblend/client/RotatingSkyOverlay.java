@@ -3,8 +3,8 @@ package dimblend.client;
 /**
  * Which extra sky overlay the rotating dimension should use this frame.
  * Twilight (camera noise biome) wins over Starlight (camera noise biome) wins over
- * Voidscape's portal-shader sky (player lane) wins over End skybox (player lane:
- * end / deeperdarker) wins over Nether effects (player lane: underground / nether);
+ * Voidscape's portal-shader sky (player lane) wins over End skybox (end lane)
+ * wins over Nether effects (underground / nether / deeperdarker lanes);
  * none means vanilla overworld sky.
  */
 public enum RotatingSkyOverlay {

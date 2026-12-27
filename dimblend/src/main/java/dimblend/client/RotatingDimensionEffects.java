@@ -24,9 +24,8 @@ import twilightforest.client.TwilightForestRenderInfo;
  * default, Twilight Forest visuals while the camera samples a twilightforest
  * biome, Eternal Starlight sky while the camera samples an eternal_starlight
  * biome, Voidscape's portal-shader sky while the player stands in a voidscape
- * lane, vanilla End sky while the player stands in an End-sky lane
- * (end / deeperdarker), and vanilla Nether effects while the player stands in
- * a Nether-sky lane (underground / nether).
+ * lane, vanilla End sky in the End lane, and vanilla Nether effects in
+ * underground, nether and deeperdarker lanes.
  *
  * <p>Restores the twilight band's "biome shader" (perma-dusk starfield, no
  * sun/moon/sunset, TF fog curve, low-Y / dark-forest fog) that lives in TF's

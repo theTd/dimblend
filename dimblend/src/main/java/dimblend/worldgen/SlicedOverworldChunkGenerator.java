@@ -266,7 +266,7 @@ public final class SlicedOverworldChunkGenerator extends ChunkGenerator {
             this.reprimeHeightmaps(chunk);
             return;
         }
-        this.inner.applyBiomeDecoration(level, chunk, structures);
+        UndergroundTrees.decorate(level, () -> this.inner.applyBiomeDecoration(level, chunk, structures));
         this.relocateSlice(level, chunk);
     }
 

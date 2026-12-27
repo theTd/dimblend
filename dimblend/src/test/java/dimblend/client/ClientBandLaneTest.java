@@ -1,5 +1,6 @@
 package dimblend.client;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -29,18 +30,18 @@ class ClientBandLaneTest {
 
     @Test
     void endSkyLanesUseEndSkybox() {
-        for (String lane : new String[]{"end", "deeperdarker"}) {
-            ClientBandLane.apply(lane, "");
-            assertTrue(ClientBandLane.endSky(), lane);
-            assertFalse(ClientBandLane.netherSky(), lane);
-            assertFalse(ClientBandLane.voidscape(), lane);
-        }
+        ClientBandLane.apply("end", "");
+        assertTrue(ClientBandLane.endSky());
+        assertFalse(ClientBandLane.netherSky());
+        assertFalse(ClientBandLane.voidscape());
     }
 
     @Test
     void netherSkyLanesUseNetherEffects() {
-        for (String lane : new String[]{"underground", "nether"}) {
+        for (String lane : new String[]{"underground", "nether", "deeperdarker"}) {
             ClientBandLane.apply(lane, "");
+            assertEquals(RotatingSkyOverlay.NETHER, RotatingSkyOverlay.of(false, false,
+                    ClientBandLane.voidscape(), ClientBandLane.endSky(), ClientBandLane.netherSky()), lane);
             assertTrue(ClientBandLane.netherSky(), lane);
             assertFalse(ClientBandLane.endSky(), lane);
             assertFalse(ClientBandLane.voidscape(), lane);
