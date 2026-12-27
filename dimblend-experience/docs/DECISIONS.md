@@ -158,3 +158,39 @@ Recorded from `dimblend-batch-1118` (`11` locked decisions: `9` defaults kept + 
 10. **`dragon-music-trigger-and-loop` (`chase_start_single_loop`)**: Start chase BGM on `ChaseDirector.startChase` (real chase only, not Region-32 prologue), server-roll 1 random track (`0..3`) per phase for single-track looping, and fade out over `16 s` (`320` ticks) on dragon death or removal.
 11. **`dragon-music-channel-and-transition` [OVERRIDE] (`records_channel_crossfade_4s`)**: Play chase BGM on `SoundSource.RECORDS` while blocking/stopping `100%` of `SoundSource.MUSIC` until the `16 s` fade-out ends; on first drop strictly `< 50%` HP (`> 0`), execute a `4 s` (`80`-tick) overlapping crossfade from Phase A to Phase B.
 
+---
+
+# DimBlend — Batch 1227 Decisions (2026-12-27)
+
+Recorded from `dimblend-batch-1227-decisions.json` (8 locked decisions: 4 defaults kept + 4 own-wording user refinements; plus unambiguous Pumpjack Crank stress `4 -> 8 SU/RPM`).
+
+1. **`ender_non_sable` [OVERRIDE / OWN WORDING]**: **所有不位于 forceload Sable 上的列车末影物流箱直接红色锁扣，UI 右上角显示“此位置不可用”，并无视其上的频段（独立本地仅可取出容器，不参与同频跨车判定、不暴露频道库存）**
+   - `dimblend-blocks` 3-state model: `NORMAL`, `CHANNEL_SPLIT` (`"频道未处于同一列车"`), `UNAVAILABLE_POSITION` (`"此位置不可用"`). Force-load status is evaluated server-side via `ServerSubLevelContainer#collectForceLoadedSubLevels()` with live tick tracking and Create mounted storage parity.
+2. **`ender_unloaded` [OVERRIDE / OWN WORDING]**: **强制仅在 forceload Sable 上可用，并保留 `FAIL_CLOSED` 兜底**
+   - Unloaded force-loaded records remain conservatively locked (`CHANNEL_SPLIT`) until loaded and proved connected; auto-heals on load.
+3. **`ender_readonly` [DEFAULT] (`hide_handler_keep_comparator`)**: **锁定时外部 `IItemHandler` 返回空视图并双向禁止转移，仅保留原版红石比较器**
+   - `CHANNEL_SPLIT` keeps vanilla comparator read-only on channel storage while hiding items from Packager / Stock Ticker / Threshold Switch; `UNAVAILABLE_POSITION` ignores frequency (`comparator = 0`).
+4. **`smart_gutter_powered` [OVERRIDE / OWN WORDING]**: **智能集水器通电仍发热 + 横向流体储罐仅追加岩浆发热且确保受 `createlowheated` 接管 + 铂流体储罐禁止用作锅炉且装岩浆不发热**
+   - `create_connected:fluid_vessel`, `fluid:gutter_outlet`, `fluid:smart_gutter_outlet` join `data/create_cold_sweat/tags/block/fluid_container_block.json` (`replace: false`, `required: false`) with `PoweredGutterHeat` fallback for powered `smart_gutter_outlet`.
+   - `BasicBurnerBlockEntity#isValidBlockAbove` accepts `create_connected:fluid_vessel` under `createlowheated`.
+   - `createpropulsion:platinum_fluid_tank` is blocked from boiler attachment (`SteamEngineBlock#canAttach`, `WhistleBlock#canSurvive`) and boiler activation (`FluidTankBlockEntity#updateBoilerState`), and excluded from `create_cold_sweat` heat tags.
+5. **`deepdark_shader` [DEFAULT] (`nether_effects_full`)**: **深暗区域（`deeperdarker` / `OTHERSIDE` 带）整组并入 `NetherEffects` 并同步裂隙备用光照**
+   - Removes `EndEffects` `forceBrightLightmap=true` and End sky, matches native `deeperdarker` Otherside `NetherEffects`, and preserves the 4 Deeper & Darker biome fog colors, rift glow, and time lock.
+6. **`sable_dynlight` [DEFAULT] (`implement_default_on`)**: **实施本机玩家 Sable 移动光源镜像 + 限频死区（0.35 格 / 3 tick / 4 tick 跳跃宽限），客户端配置开关默认开启**
+   - Client-side `sable && sodiumdynamiclights` guarded plot-space `DynamicLightSource` mirror with clean section teardown on leave/disable/death/disconnect.
+7. **`underground_cleanup` [OVERRIDE / OWN WORDING]**: **源头禁止地下切片在 `Y >= 32` 起点生成地表树 + `maybeHas` 快筛逐面清理地下 `Y = 0..95` 失撑地衣与 `biomesoplenty:webbing`（性能优先，不做额外建筑临近原木扫描）**
+8. **`track_and_wall_cleanup` [DEFAULT] (`both_standard`)**: **轨道开挖外一格壳体（`chunkZ = -1, 0`）限长清理干燥悬藤链与简单失撑附着物 + 真实区域隔墙处限制自然装饰写入 X 区间**
+   - Runs before initial light (`INITIALIZE_LIGHT`), zero extra chunk loads, zero fluid/gravity tick cascades.
+
+---
+
+# DimBlend — Batch 1227 Part 2 & Part 3 Decisions (2026-12-27)
+
+Recorded from `dimblend-batch-1227-p2-decisions.json` (4 locked decisions: 2 defaults kept + 2 explicit user overrides)
+
+1. **`forceload_link_scope` [OVERRIDE] (`force_loaded_closure`)** — 对 `collectForceLoadedSubLevels()` 收集的全部子世界禁用推进，覆盖强加载根、连接车厢和纳入强加载范围的包围盒相交子世界。
+2. **`forceload_firefighting_recoil` [DEFAULT] (`block_all_propulsion`)**: **统一重置 `sable:propulsion` 推进组（含鼓风机、分散网、螺旋桨/轴承、6 种 Propulsion 推进器与消防喷射反冲），保留喷水/洗涤/动画/机翼/气球/浮空石/转向架**
+3. **`wing_tooltip_scope` [OVERRIDE] (`wings_and_sails_7`)** — 5 件机翼（`createpropulsion:{wing,tempered_wing,copycat_wing,copycat_wing_8,copycat_wing_12}`）以及 `create:white_sail`、`create:sail_frame` 常驻追加灰字提示“用于列车时 车速越快 车厢越轻”。
+4. **`bogey_reverse_drive` [DEFAULT] (`by_source`)**: **结构图解按来源分组（所有驱动力归“转向架推进” `#20834F`，制动力归“转向架刹车” `#BA2437`），纯记账不重复施力**
+5. **Ponder 思索 (`dimblend-blocks 0.6.0`)**: 复用 `DimBlendBlocksPonderPlugin`，4 入口 6 幕（卸料漏斗 1 幕、卸料仪表 1 幕、列车末影物流箱 2 幕、列车加压管道 2 幕），三语 93 条文案全量对齐。
+

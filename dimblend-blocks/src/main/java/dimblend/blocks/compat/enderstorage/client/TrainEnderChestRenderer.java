@@ -68,11 +68,11 @@ public class TrainEnderChestRenderer implements BlockEntityRenderer<TrainEnderCh
         ccrs.overlay = packedOverlay;
         this.renderChest(ccrs, poseStack, bufferSource, chest.rotation, chest.getFrequency(),
                 (float) chest.getRadianLidAngle(partialTicks),
-                RenderUtils.getTimeOffset(chest.getBlockPos()));
+                RenderUtils.getTimeOffset(chest.getBlockPos()), chest.status().locked());
     }
 
     public void renderChest(CCRenderState ccrs, PoseStack pose, MultiBufferSource source,
-            int rotation, Frequency freq, float lidAngle, int pearlOffset) {
+            int rotation, Frequency freq, float lidAngle, int pearlOffset, boolean channelLocked) {
         Matrix4 mat = new Matrix4(pose);
         if (lidAngle != 0.0f) {
             RENDER_END_PORTAL.render(mat, source);
@@ -89,7 +89,8 @@ public class TrainEnderChestRenderer implements BlockEntityRenderer<TrainEnderCh
         this.lock.xRot = lidAngle;
         this.lid.render(pose, chestCons, ccrs.brightness, ccrs.overlay);
         this.bottom.render(pose, chestCons, ccrs.brightness, ccrs.overlay);
-        this.lock.render(pose, chestCons, ccrs.brightness, ccrs.overlay);
+        this.lock.render(pose, chestCons, ccrs.brightness, ccrs.overlay,
+                channelLocked ? 0xFFFF2020 : 0xFFFFFFFF);
         pose.popPose();
 
         mat.translate(0.5, 0.0, 0.5);

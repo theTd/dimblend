@@ -1,0 +1,8 @@
+{
+  "replace": false,
+  "values": [
+    { "id": "create_connected:fluid_vessel", "required": false },
+    { "id": "fluid:gutter_outlet", "required": false },
+    { "id": "fluid:smart_gutter_outlet", "required": false }
+  ]
+}

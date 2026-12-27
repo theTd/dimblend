@@ -14,16 +14,16 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.server.level.ServerPlayer;
+import dimblend.blocks.compat.BlockInteractionTarget;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.items.IItemHandler;
-import net.neoforged.neoforge.items.ItemHandlerHelper;
-import net.neoforged.neoforge.items.wrapper.InvWrapper;
 
 /**
  * 列车末影物流箱方块实体：直接继承 {@link TileFrequencyOwner}（避免 {@code TileEnderChest}
@@ -42,7 +42,9 @@ public class TrainEnderChestBlockEntity extends TileFrequencyOwner {
     public int rotation;
 
     @Nullable
-    private IItemHandler itemHandler;
+    private TrainChestAccess access;
+    private TrainChestStatus status = TrainChestStatus.UNAVAILABLE_POSITION;
+    private boolean firstTick = true;
 
     public TrainEnderChestBlockEntity(BlockPos pos, BlockState state) {
         super(TrainEnderChests.TRAIN_ENDER_CHEST_BE.get(), pos, state);
@@ -50,6 +52,10 @@ public class TrainEnderChestBlockEntity extends TileFrequencyOwner {
 
     @Override
     public void tick() {
+        if (firstTick) {
+            firstTick = false;
+            track();
+        }
         super.tick();
         assert this.level != null;
         if (!this.level.isClientSide
@@ -89,19 +95,114 @@ public class TrainEnderChestBlockEntity extends TileFrequencyOwner {
 
     @Override
     public EnderItemStorage getStorage() {
-        assert this.level != null;
-        if (TrainEnderChests.ISOLATED_TRAIN_CHANNEL) {
-            return EnderStorageManager.instance(this.level.isClientSide)
-                    .getStorage(this.frequency, TrainEnderItemStorage.TYPE);
+        return access();
+    }
+
+    private TrainChestAccess access() {
+        assert level != null;
+        var manager = EnderStorageManager.instance(level.isClientSide);
+        if (access == null || access.manager != manager) {
+            revoke();
+            access = new TrainChestAccess(manager, frequency, this::validSource, this::status);
         }
-        return EnderStorageManager.instance(this.level.isClientSide)
-                .getStorage(this.frequency, EnderItemStorage.TYPE);
+        return access;
+    }
+
+    private boolean validSource() {
+        return !isRemoved() && level instanceof ServerLevel server && server.getServer().isSameThread()
+                && BlockInteractionTarget.loadedBlockEntity(server, worldPosition) == this;
+    }
+
+    private void revoke() {
+        if (access != null) {
+            access.revoke();
+            access = null;
+        }
+    }
+
+    void track() {
+        if (level instanceof ServerLevel server && server.getServer().isSameThread() && !isRemoved()) {
+            TrainChestCoordinator.get(server).track(server, this);
+        }
+    }
+
+    @Override
+    public void setLevel(Level next) {
+        if (level != next && level instanceof ServerLevel previous && previous.getServer().isSameThread()) {
+            TrainChestCoordinator.get(previous).unload(previous, this);
+        }
+        firstTick = true;
+        super.setLevel(next);
+    }
+
+    @Override
+    public void onLoad() {
+        super.onLoad();
+        track();
+    }
+
+    @Override
+    public void setRemoved() {
+        revoke();
+        if (level instanceof ServerLevel server && server.getServer().isSameThread()) {
+            TrainChestCoordinator.get(server).unload(server, this);
+        }
+        super.setRemoved();
+    }
+
+    public TrainChestStatus status() {
+        if (level instanceof ServerLevel server) {
+            if (!validSource()) {
+                return TrainChestStatus.UNAVAILABLE_POSITION;
+            }
+            if (firstTick) {
+                track();
+            }
+            return TrainChestCoordinator.get(server).status(server, TrainChestCoordinator.key(server, worldPosition));
+        }
+        return status;
+    }
+
+    void setMountedStatus(TrainChestStatus next) {
+        // Create's virtual client level has no server BE update packet.
+        status = next;
+    }
+
+    boolean needsStatusUpdate(TrainChestStatus next) {
+        return !isRemoved() && status != next;
+    }
+
+    void syncStatus(TrainChestStatus next) {
+        if (needsStatusUpdate(next)) {
+            boolean changedInventory = status.usesChannel() != next.usesChannel();
+            status = next;
+            sendUpdatePacket();
+            invalidateCapabilities();
+            if (changedInventory && level != null) {
+                level.updateNeighbourForOutputSignal(worldPosition, getBlockState().getBlock());
+            }
+        }
+    }
+
+    @Override
+    public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
+        CompoundTag tag = super.getUpdateTag(registries);
+        tag.putByte("TrainChestStatus", (byte) status().id());
+        return tag;
+    }
+
+    @Override
+    public void handleUpdateTag(CompoundTag tag, HolderLookup.Provider registries) {
+        super.handleUpdateTag(tag, registries);
+        status = tag.contains("TrainChestStatus") ? TrainChestStatus.fromId(tag.getByte("TrainChestStatus"))
+                : TrainChestStatus.UNAVAILABLE_POSITION;
     }
 
     @Override
     public void onFrequencySet() {
+        revoke();
         this.invalidateCapabilities();
-        this.itemHandler = null;
+        track();
     }
 
     /**
@@ -127,6 +228,7 @@ public class TrainEnderChestBlockEntity extends TileFrequencyOwner {
     public void writeToPacket(MCDataOutput packet) {
         super.writeToPacket(packet);
         packet.writeByte(this.rotation);
+        packet.writeByte(status.id());
     }
 
     @Override
@@ -134,6 +236,7 @@ public class TrainEnderChestBlockEntity extends TileFrequencyOwner {
         super.readFromPacket(packet);
         this.frequency = publicFrequency(this.frequency);
         this.rotation = packet.readUByte() & 3;
+        status = TrainChestStatus.fromId(packet.readUByte());
     }
 
     @Override
@@ -158,13 +261,16 @@ public class TrainEnderChestBlockEntity extends TileFrequencyOwner {
         // Legacy locked chests stored an owner on the frequency: normalize to the public channel.
         this.frequency = publicFrequency(this.frequency);
         this.rotation = tag.getByte("rot") & 3;
+        revoke();
+        if (level != null) {
+            invalidateCapabilities();
+            track();
+        }
     }
 
     @Override
     public boolean activate(Player player, int subHit, InteractionHand hand) {
-        this.getStorage().openContainer((ServerPlayer) player,
-                Component.translatable(this.getBlockState().getBlock().getDescriptionId()));
-        return true;
+        return access().open(player, Component.translatable(this.getBlockState().getBlock().getDescriptionId()));
     }
 
     @Override
@@ -179,13 +285,10 @@ public class TrainEnderChestBlockEntity extends TileFrequencyOwner {
 
     @Override
     public int comparatorOutput() {
-        return ItemHandlerHelper.calcRedstoneFromInventory(this.getItemHandler());
+        return access().handler.comparatorOutput();
     }
 
     public IItemHandler getItemHandler() {
-        if (this.itemHandler == null) {
-            this.itemHandler = new InvWrapper(this.getStorage());
-        }
-        return this.itemHandler;
+        return access().handler;
     }
 }

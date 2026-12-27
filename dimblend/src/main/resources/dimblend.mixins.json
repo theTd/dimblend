@@ -26,6 +26,7 @@
     "VeryBiasedToBottomHeightMixin",
     "BlockBehaviourMixin",
     "ConfiguredFeatureMixin",
+    "WorldGenRegionMixin",
     "EndGatewayBlockMixin",
     "EndIslandDensityFunctionMixin",
     "JigsawStructureMixin",

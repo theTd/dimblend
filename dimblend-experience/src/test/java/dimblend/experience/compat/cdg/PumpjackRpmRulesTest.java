@@ -22,10 +22,10 @@ class PumpjackRpmRulesTest {
     }
 
     @Test
-    void stressAtTheNewCadencesMatchesTheOldCosts() {
-        assertEquals(4.0F, PumpjackRpmRules.STRESS_IMPACT);
-        assertEquals(128.0F, PumpjackRpmRules.STRESS_IMPACT * PumpjackRpmRules.MIN_START_RPM);
-        assertEquals(1024.0F, PumpjackRpmRules.STRESS_IMPACT * PumpjackRpmRules.MAX_EFFECTIVE_RPM);
+    void crankRequiresEightStressUnitsPerRpm() {
+        assertEquals(8.0F, PumpjackRpmRules.STRESS_IMPACT);
+        assertEquals(256.0F, PumpjackRpmRules.STRESS_IMPACT * PumpjackRpmRules.MIN_START_RPM);
+        assertEquals(2048.0F, PumpjackRpmRules.STRESS_IMPACT * PumpjackRpmRules.MAX_EFFECTIVE_RPM);
     }
 
     private static void assertSpeed(float raw, float scaled, float angleDelta, boolean extracts, boolean warns) {

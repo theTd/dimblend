@@ -186,7 +186,7 @@ public final class Batch1207PumpjackGameTests {
         PumpjackCrankBlockEntity crank = (PumpjackCrankBlockEntity) helper.getBlockEntity(crankPos);
 
         helper.runAtTickTime(2, () -> {
-            helper.assertTrue(crank.calculateStressApplied() == 4.0F, "pumpjack crank must apply 4 SU per RPM");
+            helper.assertTrue(crank.calculateStressApplied() == 8.0F, "pumpjack crank must apply 8 SU per RPM");
             assertCrankAdvance(helper, crank, 32.0F, 0.8F);
             assertCrankAdvance(helper, crank, 64.0F, 1.6F);
             assertCrankAdvance(helper, crank, 256.0F, 6.4F);

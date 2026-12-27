@@ -2,6 +2,7 @@ package dimblend.mixin;
 
 import dimblend.DimBlendRegistries;
 import dimblend.worldgen.CorridorLavaSources;
+import dimblend.worldgen.DecorationCleanup;
 import dimblend.worldgen.RotatingChunkGenerator;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.server.level.GenerationChunkHolder;
@@ -19,6 +20,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(ChunkStatusTasks.class)
 public abstract class CorridorLavaChunkStatusTasksMixin {
+    // All three HEAD finalizers have finished. The static target requires a static handler.
+    @Inject(method = "initializeLight", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/world/level/chunk/ChunkAccess;initializeLightSources()V"), require = 1, allow = 1)
+    private static void dimblend$cleanDecorationsBeforeLighting(WorldGenContext context, ChunkStep step,
+            StaticCache2D<GenerationChunkHolder> cache, ChunkAccess chunk,
+            CallbackInfoReturnable<CompletableFuture<ChunkAccess>> cir) {
+        DecorationCleanup.finish(context, step, cache, chunk);
+    }
+
     @Inject(method = "initializeLight", at = @At("HEAD"), require = 1, allow = 1)
     private static void dimblend$finishLavaBeforeLighting(WorldGenContext context, ChunkStep step,
             StaticCache2D<GenerationChunkHolder> cache, ChunkAccess chunk,

@@ -1,13 +1,15 @@
 package dimblend.experience.client;
 
 import net.minecraft.ChatFormatting;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
 
 /**
- * 潮涌核心 / 信标的「列车用法」物品描述：各两条常显灰行，不用按 Shift。
+ * 潮涌核心、信标和机翼的列车用法描述，常显灰行，不用按 Shift。
  *
  * <p>仓库既有口径（全仓 10 处物品描述）：{@code ItemTooltipEvent}（游戏总线）+
  * {@link ChatFormatting#GRAY} + 末尾追加 + <b>多行 = 多条 {@code Component}</b>（没人用
@@ -21,7 +23,7 @@ import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
  * {@code event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(TrainUtilityTooltips::onItemTooltip))}
  * 完成（与 {@code SearchlightTooltips} 同一写法）。</p>
  *
- * <p>纯 {@code Items.CONDUIT} / {@code Items.BEACON} 判定，不解析任何第三方类型，也不需要
+ * <p>原版物品或精确注册 ID 判定，不解析任何第三方类型，也不需要
  * 任何 mod 在场性门控；监听器只在客户端被调用（专用服务器没有 tooltip 收集路径）。</p>
  */
 public final class TrainUtilityTooltips {
@@ -34,6 +36,18 @@ public final class TrainUtilityTooltips {
     private static final String BEACON_TRAIN = "tooltip.dimblend_experience.beacon.train";
     /** 信标：重量是个大问题（{@code #sable:super_heavy} 4 kpg）。 */
     private static final String BEACON_WEIGHT = "tooltip.dimblend_experience.beacon.weight";
+    private static final String WING_TRAIN = "tooltip.dimblend_experience.wing.train";
+    private static final boolean INCLUDE_WINDMILL_SAILS = true;
+
+    static boolean isTrainWing(ResourceLocation id) {
+        return switch (id.toString()) {
+            case "createpropulsion:wing", "createpropulsion:tempered_wing",
+                    "createpropulsion:copycat_wing", "createpropulsion:copycat_wing_8",
+                    "createpropulsion:copycat_wing_12" -> true;
+            case "create:white_sail", "create:sail_frame" -> INCLUDE_WINDMILL_SAILS;
+            default -> false;
+        };
+    }
 
     public static void onItemTooltip(ItemTooltipEvent event) {
         ItemStack stack = event.getItemStack();
@@ -46,6 +60,8 @@ public final class TrainUtilityTooltips {
         } else if (stack.is(Items.BEACON)) {
             add(event, BEACON_TRAIN);
             add(event, BEACON_WEIGHT);
+        } else if (isTrainWing(BuiltInRegistries.ITEM.getKey(stack.getItem()))) {
+            add(event, WING_TRAIN);
         }
     }
 

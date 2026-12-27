@@ -33,6 +33,16 @@ class TrainEnderChestMountedStorageTest {
     }
 
     @Test
+    void preservesSourceSableAcrossMountSaveAndReload() {
+        var codec = TrainEnderChestMountedStorage.ChestData.CODEC.codec();
+        var source = UUID.randomUUID();
+        var data = new TrainEnderChestMountedStorage.ChestData(new Frequency(), 1, Optional.of(source),
+                TrainChestStatus.CHANNEL_SPLIT.id());
+        var saved = codec.encodeStart(NbtOps.INSTANCE, data).getOrThrow();
+        assertEquals(data, codec.parse(NbtOps.INSTANCE, saved).getOrThrow());
+    }
+
+    @Test
     void stripsOwnerSoMountedStorageAlwaysUsesThePublicChannel() {
         Frequency legacy = frequency(UUID.randomUUID(), "First");
         var chest = new TrainEnderChestMountedStorage.ChestData(legacy, 3);
@@ -71,6 +81,8 @@ class TrainEnderChestMountedStorageTest {
         assertTrue(restored.frequency().owner().isEmpty());
         assertTrue(restored.frequency().ownerName().isEmpty());
         assertEquals(2, restored.rotation());
+        assertTrue(restored.source().isEmpty());
+        assertEquals(TrainChestStatus.UNAVAILABLE_POSITION.id(), restored.renderStatus());
     }
 
     @Test
@@ -87,6 +99,8 @@ class TrainEnderChestMountedStorageTest {
         var restored = codec.parse(NbtOps.INSTANCE, saved).getOrThrow();
         assertEquals(new Frequency(EnumColour.RED, EnumColour.BLUE, EnumColour.WHITE), restored.frequency());
         assertEquals(2, restored.rotation());
+        assertTrue(restored.source().isEmpty());
+        assertEquals(TrainChestStatus.UNAVAILABLE_POSITION.id(), restored.renderStatus());
         assertTrue(restored.frequency().owner().isEmpty());
     }
 

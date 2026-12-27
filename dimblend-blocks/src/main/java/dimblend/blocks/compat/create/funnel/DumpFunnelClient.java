@@ -24,7 +24,7 @@ public final class DumpFunnelClient {
     public static void register(IEventBus modEventBus) {
         modEventBus.addListener(DumpFunnelClient::onRegisterRenderers);
         modEventBus.addListener(DumpFunnelClient::onClientSetup);
-        // 思索插件：仅客户端登记归属标签，不注册场景
+        // Register the shared scene and tag plugin once inside the Create client guard.
         PonderIndex.addPlugin(new DimBlendBlocksPonderPlugin());
     }
 

@@ -28,6 +28,14 @@ public class DimBlendBlocksMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (mixinClassName.endsWith(".TrainChestTicketMixin")) {
+            return isLoaded("enderstorage") && isLoaded("sable")
+                    && hasClassResource(targetClassName.replace('.', '/') + ".class");
+        }
+        if (mixinClassName.endsWith(".TrainCouplerMixin") || mixinClassName.endsWith(".TrainCouplerAccessor")) {
+            return isLoaded("enderstorage") && isLoaded("sable") && isLoaded("create") && isLoaded("simurail")
+                    && hasClassResource(targetClassName.replace('.', '/') + ".class");
+        }
         if (mixinClassName.endsWith(".compat.create.DumpPanelConfigurationMixin")) {
             return isLoaded("create") && isLoaded("deployer");
         }

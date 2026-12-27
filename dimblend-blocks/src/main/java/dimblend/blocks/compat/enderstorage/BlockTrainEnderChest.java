@@ -19,6 +19,7 @@ import codechicken.lib.vec.Transformation;
 import codechicken.lib.vec.Translation;
 import codechicken.lib.vec.Vector3;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.entity.player.Player;
@@ -107,6 +108,14 @@ public class BlockTrainEnderChest extends BlockEnderStorage {
         }
         // Everything else (subHit 1..3 dyeing, empty-hand opening, crouch/FAIL rules) is upstream's.
         return super.useItemOn(stack, state, world, pos, player, hand, clientHit);
+    }
+
+    @Override
+    protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState next, boolean moving) {
+        if (!state.is(next.getBlock()) && level instanceof ServerLevel server) {
+            TrainChestCoordinator.get(server).remove(server, pos);
+        }
+        super.onRemove(state, level, pos, next, moving);
     }
 
     @Override

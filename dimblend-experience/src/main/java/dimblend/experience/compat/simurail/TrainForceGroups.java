@@ -8,9 +8,8 @@ import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
 /**
- * 本模组登记到 sable 力分组注册表的分组（simurail {@code SimurailForceGroups} 同型）。
- * 施力走 {@code QueuedForceGroup#applyAndRecordPointForce} 才会被 Simulated 力示意图
- * （{@code DiagramEntity} 读 {@code getRecordedPointForces}）记录并按本分组的名称/颜色绘制。
+ * Simulated 结构图解按组读取点冲量。行进扰动由本模组施加，轴力由 Simurail 施加，
+ * 后两组只调用 {@code QueuedForceGroup#recordPointForce}，不能再次累计冲量。
  *
  * <p>仅在 simurail 在场时注册（simurail 硬性依赖 sable；与 E8 mixin 的加载条件一致，
  * 保证 mixin 生效时分组必已注册）。</p>
@@ -25,6 +24,16 @@ public final class TrainForceGroups {
             FORCE_GROUPS.register("lateral_force", () -> new ForceGroup(
                     Component.translatable("force_group." + DimBlend.MODID + ".lateral_force"),
                     null, 0xD94F9A, true));
+
+    public static final DeferredHolder<ForceGroup, ForceGroup> BOGEY_DRIVE =
+            FORCE_GROUPS.register("bogey_drive", () -> new ForceGroup(
+                    Component.translatable("force_group." + DimBlend.MODID + ".bogey_drive"),
+                    null, 0x20834F, true));
+
+    public static final DeferredHolder<ForceGroup, ForceGroup> BOGEY_BRAKE =
+            FORCE_GROUPS.register("bogey_brake", () -> new ForceGroup(
+                    Component.translatable("force_group." + DimBlend.MODID + ".bogey_brake"),
+                    null, 0xBA2437, true));
 
     private TrainForceGroups() {
     }

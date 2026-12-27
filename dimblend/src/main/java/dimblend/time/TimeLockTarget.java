@@ -9,11 +9,9 @@ import java.util.OptionalLong;
  *
  * <p>Starlight keeps the 14000 lock for day-cycle reads; the starlight skybox
  * itself is restored in RotatingDimensionEffects. The 18000 day-cycle lock
- * covers end / underground / nether / deeperdarker / voidscape — that is a
- * time-lock set, not a skybox set. Sky overlays are separate:
- * {@code ClientBandLane.endSky()} (end / deeperdarker) restores the End
- * skybox, {@code ClientBandLane.netherSky()} (underground / nether) uses
- * {@code NetherEffects}, and voidscape restores Voidscape's own effects.
+ * covers end / underground / nether / deeperdarker / voidscape. The End
+ * uses its own skybox, underground / nether / deeperdarker use NetherEffects,
+ * and voidscape restores Voidscape's own effects.
  */
 public record TimeLockTarget(Mode mode, long time) {
     public enum Mode {

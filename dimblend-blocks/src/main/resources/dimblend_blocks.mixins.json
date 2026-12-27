@@ -5,6 +5,9 @@
 	"minVersion": "0.8",
 	"plugin": "dimblend.blocks.mixin.DimBlendBlocksMixinPlugin",
 	"mixins": [
+		"TrainChestTicketMixin",
+		"TrainCouplerAccessor",
+		"TrainCouplerMixin",
 		"BucketItemLavaQuenchMixin",
 		"BlockPropertiesAccessor",
 		"compat.copycats.CopycatsObsidianHardnessMixin",

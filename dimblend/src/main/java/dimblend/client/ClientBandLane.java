@@ -44,27 +44,19 @@ public final class ClientBandLane {
         return "voidscape".equals(lane);
     }
 
-    /**
-     * True while the player stands in a lane that uses vanilla's End skybox
-     * (end / deeperdarker). Underground and nether use {@link #netherSky()}
-     * instead; Voidscape uses Voidscape's own portal-shader sky. Same
-     * partition-wall signal as {@link #end()}; not a camera-biome lookup.
-     */
+    /** Only the End lane uses vanilla's End skybox and forced bright lightmap. */
     public static boolean endSky() {
-        return switch (lane) {
-            case "end", "deeperdarker" -> true;
-            default -> false;
-        };
+        return end();
     }
 
     /**
      * True while the player stands in a lane that uses vanilla's Nether
-     * effects (underground / nether): {@code SkyType.NONE}, thick fog,
+     * effects (underground / nether / deeperdarker): {@code SkyType.NONE}, thick fog,
      * constant ambient light. Same partition-wall signal as {@link #endSky()}.
      */
     public static boolean netherSky() {
         return switch (lane) {
-            case "underground", "nether" -> true;
+            case "underground", "nether", "deeperdarker" -> true;
             default -> false;
         };
     }
