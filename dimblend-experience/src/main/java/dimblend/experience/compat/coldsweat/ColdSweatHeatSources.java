@@ -5,6 +5,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
+import com.adonis.fluid.block.GutterOutlet.GutterOutletBlockEntity;
 import com.jesz.createdieselgenerators.content.diesel_engine.huge.HugeDieselEngineBlock;
 import com.jesz.createdieselgenerators.content.diesel_engine.huge.HugeDieselEngineBlockEntity;
 import com.jesz.createdieselgenerators.content.diesel_engine.huge.PoweredEngineShaftBlockEntity;
@@ -30,6 +31,7 @@ import net.minecraft.world.level.block.state.properties.Property;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.fluids.FluidStack;
 
 /**
  * 给 Cold Sweat 补"热源"：烈焰人炉标准的两档 BlockTemp，挂到原整合包里会发热但 Cold Sweat
@@ -261,6 +263,14 @@ public final class ColdSweatHeatSources {
         // 同理：Create 类型只在 Create 内部类里出现。
         if (ModList.get().isLoaded("create")) {
             Create.register(event);
+        }
+
+        // 未通电时由 create_cold_sweat 的 fluid_container_block 标签处理。
+        if (ModList.get().isLoaded("fluid") && ModList.get().isLoaded("create_cold_sweat")) {
+            Block outlet = block("fluid", "smart_gutter_outlet");
+            if (outlet != null) {
+                event.register(ColdSweatHeatBlockTemps.poweredGutterOutlet(outlet));
+            }
         }
 
         // Create Propulsion：推进器类型全部运行时反射，只在模组在场时加载内部类。
@@ -636,6 +646,27 @@ public final class ColdSweatHeatSources {
  * 事件真正派发时才会走到这里。</p>
  */
 final class ColdSweatHeatBlockTemps {
+
+    static BlockTemp poweredGutterOutlet(Block block) {
+        return new PoweredGutterOutlet(block);
+    }
+
+    /** 通电时连 null 面的流体能力也会关闭，直接读库存。与 CCS FluidContainers 使用同一构造。 */
+    private static final class PoweredGutterOutlet extends BlockTemp {
+        private static final PoweredGutterHeat HEAT = PoweredGutterHeat.resolve();
+
+        private PoweredGutterOutlet(Block block) {
+            super(block);
+        }
+
+        @Override
+        public double getTemperature(Level level, LivingEntity entity, BlockState state, BlockPos pos,
+                double distance) {
+            return HEAT.temperature(level, state, distance, () ->
+                    ColdSweatHeatSources.loadedBlockEntity(level, pos) instanceof GutterOutletBlockEntity outlet
+                            ? outlet.getFluid() : FluidStack.EMPTY);
+        }
+    }
 
     static BlockTemp kindled(ColdSweatHeatSources.StateGate gate, Block... blocks) {
         return new Gated(ColdSweatHeatSources.KINDLED, gate, blocks);

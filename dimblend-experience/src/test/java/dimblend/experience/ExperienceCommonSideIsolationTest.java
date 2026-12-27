@@ -58,7 +58,14 @@ class ExperienceCommonSideIsolationTest {
     void batchCommonClassesHaveNoPhysicalClientImports() throws Exception {
         Path moduleRoot = moduleRoot();
         List<String> classes = List.of(
+                "compat/sable/ForceloadThrustPolicy.java",
+                "compat/simurail/BogeyDiagramForceMath.java",
+                "compat/simurail/TrainForceGroups.java",
                 "compat/cdg/CdgEngineAudioMath.java",
+                "compat/coldsweat/ColdSweatHeatSources.java",
+                "compat/coldsweat/PoweredGutterHeat.java",
+                "compat/connected/BasicBurnerFluidVessel.java",
+                "compat/create/PlatinumFluidTankBoilerRules.java",
                 "compat/cca/SableLargeConnectorRules.java",
                 "compat/yat/FoodBiteThirstHelper.java",
                 "compat/connected/LinkedTransmitterDebugSettings.java",

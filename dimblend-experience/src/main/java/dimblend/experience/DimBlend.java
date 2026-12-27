@@ -207,7 +207,7 @@ public class DimBlend {
             }
         }
 
-        // E8 横向力的 sable 力分组（Simulated 力示意图按分组绘制），条件与 E8 mixin 一致：仅 simurail 在场
+        // 结构图解的行进扰动、转向架推进和转向架刹车分组
         if (ModList.get().isLoaded("simurail")) {
             TrainForceGroups.FORCE_GROUPS.register(modEventBus);
             dimblend.experience.compat.simurail.TrainDeadmanBrake.register();
@@ -231,6 +231,7 @@ public class DimBlend {
         // G3 配套：Sable 载具世界侧结构空位拟合（引 Sable 类型，仅 Sable 在场时解析注册）
         if (ModList.get().isLoaded("sable")) {
             dimblend.experience.compat.sable.SableVoidFit.register();
+            dimblend.experience.compat.sable.ForceloadThrustPolicy.register();
             // G6：岩浆熔毁 Sable 结构方块（同门控同款惰性解析）
             dimblend.experience.compat.sable.SableLavaMelt.register();
             // Sable 载具不许有水：写入口径 + 每 5 tick 预算清扫（同门控惰性解析）

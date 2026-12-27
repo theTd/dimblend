@@ -40,6 +40,10 @@ public final class LinkedTransmitterDebugSettings {
     private static final String CONFIG_FILE_NAME = "config/dimblend_experience-client.toml";
 
     private static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
+    private static final ModConfigSpec.BooleanValue SABLE_PLAYER_DYNAMIC_LIGHT = BUILDER
+            .comment("Mirror your dynamic light inside the current Sable carriage. Disable to reduce section rebuilds.",
+                    "让本机玩家的动态光源照亮所在的 Sable 车厢。关闭可减少区段重建。默认开启。")
+            .define("sablePlayerDynamicLight", true);
     private static final ModConfigSpec.BooleanValue ENABLED = BUILDER
             .comment("Record linked transmitter interaction and player pose diagnostics in the game log. Also toggled by /dbx linkeddiag.")
             .define("linkedTransmitterDiagnostics", false);
@@ -61,6 +65,7 @@ public final class LinkedTransmitterDebugSettings {
     public static final ModConfigSpec SPEC = BUILDER.build();
 
     private static volatile boolean enabled;
+    private static volatile boolean sablePlayerDynamicLight = true;
     private static volatile boolean saberHumEnabled = DEFAULT_SABER_HUM_ENABLED;
     private static volatile double saberHumVolume = DEFAULT_SABER_HUM_VOLUME;
     private static volatile double gunshotVolume = DEFAULT_GUNSHOT_VOLUME;
@@ -69,6 +74,10 @@ public final class LinkedTransmitterDebugSettings {
 
     public static boolean enabled() {
         return enabled;
+    }
+
+    public static boolean sablePlayerDynamicLight() {
+        return sablePlayerDynamicLight;
     }
 
     /** Create Sabers 光剑嗡鸣总开关；配置未加载时回落到 {@code true}。 */
@@ -239,6 +248,7 @@ public final class LinkedTransmitterDebugSettings {
         if (event.getConfig().getSpec() == SPEC) {
             double previousGunshotVolume = gunshotVolume;
             enabled = false;
+            sablePlayerDynamicLight = true;
             // 卸载后回到安全默认值：嗡鸣按默认 30% 继续工作，而不是突然静音或残留旧滑条。
             saberHumEnabled = DEFAULT_SABER_HUM_ENABLED;
             saberHumVolume = DEFAULT_SABER_HUM_VOLUME;
@@ -252,6 +262,7 @@ public final class LinkedTransmitterDebugSettings {
     private static synchronized void refresh() {
         double previousGunshotVolume = gunshotVolume;
         enabled = SPEC.isLoaded() && ENABLED.get();
+        sablePlayerDynamicLight = readBoolean(SABLE_PLAYER_DYNAMIC_LIGHT, true);
         saberHumEnabled = readBoolean(SABER_HUM_ENABLED, DEFAULT_SABER_HUM_ENABLED);
         saberHumVolume = readDouble(SABER_HUM_VOLUME, DEFAULT_SABER_HUM_VOLUME);
         gunshotVolume = clampGunshotVolume(readDouble(GUNSHOT_VOLUME, DEFAULT_GUNSHOT_VOLUME));

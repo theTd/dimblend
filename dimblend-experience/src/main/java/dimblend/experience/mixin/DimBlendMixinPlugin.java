@@ -22,6 +22,14 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (mixinClassName.endsWith(".compat.connected.BasicBurnerFluidVesselMixin")) {
+            return isLoaded("createlowheated") && isLoaded("create_connected") && classPresent(targetClassName);
+        }
+        if (mixinClassName.endsWith(".compat.create.PlatinumTankSteamEngineMixin")
+                || mixinClassName.endsWith(".compat.create.PlatinumTankWhistleMixin")
+                || mixinClassName.endsWith(".compat.create.PlatinumTankBoilerMixin")) {
+            return isLoaded("create") && isLoaded("createpropulsion");
+        }
         if (mixinClassName.startsWith("dimblend.experience.mixin.ignition.")) {
             String name = mixinClassName.substring(mixinClassName.lastIndexOf('.') + 1);
             if (name.equals("MaidGrillLighterMixin")) {
@@ -578,8 +586,9 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".compat.sable.CreateGeneratorPlacementBanMixin")) {
             return isLoaded("sable") && classPresent("dev.ryanhcode.sable.Sable");
         }
-        // Sable 载具水源 + 含水方块清除：Level#setBlock 写入口径（priority 900，先于 LimitedWaterMixin）
-        if (mixinClassName.endsWith(".compat.sable.SableWaterClearMixin")
+        // Sable 推进组过滤和载具水源清除均只依赖 Sable。
+        if (mixinClassName.endsWith(".compat.sable.ServerSubLevelThrustMixin")
+                || mixinClassName.endsWith(".compat.sable.SableWaterClearMixin")
                 || mixinClassName.endsWith(".compat.sable.SableCropClientPredictMixin")) {
             return isLoaded("sable") && classPresent("dev.ryanhcode.sable.Sable");
         }
@@ -643,6 +652,9 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".compat.simurail.BogeySetOptionsSurvivalMixin")) {
             return isLoaded("simurail")
                     && classPresent("foundry.veil.api.network.handler.ServerPacketContext");
+        }
+        if (mixinClassName.endsWith(".compat.simurail.PhysicsBogeyAxleDiagramMixin")) {
+            return isLoaded("simurail") && isLoaded("sable");
         }
         if (mixinClassName.endsWith(".compat.simurail.PhysicsBogeyZeroHoldMixin")
                 || mixinClassName.endsWith(".compat.simurail.PhysicsBogeyAxleBrakeHoldMixin")

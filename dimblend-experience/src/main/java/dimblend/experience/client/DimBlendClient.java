@@ -75,6 +75,9 @@ public final class DimBlendClient {
                     new dimblend.experience.client.ponder.SupplementPonderPlugin()));
         }
         if (net.neoforged.fml.ModList.get().isLoaded("sable")) {
+            if (net.neoforged.fml.ModList.get().isLoaded("sodiumdynamiclights")) {
+                event.enqueueWork(() -> dimblend.experience.client.sable.SablePlayerDynamicLight.register());
+            }
             // Batch 1212：熔毁载具方块红色外框不依赖 Veil/Iris，只要 Sable 在场即注册。
             event.enqueueWork(dimblend.experience.client.headlight.SableLavaMeltOutlineRenderer::initialize);
         }
