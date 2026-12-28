@@ -194,3 +194,28 @@ Recorded from `dimblend-batch-1227-p2-decisions.json` (4 locked decisions: 2 def
 4. **`bogey_reverse_drive` [DEFAULT] (`by_source`)**: **结构图解按来源分组（所有驱动力归“转向架推进” `#20834F`，制动力归“转向架刹车” `#BA2437`），纯记账不重复施力**
 5. **Ponder 思索 (`dimblend-blocks 0.6.0`)**: 复用 `DimBlendBlocksPonderPlugin`，4 入口 6 幕（卸料漏斗 1 幕、卸料仪表 1 幕、列车末影物流箱 2 幕、列车加压管道 2 幕），三语 93 条文案全量对齐。
 
+
+---
+
+# DimBlend — Batch 1228 Decisions (2026-12-28)
+
+Recorded from `dimblend-batch-1228-decisions.json` (8 locked decisions: 6 defaults kept + 2 user overrides; plus the Item 8 video flicker fix, which needed no decision).
+
+1. **`thruster_1227_conflict` [DEFAULT] (`exempt_thrusters`)**: **强加载列车上仅豁免推进器，恢复推力与图解箭头；鼓风机/螺旋桨/消防喷射反冲继续为 0 推力（延续 1227）**
+   - `ForceloadThrustPolicy.EXEMPT_PROPULSION_THRUSTERS = true`: Propulsion thruster impulses are recorded at `SimulatedThrustAdapter` and replayed after the `sable:propulsion` group reset. This narrows Batch 1227 Part 2 decision 2 (`block_all_propulsion`) for thrusters only.
+2. **`thruster_bogey_scope` [DEFAULT] (`single_sable`)**: **「物理转向架 ≥ 4」只统计推进器所在的单个 Sable，不累计连挂车厢**
+   - `ThrusterMountRules.ACTIVE_BOGEY_SCOPE = SINGLE_SABLE`, `MIN_PHYSICS_BOGEYS = 4`; the Sable must also be force-loaded. Thrusters placed in the world are unrestricted. Counting is shared with the force-load reconciler through `dimblend.api.SableBogeyCounts`.
+3. **`thruster_existing_and_types` [OVERRIDE] (`only_2_break_after_grace`)**: **仅限制 `createpropulsion:thruster` 与 `createpropulsion:ion_thruster`；不满足条件（含旧存档存量）时 60 tick 宽限后破坏掉落**
+   - `ACTIVE_BLOCK_SCOPE = SURVIVAL_TWO`, `BREAK_EXISTING_ON_TICK = true`, `INVALID_BREAK_GRACE_TICKS = 60`. The creative, vector, liquid vector and creative vector thrusters are deliberately unrestricted; `ALL_SIX` stays available as a tested alternative.
+4. **`brass_hand_target` [DEFAULT] (`create_deployer`)**: **「黄铜手」即机械手 `create:deployer`；手持 ≥ 8 时停止从外部收货，< 8 时整批照收（可一次超过 8）**
+   - `DeployerRestockRules.EXTERNAL_RESTOCK_STOP_COUNT = 8` applies to item-handler inserts and to package unpacking, which is all-or-nothing (`DeployerUnpackingHandler`).
+5. **`asphalt_fix_scope` [DEFAULT] (`carpet_and_cdg`)**: **沥青地毯与 CDG 沥青块/半砖/楼梯一并修复：仅落地加速，空中系数统一归 1.0**
+   - `dimblend-blocks` `AsphaltSpeedRules` (`FIX_CDG_ASPHALT_BLOCKS = true`) via `EntityAsphaltSpeedMixin`; on a Sable the block actually underfoot is sampled in carriage coordinates.
+6. **`ponder_edit_strategy` [DEFAULT] (`replace_2_append_4`)**: **仅替换小型柴油引擎与电动马达的过时原场景，便携式引擎/蒸汽引擎/分液池/蒸汽笛保留上游原幕并追加新幕**
+   - `SupplementPonderPlugin.REPLACE_STALE_UPSTREAM_SCENES = true`; each removed upstream scene is replaced immediately, so no entry is ever left without a scene.
+7. **`observer_blaze_ponder_host` [DEFAULT] (`frontlights_and_burner`)**: **观察者烈焰人场景挂在全部 8 种 `dndecor` 探照灯与 `create:blaze_burner` 上，保留 Create 原幕**
+   - `SupplementPonderPlugin.REGISTER_OBSERVER_BLAZE_ON_BURNER = true`.
+8. **`item_drain_ponder_scope` [OVERRIDE] (`farming_and_conduit`)**: **分液池追加 2 幕：农耕灌溉催熟 + 列车潮涌核心供水**
+   - `INCLUDE_ITEM_DRAIN_CONDUIT = true` registers `water/item_drain_conduit` after `water/item_drain_farming`, guarded by `create && sable` because the Train Conduit only works on Sable trains. The schematic uses vanilla and Create blocks only and satisfies `TrainConduitRules` (42 frame blocks, drain directly below, clear 3×3×3 interior, not waterlogged).
+
+**Item 8 — video flicker fix (no decision needed)**: 在 Sable 上起跳时玩家移动光源不再闪灭。Sable drops tracking for about 8 ticks in a plain jump, longer than the old 4-tick grace. `SablePlayerDynamicLightController` now uses a 30-tick jump grace and a 4-block vertical near-carriage margin; landing off the train, leaving the bounds or boarding another Sable still updates the light at once. This supersedes the 4-tick grace in Batch 1227 decision 6 (`sable_dynlight`).

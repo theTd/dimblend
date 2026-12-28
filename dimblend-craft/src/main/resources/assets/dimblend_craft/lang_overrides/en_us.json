@@ -166,6 +166,7 @@
   "entity.minecraft.villager.tf_dnv.lumber_trader": "Lumberjack",
   "entity.minecraft.villager.tf_dnv.mycologist_trader": "Mycologist",
   "entity.tf_dnv.twilight_trader": "Twilight Trader",
+  "force_group.sable.levitation": "Buoyancy",
   "item.aether.blue_berry": "Aether Blueberry",
   "item.biomeswevegone.blueberries": "Wild Blueberries",
   "item.create.polished_rose_quartz": "Polished Charged Quartz",

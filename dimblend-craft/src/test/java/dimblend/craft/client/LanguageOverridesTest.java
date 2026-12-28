@@ -71,7 +71,7 @@ class LanguageOverridesTest {
         assertFalse(zhCn.isEmpty(), "zh_cn.json 解析失败（缺文件、JSON 非法或资源路径变了）");
         assertFalse(zhTw.isEmpty(), "zh_tw.json 解析失败（缺文件、JSON 非法或资源路径变了）");
         assertFalse(en.isEmpty(), "en_us.json 解析失败（缺文件、JSON 非法或资源路径变了）");
-        assertEquals(199, en.size(), "覆盖表应为 149 基线键 + 50 新键 = 199（2026-12-17 补齐水质四档）");
+        assertEquals(200, en.size(), "覆盖表应为 149 基线键 + 50 新键 + 1 浮力键 = 200（2026-12-28 结构图解合并浮力）");
         // 语义是「先铺英文、再叠当前语言」：zh_cn 为全量汉化超集，必须包含全部 en_us 基线键。
         assertTrue(zhCn.keySet().containsAll(en.keySet()), "zh_cn 必须包含全部 en_us 基线键");
         assertEquals(en.keySet(), zhTw.keySet(), "zh_tw 与 en_us 的键集必须一致");
@@ -102,6 +102,15 @@ class LanguageOverridesTest {
             assertEquals(names[0], zh.get(key), key + "（zh_cn）");
             assertEquals(names[1], en.get(key), key + "（en_us）");
         });
+    }
+
+    /** 结构图解把漂浮力与气球浮力合并显示在 {@code sable:levitation} 一行，三语都改叫「浮力」。 */
+    @Test
+    void diagramLevitationGroupIsNamedBuoyancyInAllLanguages() {
+        String key = "force_group.sable.levitation";
+        assertEquals("浮力", LanguageOverrides.load("zh_cn").get(key));
+        assertEquals("浮力", LanguageOverrides.load("zh_tw").get(key));
+        assertEquals("Buoyancy", LanguageOverrides.load("en_us").get(key));
     }
 
     /**

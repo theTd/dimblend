@@ -7,10 +7,10 @@ import dev.ryanhcode.sable.api.SubLevelHelper;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.ticket.SubLevelLoadingTicket;
 import dev.ryanhcode.sable.api.sublevel.ticket.SubLevelLoadingTicketType;
-import dev.ryanhcode.sable.companion.math.BoundingBox3i;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import dimblend.api.NonCrewCarriages;
+import dimblend.api.SableBogeyCounts;
 import dimblend.purge.SableStructureProtectionRules.RegionRectangle;
 import dimblend.mixin.sable.ServerSubLevelContainerAccessor;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -40,19 +40,12 @@ final class BogeyForceLoadReconciler {
         long gameTime = level.getGameTime();
         Map<ServerSubLevel, Integer> readyBogeyCounts = new LinkedHashMap<>();
         for (ServerSubLevel subLevel : container.getAllSubLevels()) {
-            if (subLevel.isRemoved() || subLevel.getUniqueId() == null) {
+            if (!SableBogeyCounts.isPlotReadyForBogeyCheck(subLevel)) {
                 continue;
             }
             UUID id = subLevel.getUniqueId();
-            // fullyLoad restores all plot chunks and their actors synchronously on the server
-            // thread. At server tick end an allocated, empty plot may still be awaiting assembly.
-            var plot = subLevel.getPlot();
-            if (plot.getLoadedChunks().isEmpty()
-                    || plot.getBoundingBox() == null
-                    || BoundingBox3i.EMPTY.equals(plot.getBoundingBox())) {
-                continue;
-            }
-            int bogeyCount = countPhysicsBogeys(subLevel, SableStructureProtectionRules.MIN_STRUCTURE_PHYSICS_BOGEYS);
+            int bogeyCount = SableBogeyCounts.countPhysicsBogeys(subLevel,
+                    SableStructureProtectionRules.MIN_STRUCTURE_PHYSICS_BOGEYS);
             readyBogeyCounts.put(subLevel, bogeyCount);
             if (SableStructureProtectionRules.isProtectedRoot(bogeyCount)) {
                 recordProtectedStructure(level, container, protection, subLevel, bogeyCount, gameTime);
@@ -166,17 +159,5 @@ final class BogeyForceLoadReconciler {
         return RegionSablePurger.isWithinTravelWindow(subLevel, travelWindow)
                 || SubLevelHelper.getLoadingDependencyChain(subLevel).stream().anyMatch(
                         member -> !member.isRemoved() && RegionSablePurger.isWithinTravelWindow(member, travelWindow));
-    }
-
-    private static int countPhysicsBogeys(ServerSubLevel subLevel, int cap) {
-        int count = 0;
-        for (var actor : subLevel.getPlot().getBlockEntityActors()) {
-            if (actor instanceof PhysicsBogeyBlockEntity bogey && !bogey.isRemoved()) {
-                if (++count >= cap) {
-                    return count;
-                }
-            }
-        }
-        return count;
     }
 }

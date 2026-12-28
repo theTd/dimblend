@@ -102,7 +102,13 @@ class ExperienceCommonSideIsolationTest {
                 "compat/create/WhistleSculkRules.java",
                 "compat/create/WhistleSculkActivation.java",
                 "compat/bowls/KitchenIngredientBowls.java",
-                "advancement/guide/PendingItemFramePlacements.java");
+                "advancement/guide/PendingItemFramePlacements.java",
+                // Batch 1228: diagram force categories, deployer restock limit, thruster mounts
+                "compat/simulated/DiagramForceDisplayRules.java",
+                "compat/create/DeployerRestockRules.java",
+                "compat/create/DeployerUnpackingHandler.java",
+                "compat/sable/ThrusterMountGuard.java",
+                "compat/sable/ThrusterMountRules.java");
         for (String relative : classes) {
             Path source = moduleRoot.resolve("src/main/java/dimblend/experience/" + relative);
             assertTrue(Files.exists(source), "Missing common class: " + source);

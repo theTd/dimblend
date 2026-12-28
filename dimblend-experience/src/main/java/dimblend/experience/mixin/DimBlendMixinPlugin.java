@@ -131,6 +131,18 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                     && classPresent("net.minecraft.world.level.block.state.BlockBehaviour")
                     && classPresent("com.jesz.createdieselgenerators.content.pumpjack.PumpjackHoleBlockEntity");
         }
+        // 机械手外部补货上限（批次 1228）
+        if (mixinClassName.endsWith(".compat.create.DeployerItemHandlerRestockMixin")) {
+            return isLoaded("create") && classPresent(targetClassName);
+        }
+        // 结构图解力分类合并（批次 1228）：屏幕 mixin 会把配置与数据包强转成两个 accessor，
+        // 三者必须同进同退，因此逐一核对三个目标类；须排在下面的 .compat.simulated. 兜底组之前。
+        if (mixinClassName.contains(".compat.simulated.Diagram")) {
+            return isLoaded("simulated") && isLoaded("sable")
+                    && classPresent("dev.simulated_team.simulated.content.entities.diagram.screen.DiagramScreen")
+                    && classPresent("dev.simulated_team.simulated.content.entities.diagram.DiagramConfig")
+                    && classPresent("dev.simulated_team.simulated.network.packets.contraption_diagram.DiagramDataPacket");
+        }
         if (mixinClassName.contains(".compat.simulated.")) {
             return isLoaded("simulated");
         }
@@ -585,6 +597,16 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         // Sable 的类本体也要在场：规则里直接调 sable 的子层级判定，缺类时 mixin 应用期就 NoClassDefFoundError。
         if (mixinClassName.endsWith(".compat.sable.CreateGeneratorPlacementBanMixin")) {
             return isLoaded("sable") && classPresent("dev.ryanhcode.sable.Sable");
+        }
+        if (mixinClassName.endsWith(".compat.sable.SimulatedThrustAdapterMixin")) {
+            return isLoaded("sable") && isLoaded("createpropulsion") && classPresent(targetClassName);
+        }
+        if (mixinClassName.endsWith(".compat.sable.ThrusterPlacementMixin")
+                || mixinClassName.endsWith(".compat.sable.ThrusterTickMixin")
+                || mixinClassName.endsWith(".compat.sable.ThrusterControllerAccessor")) {
+            return isLoaded("sable") && isLoaded("createpropulsion") && isLoaded("dimblend") && isLoaded("simurail")
+                    && classPresent("dev.propulsionteam.propulsionsimulated.content.thruster.AbstractThrusterBlockEntity")
+                    && classPresent("dimblend.api.SableBogeyCounts") && classPresent(targetClassName);
         }
         // Sable 推进组过滤和载具水源清除均只依赖 Sable。
         if (mixinClassName.endsWith(".compat.sable.ServerSubLevelThrustMixin")

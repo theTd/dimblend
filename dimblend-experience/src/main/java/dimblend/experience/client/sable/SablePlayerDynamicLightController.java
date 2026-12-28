@@ -1,14 +1,21 @@
 package dimblend.experience.client.sable;
 
+import dev.ryanhcode.sable.companion.math.BoundingBox3dc;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.function.Consumer;
+import net.minecraft.world.phys.AABB;
 
 /** Main-thread state. Only the immutable light sample is read by mesh workers. */
 final class SablePlayerDynamicLightController<T> {
     private static final double DEADZONE = 0.35;
     private static final int INTERVAL = 3;
-    private static final int JUMP_GRACE = 4;
+    // Sable drops tracking about one block up: 8 ticks for a plain jump, up to 24 with Jump Boost II
+    // plus a mid-air jump.
+    private static final int JUMP_GRACE = 30;
+    private static final double NEAR_HORIZONTAL = 0.5;
+    // Covers the 3.75-block peak of the same jump above a flat, roofless car.
+    private static final double NEAR_VERTICAL = 4.0;
     // SDL samples block centres within 7.75 blocks. Include the adjacent face/AO sample.
     private static final double REACH = 7.75 + 1;
     private static final Sample OFF = new Sample(0, 0, 0, 0);
@@ -31,6 +38,10 @@ final class SablePlayerDynamicLightController<T> {
 
     T carriage() {
         return carriage;
+    }
+
+    static boolean isNearCarriage(BoundingBox3dc carriage, AABB player) {
+        return carriage.intersects(player.inflate(NEAR_HORIZONTAL, NEAR_VERTICAL, NEAR_HORIZONTAL));
     }
 
     T resolve(T current, boolean airborneNearPrevious) {

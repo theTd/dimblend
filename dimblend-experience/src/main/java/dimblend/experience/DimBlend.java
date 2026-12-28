@@ -232,6 +232,10 @@ public class DimBlend {
         if (ModList.get().isLoaded("sable")) {
             dimblend.experience.compat.sable.SableVoidFit.register();
             dimblend.experience.compat.sable.ForceloadThrustPolicy.register();
+            if (ModList.get().isLoaded("createpropulsion") && ModList.get().isLoaded("dimblend")
+                    && ModList.get().isLoaded("simurail")) {
+                dimblend.experience.compat.sable.ThrusterMountGuard.register();
+            }
             // G6：岩浆熔毁 Sable 结构方块（同门控同款惰性解析）
             dimblend.experience.compat.sable.SableLavaMelt.register();
             // Sable 载具不许有水：写入口径 + 每 5 tick 预算清扫（同门控惰性解析）
@@ -315,6 +319,9 @@ public class DimBlend {
         LOGGER.info("DimBlend Experience common setup");
         if (ModList.get().isLoaded("createdieselgenerators") && ModList.get().isLoaded("create")) {
             event.enqueueWork(dimblend.experience.compat.cdg.PumpjackAnchorEvents::registerMovementCheck);
+        }
+        if (ModList.get().isLoaded("create")) {
+            event.enqueueWork(dimblend.experience.compat.create.DeployerUnpackingHandler::register);
         }
         if (ModList.get().isLoaded("create") && ModList.get().isLoaded("hardcore_nvg")) {
             event.enqueueWork(dimblend.experience.compat.create.NvgGogglesCompat::register);
