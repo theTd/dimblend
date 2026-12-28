@@ -92,6 +92,18 @@ public final class DimBlendCommands {
                                         .executes(context -> setWatchdog(context.getSource(), true)))
                                 .then(Commands.literal("off")
                                         .executes(context -> setWatchdog(context.getSource(), false))))
+                        .then(Commands.literal("pause")
+                                .requires(source -> source.getServer() != null && source.getServer().isDedicatedServer())
+                                .executes(context -> dumpEmptyPause(context.getSource()))
+                                .then(Commands.literal("off")
+                                        .executes(context -> setEmptyPauseOverride(context.getSource(), 0, "off")))
+                                .then(Commands.literal("auto")
+                                        .executes(context -> setEmptyPauseOverride(context.getSource(), null, "auto")))
+                                .then(Commands.argument("seconds", IntegerArgumentType.integer(0, 86_400))
+                                        .executes(context -> {
+                                            int seconds = IntegerArgumentType.getInteger(context, "seconds");
+                                            return setEmptyPauseOverride(context.getSource(), seconds, seconds + "s");
+                                        })))
                         .then(Commands.literal("slowticks")
                                 .executes(context -> slowTicksStatus(context.getSource()))
                                 .then(Commands.literal("start")
@@ -359,6 +371,27 @@ public final class DimBlendCommands {
 
     private static int dumpWatchdog(CommandSourceStack source) {
         source.sendSuccess(() -> Component.literal("hang watchdog " + (DimBlend.watchdog().isEnabled() ? "on" : "off")), false);
+        return 1;
+    }
+
+    private static int dumpEmptyPause(CommandSourceStack source) {
+        MinecraftServer server = source.getServer();
+        if (server == null || !server.isDedicatedServer()) {
+            source.sendFailure(Component.literal("empty pause is only active on dedicated servers"));
+            return 0;
+        }
+        source.sendSuccess(() -> Component.literal(DimBlend.emptyPause().statusLine(server)), false);
+        return 1;
+    }
+
+    private static int setEmptyPauseOverride(CommandSourceStack source, Integer seconds, String label) {
+        MinecraftServer server = source.getServer();
+        if (server == null || !server.isDedicatedServer()) {
+            source.sendFailure(Component.literal("empty pause is only active on dedicated servers"));
+            return 0;
+        }
+        String message = DimBlend.emptyPause().setOverride(server, seconds, label);
+        source.sendSuccess(() -> Component.literal(message), false);
         return 1;
     }
 

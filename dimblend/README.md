@@ -104,8 +104,28 @@ All subcommands require permission level 2.
 | `/dimblend pregen [on\|off\|auto]` | Force strip pregeneration on/off, or restore automatic control |
 | `/dimblend watch [on\|off]` | Show/hide the chunkgen bossbar for yourself (default off) |
 | `/dimblend watchdog [on\|off]` | Toggle the hang watchdog (JFR capture + thread dumps on stalls) |
+| `/dimblend pause [off\|auto\|<seconds>]` | Inspect or temporarily override dedicated-server empty pause (`pause-when-empty-seconds`) |
 | `/dimblend purge` | Show region purge status (keep window, regions on disk, deleted/freed totals) |
 | `/dimblend purge now [keepChunkX]` | Purge eligible regions immediately, skipping the idle timer; `keepChunkX` adds an extra keep center for this scan |
+
+## Dedicated server empty pause
+
+Dedicated servers read `pause-when-empty-seconds` from `server.properties` (backporting
+Minecraft 1.21.2+, default `60`; `<= 0` disables; converted at the nominal 20 ticks/second,
+so custom `/tick rate` or sustained low TPS scales wall-clock delay proportionally). When no
+real players (excluding NeoForge `FakePlayer`s) are online and no `/tick sprint` is running
+for that duration, the server releases active pregen tickets, performs one non-forced save
+(skipped if `/save-off` is active), logs `Server empty for <N> seconds, pausing`, and halts
+all world/level/entity/block-entity ticks (including forced-loaded chunks, Sable physics,
+Serene Seasons, weather, and day/game time) while keeping incoming logins, console commands
+(`stop`, `save-all`, `list`, `/dimblend pause ...`), RCON, server-list pings,
+`ServerWatchdog`, and DimBlend's hang watchdog responsive. As soon as a real player joins
+(or `/dimblend pause off` / `/tick sprint` runs), the server resets Sable's snapshot
+interval clock, resyncs time, and resumes ticking immediately. Singleplayer integrated
+servers and `GameTestServer` are unaffected (`/dimblend pause` is hidden and unavailable
+outside dedicated servers). Remove standalone empty-pause mods (such as
+`UnmannedOnlineTickStasisNeoForge`) when upgrading to `dimblend 0.13.0+` to avoid duplicate
+server-loop hooks.
 
 ## Server config
 

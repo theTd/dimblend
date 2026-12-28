@@ -134,6 +134,10 @@
     "twilight.StructureProtectionPacketMixin",
     "voidscape.LevelUtilClientMixin"
   ],
+  "server": [
+    "DedicatedServerPropertiesMixin",
+    "MinecraftServerEmptyPauseMixin"
+  ],
   "injectors": {
     "defaultRequire": 1
   }
