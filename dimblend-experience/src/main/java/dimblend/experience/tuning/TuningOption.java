@@ -90,7 +90,10 @@ public enum TuningOption {
     FISHING_ABUNDANCE("fishing_abundance", 1.0D, ""),
     // 批次 1219：击杀信息全局广播开关（0/1，默认开）。硬依赖是 TaCZ 本体（tacz，EntityKillByGunEvent 的来源）；
     // tacz_kill_feed 只负责客户端排版/过滤，缺席时客户端静默不显示，故可用性只按 tacz 门控。同样只能追加在末尾。
-    KILL_FEED_GLOBAL("kill_feed_global", 1.0D, "tacz");
+    KILL_FEED_GLOBAL("kill_feed_global", 1.0D, "tacz"),
+    // 批次 1228 Item 6：燃料电池额外效率系数（0.2~1.0，步进 0.1，默认 0.8）。只能追加在末尾，快照按 ordinal 逐位传值。
+    // 默认值镜像 Config.FUEL_CELL_EXTRA_LOSS，由 TuningOptionTest 钉死。
+    FUEL_CELL_EXTRA_LOSS("fuel_cell_extra_loss", 0.8D, 0.2D, 1.0D, 1, "");
 
     /** Maximum UTF-8 character length for option identifiers on the tuning wire. */
     public static final int MAX_ID_LENGTH = 64;

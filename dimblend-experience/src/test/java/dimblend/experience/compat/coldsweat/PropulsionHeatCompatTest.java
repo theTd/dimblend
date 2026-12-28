@@ -249,9 +249,10 @@ class PropulsionHeatCompatTest {
                 "createpropulsion 缺席时必须早退，内部类不能被加载");
 
         String register = slice(source, "private static final class Propulsion", "private ColdSweatHeatSources()");
-        assertEquals(2, occurrences(register, "registerFirst("),
-                "只注册燃油 + 离子两种基础推进器");
-        assertFalse(register.contains("event.register("), "两条都要抢下标 0");
+        assertEquals(3, occurrences(register, "registerFirst("),
+                "注册燃油 + 离子两种基础推进器，以及燃料电池（coral_generator）热源，全部抢下标 0");
+        assertFalse(register.contains("event.register("), "三条都要抢下标 0");
+        assertTrue(register.contains("coral_generator"), "燃料电池燃烧时按 LAVA_EQUIVALENT 供温");
         assertTrue(register.contains("PropulsionHeatCompat.thrusterBlock()"));
         assertTrue(register.contains("PropulsionHeatCompat.ionThrusterBlock()"));
         assertFalse(register.contains("vector"), "矢量推进器不注册");

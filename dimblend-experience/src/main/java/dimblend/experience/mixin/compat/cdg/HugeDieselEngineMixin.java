@@ -8,7 +8,6 @@ import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import dimblend.experience.Config;
 import dimblend.experience.compat.cdg.CdgAttachments;
-import dimblend.experience.compat.cdg.CdgBoostMath;
 import dimblend.experience.compat.cdg.CdgEngineDamage;
 import dimblend.experience.compat.cdg.CdgEngineState;
 import dimblend.experience.compat.cdg.CdgFluctuationMath;
@@ -27,8 +26,7 @@ import org.spongepowered.asm.mixin.injection.ModifyArg;
 /**
  * B5 大型柴油引擎：热机爬梯 + 额定波动（输出取整到整数 rpm，2026-10-16 拍板）
  * + 过载损坏（与普通/组合式同口径）。
- * B9 boost 启动同口径覆盖（每会话一次，|轴转速| > 当前阶梯时前推 rampTicks 到
- * min(|轴转速|, 0.8×额定) 档位，见 tick RETURN 内联注释与 {@link CdgBoostMath}）。
+ * 2026-12-28 起 B9 boost 启动（预带动加速）已移除：起步只走固定阶梯，不再读轴转速前推 rampTicks。
  *
  * <p>巨型机为 {@code SmartBlockEntity}（非 Kinetic），经
  * {@link PoweredEngineShaftBlockEntity#update} 出力：tick 内唯一一次
@@ -143,7 +141,6 @@ public abstract class HugeDieselEngineMixin {
             CdgEngineDamage.tickDamagedAmbience(level, self.getBlockPos(), state, soundAnchor);
             state.rampTicks = 0;
             state.fluctTicksLeft = 0;
-            state.boostConsumed = false;
             return;
         }
         if (!Config.DIESEL_ENGINE_OVERLOAD.get()) {
@@ -176,7 +173,6 @@ public abstract class HugeDieselEngineMixin {
                 // 引信归零：markDamaged 已把损坏位置上并清了闩锁/引信/爬梯
                 state.rampTicks = 0;
                 state.fluctTicksLeft = 0;
-                state.boostConsumed = false;
             }
             // 引信倒计时每 tick 标脏（理由见 DieselEngineRampMixin）
             self.setChanged();
@@ -194,20 +190,18 @@ public abstract class HugeDieselEngineMixin {
                 state.overloadLatched = false;
                 state.rampTicks = 0;
                 state.fluctTicksLeft = 0;
-                state.boostConsumed = false;
             }
         }
         state.lastFuelAmount = fuelAmount;
         if (!self.enabled() || self.getThrottle() == 0.0F) {
             // 未运行（无油/无效燃油/燃尽）：复位计时，与普通机"停转复位"一致
-            // （rampTicks 复位=点火会话结束，B9 boost 消费标志一并清除）；
+            // （rampTicks 复位=点火会话结束）；
             // 且轴过载此时与其他引擎有关，不得炸本机。
             // getThrottle()==0 分支自 2026-10-16 B11（EngineThrottleLockMixin 恒锁 1）起恒假，
             // 仅作配置关总开关透传时的兜底保留
             CdgOverloadFuse.clearConfirmation(level, state);
             state.rampTicks = 0;
             state.fluctTicksLeft = 0;
-            state.boostConsumed = false;
             return;
         }
         if (Config.DIESEL_ENGINE_OVERLOAD.get() && CdgKineticOverload.refreshedOverstressed(shaft)) {
@@ -249,18 +243,8 @@ public abstract class HugeDieselEngineMixin {
         CdgOverloadFuse.clearConfirmation(level, state);
         // 饱和判定与传轴实参同源（见类 javadoc）：|getFuelSpeed * getThrottle|
         float rated = Math.abs(self.getFuelSpeed() * self.getThrottle());
-        // B9 boost 启动（每会话一次，与普通/组合式同口径）：|网络转速|（读轴 BE
-        // getSpeed()，CdgPlacementGuard 同先例）> 当前阶梯时前推 rampTicks 到
-        // min(|网络转速|, 0.8×额定) 档位；过载确认期上方分支早退，boost 自然冻结
         float rampTarget = dimblend$IGNITION_RPM
                 + dimblend$RAMP_STEP_RPM * (state.rampTicks / dimblend$RAMP_STEP_TICKS);
-        float boostTarget = CdgBoostMath.boostTarget(Math.abs(shaft.getSpeed()), rated);
-        if (CdgBoostMath.shouldBoost(state.boostConsumed, boostTarget, rampTarget)) {
-            state.rampTicks = CdgBoostMath.rampTicksFor(boostTarget);
-            state.boostConsumed = true;
-            rampTarget = dimblend$IGNITION_RPM
-                    + dimblend$RAMP_STEP_RPM * (state.rampTicks / dimblend$RAMP_STEP_TICKS);
-        }
         state.rampTicks++;
         if (rampTarget >= rated) {
             if (--state.fluctTicksLeft <= 0) {

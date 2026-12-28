@@ -218,6 +218,16 @@ class PortableEngineExclusivityTest {
         assertTrue(PortableEngineFuelDrop.withInventoryDrops(List.of(), List.of(ItemStack.EMPTY)).isEmpty());
     }
 
+    @Test
+    void automatedActorRejectsNullAndFakePlayerOnly() {
+        // B7 回归：机械手 FakePlayer 与 null 玩家在燃料操作入口被拒绝，真人放行
+        assertTrue(PortableEngineAutomationRules.isAutomatedActor(true, false));
+        assertTrue(PortableEngineAutomationRules.isAutomatedActor(false, true));
+        assertTrue(PortableEngineAutomationRules.isAutomatedActor(true, true));
+        assertFalse(PortableEngineAutomationRules.isAutomatedActor(false, false));
+        assertTrue(PortableEngineAutomationRules.isAutomatedPlayer(null));
+    }
+
     /** 便携引擎的替身：只有 public inventory 一个字段（不引 simulated）。 */
     private static final class EngineHolder {
         @SuppressWarnings("unused")

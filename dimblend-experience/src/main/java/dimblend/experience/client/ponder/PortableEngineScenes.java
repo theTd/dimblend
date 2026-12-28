@@ -1,6 +1,7 @@
 package dimblend.experience.client.ponder;
 
 import com.simibubi.create.foundation.ponder.CreateSceneBuilder;
+import net.createmod.catnip.math.Pointing;
 import net.createmod.ponder.api.PonderPalette;
 import net.createmod.ponder.api.scene.SceneBuilder;
 import net.createmod.ponder.api.scene.SceneBuildingUtil;
@@ -83,6 +84,16 @@ final class PortableEngineScenes {
         scene.overlay().showOutline(PonderPalette.GREEN, "network", util.select().fromTo(0, 2, 3, 1, 2, 3), 60);
         scene.overlay().showOutline(PonderPalette.BLUE, "bogey", util.select().fromTo(3, 2, 3, 5, 2, 3), 60);
         scene.idle(75);
+
+        // 2026-12-28：禁全部自动化 I/O——只能玩家手动右键塞燃料/取出
+        scene.overlay().showText(130).attachKeyFrame()
+                .text("Only players can add or remove fuel by hand — hoppers, funnels and Mechanical Arms cannot.")
+                .pointAt(util.vector().topOf(ENGINE));
+        scene.overlay().showControls(util.vector().topOf(ENGINE), Pointing.DOWN, 40)
+                .rightClick().withItem(new ItemStack(Items.COAL));
+        scene.idle(30);
+        scene.overlay().showOutline(PonderPalette.RED, "automation", util.select().position(ENGINE), 40);
+        scene.idle(60);
         scene.markAsFinished();
     }
 

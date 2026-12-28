@@ -30,6 +30,15 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                 || mixinClassName.endsWith(".compat.create.PlatinumTankBoilerMixin")) {
             return isLoaded("create") && isLoaded("createpropulsion");
         }
+        // 燃料电池重做（2026-12-28，Item 7）：目标是 createpropulsion 的珊瑚发电机与旧燃料提示
+        if (mixinClassName.endsWith(".compat.propulsion.CoralGeneratorFuelCellMixin")) {
+            return isLoaded("createpropulsion")
+                    && classPresent("dev.propulsionteam.propulsionsimulated.content.platinum.CoralGeneratorBlockEntity");
+        }
+        if (mixinClassName.endsWith(".compat.propulsion.CoralFuelTooltipProviderMixin")) {
+            return isLoaded("createpropulsion")
+                    && classPresent("dev.propulsionteam.propulsionsimulated.client.tooltip.CoralFuelTooltipProvider");
+        }
         if (mixinClassName.startsWith("dimblend.experience.mixin.ignition.")) {
             String name = mixinClassName.substring(mixinClassName.lastIndexOf('.') + 1);
             if (name.equals("MaidGrillLighterMixin")) {
@@ -137,6 +146,19 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         }
         // 结构图解力分类合并（批次 1228）：屏幕 mixin 会把配置与数据包强转成两个 accessor，
         // 三者必须同进同退，因此逐一核对三个目标类；须排在下面的 .compat.simulated. 兜底组之前。
+        if (mixinClassName.endsWith(".client.PonderIndexPortableEngineCleanupMixin")) {
+            return isLoaded("simulated") && isLoaded("ponder")
+                    && classPresent("net.createmod.ponder.foundation.PonderIndex");
+        }
+        if (mixinClassName.endsWith(".compat.simulated.PortableEngineInventoryAutomationMixin")) {
+            return isLoaded("simulated")
+                    && classPresent("dev.simulated_team.simulated.multiloader.inventory.SingleSlotContainer")
+                    && classPresent("dev.simulated_team.simulated.content.blocks.portable_engine.PortableEngineInventory");
+        }
+        if (mixinClassName.endsWith(".compat.simulated.PortableEngineBlockInteractionMixin")) {
+            return isLoaded("simulated") && isLoaded("create")
+                    && classPresent("dev.simulated_team.simulated.content.blocks.portable_engine.PortableEngineBlock");
+        }
         if (mixinClassName.contains(".compat.simulated.Diagram")) {
             return isLoaded("simulated") && isLoaded("sable")
                     && classPresent("dev.simulated_team.simulated.content.entities.diagram.screen.DiagramScreen")
@@ -440,6 +462,17 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                 || mixinClassName.endsWith(".compat.cdg.EngineFuelGateMixin")) {
             return isLoaded("createdieselgenerators");
         }
+        // Item 8（2026-12-28）：交流发电机转向架再生。AlternatorRegenMixin 直接引用
+        // simurail 的 PhysicsBogeyBlockEntity，故要求 createaddition + simurail 双在场；
+        // RegenKineticMixin 目标为 Create 的 KineticBlockEntity，handler 以 instanceof 门控、
+        // 仅对 CCA 交流发电机生效，同门控。
+        if (mixinClassName.endsWith(".compat.cca.AlternatorRegenMixin")
+                || mixinClassName.endsWith(".compat.cca.AlternatorRegenKineticMixin")) {
+            return isLoaded("createaddition") && isLoaded("simurail") && isLoaded("create")
+                    && classPresent("com.mrh0.createaddition.blocks.alternator.AlternatorBlockEntity")
+                    && classPresent("com.crystaelix.simurail.content.bogey.PhysicsBogeyBlockEntity")
+                    && classPresent("com.simibubi.create.content.kinetics.base.KineticBlockEntity");
+        }
         if (mixinClassName.endsWith(".compat.cca.ElectricMotorSoundClientMixin")
                 || mixinClassName.endsWith(".compat.cca.AlternatorIdleDrainMixin")
                 || mixinClassName.endsWith(".compat.cca.AlternatorCapacityMixin")
@@ -534,6 +567,18 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         // 漂移把 PipeConnection 改名/挪包时会直接 NoClassDefFoundError 崩在 mixin 应用期。
         if (mixinClassName.endsWith(".compat.create.PipeConnectionSourceRebindMixin")
                 || mixinClassName.endsWith(".compat.create.PipeConnectionSourceRebindMixin$SideAccess")) {
+            return isLoaded("create") && classPresent(targetClassName);
+        }
+        // 反向离合器转速匹配耦合（2026-12-28）：目标是 create_connected 的类，须两模组都在场
+        if (mixinClassName.endsWith(".compat.create.InvertedClutchBlockMixin")
+                || mixinClassName.endsWith(".compat.create.InvertedClutchBlockEntityMixin")) {
+            return isLoaded("create_connected") && isLoaded("create") && classPresent(targetClassName);
+        }
+        // 离合器 / 反向离合器转速匹配耦合（2026-12-28）：三个 common mixin 的目标均为 Create 本体类
+        // （ClutchBlockEntity / ClutchBlock / KineticBlockEntity），必须按 create 在场 + 目标类字节码存在过滤。
+        if (mixinClassName.endsWith(".compat.create.ClutchBlockEntityMixin")
+                || mixinClassName.endsWith(".compat.create.ClutchBlockMixin")
+                || mixinClassName.endsWith(".compat.create.KineticBlockEntityClutchStateMixin")) {
             return isLoaded("create") && classPresent(targetClassName);
         }
         // 虚空超频要把父类字段 lastStressApplied 也写 0（handler 转成该 accessor 才能碰父类字段）。

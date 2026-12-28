@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 
 class TuningSignBitTest {
     @Test
-    void snapshotProtocolIsThirtyNineAfterTheBatch1219KillFeedOption() {
+    void snapshotProtocolIsFortyAfterTheBatch1228FuelCellOption() {
         // The snapshot carries one value per option, so the wire length changed when OBSERVER_BLAZE_RADIUS was
         // added (v28), when STATION_CARRIAGE_LIMIT was (v29), when the four radio knobs left for the
         // jukebox screen (v30), and when the eight Dragon Chase options arrived (v31); v32 only widened the
@@ -19,7 +19,8 @@ class TuningSignBitTest {
         // would mis-decode the tail of the snapshot and be rejected. v37 drops deadman_radius (it never had
         // a reader) and appends deadman_grace_seconds + shear_pin_recipes at the tail. v38 appends
         // fishing_abundance at the tail (batch 1218). v39 appends kill_feed_global at the tail (batch 1219).
-        assertEquals("39", TuningNetwork.PROTOCOL_VERSION);
+        // v40 appends fuel_cell_extra_loss at the tail (batch 1228 Item 6).
+        assertEquals("40", TuningNetwork.PROTOCOL_VERSION);
         assertNull(TuningOption.byId("brake_sound_speed_threshold"),
                 "the retired brake sound speed threshold must not come back on the wire");
         assertNull(TuningOption.byId("deadman_radius"),
@@ -42,7 +43,9 @@ class TuningSignBitTest {
                 "the batch-1218 fishing abundance switch still fits the availability mask");
         assertTrue(TuningOption.KILL_FEED_GLOBAL.ordinal() < Long.SIZE,
                 "the batch-1219 global kill-feed switch still fits the availability mask");
-        assertEquals(TuningOption.values().length, 56, "the availability mask still has room below 64 bits");
+        assertTrue(TuningOption.FUEL_CELL_EXTRA_LOSS.ordinal() < Long.SIZE,
+                "the batch-1228 fuel-cell extra loss option still fits the availability mask");
+        assertEquals(TuningOption.values().length, 57, "the availability mask still has room below 64 bits");
     }
 
     @Test

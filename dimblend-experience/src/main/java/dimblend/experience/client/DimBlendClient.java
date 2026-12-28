@@ -245,6 +245,20 @@ public final class DimBlendClient {
      * 因此整条路径都不碰 {@code Minecraft} 状态；{@code create_sabers} 缺席时也不加载该类。</p>
      */
     @SubscribeEvent
+    public static void onLoadComplete(
+            net.neoforged.fml.event.lifecycle.FMLLoadCompleteEvent event) {
+        event.enqueueWork(() -> {
+            if (net.neoforged.fml.ModList.get().isLoaded("create")
+                    && net.neoforged.fml.ModList.get().isLoaded("createaddition")) {
+                // 交流发电机再生制动黄铜套环 Flywheel 兼容（2026-12-28，B9）：CreateBlockEntityBuilder 在
+                // FMLClientSetupEvent 注册 Flywheel 视觉；挂在 FMLLoadCompleteEvent 保证在所有模组的
+                // FMLClientSetupEvent 完成后才包装 skipVanillaRender -> false，不受模组加载顺序影响。
+                dimblend.experience.client.compat.cca.AlternatorCollarRenderer.registerVisualizer();
+            }
+        });
+    }
+
+    @SubscribeEvent
     public static void onSoundEngineLoad(
             net.neoforged.neoforge.client.event.sound.SoundEngineLoadEvent event) {
         if (net.neoforged.fml.ModList.get().isLoaded("create_sabers")) {
@@ -280,6 +294,10 @@ public final class DimBlendClient {
             event.registerBlockEntityRenderer(
                     dimblend.experience.compat.dolls.DollKeeperSeats.BLOCK_ENTITY.get(),
                     dimblend.experience.client.dolls.DollKeeperSeatRenderer::new);
+            if (net.neoforged.fml.ModList.get().isLoaded("createaddition")) {
+                // 交流发电机再生制动黄铜套环（2026-12-28，Item 8）：CCA 类隔离在此懒加载入口。
+                dimblend.experience.client.compat.cca.AlternatorCollarRenderer.register(event);
+            }
             if (net.neoforged.fml.ModList.get().isLoaded("create_connected")) {
                 event.registerBlockEntityRenderer(
                         dimblend.experience.compat.connected.mobdisplay.MobDisplayCatalystBlocks

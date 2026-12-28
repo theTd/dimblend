@@ -438,6 +438,29 @@ class TuningOptionTest {
     }
 
     @Test
+    void fuelCellExtraLossDefaultsToPointEightInStepsOfATenthMirroringConfig() {
+        var option = TuningOption.FUEL_CELL_EXTRA_LOSS;
+        assertFalse(option.isCheckbox());
+        assertEquals("fuel_cell_extra_loss", option.id());
+        assertEquals("", option.modId());
+        assertSame(TuningOption.Section.MAIN, option.section());
+        assertSame(TuningOption.Owner.EXPERIENCE, option.owner());
+        assertEquals(0.8D, option.defaultValue());
+        assertEquals(Config.FUEL_CELL_EXTRA_LOSS.getDefault(), option.defaultValue());
+        assertEquals(0.2D, option.minimum());
+        assertEquals(1.0D, option.maximum());
+        assertEquals(0.1D, option.step());
+        for (double valid : new double[] {0.2D, 0.3D, 0.8D, 0.9D, 1.0D}) {
+            assertTrue(option.isValid(valid), "valid: " + valid);
+        }
+        for (double invalid : new double[] {-0.1D, 0.1D, 0.25D, 0.85D, 1.1D, 2.0D}) {
+            assertFalse(option.isValid(invalid), "invalid: " + invalid);
+        }
+        assertEquals("0.8", option.format(option.defaultValue()));
+        assertTrue(TuningSettings.hasClientRuntimeValue(option));
+    }
+
+    @Test
     void keepInventoryStaysAheadOfTheBatch1205TailAndMirrorsTheConfigDefault() {
         var option = TuningOption.KEEP_INVENTORY;
         // Appended at the end of its batch on purpose: the snapshot carries one value per ordinal,
@@ -445,11 +468,12 @@ class TuningOptionTest {
         // Batch 1205's two additions, batch 1218's fishing switch and batch 1219's kill-feed switch
         // sit after it, and nothing may ever be inserted in between.
         int last = TuningOption.values().length - 1;
-        assertSame(TuningOption.KILL_FEED_GLOBAL, TuningOption.values()[last]);
-        assertSame(TuningOption.FISHING_ABUNDANCE, TuningOption.values()[last - 1]);
-        assertSame(TuningOption.SHEAR_PIN_RECIPES, TuningOption.values()[last - 2]);
-        assertSame(TuningOption.DEADMAN_GRACE_SECONDS, TuningOption.values()[last - 3]);
-        assertSame(option, TuningOption.values()[last - 4]);
+        assertSame(TuningOption.FUEL_CELL_EXTRA_LOSS, TuningOption.values()[last]);
+        assertSame(TuningOption.KILL_FEED_GLOBAL, TuningOption.values()[last - 1]);
+        assertSame(TuningOption.FISHING_ABUNDANCE, TuningOption.values()[last - 2]);
+        assertSame(TuningOption.SHEAR_PIN_RECIPES, TuningOption.values()[last - 3]);
+        assertSame(TuningOption.DEADMAN_GRACE_SECONDS, TuningOption.values()[last - 4]);
+        assertSame(option, TuningOption.values()[last - 5]);
         assertEquals("keep_inventory", option.id());
         assertTrue(option.isCheckbox());
         assertSame(TuningOption.Section.MAIN, option.section());

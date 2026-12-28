@@ -282,6 +282,38 @@ public final class ColdSweatHeatSources {
         if (ModList.get().isLoaded("eternal_starlight")) {
             Starlight.register(event);
         }
+
+        // dimblend_blocks：同位素发电机（2026-12-28，Item 9）—— 非工作态时是灵魂营火级冷源。
+        if (ModList.get().isLoaded("dimblend_blocks")) {
+            IsotopeGeneratorHeatSources.register(event);
+        }
+    }
+
+    /**
+     * 同位素发电机冷源注册（{@code dimblend_blocks:isotope_generator} 与
+     * {@code isotope_generator_structural}）。方块缺席时逐条跳过；门控与档位由
+     * {@link IsotopeGeneratorHeat} 给出（默认锁定 {@code HIGH_200F_LOG}：-200°F 反相岩浆级对数封顶，
+     * {@code active=false} 时供冷）。
+     */
+    private static final class IsotopeGeneratorHeatSources {
+
+        private static void register(BlockTempRegisterEvent event) {
+            Block generator = block("dimblend_blocks", "isotope_generator");
+            if (generator != null) {
+                event.register(ColdSweatHeatBlockTemps.cooling(
+                        IsotopeGeneratorHeat::profile,
+                        (level, pos, state) -> IsotopeGeneratorHeat.isCooling(state), generator));
+            }
+            Block structural = block("dimblend_blocks", "isotope_generator_structural");
+            if (structural != null) {
+                event.register(ColdSweatHeatBlockTemps.cooling(
+                        IsotopeGeneratorHeat::profile,
+                        (level, pos, state) -> IsotopeGeneratorHeat.isCooling(state), structural));
+            }
+        }
+
+        private IsotopeGeneratorHeatSources() {
+        }
     }
 
     private static void registerStoves(BlockTempRegisterEvent event) {
@@ -622,6 +654,17 @@ public final class ColdSweatHeatSources {
                 event.registerFirst(ColdSweatHeatBlockTemps.thruster(
                         (level, pos, state) -> PropulsionHeatCompat.isRunningThruster(level, pos), ionThruster));
             }
+
+            // 燃料电池（createpropulsion:coral_generator，2026-12-28 Item 7）：燃烧激活期间 = 1× 岩浆热源。
+            // loadedBlockEntity 为非阻塞 ChunkStatus.FULL 取 BE；未激活/区块未加载时为 false。
+            Block coralGenerator = block("createpropulsion", "coral_generator");
+            if (coralGenerator != null) {
+                event.registerFirst(ColdSweatHeatBlockTemps.thruster(
+                        (level, pos, state) -> loadedBlockEntity(level, pos)
+                                instanceof dimblend.experience.compat.propulsion.FuelCellStateAccess fuelCell
+                                && fuelCell.dimblend$isFuelCellActive(),
+                        coralGenerator));
+            }
         }
 
         private Propulsion() {
@@ -704,6 +747,15 @@ final class ColdSweatHeatBlockTemps {
         return new Gated(ColdSweatHeatSources.CAMPFIRE_EQUIVALENT, gate, blocks);
     }
 
+    /**
+     * 动态档位冷源：档位由 {@code profileSupplier} 每次查询时给出（用于可切换档位的
+     * 同位素发电机冷源；默认档位与灵魂营火 1:1 一致）。
+     */
+    static BlockTemp cooling(java.util.function.Supplier<ColdSweatHeatSources.HeatProfile> profileSupplier,
+                             ColdSweatHeatSources.StateGate gate, Block... blocks) {
+        return new DynamicGated(profileSupplier, gate, blocks);
+    }
+
     private static final class Gated extends BlockTemp {
 
         private final double temperatureMc;
@@ -728,6 +780,37 @@ final class ColdSweatHeatBlockTemps {
         public double getTemperature(Level level, LivingEntity entity, BlockState state, BlockPos pos,
                 double distance) {
             return this.temperatureMc;
+        }
+    }
+
+    /**
+     * 档位可运行期切换的门控热源（{@link Gated} 的变体）：构造参数从当前档位取默认值，
+     * 温度每次查询时从 supplier 重新读取（切换 {@code mode} 后立即生效）。
+     */
+    private static final class DynamicGated extends BlockTemp {
+
+        private final java.util.function.Supplier<ColdSweatHeatSources.HeatProfile> profileSupplier;
+        private final ColdSweatHeatSources.StateGate gate;
+
+        private DynamicGated(java.util.function.Supplier<ColdSweatHeatSources.HeatProfile> profileSupplier,
+                             ColdSweatHeatSources.StateGate gate, Block... blocks) {
+            super(profileSupplier.get().minEffectMc(), profileSupplier.get().maxEffectMc(),
+                    profileSupplier.get().minTemperatureMc(), profileSupplier.get().maxTemperatureMc(),
+                    profileSupplier.get().range(), profileSupplier.get().fade(),
+                    profileSupplier.get().logarithmic(), blocks);
+            this.profileSupplier = profileSupplier;
+            this.gate = gate;
+        }
+
+        @Override
+        public boolean isValid(Level level, BlockPos pos, BlockState state) {
+            return this.gate.test(level, pos, state);
+        }
+
+        @Override
+        public double getTemperature(Level level, LivingEntity entity, BlockState state, BlockPos pos,
+                double distance) {
+            return this.profileSupplier.get().temperatureMc();
         }
     }
 

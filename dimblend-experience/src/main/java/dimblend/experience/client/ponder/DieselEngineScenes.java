@@ -78,7 +78,6 @@ final class DieselEngineScenes {
         scene.title("diesel_running", "Diesel Engine Operation");
         BlockPos engine = new BlockPos(4, 2, 2);
         BlockPos dial = new BlockPos(2, 2, 2);
-        BlockPos booster = new BlockPos(0, 2, 2);
         var line = util.select().fromTo(1, 2, 2, 4, 2, 2);
         plate(scene);
         scene.world().showSection(util.select().fromTo(1, 1, 2, 4, 2, 2), Direction.DOWN);
@@ -106,25 +105,6 @@ final class DieselEngineScenes {
             scene.world().setKineticSpeed(line, speed);
         }
         scene.idle(20);
-
-        // 助推起步：先由另一动力源带动传动杆，点火后直接从额定的 80% 起爬
-        scene.world().setKineticSpeed(line, 0);
-        scene.idle(15);
-        var boosterBlock = util.select().fromTo(0, 1, 2, 0, 2, 2);
-        scene.world().showSection(boosterBlock, Direction.EAST);
-        scene.idle(10);
-        scene.overlay().showText(130).attachKeyFrame()
-                .text("Pre-spinning the shaft faster triggers a boost start up to 80% speed.")
-                .pointAt(util.vector().topOf(booster));
-        var boosted = util.select().fromTo(0, 2, 2, 4, 2, 2);
-        scene.world().setKineticSpeed(boosted, RATED * 0.8f);
-        scene.effects().rotationSpeedIndicator(booster);
-        scene.overlay().showOutline(PonderPalette.INPUT, "booster", util.select().position(booster), 50);
-        scene.idle(55);
-        scene.overlay().showOutline(PonderPalette.OUTPUT, "engine", util.select().position(engine), 60);
-        scene.effects().indicateSuccess(engine);
-        climb(scene, boosted, 80, RATED, 10);
-        scene.idle(55);
 
         scene.world().hideSection(util.select().fromTo(0, 1, 2, 4, 2, 2), Direction.UP);
         scene.world().hideSection(fuelBlocks(util, 4), Direction.UP);

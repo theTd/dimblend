@@ -43,16 +43,19 @@ class ExperiencePonderContractTest {
             Map.entry("train/searchlight", 4),
             Map.entry("train/observer_blaze", 4),
             Map.entry("engine/diesel_engine_basics", 3),
-            Map.entry("engine/diesel_running", 4),
+            Map.entry("engine/diesel_running", 3),
             Map.entry("engine/diesel_overload", 4),
-            Map.entry("engine/portable_engine_limit", 3),
+            Map.entry("engine/portable_engine_limit", 4),
             Map.entry("steam/steam_engine_basic_burner", 4),
             Map.entry("steam/steam_engine_overload", 4),
             Map.entry("motor/electric_motor_basics", 4),
             Map.entry("motor/electric_motor_overload", 3),
             Map.entry("water/item_drain_farming", 5),
             Map.entry("water/item_drain_conduit", 3),
-            Map.entry("train/steam_whistle_train_horn", 4));
+            Map.entry("train/steam_whistle_train_horn", 4),
+            Map.entry("kinetics/clutch_coupling", 6),
+            Map.entry("engine/fuel_cell", 4),
+            Map.entry("motor/alternator_regen", 4));
     /** 除 minecraft / create 外，每个结构只允许出现其注册守卫已保证在场的方块。 */
     private static final Map<String, Set<String>> OPTIONAL_BLOCKS = Map.ofEntries(
             Map.entry("water/filter_frame", Set.of("yet_another_thirst:filter_frame")),
@@ -74,7 +77,11 @@ class ExperiencePonderContractTest {
                     Set.of("createaddition:electric_motor", "createaddition:creative_energy")),
             Map.entry("water/item_drain_farming", Set.of()),
             Map.entry("water/item_drain_conduit", Set.of()),
-            Map.entry("train/steam_whistle_train_horn", Set.of()));
+            Map.entry("train/steam_whistle_train_horn", Set.of()),
+            Map.entry("kinetics/clutch_coupling", Set.of()),
+            Map.entry("engine/fuel_cell", Set.of("createpropulsion:coral_generator")),
+            Map.entry("motor/alternator_regen",
+                    Set.of("createaddition:alternator", "simurail:physics_bogey")));
     /** 既有思索更新所用的全部方块 → 完整属性名（取自运行 jar）；多写、漏写或拼错都会让结构按默认状态加载。 */
     private static final Map<String, Set<String>> BLOCK_PROPERTIES = Map.ofEntries(
             Map.entry("minecraft:snow_block", Set.of()),
@@ -115,13 +122,16 @@ class ExperiencePonderContractTest {
             Map.entry("createlowheated:basic_burner",
                     Set.of("dunswe", "empowered", "facing", "fueled", "lit", "low")),
             Map.entry("createaddition:electric_motor", Set.of("facing", "powered")),
-            Map.entry("createaddition:creative_energy", Set.of("facing")));
+            Map.entry("createaddition:creative_energy", Set.of("facing")),
+            Map.entry("createaddition:alternator", Set.of("facing")),
+            Map.entry("createpropulsion:coral_generator", Set.of("facing")));
     /** 逐一核对属性名的场景：对既有思索的更新。 */
     private static final Set<String> UPDATED_SCENES = Set.of(
             "engine/diesel_engine_basics", "engine/diesel_running", "engine/diesel_overload",
             "engine/portable_engine_limit", "steam/steam_engine_basic_burner", "steam/steam_engine_overload",
             "motor/electric_motor_basics", "motor/electric_motor_overload", "water/item_drain_farming",
-            "water/item_drain_conduit", "train/steam_whistle_train_horn");
+            "water/item_drain_conduit", "train/steam_whistle_train_horn", "kinetics/clutch_coupling",
+            "engine/fuel_cell", "motor/alternator_regen");
 
     @Test
     void schematicsAreValidGzipStructures() throws IOException {
@@ -255,6 +265,26 @@ class ExperiencePonderContractTest {
         assertBlock(horn, "3,3,3", "create:steam_whistle", Map.of("wall", "false", "powered", "false"));
         assertBlock(horn, "4,3,3", "create:steam_engine", Map.of("face", "floor"));
         assertBlock(horn, "2,3,3", "minecraft:lever", Map.of("face", "floor", "powered", "false"));
+
+        // 离合器转速匹配耦合：马达—轴—离合器—轴—大齿轮，离合器正上方是拉杆
+        String clutch = "kinetics/clutch_coupling";
+        assertBlock(clutch, "0,1,2", "create:creative_motor", Map.of("facing", "east"));
+        assertBlock(clutch, "1,1,2", "create:shaft", Map.of("axis", "x", "waterlogged", "false"));
+        assertBlock(clutch, "2,1,2", "create:clutch", Map.of("axis", "x", "powered", "false"));
+        assertBlock(clutch, "3,1,2", "create:shaft", Map.of("axis", "x", "waterlogged", "false"));
+        assertBlock(clutch, "4,1,2", "create:cogwheel", Map.of("axis", "x", "waterlogged", "false"));
+        assertBlock(clutch, "2,2,2", "minecraft:lever", Map.of("face", "floor", "facing", "south", "powered", "false"));
+
+        // 燃料电池：coral_generator 朝上，侧面接流体管道
+        String fuelCell = "engine/fuel_cell";
+        assertBlock(fuelCell, "2,1,2", "createpropulsion:coral_generator", Map.of("facing", "up"));
+        assertBlock(fuelCell, "1,1,2", "create:fluid_pipe", Map.of("east", "true", "west", "true"));
+
+        // 交流发电机再生制动：面朝下贴在物理转向架正上方
+        String alternator = "motor/alternator_regen";
+        assertBlock(alternator, "2,1,2", "simurail:physics_bogey",
+                Map.of("facing", "east", "inverted", "false", "waterlogged", "false"));
+        assertBlock(alternator, "2,2,2", "createaddition:alternator", Map.of("facing", "down"));
     }
 
     @Test
@@ -289,8 +319,11 @@ class ExperiencePonderContractTest {
                 "ELECTRIC_MOTOR =\n            ResourceLocation.fromNamespaceAndPath(\"createaddition\", \"electric_motor\")")) {
             assertTrue(plugin.replace("\r\n", "\n").contains(constant), constant);
         }
-        assertTrue(Pattern.compile("\"engine/portable_engine_limit\", PortableEngineScenes::limit\\)\\s*"
-                + "\\.orderAfter\\(\"simulated\", \"portable_engine\"\\)").matcher(plugin).find());
+        // 2026-12-28：simulated 的旧 portable_engine 幕由 PonderIndexPortableEngineCleanupMixin 摘除，
+        // 替换幕不再 orderAfter 一个已被删掉的上游幕
+        assertTrue(Pattern.compile("\"engine/portable_engine_limit\", PortableEngineScenes::limit\\);")
+                .matcher(plugin).find());
+        assertFalse(plugin.contains("orderAfter(\"simulated\""));
         // 替换幕不得再演示红石停机
         var palette = structure("engine/diesel_engine_basics").getList("palette", Tag.TAG_COMPOUND);
         for (int i = 0; i < palette.size(); i++) {
@@ -395,27 +428,31 @@ class ExperiencePonderContractTest {
     @Test
     void everySceneIsRegisteredBehindItsModGuard() throws IOException {
         String plugin = Files.readString(source("SupplementPonderPlugin.java"));
-        var guarded = Map.of(
-                "ModList.get().isLoaded(\"yet_another_thirst\")", Set.of("FILTER_FRAME>water/filter_frame"),
-                "ModList.get().isLoaded(\"simurail\")",
-                Set.of("COUPLER>train/coupler_connect", "COUPLER>train/coupler_release"),
-                "ModList.get().isLoaded(\"dndecor\") && ModList.get().isLoaded(\"sable\")",
+        var guarded = Map.ofEntries(
+                Map.entry("ModList.get().isLoaded(\"yet_another_thirst\")", Set.of("FILTER_FRAME>water/filter_frame")),
+                Map.entry("ModList.get().isLoaded(\"simurail\")",
+                Set.of("COUPLER>train/coupler_connect", "COUPLER>train/coupler_release")),
+                Map.entry("ModList.get().isLoaded(\"dndecor\") && ModList.get().isLoaded(\"sable\")",
                 Set.of("frontlight>train/searchlight", "frontlight>train/observer_blaze",
-                        "BLAZE_BURNER>train/observer_blaze"),
-                "ModList.get().isLoaded(\"createdieselgenerators\")",
+                        "BLAZE_BURNER>train/observer_blaze")),
+                Map.entry("ModList.get().isLoaded(\"createdieselgenerators\")",
                 Set.of("DIESEL_ENGINE>engine/diesel_engine_basics", "diesel>engine/diesel_running",
-                        "diesel>engine/diesel_overload"),
-                "ModList.get().isLoaded(\"simulated\") && ModList.get().isLoaded(\"simurail\")",
-                Set.of("portable>engine/portable_engine_limit"),
-                "ModList.get().isLoaded(\"createlowheated\")", Set.of("STEAM_ENGINE>steam/steam_engine_basic_burner"),
-                "ModList.get().isLoaded(\"create\")",
-                Set.of("STEAM_ENGINE>steam/steam_engine_overload", "ITEM_DRAIN>water/item_drain_farming"),
-                "ModList.get().isLoaded(\"create\") && ModList.get().isLoaded(\"sable\")",
-                Set.of("ITEM_DRAIN>water/item_drain_conduit"),
-                "ModList.get().isLoaded(\"createaddition\")",
-                Set.of("ELECTRIC_MOTOR>motor/electric_motor_basics", "ELECTRIC_MOTOR>motor/electric_motor_overload"),
-                "ModList.get().isLoaded(\"createdieselgenerators\") && ModList.get().isLoaded(\"createaddition\")",
-                Set.of("STEAM_WHISTLE>train/steam_whistle_train_horn"));
+                        "diesel>engine/diesel_overload")),
+                Map.entry("ModList.get().isLoaded(\"simulated\") && ModList.get().isLoaded(\"simurail\")",
+                Set.of("portable>engine/portable_engine_limit")),
+                Map.entry("ModList.get().isLoaded(\"createlowheated\")", Set.of("STEAM_ENGINE>steam/steam_engine_basic_burner")),
+                Map.entry("ModList.get().isLoaded(\"create\")",
+                Set.of("STEAM_ENGINE>steam/steam_engine_overload", "ITEM_DRAIN>water/item_drain_farming",
+                        "CLUTCH>kinetics/clutch_coupling")),
+                Map.entry("ModList.get().isLoaded(\"create\") && ModList.get().isLoaded(\"sable\")",
+                Set.of("ITEM_DRAIN>water/item_drain_conduit")),
+                Map.entry("ModList.get().isLoaded(\"createaddition\")",
+                Set.of("ELECTRIC_MOTOR>motor/electric_motor_basics", "ELECTRIC_MOTOR>motor/electric_motor_overload",
+                        "ALTERNATOR>motor/alternator_regen")),
+                Map.entry("ModList.get().isLoaded(\"createpropulsion\")",
+                Set.of("CORAL_GENERATOR>engine/fuel_cell")),
+                Map.entry("ModList.get().isLoaded(\"createdieselgenerators\") && ModList.get().isLoaded(\"createaddition\")",
+                Set.of("STEAM_WHISTLE>train/steam_whistle_train_horn")));
         var registered = new TreeSet<String>();
         guarded.forEach((guard, expected) -> {
             var branch = Pattern.compile("(?ms)^ {8}if \\(" + Pattern.quote(guard) + "\\) \\{(.*?)^ {8}\\}").matcher(plugin);
@@ -438,7 +475,8 @@ class ExperiencePonderContractTest {
         var defaults = new TreeMap<String, String>();
         for (String file : List.of("FilterFrameScenes.java", "CouplerScenes.java", "SearchlightScenes.java",
                 "DieselEngineScenes.java", "PortableEngineScenes.java", "SteamEngineScenes.java",
-                "ElectricMotorScenes.java", "ItemDrainScenes.java", "SteamWhistleScenes.java")) {
+                "ElectricMotorScenes.java", "ItemDrainScenes.java", "SteamWhistleScenes.java", "ClutchScenes.java",
+                "FuelCellScenes.java", "AlternatorScenes.java")) {
             String scene = null;
             int index = 0;
             var calls = Pattern.compile("scene\\.title\\(\"(\\w+)\", \"([^\"]+)\"\\)|\\.text\\(\"([^\"]+)\"\\)")
@@ -465,9 +503,9 @@ class ExperiencePonderContractTest {
 
         // 定稿文案的 SHA-256：按键排序的 UTF-8 "key=value" 行，末尾带换行
         var digests = Map.of(
-                "en_us", "13a23f63b8ecd5561deb8679590fa70b9884127ab5eb953d424233670ed746b9",
-                "zh_cn", "93ba77178f4775486c8fd005e800a43fed3228febfa55848e60dec041f53ab9a",
-                "zh_tw", "e8af8c70bfa18bd9468f7d08a3ce65ecbff8facc46f7c01f7166382469a7c47a");
+                "en_us", "80413a377e9e6958fba4a1f25f885ff56ae1771347fd48f6ced84082b743427f",
+                "zh_cn", "8bb6aa2484da7c8e3d7680a30dfe7ae042e6a8575ab0ec719f8585ea779528a3",
+                "zh_tw", "66a5268b52297425a58f63ef5c839a5da8b1cb1c48813b78154f62d80a743602");
         for (var locale : digests.entrySet()) {
             var lang = lang(locale.getKey());
             var actual = new TreeMap<String, String>();
