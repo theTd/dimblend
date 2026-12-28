@@ -21,7 +21,8 @@
     "sable.ServerPlayerMidJumpLoginPointMixin",
     "sable.PlayerFreezeTimerMixin",
     "sable.FrozenPlayerFloatingMixin",
-    "sable.SubLevelHoldingChunkMapPointerMixin"
+    "sable.SubLevelHoldingChunkMapPointerMixin",
+    "sable.SubLevelTrackingSystemAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

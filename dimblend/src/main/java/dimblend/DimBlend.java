@@ -19,6 +19,7 @@ import dimblend.mirage.MirageServerManager;
 import dimblend.network.CorePlayerSync;
 import dimblend.purge.RegionPurgeConfig;
 import dimblend.purge.RegionPurgeController;
+import dimblend.server.DedicatedServerEmptyPause;
 import dimblend.compat.CorridorTrackProtector;
 import dimblend.compat.CreateTrackGraphCompat;
 import dimblend.compat.GerminatorPulsePayload;
@@ -72,6 +73,7 @@ public final class DimBlend {
     private static final ChunkGenMonitor MONITOR = new ChunkGenMonitor();
     private static final HangWatchdog WATCHDOG = new HangWatchdog();
     private static final RegionPurgeController PURGE = new RegionPurgeController();
+    private static final DedicatedServerEmptyPause EMPTY_PAUSE = new DedicatedServerEmptyPause();
 
     public DimBlend(IEventBus modBus, ModContainer container) {
         DimBlendRegistries.register(modBus);
@@ -149,6 +151,7 @@ public final class DimBlend {
         NeoForge.EVENT_BUS.register(WATCHDOG);
         NeoForge.EVENT_BUS.addListener(dimblend.diagnostics.SlowTickRecorder::onServerStopping);
         NeoForge.EVENT_BUS.register(PURGE);
+        NeoForge.EVENT_BUS.register(EMPTY_PAUSE);
         dimblend.compat.AetherVoidRescue.register(NeoForge.EVENT_BUS);
     }
 
@@ -166,6 +169,10 @@ public final class DimBlend {
 
     public static RegionPurgeController purge() {
         return PURGE;
+    }
+
+    public static DedicatedServerEmptyPause emptyPause() {
+        return EMPTY_PAUSE;
     }
 
     private static void onRegisterCommands(RegisterCommandsEvent event) {

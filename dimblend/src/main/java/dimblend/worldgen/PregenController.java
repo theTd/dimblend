@@ -194,6 +194,14 @@ public final class PregenController {
         this.issueTickets(server);
     }
 
+    /** Releases in-flight and held pregen tickets when a dedicated server enters empty pause. */
+    public void pauseForEmptyServer(MinecraftServer server) {
+        if (this.stopping) {
+            return;
+        }
+        this.pause(server, PregenAdmission.Reason.DISABLED);
+    }
+
     private void pause(MinecraftServer server, PregenAdmission.Reason reason) {
         this.cap = 0;
         this.healthyStreak = 0;
