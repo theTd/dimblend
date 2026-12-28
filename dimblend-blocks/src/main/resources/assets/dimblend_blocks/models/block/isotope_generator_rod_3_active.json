@@ -1,0 +1,14 @@
+{
+  "parent": "minecraft:block/block",
+  "ambientocclusion": false,
+  "textures": {
+    "particle": "#port",
+    "port": "dimblend_blocks:block/isotope_generator_port",
+    "atlas": "dimblend_blocks:block/isotope_generator_active"
+  },
+  "elements": [
+    {"from": [-13, 0, 3], "to": [-3, 3, 13], "faces": {"north": {"uv": [11.625, 6.625, 12.875, 7], "texture": "#atlas"}, "east": {"uv": [11.625, 6.625, 12.875, 7], "texture": "#atlas"}, "south": {"uv": [11.625, 6.625, 12.875, 7], "texture": "#atlas"}, "west": {"uv": [11.625, 6.625, 12.875, 7], "texture": "#atlas"}, "up": {"uv": [6, 6.75, 7.25, 8], "texture": "#atlas"}, "down": {"uv": [0.125, 0.125, 1.375, 1.375], "texture": "#atlas"}}},
+    {"from": [-12, 3, 4], "to": [-4, 19, 12], "shade": false, "faces": {"north": {"uv": [13.25, 5.5, 14.25, 7.5], "texture": "#atlas"}, "east": {"uv": [13.25, 5.5, 14.25, 7.5], "texture": "#atlas"}, "south": {"uv": [13.25, 5.5, 14.25, 7.5], "texture": "#atlas"}, "west": {"uv": [13.25, 5.5, 14.25, 7.5], "texture": "#atlas"}}},
+    {"from": [-13, 19, 3], "to": [-3, 22, 13], "faces": {"north": {"uv": [11.625, 6.625, 12.875, 7], "texture": "#atlas"}, "east": {"uv": [11.625, 6.625, 12.875, 7], "texture": "#atlas"}, "south": {"uv": [11.625, 6.625, 12.875, 7], "texture": "#atlas"}, "west": {"uv": [11.625, 6.625, 12.875, 7], "texture": "#atlas"}, "up": {"uv": [6, 6.75, 7.25, 8], "texture": "#atlas"}, "down": {"uv": [0.125, 0.125, 1.375, 1.375], "texture": "#atlas"}}}
+  ]
+}

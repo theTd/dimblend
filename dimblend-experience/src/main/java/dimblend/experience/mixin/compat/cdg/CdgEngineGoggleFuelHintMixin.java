@@ -42,8 +42,6 @@ public abstract class CdgEngineGoggleFuelHintMixin {
         }
         tooltip.add(Component.translatable("hud.dimblend_experience.diesel_engine_no_fuel")
                 .withStyle(ChatFormatting.GRAY));
-        tooltip.add(Component.translatable("hud.dimblend_experience.diesel_engine_no_fuel_faster")
-                .withStyle(ChatFormatting.GRAY));
         return true;
     }
 }

@@ -71,7 +71,8 @@ class LanguageOverridesTest {
         assertFalse(zhCn.isEmpty(), "zh_cn.json 解析失败（缺文件、JSON 非法或资源路径变了）");
         assertFalse(zhTw.isEmpty(), "zh_tw.json 解析失败（缺文件、JSON 非法或资源路径变了）");
         assertFalse(en.isEmpty(), "en_us.json 解析失败（缺文件、JSON 非法或资源路径变了）");
-        assertEquals(200, en.size(), "覆盖表应为 149 基线键 + 50 新键 + 1 浮力键 = 200（2026-12-28 结构图解合并浮力）");
+        assertEquals(202, en.size(),
+                "覆盖表应为 149 基线键 + 50 新键 + 1 浮力键 + 2 燃料电池键 = 202（2026-12-28 燃料电池改名）");
         // 语义是「先铺英文、再叠当前语言」：zh_cn 为全量汉化超集，必须包含全部 en_us 基线键。
         assertTrue(zhCn.keySet().containsAll(en.keySet()), "zh_cn 必须包含全部 en_us 基线键");
         assertEquals(en.keySet(), zhTw.keySet(), "zh_tw 与 en_us 的键集必须一致");
@@ -111,6 +112,25 @@ class LanguageOverridesTest {
         assertEquals("浮力", LanguageOverrides.load("zh_cn").get(key));
         assertEquals("浮力", LanguageOverrides.load("zh_tw").get(key));
         assertEquals("Buoyancy", LanguageOverrides.load("en_us").get(key));
+    }
+
+    /**
+     * 2026-12-28 批次 1228：珂拉尔发电机改叫「燃料电池」，三语同步覆盖方块名与工具提示，
+     * 提示文案不再提「珂拉尔流体」。
+     */
+    @Test
+    void fuelCellOverridesRenameCoralGeneratorInAllLanguages() {
+        String blockKey = "block.createpropulsion.coral_generator";
+        String summaryKey = "createpropulsion.coral_generator.tooltip.summary";
+        assertEquals("燃料电池", LanguageOverrides.load("zh_cn").get(blockKey), blockKey + "（zh_cn）");
+        assertEquals("将柴油系燃料转化为 FE 能量，并从顶部与底部面输出电力。",
+                LanguageOverrides.load("zh_cn").get(summaryKey), summaryKey + "（zh_cn）");
+        assertEquals("燃料電池", LanguageOverrides.load("zh_tw").get(blockKey), blockKey + "（zh_tw）");
+        assertEquals("將柴油系燃料轉化為 FE 能量，並從頂部與底部面輸出電力。",
+                LanguageOverrides.load("zh_tw").get(summaryKey), summaryKey + "（zh_tw）");
+        assertEquals("Fuel Cell", LanguageOverrides.load("en_us").get(blockKey), blockKey + "（en_us）");
+        assertEquals("Converts diesel-class liquid fuels into FE energy, outputting power from top and bottom faces.",
+                LanguageOverrides.load("en_us").get(summaryKey), summaryKey + "（en_us）");
     }
 
     /**

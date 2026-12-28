@@ -5,6 +5,8 @@ import com.mrh0.createaddition.energy.InternalEnergyStorage;
 import dimblend.experience.Config;
 import dimblend.experience.compat.cca.AlternatorOverstressLatch;
 import dimblend.experience.compat.cca.AlternatorOverstressLatchAccess;
+import dimblend.experience.compat.cca.AlternatorRegenAccess;
+import dimblend.experience.compat.cca.AlternatorRegenRules;
 import net.minecraft.server.level.ServerLevel;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -53,13 +55,24 @@ public abstract class AlternatorIdleDrainMixin {
     @Final
     protected InternalEnergyStorage energy;
 
-    @Inject(method = "tick()V", at = @At("HEAD"))
+    @Inject(method = "tick()V", at = @At("HEAD"), require = 1, allow = 1)
     private void dimblend$drainWhenIdle(CallbackInfo ci) {
         AlternatorBlockEntity self = (AlternatorBlockEntity) (Object) this;
         if (!(self.getLevel() instanceof ServerLevel)) {
             return;
         }
         if (!Config.ALTERNATOR_IDLE_DRAIN.get()) {
+            return;
+        }
+        // 2026-12-28（Item 8 / B8）：贴装在物理转向架上的交流发电机由 priority=900 的
+        // AlternatorRegenMixin 在本 tick 稍早采样最新速度与贴装态；其储能衰减独立于普通交流发电机的
+        // 产电门判定（HOLD_ABOVE_2MS_DRAIN_BELOW 下车速 < 2.0 m/s 时含低速制动段也执行 250 FE/t 衰减，
+        // >= 2.0 m/s 时保电不漏）。
+        if ((Object) this instanceof AlternatorRegenAccess regen && regen.dimblend$isBogeyMounted()) {
+            if (AlternatorRegenRules.shouldDrainWhenBogeyMounted(AlternatorRegenRules.drainMode,
+                    regen.dimblend$getBogeySpeedMs(), regen.dimblend$isRegenActive())) {
+                this.energy.internalConsumeEnergy(dimblend$DRAIN_PER_TICK);
+            }
             return;
         }
         boolean latched = (Object) this instanceof AlternatorOverstressLatchAccess access

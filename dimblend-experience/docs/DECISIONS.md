@@ -219,3 +219,25 @@ Recorded from `dimblend-batch-1228-decisions.json` (8 locked decisions: 6 defaul
    - `INCLUDE_ITEM_DRAIN_CONDUIT = true` registers `water/item_drain_conduit` after `water/item_drain_farming`, guarded by `create && sable` because the Train Conduit only works on Sable trains. The schematic uses vanilla and Create blocks only and satisfies `TrainConduitRules` (42 frame blocks, drain directly below, clear 3×3×3 interior, not waterlogged).
 
 **Item 8 — video flicker fix (no decision needed)**: 在 Sable 上起跳时玩家移动光源不再闪灭。Sable drops tracking for about 8 ticks in a plain jump, longer than the old 4-tick grace. `SablePlayerDynamicLightController` now uses a 30-tick jump grace and a 4-block vertical near-carriage margin; landing off the train, leaving the bounds or boarding another Sable still updates the light at once. This supersedes the 4-tick grace in Batch 1227 decision 6 (`sable_dynlight`).
+
+---
+
+# DimBlend Experience — Batch 1228 Power Decisions (2026-12-28)
+
+Recorded from `dimblend-train-power-1228` (`9` locked decisions: `4` explicit user overrides `Q1/Q2/Q3/Q8` + `5` defaults kept `Q4/Q5/Q6/Q7/Q9`; plus the Q9 black-smoke parameter update):
+
+1. **`kinetic_place_scope` [OVERRIDE] (`exempt_creative`)**: **全动力网方块（Create + 全部附属模组），生存模式严格零转速接线，创造模式玩家豁免**
+   - `KineticPlacementGuardRules.ACTIVE_SCOPE_MODE = ScopeMode.EXEMPT_CREATIVE` (default was `ALL_KINETICS_EXTERNAL_ONLY`); `KineticPlacementGuard` checks `player.isCreative()` and skips breaking in Creative. Standalone generators, in-place wrench/encasing conversions, Schematicannon and train assembly remain safe.
+2. **`clutch_coupling_rule` [OVERRIDE] (`exact_speed_match`)**: **双 0 或同向且同速（`Math.abs(speedA - speedB) < 1e-4f`）才可耦合；`0 & +32`、`+32 & -32`、`+32 & +64` 全部拒绝**
+   - `ClutchCouplingRules.ACTIVE_MATCH_MODE = MatchMode.EXACT_SPEED_MATCH` (default was `STRICT_ZERO_OR_SAME_DIR`); `ClutchScenes.java` (`create:clutch` Ponder) adds an extra text step (`text_6`) recommending an Analog Transmission: `建议使用模拟传动器控制列车速度和离合` / `建議使用模擬傳動器控制列車速度與離合` / `Consider using an Analog Transmission to control train speed and clutching.` (`ExperiencePonderContractTest`: 6 texts).
+3. **`fuel_cell_power_formula` [OVERRIDE] (`FULL_STRESS_X10` × 50%)**: **保留满应力 ×10 × 折损公式，最终输出再乘 `BALANCE_MULTIPLIER = 0.5D`**
+   - `FuelCellRules.formulaMode = FormulaMode.FULL_STRESS_X10`, `FuelCellRules.BALANCE_MULTIPLIER = 0.5D`. Verified at default `FUEL_CELL_EXTRA_LOSS = 0.8`: diesel `14,400 FE/s` (`720 FE/t`), biodiesel/gasoline `10,800 FE/s` (`540 FE/t`), ethanol `5,400 FE/s` (`270 FE/t`), plantoil `4,500 FE/s` (`225 FE/t`). Both runtime `FuelCellCompat.fePerSec` and JEI `FuelCellJeiPlugin` entries use `FuelCellRules.fePerSec` (so `FuelCellJeiCategory` displays the ×0.50 values).
+4. **`alternator_regen_decay_and_drain` [DEFAULT LOCKED] (`hold_above_2ms_drain_below`)**: `AlternatorRegenRules.drainMode = HOLD_ABOVE_2MS_DRAIN_BELOW` — mounted Alternator holds stored FE while speed `>= 2 m/s`, drains at `250 FE/t` once below `2 m/s` and not generating.
+5. **`alternator_regen_power_curve` [DEFAULT LOCKED] (`native_rpm_256_max`)**: `AlternatorRegenRules.powerMode = NATIVE_RPM_256_MAX` — native CCA 0–256 RPM curve (up to `7,200 FE/s`), zero mechanical stress, shaft visually spins with regen RPM.
+6. **`solar_panel_schedule_and_sky` [DEFAULT LOCKED] (`clock_24h_glass_ok`)**: 24-hour clock `08:00–16:00` active (morning/afternoon 50%, noon 100%; 06–08 & 16–18 `0%`; rain/snow `×50%`; Aether 150%; Twilight/Starlight 25%), transparent glass skylights do not block sunlight.
+7. **`isotope_gen_output_rate` [DEFAULT LOCKED] (`2000_fe_s`)**: Isotope Generator rated output `2,000 FE/s` (`100 FE/t`, fills 100K FE in 50 s); works only in Nether/End/Voidscape zones.
+8. **`isotope_cold_cap` [OVERRIDE] (`high_200f_log` / `HIGH_200F_LOG`)**: **非工作区同位素发电机 27 格寒气改为 `-200°F` 反相岩浆级对数封顶**
+   - `IsotopeGeneratorHeat.mode = IsotopeColdCapMode.HIGH_200F_LOG` (default was `NATIVE_50F`) for `dimblend_blocks:isotope_generator` and `isotope_generator_structural` when `active == false`: per-block temperature `-25°F` (`-25.0/45.0 MC`), range `7.0`, `fade = true`, `logarithmic = true`, `minEffect = -200°F` (`-200.0/45.0 MC`), `maxEffect = +200°F` (`+200.0/45.0 MC`), `minTemp = -Infinity`, `maxTemp = (400 - 32)/45.0`.
+9. **`fuel_cell_identity_note` [DEFAULT LOCKED] (`keep_base_faces`) + smoke params updated**: **保留顶/底取电、四周进油的接口布局；激活黑烟改用 `UnvisitedLootParticles` 精确参数**
+   - `FuelCellRules.faceMode = FaceMode.KEEP_BASE_FACES`.
+   - Active Fuel Cell black smoke: cooldown/interval `20` ticks (`UnvisitedLootParticleRules.CONTAINER_COOLDOWN_TICKS`), count `10` per pulse (`PARTICLES_PER_PULSE`), centered on `pos.getCenter()` with Gaussian spread `1.25 / 3.0` (`GAUSSIAN_SPREAD`) on X/Y/Z, speed `0.0D`, type `ParticleTypes.SMOKE`, view radius `24.0` (`VIEW_RADIUS`); on a Sable sublevel the center is projected to world coordinates via `SableWorldPosition.project` before sending so smoke surrounds the moving block without plot-collision kicks.

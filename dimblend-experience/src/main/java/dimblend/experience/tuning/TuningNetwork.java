@@ -39,8 +39,10 @@ public final class TuningNetwork {
      * v39 appends {@code kill_feed_global} (the global kill-feed broadcast switch, owned by
      * experience's server config; available whenever {@code tacz} is installed, while the optional
      * {@code tacz_kill_feed} mod only supplies the client-side formatting/filters).
+     * v40 appends {@code fuel_cell_extra_loss} (the Fuel Cell extra efficiency factor, owned by
+     * experience's server config, default 0.8, range 0.2..1.0).
      */
-    public static final String PROTOCOL_VERSION = "39";
+    public static final String PROTOCOL_VERSION = "40";
 
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {

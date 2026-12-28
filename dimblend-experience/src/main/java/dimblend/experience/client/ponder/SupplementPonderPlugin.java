@@ -60,10 +60,16 @@ public final class SupplementPonderPlugin implements PonderPlugin {
             ResourceLocation.fromNamespaceAndPath("create", "steam_engine");
     private static final ResourceLocation ELECTRIC_MOTOR =
             ResourceLocation.fromNamespaceAndPath("createaddition", "electric_motor");
+    private static final ResourceLocation ALTERNATOR =
+            ResourceLocation.fromNamespaceAndPath("createaddition", "alternator");
     private static final ResourceLocation ITEM_DRAIN =
             ResourceLocation.fromNamespaceAndPath("create", "item_drain");
     private static final ResourceLocation STEAM_WHISTLE =
             ResourceLocation.fromNamespaceAndPath("create", "steam_whistle");
+    private static final ResourceLocation CLUTCH =
+            ResourceLocation.fromNamespaceAndPath("create", "clutch");
+    private static final ResourceLocation CORAL_GENERATOR =
+            ResourceLocation.fromNamespaceAndPath("createpropulsion", "coral_generator");
     private static final List<ResourceLocation> FRONTLIGHTS =
             Stream.of("andesite", "brass", "copper", "gold", "industrial", "iron", "netherite", "zinc")
                     .map(metal -> ResourceLocation.fromNamespaceAndPath("dndecor", metal + "_frontlight"))
@@ -103,11 +109,11 @@ public final class SupplementPonderPlugin implements PonderPlugin {
                 helper.addStoryBoard(diesel, "engine/diesel_overload", DieselEngineScenes::overload);
             }
         }
-        // 本插件按 modid 排在 simulated 之前注册，须显式排到它的基础幕之后；场景里还有物理转向架
+        // 2026-12-28 起 simulated 自带的 portable_engine 旧幕由 PonderIndexPortableEngineCleanupMixin 在注册末尾摘掉，
+        // 本幕成为 16 色便携式引擎的唯一思索；场景里还有物理转向架（不再需要 orderAfter 指向被删的上游幕）
         if (ModList.get().isLoaded("simulated") && ModList.get().isLoaded("simurail")) {
             for (ResourceLocation portable : PORTABLE_ENGINES) {
-                helper.addStoryBoard(portable, "engine/portable_engine_limit", PortableEngineScenes::limit)
-                        .orderAfter("simulated", "portable_engine");
+                helper.addStoryBoard(portable, "engine/portable_engine_limit", PortableEngineScenes::limit);
             }
         }
         if (ModList.get().isLoaded("createlowheated")) {
@@ -116,6 +122,8 @@ public final class SupplementPonderPlugin implements PonderPlugin {
         if (ModList.get().isLoaded("create")) {
             helper.addStoryBoard(STEAM_ENGINE, "steam/steam_engine_overload", SteamEngineScenes::overload);
             helper.addStoryBoard(ITEM_DRAIN, "water/item_drain_farming", ItemDrainScenes::farming);
+            // 2026-12-28：离合器的转速匹配耦合（仅 create:clutch，反向离合器不做）
+            helper.addStoryBoard(CLUTCH, "kinetics/clutch_coupling", ClutchScenes::coupling);
         }
         if (ModList.get().isLoaded("create") && ModList.get().isLoaded("sable")) {
             if (INCLUDE_ITEM_DRAIN_CONDUIT) {
@@ -129,10 +137,16 @@ public final class SupplementPonderPlugin implements PonderPlugin {
                 helper.addStoryBoard(ELECTRIC_MOTOR, "motor/electric_motor_basics", ElectricMotorScenes::basics);
             }
             helper.addStoryBoard(ELECTRIC_MOTOR, "motor/electric_motor_overload", ElectricMotorScenes::overload);
+            // 2026-12-28（Item 8）：交流发电机面朝下贴在物理转向架上的再生制动（附带黄铜套环）
+            helper.addStoryBoard(ALTERNATOR, "motor/alternator_regen", AlternatorScenes::alternatorRegen);
         }
         // 场景里会把相邻引擎依次换成柴油引擎与电动马达
         if (ModList.get().isLoaded("createdieselgenerators") && ModList.get().isLoaded("createaddition")) {
             helper.addStoryBoard(STEAM_WHISTLE, "train/steam_whistle_train_horn", SteamWhistleScenes::trainHorn);
+        }
+        // 2026-12-28：燃料电池（createpropulsion:coral_generator）重做思索
+        if (ModList.get().isLoaded("createpropulsion")) {
+            helper.addStoryBoard(CORAL_GENERATOR, "engine/fuel_cell", FuelCellScenes::fuelCell);
         }
     }
 

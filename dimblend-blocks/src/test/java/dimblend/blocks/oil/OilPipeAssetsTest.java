@@ -166,20 +166,37 @@ class OilPipeAssetsTest {
         assertTrue(containsId(readJson("data/createdieselgenerators/tags/block/pumpjack_pipe.json")
                 .getAsJsonArray("values"), ID), "必须进 CDG 抽油杆标签，否则抽油机不认这段管道");
 
-        // 这两个是"本模组不得提供"的断言：不能用类路径查，测试运行时 Create/Sable 的 jar 里本来就有同名文件，
-        // getResource 会命中依赖 jar；只能查本模块的源资源目录。
-        assertFalse(moduleShips("data/create/tags/block/wrench_pickup.json"),
-                "不能自带 wrench_pickup 覆盖：加进去就会被扳手整根拆走");
+        // 本模块可以为发电板块自带 wrench_pickup 标签文件（replace:false，只追加自己的方块），
+        // 但抽油管道绝不能进 create:wrench_pickup（加进去就会被 Create 扳手整根拆走），
+        // 且本模块自带的标签文件也不能用 replace:true 覆盖 Create 自带条目。
+        // 不能用类路径读：测试运行时 Create 的 jar 里本来就有同名文件。
+        Path wrenchTag = moduleResource("data/create/tags/block/wrench_pickup.json");
+        if (Files.exists(wrenchTag)) {
+            try {
+                JsonObject tag = JsonParser.parseString(Files.readString(wrenchTag, StandardCharsets.UTF_8))
+                        .getAsJsonObject();
+                assertFalse(tag.has("replace") && tag.get("replace").getAsBoolean(),
+                        "不能以 replace:true 覆盖 Create 的 wrench_pickup 标签");
+                assertFalse(containsId(tag.getAsJsonArray("values"), ID),
+                        "oil_pipe 不能进 create:wrench_pickup：加进去就会被扳手整根拆走");
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
         assertFalse(moduleShips("data/dimblend_blocks/recipe/oil_pipe.json"), "抽油管道不可合成");
     }
 
     /** 本模块的 {@code src/main/resources} 里是否存在该文件（测试工作目录是模块根）。 */
     private static boolean moduleShips(String path) {
+        return Files.exists(moduleResource(path));
+    }
+
+    private static Path moduleResource(String path) {
         Path base = Paths.get("src", "main", "resources");
         if (!Files.isDirectory(base)) {
             base = Paths.get("dimblend-blocks", "src", "main", "resources");
         }
-        return Files.exists(base.resolve(path));
+        return base.resolve(path);
     }
 
     // ------------------------------------------------------------------ 工具

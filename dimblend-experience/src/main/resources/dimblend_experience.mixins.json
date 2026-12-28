@@ -40,6 +40,8 @@
 		"OriginCompassMixin",
 		"compat.simulated.NavigationCompassMixin",
 		"compat.simulated.VelocitySensorRelativeSpeedMixin",
+		"compat.simulated.PortableEngineInventoryAutomationMixin",
+		"compat.simulated.PortableEngineBlockInteractionMixin",
 		"ServerPlayerTotemDeathMixin",
 		"compat.solcarrot.FoodRecordDeathMixin",
 		"compat.food.FinishUsePacketSolMixin",
@@ -103,6 +105,13 @@
 		"compat.cca.AlternatorIdleDrainMixin",
 		"compat.cca.AlternatorCapacityMixin",
 		"compat.cca.AlternatorOverstressLatchMixin",
+		"compat.cca.AlternatorRegenMixin",
+		"compat.cca.AlternatorRegenKineticMixin",
+		"compat.create.ClutchBlockEntityMixin",
+		"compat.create.ClutchBlockMixin",
+		"compat.create.InvertedClutchBlockEntityMixin",
+		"compat.create.InvertedClutchBlockMixin",
+		"compat.create.KineticBlockEntityClutchStateMixin",
 		"compat.create.AlternatorLatchSyncMixin",
 		"compat.create.ItemDrainIrrigationMixin",
 		"compat.create.ItemDrainGrowthBoostMixin",
@@ -455,10 +464,12 @@
 		"FishingHookAbundanceMixin",
 		"compat.copyfox.CopyfoxEdgeCutPrismMixin",
 		"compat.copyfox.CopyfoxEdgeCutCenteredPrismMixin",
-		"compat.copyfox.CopyfoxOcclusionMixin"
+		"compat.copyfox.CopyfoxOcclusionMixin",
+		"compat.propulsion.CoralGeneratorFuelCellMixin"
 	],
 	"client": [
 		"advancement.client.AdvancementTabDblMixin",
+		"client.PonderIndexPortableEngineCleanupMixin",
 		"advancement.client.AdvancementWidgetDblMixin",
 		"advancement.client.AdvancementTabFocusMixin",
 		"advancement.client.AdvancementWidgetFocusMixin",
@@ -589,7 +600,8 @@
 		"client.compat.tacz.TaczSoundPlayManagerGunshotMixin",
 		"client.AdvancementToastAccessor",
 		"compat.starlight.alloyfurnace.AlloyFurnaceScreenMixin",
-		"compat.starlight.alloyfurnace.AlloyFurnaceRendererMixin"
+		"compat.starlight.alloyfurnace.AlloyFurnaceRendererMixin",
+		"compat.propulsion.CoralFuelTooltipProviderMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

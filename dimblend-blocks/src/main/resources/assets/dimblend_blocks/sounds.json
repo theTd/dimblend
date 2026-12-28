@@ -1,0 +1,14 @@
+{
+  "isotope_hum": {
+    "category": "blocks",
+    "subtitle": "subtitles.dimblend_blocks.isotope_hum",
+    "sounds": [
+      {
+        "name": "dimblend_blocks:isotope_hum",
+        "stream": false,
+        "attenuation_distance": 16,
+        "preload": true
+      }
+    ]
+  }
+}

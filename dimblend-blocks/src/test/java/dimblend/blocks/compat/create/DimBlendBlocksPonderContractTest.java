@@ -41,7 +41,8 @@ class DimBlendBlocksPonderContractTest {
             Map.entry("train_pressured_tube_basics", 4), Map.entry("train_pressured_tube_linking", 4),
             Map.entry("recipe_filter_capture", 4), Map.entry("recipe_filter_stock_ticker", 4),
             Map.entry("creative_shaft_convert", 4),
-            Map.entry("copycat_edit", 3), Map.entry("copycat_hide", 3), Map.entry("copycat_wash", 4));
+            Map.entry("copycat_edit", 3), Map.entry("copycat_hide", 3), Map.entry("copycat_wash", 4),
+            Map.entry("solar_panel", 5), Map.entry("isotope_generator", 5));
     /** Scenes shared by several items, with the exact components that must show them. */
     private static final Map<String, Set<String>> SHARED = Map.of(
             "creative_shaft_convert", Set.of("SHAFT", "COGWHEEL"),
@@ -54,9 +55,10 @@ class DimBlendBlocksPonderContractTest {
             "creative_shaft_convert", Set.of("creative_shaft"),
             "copycat_edit", Set.of("creative_copycat_slab", "creative_copycat_panel", "creative_copycat_beam"),
             "copycat_hide", Set.of("creative_copycat_slab", "creative_copycat_panel", "creative_copycat_beam"),
-            "copycat_wash", Set.of("creative_copycat_slab", "creative_copycat_panel", "creative_clean_copycat_slab"));
+            "copycat_wash", Set.of("creative_copycat_slab", "creative_copycat_panel", "creative_clean_copycat_slab"),
+            "isotope_generator", Set.of("isotope_generator", "isotope_generator_structural"));
     private static final Pattern STORYBOARD = Pattern.compile(
-            "addStoryBoard\\(([^,]+),\\s*\"(logistics|kinetics|copycat)/(\\w+)\"");
+            "addStoryBoard\\(([^,]+),\\s*\"(logistics|kinetics|copycat|power)/(\\w+)\"");
     private static final Set<String> VANILLA = Set.of("white_concrete", "snow_block", "chest", "lever",
             "spruce_log", "polished_andesite", "redstone_wall_torch", "oak_wall_sign", "rail",
             "polished_basalt", "stripped_dark_oak_log", "spruce_planks", "spruce_slab", "chain",
@@ -123,7 +125,9 @@ class DimBlendBlocksPonderContractTest {
     }
 
     private static String folder(String scene) {
-        return scene.startsWith("copycat_") ? "copycat" : scene.equals("creative_shaft_convert") ? "kinetics" : "logistics";
+        return scene.startsWith("copycat_") ? "copycat"
+                : scene.equals("creative_shaft_convert") ? "kinetics"
+                : scene.equals("solar_panel") || scene.equals("isotope_generator") ? "power" : "logistics";
     }
 
     private static CompoundTag read(String scene) throws IOException {
@@ -245,9 +249,9 @@ class DimBlendBlocksPonderContractTest {
     void approvedTranslationsAndEnglishStoryboardDefaultsMatch() throws Exception {
         // SHA-256 over sorted UTF-8 key=value lines from the approved ponder copy, with a final LF.
         var digests = Map.of(
-                "en_us", "7e4d01982a0dff14f67c348bf3f3bfaa6b2e3cc19cc7c25b40882bc13ba10c50",
-                "zh_cn", "e9492af7bc923caae219de60e9f95cc083065c099d6a5642f9a5add54bf46de4",
-                "zh_tw", "294c67e21cd1c4a25ebc43456c0131bf709fad7e931d3a9a8833018ca4dfaff8");
+                "en_us", "c28fcd5b88e9ca8e37d2688442cb286d3fb8e2feadb5f5ca9bd396b6d2a4140b",
+                "zh_cn", "592a22214aa7d67029c24967085a38fd845c91cfbc48d2ba610bc1bee81386b9",
+                "zh_tw", "de6c10819be11e3b8c8d608abee72cf717e3ff1f383fb8a2c89743b5ddcbe98f");
         var defaults = new TreeMap<String, String>();
         try (var files = Files.list(CREATE.resolve("ponder"))) {
             for (var path : files.filter(p -> p.toString().endsWith(".java")).toList()) {
@@ -266,7 +270,7 @@ class DimBlendBlocksPonderContractTest {
                 }
             }
         }
-        assertEquals(59, defaults.size());
+        assertEquals(71, defaults.size());
         SCENES.forEach((scene, n) -> assertTrue(defaults.containsKey("dimblend_blocks.ponder." + scene + ".text_" + n)));
         for (var locale : digests.keySet()) {
             var lang = JsonParser.parseString(Files.readString(ASSETS.resolve("lang/" + locale + ".json"))).getAsJsonObject();

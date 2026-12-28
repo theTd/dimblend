@@ -11,7 +11,6 @@ import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import com.simibubi.create.content.kinetics.base.GeneratingKineticBlockEntity;
 import dimblend.experience.Config;
 import dimblend.experience.compat.cdg.CdgAttachments;
-import dimblend.experience.compat.cdg.CdgBoostMath;
 import dimblend.experience.compat.cdg.CdgEngineDamage;
 import dimblend.experience.compat.cdg.CdgEngineState;
 import dimblend.experience.compat.cdg.CdgFluctuationMath;
@@ -36,11 +35,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * <li>B3 到额定后在 80%~100% 间随机跳变，每 1~3 秒取一次新值（计时在 tick
  * 状态机内推进，getter 纯读；2026-10-16 拍板：波动输出取整到整数 rpm，
  * {@link CdgFluctuationMath}）</li>
- * <li>B9 boost 启动（2026-10-15 窗子拍板定稿）：运转且未达额定期间，每次点火会话
- * 仅一次——|网络转速|（普通/组合式读引擎 BE {@code getSpeed()}）&gt; 当前阶梯转速时，
- * 把 rampTicks 前推到 min(|网络转速|, 0.8×额定) 对应档位（{@link CdgBoostMath} 纯函数），
- * 之后阶梯照常爬完剩余 20%；消费标志随 {@link CdgEngineState} CODEC 持久化，rampTicks
- * 复位（停转/燃尽/重新加油）时清除。无独立开关，随 dieselEngineBehavior 总门控</li>
  * <li>B6 过载警告与引信（用户拍板，引信不可中断）：运转中过载确认累计首 tick 即播
  * {@code diesel_overstress.ogg} 1 次（2026-10-14 拍板提前，原在点引信当 tick）；
  * 确认前解除过载（累计清零）即掐掉警告音，点引信后播完不掐。连续 40 tick（2 秒）
@@ -173,7 +167,6 @@ public abstract class DieselEngineRampMixin {
             CdgEngineDamage.tickDamagedAmbience(level, self.getBlockPos(), state, soundAnchor);
             state.rampTicks = 0;
             state.fluctTicksLeft = 0;
-            state.boostConsumed = false;
             return;
         }
         if (!Config.DIESEL_ENGINE_OVERLOAD.get()) {
@@ -207,7 +200,6 @@ public abstract class DieselEngineRampMixin {
                 // 引信归零：markDamaged 已把损坏位置上并清了闩锁/引信/爬梯，这里只做收尾清态
                 state.rampTicks = 0;
                 state.fluctTicksLeft = 0;
-                state.boostConsumed = false;
             }
             // 引信倒计时每 tick 标脏：存档/崩溃窗口内丢失倒计时 vs 多一次 NBT 写，
             // 取前者（需求：卸载/重启不中断引信）
@@ -220,12 +212,10 @@ public abstract class DieselEngineRampMixin {
                 state.overloadLatched = false;
                 state.rampTicks = 0;
                 state.fluctTicksLeft = 0;
-                state.boostConsumed = false;
             }
         } else if (state.fuelPresent && !fuel) {
             // B2 燃尽：复位，下次加油为全新点火
             state.rampTicks = 0;
-            state.boostConsumed = false;
         }
         state.fuelPresent = fuel;
         state.lastFuelAmount = fuelAmount;
@@ -282,20 +272,10 @@ public abstract class DieselEngineRampMixin {
                 // 翻转点=getter 开始应用波动系数的点；不依赖当前转速（无冻结/无空转/
                 // 无相位漂移，复核员第 2 轮给出的修法）
                 float rawRated = Math.abs(engine.getUpgrade().getSpeed(engine.getFuelSpeed(), engine) * throttle);
-                // B9 boost 启动（每会话一次，2026-10-15 窗子拍板）：|网络转速| > 当前阶梯
-                // 转速时把 rampTicks 前推到 min(|网络转速|, 0.8×额定) 对应档位——封顶 80%
-                // 留 20% 自爬；网络 ≤ 自身/目标 ≤ 当前阶梯/≤ 起步 16 不触发。过载确认期
-                // 上方分支早退（爬梯冻结），boost 随之自然冻结，无需特判；组合式非
-                // controller 油箱恒空、走不到本分支，isController 语义与现有一致
+                // 2026-12-28 起 B9 boost 启动（预带动传动杆加速）已移除：起步只走固定阶梯，
+                // 不再读网络转速前推 rampTicks，旧存档里的 boostConsumed 字段被 CODEC 忽略
                 float rampTarget = dimblend$IGNITION_RPM
                         + dimblend$RAMP_STEP_RPM * (state.rampTicks / dimblend$RAMP_STEP_TICKS);
-                float boostTarget = CdgBoostMath.boostTarget(Math.abs(self.getSpeed()), rawRated);
-                if (CdgBoostMath.shouldBoost(state.boostConsumed, boostTarget, rampTarget)) {
-                    state.rampTicks = CdgBoostMath.rampTicksFor(boostTarget);
-                    state.boostConsumed = true;
-                    rampTarget = dimblend$IGNITION_RPM
-                            + dimblend$RAMP_STEP_RPM * (state.rampTicks / dimblend$RAMP_STEP_TICKS);
-                }
                 boolean reachedRated = rampTarget >= rawRated;
                 state.rampTicks++;
                 if (reachedRated) {
@@ -307,11 +287,9 @@ public abstract class DieselEngineRampMixin {
                     state.fluctTicksLeft = 0;
                 }
             } else {
-                // 停转（无油/无效燃油）复位——与燃尽/重新加油的"全新点火"语义一致（复核裁定）；
-                // rampTicks 复位=点火会话结束，B9 boost 消费标志一并清除
+                // 停转（无油/无效燃油）复位——与燃尽/重新加油的"全新点火"语义一致（复核裁定）
                 state.rampTicks = 0;
                 state.fluctTicksLeft = 0;
-                state.boostConsumed = false;
             }
         }
         // 低-B：闩锁跃迁标脏（NeoForge AttachmentType javadoc 要求，保证崩溃窗口内

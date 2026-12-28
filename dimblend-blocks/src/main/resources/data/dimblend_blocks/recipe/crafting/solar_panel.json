@@ -1,0 +1,34 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "eternal_starlight"
+    },
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "createpropulsion"
+    }
+  ],
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "N": {
+      "item": "eternal_starlight:deepsilver_nugget"
+    },
+    "D": {
+      "item": "minecraft:daylight_detector"
+    },
+    "P": {
+      "item": "createpropulsion:platinum_casing"
+    }
+  },
+  "pattern": [
+    " N ",
+    "NDN",
+    " P "
+  ],
+  "result": {
+    "count": 1,
+    "id": "dimblend_blocks:solar_panel"
+  }
+}

@@ -21,6 +21,7 @@ public final class SupplementTooltips {
         else if (id.equals(ResourceLocation.fromNamespaceAndPath("kaleidoscope_tavern", "tap"))) suffix = "tap_for_brew_barrel";
         else if (id.equals(ResourceLocation.fromNamespaceAndPath("create_connected", "empty_fan_catalyst"))) suffix = "fan_catalyst";
         else if (id.equals(ResourceLocation.fromNamespaceAndPath("yet_another_thirst", "filter_frame"))) suffix = "filter_frame";
+        else if (id.equals(ResourceLocation.fromNamespaceAndPath("createpropulsion", "coral_generator"))) suffix = "fuel_cell";
         if (suffix != null) {
             event.getToolTip().add(Component.translatable("item.dimblend_experience.supplement." + suffix)
                     .withStyle(ChatFormatting.GRAY));
@@ -30,6 +31,12 @@ public final class SupplementTooltips {
             event.getToolTip().add(Component.translatable("item.dimblend_experience.supplement.filter_core_pocket")
                     .withStyle(ChatFormatting.GRAY));
             event.getToolTip().add(Component.translatable("item.dimblend_experience.supplement.filter_core_frame")
+                    .withStyle(ChatFormatting.GRAY));
+        } else if (id.equals(ResourceLocation.fromNamespaceAndPath("createaddition", "alternator"))) {
+            // Item 8（2026-12-28）：交流发电机补充说明两行（GRAY）。
+            event.getToolTip().add(Component.translatable("item.dimblend_experience.supplement.alternator_line1")
+                    .withStyle(ChatFormatting.GRAY));
+            event.getToolTip().add(Component.translatable("item.dimblend_experience.supplement.alternator_line2")
                     .withStyle(ChatFormatting.GRAY));
         }
     }

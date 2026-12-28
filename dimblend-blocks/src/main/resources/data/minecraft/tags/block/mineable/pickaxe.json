@@ -32,6 +32,18 @@
     {
       "id": "dimblend_blocks:asphalt_floor",
       "required": false
+    },
+    {
+      "id": "dimblend_blocks:solar_panel",
+      "required": false
+    },
+    {
+      "id": "dimblend_blocks:isotope_generator",
+      "required": false
+    },
+    {
+      "id": "dimblend_blocks:isotope_generator_structural",
+      "required": false
     }
   ]
 }

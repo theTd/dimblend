@@ -1,0 +1,9 @@
+{
+  "parent": "dimblend_blocks:block/isotope_generator_rod_1_active",
+  "ambientocclusion": false,
+  "textures": {
+    "particle": "#port",
+    "port": "dimblend_blocks:block/isotope_generator_port",
+    "atlas": "dimblend_blocks:block/isotope_generator_frozen"
+  }
+}

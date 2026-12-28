@@ -94,6 +94,14 @@ public final class Config {
                     + "不豁免创造模式；蓝图炮/setblock 等不经 EntityPlaceEvent 的路径不拦；需要 CDG 在场")
             .define("dieselEnginePlacementGuard", true);
 
+    public static final ModConfigSpec.BooleanValue KINETIC_PLACEMENT_GUARD = BUILDER
+            .comment("零转速动力方块放置守卫（2026-12-28）：把可传递应力的 Create/附属 动力方块放到正在转动"
+                    + "（或理论转速非零的过载）的外部网络上时，放行放置后下一 tick 破坏自身并按 loot 掉落；"
+                    + "扳手换轴/外壳包覆等旧状态已是动力方块的转换不拦；独立放置、四邻无转动方块的"
+                    + "水车/手摇/创造马达/柴油机等发电机不拆；多格放置逐格检查。"
+                    + "不豁免创造（ScopeMode EXEMPT_CREATIVE 可切换）；不经 EntityPlaceEvent 的路径（蓝图炮/setblock）不拦")
+            .define("kineticPlacementGuard", true);
+
     public static final ModConfigSpec.BooleanValue DIESEL_ENGINE_OVERLOAD = BUILDER
             .comment("Diesel engine overload penalty; default true. Disabling clears pending overload fuses without changing RPM behavior.")
             .define("dieselEngineOverload", true);
@@ -494,6 +502,14 @@ public final class Config {
     public static final ModConfigSpec.BooleanValue KILL_FEED_GLOBAL_ENABLED = BUILDER
             .comment("击杀信息全局广播：开启（默认）且 TaCZ（tacz）在场时，枪杀信息向全服玩家广播，客户端只显示全局那一条；客户端排版展示依赖 tacz_kill_feed（可选），关闭则退回 tacz_kill_feed 原本的附近追踪可见")
             .define("killFeedGlobal", true);
+
+    /**
+     * Fuel Cell extra efficiency factor (2026-12-28, Item 6): multiplier applied on top of the live
+     * CCA/CDG fuel-cell formula ({@code fePerSec * burnMult * extraLoss}), range 0.2..1.0, default 0.8.
+     */
+    public static final ModConfigSpec.DoubleValue FUEL_CELL_EXTRA_LOSS = BUILDER
+            .comment("燃料电池（createpropulsion:coral_generator）额外效率系数：在实时公式结果上再乘该系数，默认 0.8（范围 0.2~1.0）")
+            .defineInRange("fuelCellExtraLoss", 0.8D, 0.2D, 1.0D);
 
     static final ModConfigSpec SPEC = BUILDER.build();
 

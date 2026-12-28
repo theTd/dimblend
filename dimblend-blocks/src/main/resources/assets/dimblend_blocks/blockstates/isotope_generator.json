@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=true": {
+      "model": "dimblend_blocks:block/isotope_generator_active"
+    },
+    "active=false": {
+      "model": "dimblend_blocks:block/isotope_generator_frozen"
+    }
+  }
+}

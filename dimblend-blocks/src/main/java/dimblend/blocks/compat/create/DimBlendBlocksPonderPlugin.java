@@ -7,7 +7,9 @@ import dimblend.blocks.compat.create.funnel.DumpFunnels;
 import dimblend.blocks.compat.create.ponder.CreativeCopycatScenes;
 import dimblend.blocks.compat.create.ponder.DumpFunnelScene;
 import dimblend.blocks.compat.create.ponder.DumpGaugeScene;
+import dimblend.blocks.compat.create.ponder.IsotopeGeneratorScenes;
 import dimblend.blocks.compat.create.ponder.RecipeFilterScenes;
+import dimblend.blocks.compat.create.ponder.SolarPanelScenes;
 import dimblend.blocks.compat.create.ponder.TrainChestScenes;
 import dimblend.blocks.compat.create.ponder.TrainKineticScenes;
 import dimblend.blocks.compat.create.ponder.TrainTubeScenes;
@@ -30,6 +32,8 @@ public class DimBlendBlocksPonderPlugin implements PonderPlugin {
     private static final ResourceLocation BEAM = id("creative_copycat_beam");
     private static final ResourceLocation CLEAN_SLAB = id("creative_clean_copycat_slab");
     private static final ResourceLocation CLEAN_PANEL = id("creative_clean_copycat_panel");
+    private static final ResourceLocation SOLAR_PANEL = id("solar_panel");
+    private static final ResourceLocation ISOTOPE_GENERATOR = id("isotope_generator");
 
     @Override
     public String getModId() {
@@ -43,6 +47,8 @@ public class DimBlendBlocksPonderPlugin implements PonderPlugin {
         helper.addStoryBoard(FILTER, "logistics/recipe_filter_stock_ticker", RecipeFilterScenes::stockTicker);
         helper.addStoryBoard(SHAFT, "kinetics/creative_shaft_convert", TrainKineticScenes::convert);
         helper.addStoryBoard(COGWHEEL, "kinetics/creative_shaft_convert", TrainKineticScenes::convert);
+        helper.addStoryBoard(SOLAR_PANEL, "power/solar_panel", SolarPanelScenes::basics);
+        helper.addStoryBoard(ISOTOPE_GENERATOR, "power/isotope_generator", IsotopeGeneratorScenes::basics);
         if (ModList.get().isLoaded("deployer")) {
             helper.addStoryBoard(GAUGE, "logistics/dump_gauge", DumpGaugeScene::dispatch);
         }

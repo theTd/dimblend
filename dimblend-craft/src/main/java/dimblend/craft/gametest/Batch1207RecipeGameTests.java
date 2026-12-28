@@ -49,13 +49,17 @@ public final class Batch1207RecipeGameTests {
     }
 
     @GameTest(template = "empty", templateNamespace = "dimblend_craft", batch = "batch_1207")
-    public static void gateRemovesAllThreeRecipesByDefault(GameTestHelper helper) {
+    public static void gateRemovesAllGatedRecipesByDefault(GameTestHelper helper) {
+        // 2026-12-28 批次 1228：目标由 3 条扩至 5 条（新增离心离合器 / 飞轮离合器上游配方）。
         for (String item : List.of("create_connected:shear_pin", "create_connected:overstress_clutch",
-                "create_connected:kinetic_bridge")) {
+                "create_connected:kinetic_bridge", "create_connected:centrifugal_clutch",
+                "create_connected:freewheel_clutch")) {
             stack(item);
         }
         for (String id : List.of("create:cutting/shaft", "create_connected:crafting/kinetics/overstress_clutch",
-                "create_connected:crafting/kinetics/kinetic_bridge")) {
+                "create_connected:crafting/kinetics/kinetic_bridge",
+                "create_connected:crafting/kinetics/centrifugal_clutch",
+                "create_connected:crafting/kinetics/freewheel_clutch")) {
             helper.assertTrue(helper.getLevel().getRecipeManager().byKey(ResourceLocation.parse(id)).isEmpty(),
                     "default-off recipe gate must remove " + id);
         }
