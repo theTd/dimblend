@@ -10,6 +10,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import org.joml.Vector3d;
+import org.joml.Vector3dc;
 import org.junit.jupiter.api.Test;
 
 class ForceloadThrustPolicyTest {
@@ -59,14 +60,69 @@ class ForceloadThrustPolicyTest {
         var total = group.getForceTotal();
         total.applyLinearAndAngularImpulse(linear, torque);
         group.getRecordedPointForces().add(new QueuedForceGroup.PointForce(new Vector3d(), linear));
-        filterPropulsion(group, false);
+        filterPropulsion(group, false, true, List.of());
         assertEquals(linear, total.getLocalForce());
         assertEquals(torque, total.getLocalTorque());
         assertEquals(1, group.getRecordedPointForces().size());
-        filterPropulsion(group, true);
+        filterPropulsion(group, true, true, List.of());
         assertEquals(0, total.getLocalForce().lengthSquared());
         assertEquals(0, total.getLocalTorque().lengthSquared());
         assertTrue(group.getRecordedPointForces().isEmpty());
+    }
+
+    @Test
+    void onlyAdapterImpulsesAndTheirDiagramEntriesSurviveReset() {
+        assertTrue(EXEMPT_PROPULSION_THRUSTERS);
+        var level = new Object();
+        var cache = new StepCache<Object>();
+        var point = new Vector3d(2, 0, 0);
+        var impulse = new Vector3d(0, 3, 0);
+        cache.record(level, root, point, impulse);
+        point.zero();
+        impulse.zero();
+        cache.record(level, root, new Vector3d(0, 1, 0), new Vector3d(0, 0, 4));
+        var recorded = cache.take(level, root);
+        assertTrue(cache.take(level, root).isEmpty());
+
+        // No live body in JUnit. Model a body with COM at the origin and tracking enabled.
+        var group = new QueuedForceGroup(null) {
+            @Override
+            public void applyAndRecordPointForce(Vector3dc position, Vector3dc force) {
+                getForceTotal().applyLinearAndAngularImpulse(force, new Vector3d(position).cross(force));
+                getRecordedPointForces().add(new PointForce(position, force));
+            }
+        };
+        group.applyAndRecordPointForce(new Vector3d(0, 0, 5), new Vector3d(9, 0, 0)); // propeller
+        var total = group.getForceTotal();
+        total.applyLinearAndAngularImpulse(new Vector3d(1, 1, 1), new Vector3d(7, 8, 9)); // recoil
+        recorded.forEach(force -> group.applyAndRecordPointForce(force.point(), force.force()));
+        filterPropulsion(group, false, true, recorded);
+        assertEquals(3, group.getRecordedPointForces().size(), "unblocked body must not receive a duplicate");
+        filterPropulsion(group, true, true, recorded);
+        assertEquals(new Vector3d(0, 3, 4), total.getLocalForce());
+        assertEquals(new Vector3d(4, 0, 6), total.getLocalTorque());
+        assertEquals(recorded, group.getRecordedPointForces());
+        assertEquals(new Vector3d(2, 0, 0), recorded.getFirst().point());
+        filterPropulsion(group, true, false, recorded);
+        assertEquals(0, total.getLocalForce().lengthSquared());
+        assertEquals(0, total.getLocalTorque().lengthSquared());
+        assertTrue(group.getRecordedPointForces().isEmpty());
+    }
+
+    @Test
+    void unusedThrusterSamplesNeverCrossBodiesLevelsOrSteps() {
+        var cache = new StepCache<Object>();
+        var first = new Object();
+        var second = new Object();
+        cache.record(first, root, new Vector3d(), new Vector3d(1));
+        cache.record(second, root, new Vector3d(), new Vector3d(2));
+        assertTrue(cache.take(first, carriage).isEmpty());
+        cache.endStep(first);
+        assertTrue(cache.take(first, root).isEmpty());
+        assertEquals(new Vector3d(2), cache.take(second, root).getFirst().force());
+        cache.record(second, root, new Vector3d(), new Vector3d(3));
+        cache.clear();
+        assertTrue(cache.take(second, root).isEmpty());
     }
 
     @Test

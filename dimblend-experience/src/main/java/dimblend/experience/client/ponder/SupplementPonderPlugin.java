@@ -2,24 +2,147 @@ package dimblend.experience.client.ponder;
 
 import com.simibubi.create.infrastructure.ponder.AllCreatePonderTags;
 import dimblend.experience.DimBlend;
+import java.util.List;
+import java.util.stream.Stream;
+import net.createmod.ponder.foundation.PonderIndex;
 import net.createmod.ponder.api.registration.MultiTagBuilder;
 import net.createmod.ponder.api.registration.PonderPlugin;
+import net.createmod.ponder.api.registration.PonderSceneRegistrationHelper;
 import net.createmod.ponder.api.registration.PonderTagRegistrationHelper;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.fml.ModList;
 
 /**
+ * 本模组的思索场景（过滤器框架、自动车钩、列车探照灯、观察者烈焰人，以及对柴油引擎、便携式引擎、蒸汽引擎、
+ * 电动马达、分液池、蒸汽笛既有思索的更新），以及
  * 显示连接器思索的"数据来源"条目：把保险库类方块补进 {@link AllCreatePonderTags#DISPLAY_SOURCES}，
  * 并把只在 Create + Simurail 时才有内容的条目改成按各自 mod 在场性判断。
  *
  * <p>本插件只在客户端、且 Create 在场时注册（见 {@code DimBlendClient}）。条目一律写成物品/方块
  * 注册名：Ponder 的 {@code PonderTagScreen} 用 {@code RegisteredObjectsHelper#getItemOrBlock} 解析，
- * 解析不到就静默过滤，所以缺席的 addon 既不会崩也不会留空图标。</p>
+ * 解析不到就静默过滤，所以缺席的 addon 既不会崩也不会留空图标。
+ * 场景的结构文件含第三方方块，因此只在对应 mod 在场时注册。</p>
  */
 public final class SupplementPonderPlugin implements PonderPlugin {
+    /**
+     * 观察者烈焰人没有物品形态，它的场景另挂在烈焰人燃烧室上（追加，不影响 Create 自带的那几幕）。
+     * 改成 {@code false} 就只留在列车探照灯条目下。
+     */
+    static final boolean REGISTER_OBSERVER_BLAZE_ON_BURNER = true;
+    /**
+     * 上游小型柴油引擎的"红石可停机"与电动马达的"无需红石"两幕在本模组下已不成立：为 {@code true} 时移除并换成
+     * 本模组的基础幕；为 {@code false} 时保留上游原样，也不注册替换幕。
+     */
+    static final boolean REPLACE_STALE_UPSTREAM_SCENES = true;
+    /**
+     * 分液池除农耕一幕外，再追加列车潮涌核心供水一幕（{@code item_drain_conduit}）。该玩法只在 Sable 载具上成立，
+     * 因此只在 Sable 在场时注册；改成 {@code false} 就只留农耕一幕。
+     */
+    static final boolean INCLUDE_ITEM_DRAIN_CONDUIT = true;
+
+    private static final ResourceLocation FILTER_FRAME =
+            ResourceLocation.fromNamespaceAndPath("yet_another_thirst", "filter_frame");
+    private static final ResourceLocation COUPLER =
+            ResourceLocation.fromNamespaceAndPath("simurail", "automatic_coupler");
+    private static final ResourceLocation BLAZE_BURNER =
+            ResourceLocation.fromNamespaceAndPath("create", "blaze_burner");
+    private static final ResourceLocation DIESEL_ENGINE =
+            ResourceLocation.fromNamespaceAndPath("createdieselgenerators", "diesel_engine");
+    private static final List<ResourceLocation> DIESEL_ENGINES = List.of(DIESEL_ENGINE,
+            ResourceLocation.fromNamespaceAndPath("createdieselgenerators", "large_diesel_engine"),
+            ResourceLocation.fromNamespaceAndPath("createdieselgenerators", "huge_diesel_engine"));
+    private static final List<ResourceLocation> PORTABLE_ENGINES =
+            Stream.of("black", "blue", "brown", "cyan", "gray", "green", "light_blue", "light_gray",
+                            "lime", "magenta", "orange", "pink", "purple", "red", "white", "yellow")
+                    .map(colour -> ResourceLocation.fromNamespaceAndPath("simulated", colour + "_portable_engine"))
+                    .toList();
+    private static final ResourceLocation STEAM_ENGINE =
+            ResourceLocation.fromNamespaceAndPath("create", "steam_engine");
+    private static final ResourceLocation ELECTRIC_MOTOR =
+            ResourceLocation.fromNamespaceAndPath("createaddition", "electric_motor");
+    private static final ResourceLocation ITEM_DRAIN =
+            ResourceLocation.fromNamespaceAndPath("create", "item_drain");
+    private static final ResourceLocation STEAM_WHISTLE =
+            ResourceLocation.fromNamespaceAndPath("create", "steam_whistle");
+    private static final List<ResourceLocation> FRONTLIGHTS =
+            Stream.of("andesite", "brass", "copper", "gold", "industrial", "iron", "netherite", "zinc")
+                    .map(metal -> ResourceLocation.fromNamespaceAndPath("dndecor", metal + "_frontlight"))
+                    .toList();
+
     @Override
     public String getModId() {
         return DimBlend.MODID;
+    }
+
+    @Override
+    public void registerScenes(PonderSceneRegistrationHelper<ResourceLocation> helper) {
+        if (ModList.get().isLoaded("yet_another_thirst")) {
+            helper.addStoryBoard(FILTER_FRAME, "water/filter_frame", FilterFrameScenes::filterFrame);
+        }
+        if (ModList.get().isLoaded("simurail")) {
+            helper.addStoryBoard(COUPLER, "train/coupler_connect", CouplerScenes::connect);
+            helper.addStoryBoard(COUPLER, "train/coupler_release", CouplerScenes::release);
+        }
+        // 探照灯只在 Sable 载具上工作；观察者烈焰人方块也只在 Sable 在场时注册（见 DimBlend）
+        if (ModList.get().isLoaded("dndecor") && ModList.get().isLoaded("sable")) {
+            for (ResourceLocation frontlight : FRONTLIGHTS) {
+                helper.addStoryBoard(frontlight, "train/searchlight", SearchlightScenes::searchlight);
+                helper.addStoryBoard(frontlight, "train/observer_blaze", SearchlightScenes::observerBlaze);
+            }
+            if (REGISTER_OBSERVER_BLAZE_ON_BURNER) {
+                helper.addStoryBoard(BLAZE_BURNER, "train/observer_blaze", SearchlightScenes::observerBlaze);
+            }
+        }
+        if (ModList.get().isLoaded("createdieselgenerators")) {
+            if (REPLACE_STALE_UPSTREAM_SCENES) {
+                removeUpstreamScene(DIESEL_ENGINE, DIESEL_ENGINE);
+                helper.addStoryBoard(DIESEL_ENGINE, "engine/diesel_engine_basics", DieselEngineScenes::basics);
+            }
+            for (ResourceLocation diesel : DIESEL_ENGINES) {
+                helper.addStoryBoard(diesel, "engine/diesel_running", DieselEngineScenes::running);
+                helper.addStoryBoard(diesel, "engine/diesel_overload", DieselEngineScenes::overload);
+            }
+        }
+        // 本插件按 modid 排在 simulated 之前注册，须显式排到它的基础幕之后；场景里还有物理转向架
+        if (ModList.get().isLoaded("simulated") && ModList.get().isLoaded("simurail")) {
+            for (ResourceLocation portable : PORTABLE_ENGINES) {
+                helper.addStoryBoard(portable, "engine/portable_engine_limit", PortableEngineScenes::limit)
+                        .orderAfter("simulated", "portable_engine");
+            }
+        }
+        if (ModList.get().isLoaded("createlowheated")) {
+            helper.addStoryBoard(STEAM_ENGINE, "steam/steam_engine_basic_burner", SteamEngineScenes::basicBurner);
+        }
+        if (ModList.get().isLoaded("create")) {
+            helper.addStoryBoard(STEAM_ENGINE, "steam/steam_engine_overload", SteamEngineScenes::overload);
+            helper.addStoryBoard(ITEM_DRAIN, "water/item_drain_farming", ItemDrainScenes::farming);
+        }
+        if (ModList.get().isLoaded("create") && ModList.get().isLoaded("sable")) {
+            if (INCLUDE_ITEM_DRAIN_CONDUIT) {
+                helper.addStoryBoard(ITEM_DRAIN, "water/item_drain_conduit", ItemDrainScenes::conduit);
+            }
+        }
+        if (ModList.get().isLoaded("createaddition")) {
+            if (REPLACE_STALE_UPSTREAM_SCENES) {
+                // 只移除基础幕；装了 ComputerCraft 时上游的 cc_electric_motor 保留
+                removeUpstreamScene(ELECTRIC_MOTOR, ELECTRIC_MOTOR);
+                helper.addStoryBoard(ELECTRIC_MOTOR, "motor/electric_motor_basics", ElectricMotorScenes::basics);
+            }
+            helper.addStoryBoard(ELECTRIC_MOTOR, "motor/electric_motor_overload", ElectricMotorScenes::overload);
+        }
+        // 场景里会把相邻引擎依次换成柴油引擎与电动马达
+        if (ModList.get().isLoaded("createdieselgenerators") && ModList.get().isLoaded("createaddition")) {
+            helper.addStoryBoard(STEAM_WHISTLE, "train/steam_whistle_train_horn", SteamWhistleScenes::trainHorn);
+        }
+    }
+
+    /**
+     * 按"条目 + 结构路径"移除上游的一幕。上游两个插件按 modid 都排在本插件之前，此时已注册完毕。
+     * 移除后必须立刻补上替换幕：条目下一幕不剩时，simulated 对思索注册表的 Mixin 会取空列表的首项而崩溃。
+     */
+    private static void removeUpstreamScene(ResourceLocation component, ResourceLocation schematic) {
+        PonderIndex.getSceneAccess().getRegisteredEntries().removeIf(entry ->
+                entry.getKey().equals(component) && entry.getValue().getSchematicLocation().equals(schematic));
     }
 
     @Override

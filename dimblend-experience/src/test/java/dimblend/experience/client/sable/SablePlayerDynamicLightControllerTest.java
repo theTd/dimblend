@@ -1,8 +1,10 @@
 package dimblend.experience.client.sable;
 
+import static dimblend.experience.client.sable.SablePlayerDynamicLightController.isNearCarriage;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.JsonParser;
+import dev.ryanhcode.sable.companion.math.BoundingBox3d;
 import dimblend.experience.audit.MixinSourceContractSupport;
 import dimblend.experience.client.sable.SablePlayerDynamicLightController.Bounds;
 import dimblend.experience.client.sable.SablePlayerDynamicLightController.Section;
@@ -10,6 +12,7 @@ import dimblend.experience.compat.connected.LinkedTransmitterDebugSettings;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.world.phys.AABB;
 import org.junit.jupiter.api.Test;
 
 class SablePlayerDynamicLightControllerTest {
@@ -85,17 +88,47 @@ class SablePlayerDynamicLightControllerTest {
     }
 
     @Test
-    void shortJumpMayBridgeMissingTrackingButNotDepartureOrRemoval() {
+    void jumpsBridgeMissingTrackingButNotDepartureOrRemoval() {
         tick(3, 12);
-        for (int i = 0; i < 4; i++) {
+        // 8: plain jump. 24: Jump Boost II plus a mid-air jump. 30: the limit. Landing restarts the count.
+        for (int missing : new int[] {8, 24, 30}) {
+            for (int i = 1; i <= missing; i++) {
+                assertSame(first, mirror.resolve(null, true), missing + "-tick jump, tick " + i);
+            }
+            assertSame(first, mirror.resolve(first, false));
+        }
+        for (int i = 1; i <= 30; i++) {
             assertSame(first, mirror.resolve(null, true));
         }
-        assertNull(mirror.resolve(null, true));
+        assertNull(mirror.resolve(null, true), "31st missing tick");
+
         assertSame(first, mirror.resolve(first, false));
         assertSame(first, mirror.resolve(null, true));
-        assertNull(mirror.resolve(null, false));
+        assertNull(mirror.resolve(null, false), "not near: no grace");
+
+        var other = new Object();
+        assertSame(other, mirror.resolve(other, true), "boarding another carriage wins over the grace");
+
         mirror.clear();
-        assertNull(mirror.resolve(null, true));
+        assertNull(mirror.resolve(null, true), "no revival after clear");
+    }
+
+    @Test
+    void proximityCoversJumpHeightsAboveAFlatCarButNotDeparture() {
+        // Flat open car, deck top at y = 70.
+        var car = new BoundingBox3d(0, 68, 0, 16, 70, 5);
+        for (double height : new double[] {0, 1.25, 2.5, 3.75}) {
+            assertTrue(isNearCarriage(car, playerAt(8, 70 + height, 2.5)), "height " + height);
+        }
+        assertFalse(isNearCarriage(car, playerAt(8, 74.1, 2.5)), "above");
+        assertFalse(isNearCarriage(car, playerAt(8, 62, 2.5)), "below");
+        assertTrue(isNearCarriage(car, playerAt(16.7, 71, 2.5)), "over the edge");
+        assertFalse(isNearCarriage(car, playerAt(16.9, 71, 2.5)), "beside");
+        assertFalse(isNearCarriage(car, playerAt(8, 71, 5.9)), "beside");
+    }
+
+    private static AABB playerAt(double x, double feet, double z) {
+        return new AABB(x - 0.3, feet, z - 0.3, x + 0.3, feet + 1.8, z + 0.3);
     }
 
     @Test

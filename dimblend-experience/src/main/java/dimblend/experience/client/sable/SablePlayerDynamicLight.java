@@ -56,7 +56,8 @@ public final class SablePlayerDynamicLight implements DynamicLightSource {
         var attached = SableCompanion.INSTANCE.getTrackingOrVehicleSubLevel(player);
         ClientSubLevel last = controller.carriage();
         boolean jumping = attached == null && last != null && !last.isRemoved() && !player.onGround()
-                && !riding && !player.isPassenger() && last.boundingBox().intersects(player.getBoundingBox().inflate(0.5, 1.5, 0.5));
+                && !riding && !player.isPassenger()
+                && SablePlayerDynamicLightController.isNearCarriage(last.boundingBox(), player.getBoundingBox());
         ClientSubLevel current = controller.resolve(attached instanceof ClientSubLevel sub ? sub : null, jumping);
         if (current == null || current.isRemoved() || current.getLevel() != mc.level) {
             remove();
