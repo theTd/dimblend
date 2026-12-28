@@ -62,7 +62,9 @@ public class TrainEnderChestBlockEntity extends TileFrequencyOwner {
                 && (this.level.getGameTime() % 20L == 0L || this.c_numOpen != this.getStorage().getNumOpen())) {
             this.c_numOpen = this.getStorage().getNumOpen();
             this.level.blockEvent(this.getBlockPos(), this.getBlockState().getBlock(), 1, this.c_numOpen);
-            this.level.updateNeighborsAt(this.worldPosition, this.getBlockState().getBlock());
+            // 只广播比较器/红石输出信号变更；updateNeighborsAt 会走 neighborChanged，把 Create
+            // 包装机的能力缓存打空（targetCapability=null），让工厂仪表每 20 tick 闪一次 0 库存。
+            this.level.updateNeighbourForOutputSignal(this.worldPosition, this.getBlockState().getBlock());
         }
         this.b_lidAngle = this.a_lidAngle;
         this.a_lidAngle = MathHelper.approachLinear(this.a_lidAngle, this.c_numOpen > 0 ? 1.0 : 0.0, 0.1);
@@ -211,7 +213,25 @@ public class TrainEnderChestBlockEntity extends TileFrequencyOwner {
      */
     @Override
     public void setFreq(Frequency frequency) {
+        boolean handedOut = access != null;
         super.setFreq(publicFrequency(frequency));
+        if (handedOut) {
+            notifyHandlerReplaced();
+        }
+    }
+
+    /**
+     * 已经交出去的物品接口刚被 {@link #revoke()} 作废，让邻居重新取一次。
+     *
+     * <p>Create 的 {@code CapManipulationBehaviourBase} 不订阅能力失效，只在 {@code neighborChanged}
+     * 或每 64 tick 才重取；不通知的话，换频后包装机最多 63 tick 会把旧接口看成空箱。
+     * 只能用在换频这类一次性事件上：周期性调用会让工厂仪表每秒闪一次 0 库存（见 {@link #tick()}）。
+     * 也不能挪进 {@link #onFrequencySet()}：{@code setLevel} 在区块加载途中同样会调它。</p>
+     */
+    private void notifyHandlerReplaced() {
+        if (level != null && !level.isClientSide) {
+            level.updateNeighborsAt(worldPosition, getBlockState().getBlock());
+        }
     }
 
     /**
@@ -261,10 +281,15 @@ public class TrainEnderChestBlockEntity extends TileFrequencyOwner {
         // Legacy locked chests stored an owner on the frequency: normalize to the public channel.
         this.frequency = publicFrequency(this.frequency);
         this.rotation = tag.getByte("rot") & 3;
+        boolean handedOut = access != null;
         revoke();
         if (level != null) {
             invalidateCapabilities();
             track();
+            // 区块加载时接口还没交出去过，不会走到这里；只有 /data merge 之类改写在场方块实体才会。
+            if (handedOut) {
+                notifyHandlerReplaced();
+            }
         }
     }
 

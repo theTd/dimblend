@@ -28,6 +28,10 @@ public class DimBlendBlocksMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (mixinClassName.endsWith(".TileEnderChestNeighborMixin")
+                || mixinClassName.endsWith(".TileFrequencyOwnerNeighborMixin")) {
+            return isLoaded("enderstorage") && hasClassResource(targetClassName.replace('.', '/') + ".class");
+        }
         if (mixinClassName.endsWith(".TrainChestTicketMixin")) {
             return isLoaded("enderstorage") && isLoaded("sable")
                     && hasClassResource(targetClassName.replace('.', '/') + ".class");

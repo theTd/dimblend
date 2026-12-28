@@ -43,6 +43,7 @@ public final class AsphaltFloorGameTest {
         BlockPos floorAbsolute = helper.absolutePos(FLOOR);
         // 脚底落在地板顶面（1/16 = 0.0625）——这正是玩家踩在地毯上的真实姿态。
         player.setPos(floorAbsolute.getX() + 0.5D, floorAbsolute.getY() + 0.0625D, floorAbsolute.getZ() + 0.5D);
+        player.setOnGround(true);
 
         BlockState feet = helper.getLevel().getBlockState(player.blockPosition());
         if (!feet.is(AsphaltFloors.ASPHALT_FLOOR.get())) {
@@ -65,11 +66,21 @@ public final class AsphaltFloorGameTest {
                             + "（与整块沥青一致），实际为 " + factor);
         }
 
+        // 起跳离地后（脚底在 0.8 格高空中，getOnPos(0.500001) 会扫到地毯格）绝不能继续施加 1.25 加速。
+        player.setPos(floorAbsolute.getX() + 0.5D, floorAbsolute.getY() + 0.8D, floorAbsolute.getZ() + 0.5D);
+        player.setOnGround(false);
+        float airborneFactor = blockSpeedFactor(player);
+        if (airborneFactor != 1.0F) {
+            throw new GameTestAssertException(
+                    "起跳离地后在沥青地板上方 getBlockSpeedFactor 应回落至 1.0，实际为 " + airborneFactor);
+        }
+
         // 负向对照：拆掉地板、把支撑换成灵魂沙（speedFactor 0.4），同一条反射入口必须读出 0.4。
         helper.setBlock(FLOOR, Blocks.AIR.defaultBlockState());
         helper.setBlock(SUPPORT, Blocks.SOUL_SAND.defaultBlockState());
         BlockPos supportAbsolute = helper.absolutePos(SUPPORT);
         player.setPos(supportAbsolute.getX() + 0.5D, supportAbsolute.getY() + 1.0D, supportAbsolute.getZ() + 0.5D);
+        player.setOnGround(true);
         float control = blockSpeedFactor(player);
         if (control != Blocks.SOUL_SAND.getSpeedFactor()) {
             throw new GameTestAssertException(

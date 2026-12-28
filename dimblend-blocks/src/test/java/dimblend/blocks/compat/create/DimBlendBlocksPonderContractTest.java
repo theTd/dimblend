@@ -35,22 +35,46 @@ class DimBlendBlocksPonderContractTest {
     private static final Path CREATE = JAVA.resolve("compat/create");
     private static final Path PLUGIN = CREATE.resolve("DimBlendBlocksPonderPlugin.java");
     private static final Path ASSETS = Path.of("src/main/resources/assets/dimblend_blocks");
-    private static final Map<String, Integer> SCENES = Map.of(
-            "dump_funnel", 4, "dump_gauge", 5,
-            "train_ender_chest_basics", 4, "train_ender_chest_locks", 4,
-            "train_pressured_tube_basics", 4, "train_pressured_tube_linking", 4);
+    private static final Map<String, Integer> SCENES = Map.ofEntries(
+            Map.entry("dump_funnel", 4), Map.entry("dump_gauge", 5),
+            Map.entry("train_ender_chest_basics", 4), Map.entry("train_ender_chest_locks", 4),
+            Map.entry("train_pressured_tube_basics", 4), Map.entry("train_pressured_tube_linking", 4),
+            Map.entry("recipe_filter_capture", 4), Map.entry("recipe_filter_stock_ticker", 4),
+            Map.entry("creative_shaft_convert", 4),
+            Map.entry("copycat_edit", 3), Map.entry("copycat_hide", 3), Map.entry("copycat_wash", 4));
+    /** Scenes shared by several items, with the exact components that must show them. */
+    private static final Map<String, Set<String>> SHARED = Map.of(
+            "creative_shaft_convert", Set.of("SHAFT", "COGWHEEL"),
+            "copycat_edit", Set.of("SLAB", "PANEL", "BEAM", "CLEAN_SLAB", "CLEAN_PANEL"),
+            "copycat_hide", Set.of("SLAB", "PANEL", "CLEAN_SLAB", "CLEAN_PANEL"),
+            "copycat_wash", Set.of("SLAB", "PANEL"));
+    /** Blocks of this module placed in scenes that are not named after them. */
+    private static final Map<String, Set<String>> OWN_BLOCKS = Map.of(
+            "dump_funnel", Set.of("dump_funnel", "dump_belt_funnel"),
+            "creative_shaft_convert", Set.of("creative_shaft"),
+            "copycat_edit", Set.of("creative_copycat_slab", "creative_copycat_panel", "creative_copycat_beam"),
+            "copycat_hide", Set.of("creative_copycat_slab", "creative_copycat_panel", "creative_copycat_beam"),
+            "copycat_wash", Set.of("creative_copycat_slab", "creative_copycat_panel", "creative_clean_copycat_slab"));
+    private static final Pattern STORYBOARD = Pattern.compile(
+            "addStoryBoard\\(([^,]+),\\s*\"(logistics|kinetics|copycat)/(\\w+)\"");
     private static final Set<String> VANILLA = Set.of("white_concrete", "snow_block", "chest", "lever",
             "spruce_log", "polished_andesite", "redstone_wall_torch", "oak_wall_sign", "rail",
             "polished_basalt", "stripped_dark_oak_log", "spruce_planks", "spruce_slab", "chain",
-            "stone_bricks", "iron_block");
+            "stone_bricks", "iron_block", "smithing_table", "furnace", "crafting_table");
 
     @Test
     void eachStoryboardHasAValidStructureAndOnlyAvailableBlocks() throws IOException {
-        var registered = new HashSet<String>();
-        var paths = Pattern.compile("addStoryBoard\\([^,]+,\\s*\"logistics/(\\w+)\"").matcher(Files.readString(PLUGIN));
+        String plugin = Files.readString(PLUGIN);
+        var registered = new HashMap<String, Set<String>>();
+        var paths = STORYBOARD.matcher(plugin);
+        int storyboards = 0;
         while (paths.find()) {
-            String scene = paths.group(1);
-            assertTrue(registered.add(scene), scene);
+            storyboards++;
+            String scene = paths.group(3);
+            boolean first = !registered.containsKey(scene);
+            assertTrue(registered.computeIfAbsent(scene, key -> new HashSet<>()).add(paths.group(1)), scene);
+            assertEquals(folder(scene), paths.group(2), scene);
+            if (!first) continue;
             CompoundTag tag = read(scene);
             assertEquals(3955, tag.getInt("DataVersion"));
             var size = tag.getList("size", Tag.TAG_INT);
@@ -68,8 +92,8 @@ class DimBlendBlocksPonderContractTest {
                     case "create" -> assertNotNull(getClass().getResource("/assets/create/blockstates/" + parts[1] + ".json"), id);
                     case "dimblend_blocks" -> {
                         assertTrue(Files.exists(ASSETS.resolve("blockstates/" + parts[1] + ".json")), id);
-                        assertTrue(scene.startsWith(parts[1])
-                                || scene.equals("dump_funnel") && parts[1].equals("dump_belt_funnel"), id);
+                        assertTrue(OWN_BLOCKS.containsKey(scene)
+                                ? OWN_BLOCKS.get(scene).contains(parts[1]) : scene.startsWith(parts[1]), id);
                     }
                     default -> fail("Optional or unknown static block " + id);
                 }
@@ -88,11 +112,51 @@ class DimBlendBlocksPonderContractTest {
                     assertTrue(pos.getInt(axis) >= 0 && pos.getInt(axis) < size.getInt(axis), scene + pos);
             }
         }
-        assertEquals(SCENES.keySet(), registered);
+        assertEquals(plugin.split("addStoryBoard\\(", -1).length - 1, storyboards, "Storyboard outside the known folders");
+        assertEquals(SCENES.keySet(), registered.keySet());
+        registered.forEach((scene, items) -> {
+            if (SHARED.containsKey(scene)) assertEquals(SHARED.get(scene), items, scene);
+            else assertEquals(1, items.size(), scene);
+        });
+        assertEquals(Set.of("FILTER"), registered.get("recipe_filter_capture"));
+        assertEquals(Set.of("FILTER"), registered.get("recipe_filter_stock_ticker"));
+    }
+
+    private static String folder(String scene) {
+        return scene.startsWith("copycat_") ? "copycat" : scene.equals("creative_shaft_convert") ? "kinetics" : "logistics";
     }
 
     private static CompoundTag read(String scene) throws IOException {
-        return NbtIo.readCompressed(ASSETS.resolve("ponder/logistics/" + scene + ".nbt"), NbtAccounter.create(1 << 20));
+        return NbtIo.readCompressed(ASSETS.resolve("ponder/" + folder(scene) + "/" + scene + ".nbt"),
+                NbtAccounter.create(1 << 20));
+    }
+
+    /** Ponder levels provide no model data, so only {@code ModelDataSection} can draw a copycat. */
+    @Test
+    void copycatsAreOnlyShownThroughModelDataSections() throws IOException {
+        String source = Files.readString(CREATE.resolve("ponder/CreativeCopycatScenes.java"));
+        for (String shown : new String[]{"slabs", "panels", "beams", "covers.copy().add(beam)",
+                "util.select().fromTo(2, 2, 2, 6, 4, 5)"})
+            assertTrue(source.contains("ModelDataSection.show(scene, " + shown + ","), shown);
+        var ordinary = Pattern.compile("world\\(\\)\\.show\\w*Section\\w*\\(([^;]*);").matcher(source);
+        var others = new HashSet<String>();
+        while (ordinary.find()) others.add(ordinary.group(1));
+        assertEquals(Set.of("machinery, Direction.DOWN)",
+                "util.select().fromTo(0, 1, 4, 8, 1, 4), Direction.DOWN)"), others);
+    }
+
+    /** Only upside-down panels and double or top slabs collect grime; clean variants never do. */
+    @Test
+    void washSceneUsesFramesThatCanGetDirty() throws IOException {
+        for (var entry : read("copycat_wash").getList("palette", Tag.TAG_COMPOUND)) {
+            CompoundTag state = (CompoundTag) entry;
+            var props = state.getCompound("Properties");
+            switch (state.getString("Name")) {
+                case "dimblend_blocks:creative_copycat_panel" -> assertEquals("down", props.getString("facing"));
+                case "dimblend_blocks:creative_copycat_slab" -> assertEquals("double", props.getString("type"));
+                default -> { }
+            }
+        }
     }
 
     private static Map<Integer, CompoundTag> blocks(String scene, String name) throws IOException {
@@ -179,11 +243,11 @@ class DimBlendBlocksPonderContractTest {
 
     @Test
     void approvedTranslationsAndEnglishStoryboardDefaultsMatch() throws Exception {
-        // SHA-256 over sorted UTF-8 key=value lines from approved ponder-copy.json, with a final LF.
+        // SHA-256 over sorted UTF-8 key=value lines from the approved ponder copy, with a final LF.
         var digests = Map.of(
-                "en_us", "9f750049825851a01b79a800abe4376c24ae191b5d82f4dbd7e3753d0481d6ea",
-                "zh_cn", "993349059a274704a097b652e272dccfea016816726aac082db90af2d1c6c934",
-                "zh_tw", "e158fc016e1126d04c11fc2595b109fe19a96755a0f475992be520c2dd14e812");
+                "en_us", "7e4d01982a0dff14f67c348bf3f3bfaa6b2e3cc19cc7c25b40882bc13ba10c50",
+                "zh_cn", "e9492af7bc923caae219de60e9f95cc083065c099d6a5642f9a5add54bf46de4",
+                "zh_tw", "294c67e21cd1c4a25ebc43456c0131bf709fad7e931d3a9a8833018ca4dfaff8");
         var defaults = new TreeMap<String, String>();
         try (var files = Files.list(CREATE.resolve("ponder"))) {
             for (var path : files.filter(p -> p.toString().endsWith(".java")).toList()) {
@@ -202,7 +266,7 @@ class DimBlendBlocksPonderContractTest {
                 }
             }
         }
-        assertEquals(31, defaults.size());
+        assertEquals(59, defaults.size());
         SCENES.forEach((scene, n) -> assertTrue(defaults.containsKey("dimblend_blocks.ponder." + scene + ".text_" + n)));
         for (var locale : digests.keySet()) {
             var lang = JsonParser.parseString(Files.readString(ASSETS.resolve("lang/" + locale + ".json"))).getAsJsonObject();
@@ -245,7 +309,8 @@ class DimBlendBlocksPonderContractTest {
         var guards = Map.of(
                 "ModList.get().isLoaded(\"deployer\")", "GAUGE",
                 "ModList.get().isLoaded(\"enderstorage\") && ModList.get().isLoaded(\"sable\")", "CHEST",
-                "ModList.get().isLoaded(\"sable\")", "TUBE");
+                "ModList.get().isLoaded(\"sable\")", "TUBE",
+                "ModList.get().isLoaded(\"copycats\")", "SLAB");
         guards.forEach((guard, item) -> {
             var branches = Pattern.compile("if \\(" + Pattern.quote(guard) + "\\)\\s*\\{([^}]*)}").matcher(plugin);
             assertTrue(branches.find(), item);
@@ -253,5 +318,18 @@ class DimBlendBlocksPonderContractTest {
             assertTrue(branches.find(), item);
             assertTrue(branches.group(1).contains("(" + item), item);
         });
+        // Copycat blocks only exist with Copycats+, and grime only with the car wash.
+        var washing = Pattern.compile("if \\(" + Pattern.quote(
+                "ModList.get().isLoaded(\"copycats\") && ModList.get().isLoaded(\"dimblend_carwash\")")
+                + "\\)\\s*\\{([^}]*)}").matcher(plugin);
+        assertTrue(washing.find());
+        assertEquals(2, washing.group(1).split("CreativeCopycatScenes::wash", -1).length - 1);
+        assertFalse(washing.find());
+        assertEquals(2, plugin.split("CreativeCopycatScenes::wash", -1).length - 1);
+        var copycats = Pattern.compile("if \\(" + Pattern.quote("ModList.get().isLoaded(\"copycats\")")
+                + "\\)\\s*\\{([^}]*)}").matcher(plugin);
+        assertTrue(copycats.find());
+        assertEquals(9, copycats.group(1).split("CreativeCopycatScenes::(edit|hide)", -1).length - 1);
+        assertEquals(11, plugin.split("CreativeCopycatScenes::", -1).length - 1);
     }
 }

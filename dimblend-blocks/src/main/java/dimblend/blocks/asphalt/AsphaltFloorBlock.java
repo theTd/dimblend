@@ -15,10 +15,10 @@ import net.minecraft.world.level.block.state.BlockBehaviour;
  *   <li>{@code canSurvive} 只要求下方不是空气（{@code CarpetBlock.java:42-44}），
  *       {@code updateShape} 在支撑消失时返回空气（CarpetBlock.java:33-39），
  *       引擎随后走 {@code Block#updateOrDestroy} → {@code destroyBlock(pos, true)} 把地板弹成掉落物；</li>
- *   <li>行走速度不吃"1/16 高度"的亏：{@code Entity#getBlockSpeedFactor}
- *       （原版 mcsrc-1.21.1 {@code Entity.java:835-843}，NeoForge 补丁源为 851-855）
- *       先读 {@code blockPosition()} 的方块，脚踩在地板上时命中的就是本方块，
- *       因此注册处的 {@code speedFactor(1.25F)} 与整块沥青（CDG {@code asphalt_block}）完全等效；</li>
+ *   <li>行走速度：注册处的 {@code speedFactor(1.25F)} 与整块沥青（CDG {@code asphalt_block}）同值，
+ *       但只靠原版 {@code Entity#getBlockSpeedFactor}（mcsrc-1.21.1 {@code Entity.java:835-843}）并不等效：
+ *       普通世界里站着能读到本方块，Sable 车体上却会采样到地板下面那一格而不加速；
+ *       跳起后又会在空中持续吃到 1.25 而被弹射。两者都由 {@link AsphaltSpeedRules} 修正为"踩着才加速"；</li>
  *   <li>没有 CODEC 覆写就会在存档回读时退回原版地毯，所以自带一份 {@link #CODEC}。</li>
  * </ul>
  */
