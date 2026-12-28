@@ -1131,6 +1131,17 @@ class RecipeEditRulesTest {
     // —— 2026-12-03 批次（需求 2 / 4 / 5 / 6 / 10） ——
 
     private static final ResourceLocation CABLE = ResourceLocation.parse("createpropulsion:crafting/cable");
+    private static final ResourceLocation CABLE_ITEM = ResourceLocation.parse("createpropulsion:cable");
+    private static final ResourceLocation CABLE_RELAY = ResourceLocation.parse("createpropulsion:crafting/cable_relay");
+    private static final ResourceLocation CABLE_RELAY_ITEM = ResourceLocation.parse("createpropulsion:cable_relay");
+    private static final ResourceLocation CORAL_MIXING = ResourceLocation.parse("createpropulsion:mixing/coral");
+    private static final ResourceLocation CORAL_FLUID = ResourceLocation.parse("createpropulsion:coral");
+    private static final ResourceLocation CORAL_GENERATOR =
+            ResourceLocation.parse("createpropulsion:crafting/coral_generator");
+    private static final ResourceLocation MODULAR_ACCUMULATOR =
+            ResourceLocation.parse("createaddition:modular_accumulator");
+    private static final ResourceLocation PLATINUM_CASING =
+            ResourceLocation.parse("createpropulsion:platinum_casing");
     private static final ResourceLocation THRUSTER = ResourceLocation.parse("createpropulsion:crafting/thruster");
     private static final ResourceLocation THRUSTER_TANK =
             ResourceLocation.parse("createpropulsion:platinum_fluid_tank");
@@ -1149,18 +1160,18 @@ class RecipeEditRulesTest {
     private static final ResourceLocation LAVA_FROM_COBBLE =
             ResourceLocation.parse("create:mixing/lava_from_cobble");
 
-    /** 上游 createpropulsion-1.1.4 的 cable 配方原文（R1 §3.2 逐字）。 */
-    private static final String CABLE_JSON = """
+    /** 上游 createpropulsion-1.1.4 的 coral_generator 配方原文（jar 内逐字：PSP/TWT/PSP）。 */
+    private static final String CORAL_GENERATOR_JSON = """
             {
               "type": "minecraft:crafting_shaped",
-              "pattern": ["PR", "DN"],
+              "pattern": ["PSP", "TWT", "PSP"],
               "key": {
                 "P": {"item": "createpropulsion:platinum_sheet"},
-                "R": {"item": "minecraft:redstone"},
-                "D": {"item": "minecraft:black_dye"},
-                "N": {"item": "createpropulsion:platinum_nugget"}
+                "S": {"item": "simulated:docking_connector"},
+                "T": {"item": "create:sturdy_sheet"},
+                "W": {"item": "create:stockpile_switch"}
               },
-              "result": {"id": "createpropulsion:cable", "count": 4}
+              "result": {"id": "createpropulsion:coral_generator", "count": 1}
             }
             """;
 
@@ -1191,35 +1202,131 @@ class RecipeEditRulesTest {
             """;
 
     /**
-     * 需求 2：线缆的铂板位改琥珀金粒、产量 4 -> 8。
+     * 2026-12-28 批次 1228：线缆与线缆中继器两条配方按配方 ID 删除（需求「删除线缆、删除线缆继电器」）。
      *
-     * <p>材料与产量必须在同一条 {@code FieldModify}：执行器命中第一条字段规则后直接
-     * continue，若产量交给网格规则，网格规则永远看不到这条配方。</p>
+     * <p>2026-12-03 的 3.25.1「线缆改琥珀金粒并增产」同步撤销：同一条配方不能既被删除又被字段规则改写
+     * （执行器命中删除规则即 continue，字段规则永远空转）；这里同时钉死没有残留任何改写/排序规则，
+     * 也不会连带删除推进器或燃料电池这些别的配方。</p>
      */
     @Test
-    void cableUsesElectrumNuggetAndYieldsEight() {
-        RecipeEdit.ModifyRecipeFields rule = fieldRuleById(CABLE);
-        assertNotNull(rule, "缺少对 createpropulsion:crafting/cable 的字段改写规则");
-        assertEquals("线缆改琥珀金粒并增产", rule.label(), "规则名必须与需求一致");
-        assertEquals(Set.of(CABLE), rule.recipeIds(), "规则只能命中线缆一条配方，实际 " + rule.recipeIds());
-        assertEquals(Set.of("key.P", "result.count"), rule.fieldEdits().keySet(),
-                "材料与产量必须写在同一条字段规则里，实际 " + rule.fieldEdits().keySet());
+    void cableAndCableRelayRecipesAreDeletedByIdWithoutConflictingRules() {
+        RecipeEdit.DeleteByRecipeId rule = deleteRuleByLabel("线缆与线缆中继器合成配方");
+        assertNotNull(rule, "规则表中缺少「线缆与线缆中继器合成配方」删除规则");
+        assertEquals(Set.of(CABLE, CABLE_RELAY), rule.recipeIds(),
+                "同一批删除 cable 与 cable_relay 两条配方，实际 " + rule.recipeIds());
+        assertFalse(rule.defensive(), "两条配方由 createpropulsion 1.1.4 随包提供，非防御性规则");
 
-        JsonObject before = json(CABLE_JSON).getAsJsonObject();
-        JsonObject edited = applyFieldEdits(before, rule.fieldEdits());
-        assertEquals("createaddition:electrum_nugget",
-                edited.getAsJsonObject("key").getAsJsonObject("P").get("item").getAsString(),
-                "铂板位 key.P 必须改成琥珀金粒");
-        assertEquals(8, edited.getAsJsonObject("result").get("count").getAsInt(), "产量 4 -> 8");
-        assertEquals("createpropulsion:cable", edited.getAsJsonObject("result").get("id").getAsString(),
-                "产物 ID 不变");
-        assertOtherKeysUnchanged(before, edited, "R", "D", "N");
-        assertEquals(before.get("pattern"), edited.get("pattern"), "图案 PR/DN 不变");
+        Set<ResourceLocation> deleted = deliberatelyDeleted(RecipeEditRules.edits());
+        assertTrue(deleted.containsAll(Set.of(CABLE, CABLE_RELAY)), "两条配方必须挂在重载阶段删除规则集里");
+        assertFalse(deleted.contains(THRUSTER), "推进器是另一条配方（只改 key.B），不得连带删除");
+        assertFalse(deleted.contains(CORAL_GENERATOR), "燃料电池配方只改材料，不得删除");
 
+        assertNull(fieldRuleById(CABLE), "3.25.1 线缆字段改写必须撤销，不得与删除规则并存");
+        assertNull(fieldRuleById(CABLE_RELAY));
+        assertNoModifyOrOrderRuleTouches(CABLE, CABLE_ITEM);
+        assertNoModifyOrOrderRuleTouches(CABLE_RELAY, CABLE_RELAY_ITEM);
+    }
+
+    /**
+     * 2026-12-28 批次 1228：珂拉尔流体唯一产线 {@code createpropulsion:mixing/coral} 按配方 ID 删除
+     * （需求「删除珂拉尔流体配方」）；不得残留改写/排序规则，也不得误删燃料电池配方。
+     */
+    @Test
+    void coralFluidMixingRecipeIsDeletedById() {
+        RecipeEdit.DeleteByRecipeId rule = deleteRuleByLabel("珂拉尔流体混合配方");
+        assertNotNull(rule, "规则表中缺少「珂拉尔流体混合配方」删除规则");
+        assertEquals(Set.of(CORAL_MIXING), rule.recipeIds(),
+                "只删 createpropulsion:mixing/coral，实际 " + rule.recipeIds());
+        assertFalse(rule.defensive(), "该配方由 createpropulsion 1.1.4 随包提供，非防御性规则");
+
+        Set<ResourceLocation> deleted = deliberatelyDeleted(RecipeEditRules.edits());
+        assertTrue(deleted.contains(CORAL_MIXING), "珂拉尔流体混合配方必须挂在重载阶段删除规则集里");
+        assertFalse(deleted.contains(CORAL_GENERATOR), "燃料电池只是改材料，不得随珂拉尔流体一起删除");
+        assertNoModifyOrOrderRuleTouches(CORAL_MIXING, CORAL_FLUID);
+    }
+
+    /**
+     * 2026-12-28 批次 1228：燃料电池（上游方块 id 仍为 {@code createpropulsion:coral_generator}）配方改材料——
+     * {@code key.W} 存量转信器 -> 蓄电池（{@code createaddition:modular_accumulator}），
+     * {@code key.S} 对接连接器 -> 铂机壳（{@code createpropulsion:platinum_casing}）。
+     * 图案 PSP/TWT/PSP、P 铂板、T 坚固板与产物 count 1 原样保留。
+     *
+     * <p>蓄电池来自可选 mod createaddition，规则必须声明 {@code requiredItems}：缺它时执行器只跳过
+     * 本条规则、保留上游原配方，不把不存在的物品 ID 写进 JSON 导致整条配方解码失败。</p>
+     */
+    @Test
+    void fuelCellRecipeReplacesStockpileSwitchAndDockingConnector() {
+        RecipeEdit.ModifyRecipeFields rule = fieldRuleById(CORAL_GENERATOR);
+        assertNotNull(rule, "缺少对 createpropulsion:crafting/coral_generator 的字段改写规则");
+        assertEquals("燃料电池配方换蓄电池与铂机壳", rule.label(), "规则名必须与需求一致");
+        assertEquals(Set.of(CORAL_GENERATOR), rule.recipeIds(), "规则只能命中燃料电池一条配方");
+        assertEquals(Set.of("key.W", "key.S"), rule.fieldEdits().keySet(),
+                "只替换存量转信器位与对接连接器位，实际 " + rule.fieldEdits().keySet());
+        assertEquals(Set.of(MODULAR_ACCUMULATOR, PLATINUM_CASING), rule.requiredItems(),
+                "蓄电池与铂机壳都必须声明为前置（缺 createaddition 时才能只跳过本规则）");
+        assertSingleItem(rule, "key.W", MODULAR_ACCUMULATOR);
+        assertSingleItem(rule, "key.S", PLATINUM_CASING);
+
+        JsonObject before = json(CORAL_GENERATOR_JSON).getAsJsonObject();
+        assertEquals(Set.of("P", "S", "T", "W"), before.getAsJsonObject("key").keySet(),
+                "fixture 必须与 createpropulsion-1.1.4 的配方符号表一致");
+        JsonObject after = applyFieldEdits(before, rule.fieldEdits());
+        assertEquals(List.of(
+                "createpropulsion:platinum_sheet", PLATINUM_CASING.toString(), "createpropulsion:platinum_sheet",
+                "create:sturdy_sheet", MODULAR_ACCUMULATOR.toString(), "create:sturdy_sheet",
+                "createpropulsion:platinum_sheet", PLATINUM_CASING.toString(), "createpropulsion:platinum_sheet"),
+                expandGrid(after), "图案 PSP/TWT/PSP：四个铂板位与两个坚固板位不动，中间列换成铂机壳 / 蓄电池");
+        assertResultUnchanged(before, after);
+        assertEquals(before.getAsJsonArray("pattern"), after.getAsJsonArray("pattern"),
+                "图案本身不动，只换符号对应的材料");
+        assertSameKeySymbols(before, after);
+        assertOtherKeysUnchanged(before, after, "P", "T");
+        assertEquals(json("{\"item\": \"createaddition:modular_accumulator\"}"),
+                after.getAsJsonObject("key").getAsJsonObject("W"),
+                "key.W 必须整格替换为蓄电池单物品，不得残留存量转信器");
+        assertEquals(json("{\"item\": \"createpropulsion:platinum_casing\"}"),
+                after.getAsJsonObject("key").getAsJsonObject("S"),
+                "key.S 必须整格替换为铂机壳单物品，不得残留对接连接器");
+    }
+
+    /**
+     * 硬约束：缺 {@code createaddition:modular_accumulator} 或 {@code createpropulsion:platinum_casing} 时，
+     * 执行器 {@code matchingFieldModify} 只跳过燃料电池规则（返回 null），不写 JSON、不抛异常。
+     */
+    @Test
+    void fuelCellRuleIsSkippedWhenAnyRequiredItemIsMissing() {
+        List<RecipeEdit> edits = RecipeEditRules.edits();
+        RecipeEdit.ModifyRecipeFields rule = null;
+        for (RecipeEdit edit : edits) {
+            if (edit instanceof RecipeEdit.ModifyRecipeFields fields && fields.matchesId(CORAL_GENERATOR)) {
+                rule = fields;
+            }
+        }
+        assertNotNull(rule, "缺少对 createpropulsion:crafting/coral_generator 的字段改写规则");
+        assertSame(rule, RecipeEditApplicator.matchingFieldModify(CORAL_GENERATOR, edits, id -> true),
+                "蓄电池与铂机壳都在时必须返回燃料电池规则");
+        for (ResourceLocation absent : List.of(MODULAR_ACCUMULATOR, PLATINUM_CASING)) {
+            assertNull(RecipeEditApplicator.matchingFieldModify(CORAL_GENERATOR, edits,
+                    id -> !id.equals(absent)), "缺 " + absent + " 时必须跳过该规则、保留上游原配方");
+        }
+        assertNull(RecipeEditApplicator.matchingFieldModify(CORAL_GENERATOR, edits, id -> false),
+                "两样全缺时同样只跳过，不得抛异常");
+    }
+
+    /** 断言被删除的配方没有任何残留的字段 / 网格 / 排序规则（否则规则永远空转，且矛盾）。 */
+    private static void assertNoModifyOrOrderRuleTouches(ResourceLocation recipeId, ResourceLocation resultId) {
         for (RecipeEdit edit : RecipeEditRules.edits()) {
+            if (edit instanceof RecipeEdit.FieldModify fields) {
+                assertFalse(fields.matchesId(recipeId),
+                        "规则「" + fields.label() + "」还在改写被删除的配方 " + recipeId + "，该改写永远空转");
+            }
             if (edit instanceof RecipeEdit.ModifyShapedGrid grid) {
-                assertFalse(grid.resultTargets().contains(CABLE),
-                        "线缆产量不得交给网格规则：字段规则命中后会 continue，网格规则永远看不到它");
+                assertFalse(grid.resultTargets().contains(resultId),
+                        "网格规则还在改写被删除的产物 " + resultId + "（" + recipeId + "），该规则永远空转");
+            }
+            if (edit instanceof RecipeEdit.MoveRecipeBefore move) {
+                assertFalse(move.recipeId().equals(recipeId), "被删除的配方 " + recipeId + " 不能当排序目标");
+                assertFalse(move.anchorId().equals(recipeId), "被删除的配方 " + recipeId + " 不能当排序锚点");
             }
         }
     }

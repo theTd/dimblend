@@ -143,7 +143,8 @@ import com.google.gson.JsonPrimitive;
  *       <ul>
  *         <li>线缆 {@code createpropulsion:crafting/cable} 的铂板位改琥珀金粒、产量 4 -&gt; 8。
  *             材料与产量写在<b>同一条</b> {@code FieldModify}：执行器命中第一条字段规则后
- *             直接 continue，拆成两条会让后面的规则永远看不到这条配方；</li>
+ *             直接 continue，拆成两条会让后面的规则永远看不到这条配方；
+ *             （2026-12-28 批次 1228 已撤销：线缆与线缆中继器改为整条删除，见文末批次。）</li>
  *         <li>推进器 {@code createpropulsion:crafting/thruster} 的黄铜机壳位改铂流体储罐
  *             （黄铜机壳是全包 38 条配方的原料，禁止全局材料替换）；</li>
  *         <li>腌菜罐：删除 4 槽 × 4 蜘蛛眼的 16 连配方；另外三条蜘蛛眼配方追加一格
@@ -178,7 +179,8 @@ import com.google.gson.JsonPrimitive;
  *             {@code " P " / "cCc" / " P "} → {@code "cSc" / "cCc" / "cPc"}，新增 key.S
  *             为坚固板，四角与两侧锁链；铜机壳与流体管道位不变；</li>
  *         <li>动力桥接器不再由本表无条件删除，改与剪切销 / 过应力离合器共用
- *             {@code shearPinRecipes} 开关，见 {@link ShearPinRecipeGate}。</li>
+ *             {@code shearPinRecipes} 开关，见 {@link ShearPinRecipeGate}
+ *             （2026-12-28 批次 1228 门控扩至五项，新增离心离合器 / 飞轮离合器）。</li>
  *       </ul>
  *       冰升级三条删除规则（3.23.1）保持不变；脆冰替换只改引用了 {@code minecraft:ice}
  *       的位置，{@code packed_ice} / {@code blue_ice} / 标签与流体 ID 一律不碰。</li>
@@ -202,6 +204,21 @@ import com.google.gson.JsonPrimitive;
  *             输入 {@code createdieselgenerators:asphalt_block}、产物
  *             {@code dimblend_blocks:asphalt_floor} x4，各带 {@code neoforge:mod_loaded}
  *             条件，不在本规则表里（与 {@code filter_frame_from_spout} 同属静态配方）。</li>
+ *       </ul></li>
+ *   <li>2026-12-28 批次 1228（线缆 / 珂拉尔流体删除、燃料电池配方、离合器门控扩容）：
+ *       <ul>
+ *         <li>线缆 {@code createpropulsion:crafting/cable} 与线缆中继器
+ *             {@code createpropulsion:crafting/cable_relay} 按配方 ID 删除；2026-12-03 的
+ *             3.25.1「线缆改琥珀金粒并增产」同步撤销（同一条配方不能既改又删，否则字段规则永远空转）；</li>
+ *         <li>珂拉尔流体唯一产线 {@code createpropulsion:mixing/coral} 按配方 ID 删除；</li>
+ *         <li>燃料电池（上游方块 {@code createpropulsion:coral_generator}，显示名由
+ *             {@code lang_overrides} 覆盖为「燃料电池」）配方 {@code PSP/TWT/PSP}：
+ *             {@code key.W} 存量转信器 → 蓄电池（{@code createaddition:modular_accumulator}）、
+ *             {@code key.S} 对接连接器 → 铂机壳（{@code createpropulsion:platinum_casing}），
+ *             声明 {@code requiredItems}：缺 createaddition 时整条规则跳过、保留上游原配方；</li>
+ *         <li>{@link ShearPinRecipeGate} 扩至五项（新增 {@code create_connected:crafting/kinetics/centrifugal_clutch}
+ *             与 {@code .../freewheel_clutch} 两条上游配方，共用 {@code shearPinRecipes} 开关，
+ *             默认关时五条一起不可合成）。</li>
  *       </ul></li>
  * </ul>
  */
@@ -259,7 +276,8 @@ public final class RecipeEditRules {
 
         // —— 3.3 Create Connected ——
         // 2026-12-07（需求 14）：动力桥接器不再在这里无条件删除，改由 ShearPinRecipeGate 与
-        // 剪切销 / 过应力离合器共用 shearPinRecipes 开关（默认关时三项一起不可合成）。
+        // 剪切销 / 过应力离合器共用 shearPinRecipes 开关（默认关时五条一起不可合成：剪切销、
+        // 过应力离合器、动力桥接器、离心离合器、飞轮离合器；2026-12-28 批次 1228 扩至五项）。
         edits.add(modify("动力电池", "create_connected:kinetic_battery")
                 .resultCount(1)
                 .build());
@@ -281,7 +299,7 @@ public final class RecipeEditRules {
         //
         // 必须与既有「A 位改格金锭」（原网格规则 slots 1、3，即两处 key.A）合并成同一条字段规则：
         // RecipeEditApplicator 先匹配字段规则、命中即 continue，网格规则永远看不到这条配方
-        //（与 3.25.1 同一原因）。拆成两条会让旧的 A 规则静默失效，且规则表自检不允许这种矛盾。
+        //（与 3.25.4 腌菜罐「盐与时间合并」同一原因）。拆成两条会让旧的 A 规则静默失效，且规则表自检不允许这种矛盾。
         //
         // 走字段规则而不是 ModifyShapedGrid，是为了不重建成普通 ShapedRecipe 而丢掉额外字段
         //（与 3.2 电动马达同理）。材料含可选 mod 的格金锭，声明 requiredItems：
@@ -611,6 +629,7 @@ public final class RecipeEditRules {
         // 能否合成改由 {@link ShearPinRecipeGate} 按 tune 开关 shearPinRecipes 门控——
         // 开关关闭（默认）时门控移除 create_connected:crafting/kinetics/overstress_clutch，
         // 开启时原样放行（上游配方外层有 create_connected:feature_enabled 条件包住）。
+        // 2026-12-28 批次 1228：门控扩至五项，同一开关还管剪切销、动力桥接器、离心离合器、飞轮离合器。
 
         // —— 3.20 EnderStorage 标准合成（2026-11-11 批次） ——
         // 两个配方都是 codechicken.enderstorage.recipe.CreateRecipe（extends ShapedRecipe），
@@ -711,15 +730,9 @@ public final class RecipeEditRules {
                 Set.of(ResourceLocation.parse("createtransmission:transmission_chain_deployer"))));
 
         // —— 3.25 2026-12-03 批次：线缆 / 推进器 / 腌菜罐 / 圆石岩浆 ——
-        // 3.25.1 线缆（需求 2）：图案 PR/DN 的铂板位 key.P 改琥珀金粒，产量 4 -> 8。
-        // 材料与产量必须写进同一条 FieldModify：执行器命中第一条字段规则后直接 continue，
-        // 若把产量交给网格规则，网格规则永远看不到这条配方（已被字段规则消费掉）。
-        // 铂板还被 coral_generator / platinum_fluid_tank / redstone_converter /
-        // vector_thruster 四条配方当原料，禁止用全局材料替换。
-        edits.add(modifyFields("线缆改琥珀金粒并增产", "createpropulsion:crafting/cable")
-                .setJson("key.P", "{\"item\": \"createaddition:electrum_nugget\"}")
-                .set("result.count", 8)
-                .build());
+        // 3.25.1 线缆（需求 2）已于 2026-12-28 撤销：原来把图案 PR/DN 的铂板位 key.P 改琥珀金粒、
+        // 产量 4 -> 8，现改为整条删除 createpropulsion:crafting/cable 与 cable_relay（见文末 3.27）。
+        // 同一条配方不能既被删除又被字段规则改写（执行器命中删除规则即 continue，字段规则永远空转）。
 
         // 3.25.2 推进器（需求 4）：图案 IFI/PBP/ICI 的黄铜机壳位 key.B 改铂流体储罐。
         // result 没有 count 字段（隐式 1），只改这一处；create:brass_casing 被全包
@@ -932,6 +945,40 @@ public final class RecipeEditRules {
         edits.add(modifyFields("弹簧制作铁粒改铁棒", "simulated:spring")
                 .setJson("key.N", "{\"item\": \"createaddition:iron_rod\"}")
                 .requireItems("createaddition:iron_rod")
+                .build());
+
+        // —— 2026-12-28 批次 1228（3.27）：线缆 / 线缆中继器 / 珂拉尔流体删除 + 燃料电池配方 ——
+        // 3.27.1 线缆与线缆中继器（需求「删除线缆、删除线缆继电器」）：
+        // 全包唯一产出配方分别是 createpropulsion:crafting/cable（PR/DN => 4 个）与
+        // createpropulsion:crafting/cable_relay（NCN/CDC/NCN => 1 个），均随 createpropulsion 1.1.4 提供，
+        // 非防御性。2026-12-03 的 3.25.1「线缆改琥珀金粒并增产」已撤销（同一条配方不能既改又删）；
+        // 按配方 ID 而不是产物 ID 删除，避免波及其它碰巧产出同名物品的条目。
+        edits.add(new RecipeEdit.DeleteByRecipeId("线缆与线缆中继器合成配方",
+                Set.of(ResourceLocation.parse("createpropulsion:crafting/cable"),
+                        ResourceLocation.parse("createpropulsion:crafting/cable_relay"))));
+
+        // 3.27.2 珂拉尔流体（需求「删除珂拉尔流体配方」）：createpropulsion-1.1.4 逐字核实，
+        // createpropulsion:mixing/coral 是全包唯一产出 createpropulsion:coral 的配方
+        // （create:mixing，superheated，500 mB 治疗药水 + 红石 + 烈焰粉 => 500 mB 珂拉尔流体），
+        // 随包提供、非防御性，按配方 ID 删除。
+        edits.add(new RecipeEdit.DeleteByRecipeId("珂拉尔流体混合配方",
+                Set.of(ResourceLocation.parse("createpropulsion:mixing/coral"))));
+
+        // 3.27.3 燃料电池（上游方块 id 仍为 createpropulsion:coral_generator，显示名见
+        // lang_overrides 的「燃料电池」；需求「配方中存量转信器和对接连接器改为蓄电池和铂机壳」）：
+        // 上游 data/createpropulsion/recipe/crafting/coral_generator.json（1.1.4 逐字核实）是
+        // crafting_shaped PSP/TWT/PSP：P=createpropulsion:platinum_sheet（4 格）、
+        // S=simulated:docking_connector（2 格）、T=create:sturdy_sheet（2 格）、
+        // W=create:stockpile_switch（1 格），产物 createpropulsion:coral_generator x1。
+        // 只替换 key.W -> 蓄电池 createaddition:modular_accumulator 与
+        // key.S -> 铂机壳 createpropulsion:platinum_casing（单物品写法，互斥不保留原值）；
+        // pattern、key.P、key.T 与 result 原样保留。
+        // 蓄电池来自可选 mod createaddition，按 SKILL §4.3 声明 requiredItems：缺它（或铂机壳
+        // 未注册）时执行器只跳过本规则、保留上游原配方，不把不存在的物品 ID 写进 JSON 导致解码失败。
+        edits.add(modifyFields("燃料电池配方换蓄电池与铂机壳", "createpropulsion:crafting/coral_generator")
+                .setJson("key.W", "{\"item\": \"createaddition:modular_accumulator\"}")
+                .setJson("key.S", "{\"item\": \"createpropulsion:platinum_casing\"}")
+                .requireItems("createaddition:modular_accumulator", "createpropulsion:platinum_casing")
                 .build());
 
         return edits.build();
