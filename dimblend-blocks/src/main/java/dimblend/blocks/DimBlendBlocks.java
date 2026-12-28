@@ -21,6 +21,9 @@ import dimblend.blocks.compat.enderstorage.client.TrainEnderChestClient;
 import dimblend.blocks.fragile.FragileIces;
 import dimblend.blocks.fragile.FragileStones;
 import dimblend.blocks.oil.OilPipes;
+import dimblend.blocks.power.PowerSounds;
+import dimblend.blocks.power.isotope.IsotopeGenerators;
+import dimblend.blocks.power.solar.SolarPanels;
 import dimblend.blocks.gametest.AsphaltFloorGameTest;
 import dimblend.blocks.gametest.CableBracketGameTest;
 import dimblend.blocks.gametest.CreativeCopycatHidingGameTest;
@@ -71,6 +74,18 @@ public class DimBlendBlocks {
 
         // 热冰：无外部依赖的燃料物品，常驻注册
         HotIce.init();
+
+        // 发电板块：光伏发电板 + 同位素发电机 3×3×3 多方块，常驻注册
+        // （方块/BE/能力/音效本身不引用可选模组类型；Create 相关的扳手/护目镜子类在各自注册点内
+        // 按 ModList 守卫触达，dimblend/sable 投影经 PowerCompat 守卫分派）
+        SolarPanels.init();
+        IsotopeGenerators.init();
+        PowerSounds.register(modEventBus);
+        SolarPanels.register(modEventBus);
+        IsotopeGenerators.register(modEventBus);
+        if (FMLEnvironment.dist.isClient()) {
+            dimblend.blocks.power.client.PowerClient.register(modEventBus);
+        }
 
         // C 板块：创造模式伪装方块，仅 Copycats+ 在场时注册
         // （CreativeCopycats 类内硬引用其类型，必须经 isLoaded 守卫触达）

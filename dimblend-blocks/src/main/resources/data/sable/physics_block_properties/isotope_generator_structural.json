@@ -1,0 +1,7 @@
+{
+  "selector": "dimblend_blocks:isotope_generator_structural",
+  "priority": 1005,
+  "properties": {
+    "sable:mass": 0.0
+  }
+}

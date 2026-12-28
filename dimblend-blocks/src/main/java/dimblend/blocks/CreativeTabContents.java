@@ -34,6 +34,9 @@ public final class CreativeTabContents {
         event.accept(dimblend.blocks.oil.OilPipes.OIL_PIPE_ITEM);
         // 沥青地板：无外部依赖，常驻登记
         event.accept(dimblend.blocks.asphalt.AsphaltFloors.ASPHALT_FLOOR_ITEM);
+        // 发电板块：光伏发电板 + 同位素发电机（方块/物品本身无外部依赖，常驻登记）
+        event.accept(dimblend.blocks.power.solar.SolarPanels.SOLAR_PANEL_ITEM);
+        event.accept(dimblend.blocks.power.isotope.IsotopeGenerators.ISOTOPE_GENERATOR_ITEM);
         if (ModList.get().isLoaded("copycats")) {
             event.accept(CreativeCopycats.CREATIVE_COPYCAT_SLAB_ITEM);
             event.accept(CreativeCopycats.CREATIVE_COPYCAT_BEAM_ITEM);
