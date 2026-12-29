@@ -47,7 +47,8 @@ public final class UndergroundTrees {
         // RootSystemFeature only places cave roots if its nested azalea (bending trunk)
         // succeeds. Also keep explicitly rooted trees such as mangroves.
         if (config instanceof TreeConfiguration tree
-                && (tree.rootPlacer.isPresent() || tree.trunkPlacer instanceof BendingTrunkPlacer)) {
+                && ((tree.rootPlacer != null && tree.rootPlacer.isPresent())
+                        || tree.trunkPlacer instanceof BendingTrunkPlacer)) {
             return false;
         }
         Class<?> type = feature.getClass();

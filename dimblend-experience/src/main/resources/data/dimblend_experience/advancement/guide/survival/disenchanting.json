@@ -1,0 +1,36 @@
+{
+  "parent": "dimblend_experience:guide/survival/other_mod_weapons",
+  "display": {
+    "icon": {
+      "id": "disenchanting_table:disenchanting_table"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.survival.disenchanting.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.survival.disenchanting.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "has_item": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "disenchanting_table:disenchanting_table"
+          }
+        ]
+      }
+    }
+  },
+  "requirements": [
+    [
+      "has_item"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

@@ -90,6 +90,7 @@ public final class WhistleSculkActivation {
             return 0;
         }
         Entity source = attributeSource(level, whistleSub, center);
+        ServerPlayer sourcePlayer = source instanceof ServerPlayer sp ? sp : null;
         int activated = 0;
         for (SensorHit hit : hits) {
             BlockPos sensorPos = hit.pos();
@@ -110,6 +111,9 @@ public final class WhistleSculkActivation {
             }
             if (level.getBlockEntity(sensorPos) instanceof SculkSensorBlockEntity sensorBe) {
                 sensorBe.setLastVibrationFrequency(WhistleSculkRules.ACTIVATE_FREQUENCY);
+            }
+            if (whistleSub != null) {
+                TrainSculkAttribution.recordTrainTrigger(level, hit.worldCenter(), sourcePlayer);
             }
             sensor.activate(source, level, sensorPos, current,
                     WhistleSculkRules.ACTIVATE_POWER, WhistleSculkRules.ACTIVATE_FREQUENCY);
@@ -194,12 +198,11 @@ public final class WhistleSculkActivation {
         return WhistleSculkRules.withinRadius(worldPoint.distanceToSqr(center.x(), center.y(), center.z()));
     }
 
-    /** 归属实体给同车乘客（{@link WhistleSculkRules#ATTRIBUTE_TO_ABOARD_PLAYER}），没人则 null。 */
+    /** 归属实体给整列编组乘客（优先同编组生存/冒险，车上无人回退 128 格内最近玩家）。 */
     @Nullable
     private static Entity attributeSource(ServerLevel level, @Nullable Object whistleSub, Center center) {
-        List<ServerPlayer> candidates = recipients(level, whistleSub, center,
-                WhistleSculkRules.ATTRIBUTE_TO_ABOARD_PLAYER);
-        return candidates.isEmpty() ? null : candidates.get(0);
+        return TrainSculkAttribution.resolveSourcePlayer(
+                level, whistleSub, new Vec3(center.x(), center.y(), center.z()), WhistleSculkRules.RADIUS);
     }
 
     /**

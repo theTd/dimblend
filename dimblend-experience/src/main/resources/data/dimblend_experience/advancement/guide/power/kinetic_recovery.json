@@ -1,0 +1,29 @@
+{
+  "parent": "dimblend_experience:guide/power/alternator",
+  "display": {
+    "icon": {
+      "id": "minecraft:iron_block"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.power.kinetic_recovery.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.power.kinetic_recovery.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "impossible": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "impossible"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

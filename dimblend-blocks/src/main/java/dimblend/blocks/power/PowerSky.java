@@ -3,6 +3,8 @@ package dimblend.blocks.power;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 
@@ -49,7 +51,7 @@ public final class PowerSky {
         for (int y = pos.getY() + 1; y < maxY; y++) {
             cursor.set(pos.getX(), y, pos.getZ());
             BlockState state = chunk.getBlockState(cursor);
-            if (state.isAir()) {
+            if (isSkyTransparent(level, cursor, state)) {
                 continue;
             }
             if (strict) {
@@ -60,5 +62,29 @@ public final class PowerSky {
             }
         }
         return false;
+    }
+
+    /**
+     * 空气及不可见的引擎/拟合/光源占位方块（{@code structure_void}、{@code light}）永不算遮挡：
+     * {@code SableVoidFit} 会在旋转维度（含天域带）行驶/静置列车周围写入 {@code structure_void}，
+     * 动态光源等模组也会写入 {@code minecraft:light}，其 {@code isAir()} 均为 {@code false}。
+     */
+    public static boolean isSkyTransparent(BlockState state) {
+        return state == null || state.isAir() || state.is(Blocks.STRUCTURE_VOID) || state.is(Blocks.LIGHT);
+    }
+
+    /**
+     * 带上下文的天光透明判定：除 {@link #isSkyTransparent(BlockState)} 外，对任意三方模组写入的
+     * “完全不可见 + 无流体 + 零挡光 + 无碰撞箱”的技术占位方块同样不视为实体屋顶遮挡
+     * （玻璃为 {@code RenderShape.MODEL}、屏障碰撞箱非空、液体有流体态，三者仍严格遮挡）。
+     */
+    public static boolean isSkyTransparent(Level level, BlockPos pos, BlockState state) {
+        if (isSkyTransparent(state)) {
+            return true;
+        }
+        return state.getRenderShape() == RenderShape.INVISIBLE
+                && state.getFluidState().isEmpty()
+                && state.getLightBlock(level, pos) == 0
+                && state.getCollisionShape(level, pos).isEmpty();
     }
 }

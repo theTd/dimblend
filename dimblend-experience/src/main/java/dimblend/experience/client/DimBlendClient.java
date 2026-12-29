@@ -81,6 +81,9 @@ public final class DimBlendClient {
             // Batch 1212：熔毁载具方块红色外框不依赖 Veil/Iris，只要 Sable 在场即注册。
             event.enqueueWork(dimblend.experience.client.headlight.SableLavaMeltOutlineRenderer::initialize);
         }
+        if (net.neoforged.fml.ModList.get().isLoaded("deeperdarker")) {
+            event.enqueueWork(dimblend.experience.client.headlight.SculkTransmitterOutlineRenderer::initialize);
+        }
         if (net.neoforged.fml.ModList.get().isLoaded("sable")
                 && net.neoforged.fml.ModList.get().isLoaded("veil")
                 && !net.neoforged.fml.ModList.get().isLoaded("iris")) {
@@ -294,10 +297,6 @@ public final class DimBlendClient {
             event.registerBlockEntityRenderer(
                     dimblend.experience.compat.dolls.DollKeeperSeats.BLOCK_ENTITY.get(),
                     dimblend.experience.client.dolls.DollKeeperSeatRenderer::new);
-            if (net.neoforged.fml.ModList.get().isLoaded("createaddition")) {
-                // 交流发电机再生制动黄铜套环（2026-12-28，Item 8）：CCA 类隔离在此懒加载入口。
-                dimblend.experience.client.compat.cca.AlternatorCollarRenderer.register(event);
-            }
             if (net.neoforged.fml.ModList.get().isLoaded("create_connected")) {
                 event.registerBlockEntityRenderer(
                         dimblend.experience.compat.connected.mobdisplay.MobDisplayCatalystBlocks

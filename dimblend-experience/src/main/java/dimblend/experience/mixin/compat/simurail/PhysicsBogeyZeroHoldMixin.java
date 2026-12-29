@@ -8,6 +8,7 @@ import com.crystaelix.simurail.content.track.TrackSegment;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.companion.math.Pose3dc;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dimblend.experience.compat.simurail.ConsistBrakeStrength;
 import dimblend.experience.compat.simurail.MinimumSpeedBridge;
 import dimblend.experience.compat.simurail.PhysicsBogeyBrakeHoldRules;
 import net.minecraft.server.level.ServerLevel;
@@ -57,7 +58,9 @@ public abstract class PhysicsBogeyZeroHoldMixin {
             return;
         }
         boolean exempt = MinimumSpeedBridge.isExemptFromBrakeHold(serverLevel, subLevel.getUniqueId());
-        if (!PhysicsBogeyBrakeHoldRules.shouldHold(self.getBrakeStrength(), exempt, linear.length())) {
+        double effectiveBrake = ConsistBrakeStrength.effectiveForSubLevel(
+                serverLevel, subLevel, self.getBrakeStrength());
+        if (!PhysicsBogeyBrakeHoldRules.shouldHold(effectiveBrake, exempt, linear.length())) {
             return;
         }
         boolean inverted = self.isInverted();

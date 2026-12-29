@@ -39,6 +39,11 @@ public final class SupplementPonderPlugin implements PonderPlugin {
      * 因此只在 Sable 在场时注册；改成 {@code false} 就只留农耕一幕。
      */
     static final boolean INCLUDE_ITEM_DRAIN_CONDUIT = true;
+    /**
+     * 抽油机新变化思索（2 幕）默认挂接在全套抽油机部件（油泵 / 轴承 / 曲柄 / 驴头 / 抽油管道）上；
+     * 改成 {@code false} 时仅挂接在油泵与抽油管道上。
+     */
+    static final boolean REGISTER_PUMPJACK_SCENES_ON_ALL_PARTS = true;
 
     private static final ResourceLocation FILTER_FRAME =
             ResourceLocation.fromNamespaceAndPath("yet_another_thirst", "filter_frame");
@@ -51,6 +56,14 @@ public final class SupplementPonderPlugin implements PonderPlugin {
     private static final List<ResourceLocation> DIESEL_ENGINES = List.of(DIESEL_ENGINE,
             ResourceLocation.fromNamespaceAndPath("createdieselgenerators", "large_diesel_engine"),
             ResourceLocation.fromNamespaceAndPath("createdieselgenerators", "huge_diesel_engine"));
+    private static final ResourceLocation PUMPJACK_HOLE =
+            ResourceLocation.fromNamespaceAndPath("createdieselgenerators", "pumpjack_hole");
+    private static final List<ResourceLocation> PUMPJACK_EXTRA_PARTS = List.of(
+            ResourceLocation.fromNamespaceAndPath("createdieselgenerators", "pumpjack_bearing"),
+            ResourceLocation.fromNamespaceAndPath("createdieselgenerators", "pumpjack_crank"),
+            ResourceLocation.fromNamespaceAndPath("createdieselgenerators", "pumpjack_head"));
+    private static final ResourceLocation OIL_PIPE =
+            ResourceLocation.fromNamespaceAndPath("dimblend_blocks", "oil_pipe");
     private static final List<ResourceLocation> PORTABLE_ENGINES =
             Stream.of("black", "blue", "brown", "cyan", "gray", "green", "light_blue", "light_gray",
                             "lime", "magenta", "orange", "pink", "purple", "red", "white", "yellow")
@@ -70,6 +83,18 @@ public final class SupplementPonderPlugin implements PonderPlugin {
             ResourceLocation.fromNamespaceAndPath("create", "clutch");
     private static final ResourceLocation CORAL_GENERATOR =
             ResourceLocation.fromNamespaceAndPath("createpropulsion", "coral_generator");
+    private static final ResourceLocation JUKEBOX =
+            ResourceLocation.fromNamespaceAndPath("minecraft", "jukebox");
+    private static final ResourceLocation CRYSTALBORN_CATALYST =
+            ResourceLocation.fromNamespaceAndPath("eternal_starlight", "crystalborn_catalyst");
+    private static final List<ResourceLocation> SCULK_TRANSMITTERS =
+            Stream.concat(
+                            Stream.of("sculk_transmitter"),
+                            Stream.of("black", "blue", "brown", "cyan", "gray", "green", "light_blue", "light_gray",
+                                            "lime", "magenta", "orange", "pink", "purple", "red", "white", "yellow")
+                                    .map(colour -> colour + "_sculk_transmitter"))
+                    .map(name -> ResourceLocation.fromNamespaceAndPath("deeperdarker", name))
+                    .toList();
     private static final List<ResourceLocation> FRONTLIGHTS =
             Stream.of("andesite", "brass", "copper", "gold", "industrial", "iron", "netherite", "zinc")
                     .map(metal -> ResourceLocation.fromNamespaceAndPath("dndecor", metal + "_frontlight"))
@@ -108,6 +133,18 @@ public final class SupplementPonderPlugin implements PonderPlugin {
                 helper.addStoryBoard(diesel, "engine/diesel_running", DieselEngineScenes::running);
                 helper.addStoryBoard(diesel, "engine/diesel_overload", DieselEngineScenes::overload);
             }
+            helper.addStoryBoard(PUMPJACK_HOLE, "oil/pumpjack_fracturing", PumpjackScenes::fracturing);
+            helper.addStoryBoard(PUMPJACK_HOLE, "oil/pumpjack_anchoring", PumpjackScenes::anchoring);
+            if (REGISTER_PUMPJACK_SCENES_ON_ALL_PARTS) {
+                for (ResourceLocation pumpjackPart : PUMPJACK_EXTRA_PARTS) {
+                    helper.addStoryBoard(pumpjackPart, "oil/pumpjack_fracturing", PumpjackScenes::fracturing);
+                    helper.addStoryBoard(pumpjackPart, "oil/pumpjack_anchoring", PumpjackScenes::anchoring);
+                }
+            }
+        }
+        if (ModList.get().isLoaded("createdieselgenerators") && ModList.get().isLoaded("dimblend_blocks")) {
+            helper.addStoryBoard(OIL_PIPE, "oil/pumpjack_fracturing", PumpjackScenes::fracturing);
+            helper.addStoryBoard(OIL_PIPE, "oil/pumpjack_anchoring", PumpjackScenes::anchoring);
         }
         // 2026-12-28 起 simulated 自带的 portable_engine 旧幕由 PonderIndexPortableEngineCleanupMixin 在注册末尾摘掉，
         // 本幕成为 16 色便携式引擎的唯一思索；场景里还有物理转向架（不再需要 orderAfter 指向被删的上游幕）
@@ -147,6 +184,20 @@ public final class SupplementPonderPlugin implements PonderPlugin {
         // 2026-12-28：燃料电池（createpropulsion:coral_generator）重做思索
         if (ModList.get().isLoaded("createpropulsion")) {
             helper.addStoryBoard(CORAL_GENERATOR, "engine/fuel_cell", FuelCellScenes::fuelCell);
+        }
+        // 批次 1229 N4：唱片机电台思索
+        if (ModList.get().isLoaded("dimblend_radio")) {
+            helper.addStoryBoard(JUKEBOX, "radio/jukebox_radio", JukeboxRadioScenes::radio);
+        }
+        // 批次 1229 N4：晶生催化器思索
+        if (ModList.get().isLoaded("eternal_starlight")) {
+            helper.addStoryBoard(CRYSTALBORN_CATALYST, "starlight/crystalborn_catalyst", CrystalbornCatalystScenes::catalyst);
+        }
+        // 批次 1229 N11：幽匿传讯器思索（全部 17 种颜色）
+        if (ModList.get().isLoaded("deeperdarker") && ModList.get().isLoaded("sable") && ModList.get().isLoaded("simurail")) {
+            for (ResourceLocation transmitter : SCULK_TRANSMITTERS) {
+                helper.addStoryBoard(transmitter, "sculk/sculk_transmitter", SculkTransmitterScenes::transmitter);
+            }
         }
     }
 

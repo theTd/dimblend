@@ -23,8 +23,8 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * 同位素发电机结构块（26 格，不注册物品、无 BlockEntity）。
  *
  * <p>用 {@link #PART}（0..26，中心 13 不使用）记录自己在 3×3×3 中的相对位置，纯几何反推核心坐标。
- * 自身渲染形状 {@link RenderShape#INVISIBLE}、碰撞/遮挡形状为空：视觉上完全由核心的巨型
- * 3×3×3 模型（BER 渲染，包围盒 inflate 1）表现，结构块只负责占位、能量端口能力与拆除协调。</p>
+ * 自身渲染形状 {@link RenderShape#INVISIBLE}、遮挡形状为空、碰撞与选框为完整整格 {@code Shapes.block()}：
+ * 视觉上由核心的 3×3×3 BER 表现，结构块负责 3×3×3 完整体积碰撞、能量端口能力与拆除协调。</p>
  */
 public class IsotopeGeneratorStructuralBlock extends Block {
     /** 与核心同名的 ACTIVE 属性（默认 false），由核心 BE 同步。 */
@@ -59,12 +59,12 @@ public class IsotopeGeneratorStructuralBlock extends Block {
 
     @Override
     protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
-        return Shapes.empty();
+        return Shapes.block();
     }
 
     @Override
     protected VoxelShape getCollisionShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
-        return Shapes.empty();
+        return Shapes.block();
     }
 
     @Override

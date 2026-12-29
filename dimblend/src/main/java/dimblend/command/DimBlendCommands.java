@@ -229,6 +229,38 @@ public final class DimBlendCommands {
                 : BandIndex.DEFAULT_BAND_SIZE;
         int x = origin ? 0 : bandIndex * bandSize + bandSize / 2;
         int z = 0;
+        int y = resolveLandingY(level, generator, x, z);
+
+        player.teleportTo(level, x + 0.5, y, z + 0.5, Set.of(), player.getYRot(), player.getXRot());
+        String bandLabel = origin ? "origin" : Integer.toString(bandIndex);
+        source.sendSuccess(
+                () -> Component.literal("Teleported to dimblend " + bandLabel + " at " + x + " " + y + " " + z),
+                true
+        );
+        return 1;
+    }
+
+    /**
+     * 等价于无参数 {@code /dimblend} 的原点传送（供新建存档首位玩家入服直达旋转维度起点调用，
+     * 不要求 OP 权限）。
+     */
+    public static boolean teleportPlayerToOrigin(ServerPlayer player) {
+        if (player == null || player.getServer() == null) {
+            return false;
+        }
+        ServerLevel level = player.getServer().getLevel(DimBlendRegistries.ROTATING_LEVEL);
+        if (level == null) {
+            return false;
+        }
+        ChunkGenerator generator = level.getChunkSource().getGenerator();
+        int x = 0;
+        int z = 0;
+        int y = resolveLandingY(level, generator, x, z);
+        player.teleportTo(level, x + 0.5, y, z + 0.5, Set.of(), player.getYRot(), player.getXRot());
+        return true;
+    }
+
+    private static int resolveLandingY(ServerLevel level, ChunkGenerator generator, int x, int z) {
         Integer undergroundY = undergroundLandingY(generator, x, z, level);
         int sampledY = undergroundY != null
                 ? undergroundY
@@ -239,18 +271,9 @@ public final class DimBlendCommands {
                         level,
                         level.getChunkSource().randomState()
                 );
-        final int y = sampledY <= level.getMinBuildHeight()
+        return sampledY <= level.getMinBuildHeight()
                 ? Math.max(level.getMinBuildHeight() + 1, generator.getSeaLevel())
                 : sampledY;
-
-
-        player.teleportTo(level, x + 0.5, y, z + 0.5, Set.of(), player.getYRot(), player.getXRot());
-        String bandLabel = origin ? "origin" : Integer.toString(bandIndex);
-        source.sendSuccess(
-                () -> Component.literal("Teleported to dimblend " + bandLabel + " at " + x + " " + y + " " + z),
-                true
-        );
-        return 1;
     }
 
     private static int sampleHeights(CommandSourceStack source, int bandIndex) {

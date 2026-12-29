@@ -28,12 +28,15 @@ public final class IsotopeGeneratorClientFeedback {
     private IsotopeGeneratorClientFeedback() {
     }
 
-    /** 画红框并按需弹红色 actionbar 提示。{@code player} 可为空（无玩家上下文时只画框）。 */
+    /** 画红框并按需弹红色 actionbar 提示（同 Create LargeWaterWheelBlockItem，仅放置受阻时闪一次）。 */
     public static void showNoSpace(BlockPos corePos, @Nullable Player player) {
-        Outliner.getInstance()
-                .showAABB(KEY_NO_SPACE, IsotopeGeneratorLayout.cubeAabb(corePos))
-                .colored(COLOR_ERROR)
-                .lineWidth(LINE_WIDTH);
+        if (dimblend.blocks.power.PowerCompat.createLoaded()) {
+            Outliner.getInstance()
+                    .showAABB(net.createmod.catnip.data.Pair.of(KEY_NO_SPACE, corePos),
+                            IsotopeGeneratorLayout.cubeAabb(corePos))
+                    .colored(COLOR_ERROR)
+                    .lineWidth(LINE_WIDTH);
+        }
         if (player != null) {
             player.displayClientMessage(
                     Component.translatable(IsotopeGeneratorBlockItem.MESSAGE_NO_SPACE).withStyle(ChatFormatting.RED),

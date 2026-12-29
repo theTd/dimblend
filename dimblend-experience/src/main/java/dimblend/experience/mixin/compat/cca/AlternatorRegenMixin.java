@@ -6,6 +6,7 @@ import com.mrh0.createaddition.blocks.alternator.AlternatorBlockEntity;
 import com.mrh0.createaddition.energy.InternalEnergyStorage;
 import dimblend.experience.compat.cca.AlternatorRegenAccess;
 import dimblend.experience.compat.cca.AlternatorRegenRules;
+import dimblend.experience.compat.simurail.ConsistBrakeStrength;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -66,6 +67,9 @@ public abstract class AlternatorRegenMixin implements AlternatorRegenAccess {
     @Unique
     private boolean dimblend$wasRegenControlled;
 
+    @Unique
+    private int dimblend$decelGraceTicks;
+
     @Inject(method = "tick()V", at = @At("HEAD"), require = 1, allow = 1)
     private void dimblend$updateRegen(CallbackInfo ci) {
         AlternatorBlockEntity self = (AlternatorBlockEntity) (Object) this;
@@ -85,12 +89,29 @@ public abstract class AlternatorRegenMixin implements AlternatorRegenAccess {
         if (mounted && serverLevel.getBlockEntity(self.getBlockPos().below())
                 instanceof PhysicsBogeyBlockEntity bogey) {
             absSpeed = Math.abs(bogey.getMovementSpeed());
-            brakeStrength = bogey.getBrakeStrength();
-            braking = AlternatorRegenRules.isBraking(prevAbsSpeed, absSpeed, brakeStrength,
+            if (absSpeed < 1.0E-4D) {
+                absSpeed = ConsistBrakeStrength.subLevelLinearSpeed(serverLevel, self.getBlockPos().below());
+            }
+            // 读取整列联挂编组的最大刹车信号：转向架顶面装了交流发电机，无法再从同一格顶面输入红石信号。
+            brakeStrength = ConsistBrakeStrength.effectiveAtPos(
+                    serverLevel, self.getBlockPos().below(), bogey.getBrakeStrength());
+            boolean decelNow = AlternatorRegenRules.isBraking(prevAbsSpeed, absSpeed, brakeStrength,
                     brakeStrength >= 1.0D);
+            if (decelNow) {
+                this.dimblend$decelGraceTicks = 3;
+            } else if (brakeStrength > 0.0D && absSpeed > AlternatorRegenRules.MIN_ABS_SPEED_MS
+                    && absSpeed <= prevAbsSpeed + 0.005D && this.dimblend$decelGraceTicks > 0) {
+                // 吸收物理子步 1–3 tick 内的速度量化平顶，防止发电闪烁断档；一旦提速或松闸立刻清零。
+                this.dimblend$decelGraceTicks--;
+                decelNow = true;
+            } else {
+                this.dimblend$decelGraceTicks = 0;
+            }
+            braking = decelNow;
             this.dimblend$prevAbsSpeed = absSpeed;
         } else {
             this.dimblend$prevAbsSpeed = 0.0D;
+            this.dimblend$decelGraceTicks = 0;
         }
         this.dimblend$bogeySpeedMs = absSpeed;
 
@@ -138,6 +159,27 @@ public abstract class AlternatorRegenMixin implements AlternatorRegenAccess {
                 this.energy.internalProduceEnergy(burst);
             }
         }
+    }
+
+    /**
+     * 紧接 {@code super.tick()}（{@code KineticBlockEntity#tick()}）之后再次锁死再生转速，
+     * 防止周期性 {@code validateKinetics()} / {@code attachKinetics()} 在无外部动力源时把
+     * {@code speed} 清回 0，从而导致同 tick 紧随其后的产能判定跳过发电极化。
+     */
+    @Inject(
+            method = "tick()V",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lcom/simibubi/create/content/kinetics/base/KineticBlockEntity;tick()V",
+                    shift = At.Shift.AFTER),
+            require = 1,
+            allow = 1)
+    private void dimblend$reassertRegenSpeedAfterSuperTick(CallbackInfo ci) {
+        AlternatorBlockEntity self = (AlternatorBlockEntity) (Object) this;
+        if (!(self.getLevel() instanceof ServerLevel) || !this.dimblend$bogeyMounted) {
+            return;
+        }
+        self.setSpeed(this.dimblend$regenActive ? this.dimblend$regenRpm : 0.0F);
     }
 
     @Inject(method = "calculateStressApplied()F", at = @At("HEAD"), cancellable = true, require = 1, allow = 1)

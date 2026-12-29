@@ -830,7 +830,7 @@ class GuideAdvancementFocusTest {
         }
         assertNotNull(lastOverall);
         assertNotNull(lastSurvival);
-        assertEquals(313, maxSurvivalX, "survival 末列 widgetX（col 7 -> floor(7*1.6*28)=313）");
+        assertEquals(358, maxSurvivalX, "survival 末列 widgetX（col 8 sewing_table -> floor(8*1.6*28)=358）");
         assertCardLandsAtViewportCenter(lastOverall);
         assertCardLandsAtViewportCenter(lastSurvival);
     }

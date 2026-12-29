@@ -25,16 +25,16 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * 同位素发电机核心（真 3D 中心）：3×3×3 多方块的中心格，持有能量、储能面板与音效/动画状态。
  *
  * <p>{@link #ACTIVE} 属性默认 {@code false}，由核心 BE 每 tick 按工作维度判定写入并与 26 个结构块
- * 一起同步（ColdSweat 等外部模组/资源包可以读取该属性做体温/粒子联动）。核心模型是巨型 3×3×3，
- * 因此核心格自身的碰撞/遮挡形状压成中心小块（{@link #SHAPE}）且 {@code noOcclusion}，避免挡住结构块，
+ * 一起同步（ColdSweat 等外部模组/资源包可以读取该属性做体温/粒子联动）。核心格与 26 个结构块均使用
+ * 完整 1×1×1 方块碰撞/选框形状（{@link #SHAPE}），同时 {@code noOcclusion} 保持遮挡为空，
  * 渲染包围盒由 BER 覆写 {@code getRenderBoundingBox} 撑到 {@code inflate(1.0)}。</p>
  */
 public class IsotopeGeneratorBlock extends Block implements EntityBlock {
     /** 是否运行中；默认 false，核心 BE 切换时同步核心与所有结构块。 */
     public static final BooleanProperty ACTIVE = BooleanProperty.create("active");
 
-    /** 核心格自身的碰撞形状：缩小到中心 4×4×4 传感器盒，不与巨型模型的视觉范围冲突。 */
-    public static final VoxelShape SHAPE = Block.box(6.0D, 0.0D, 6.0D, 10.0D, 16.0D, 10.0D);
+    /** 核心格碰撞与选框形状：与 3×3×3 多方块每格一致的完整整格，遮挡仍保持空（{@code noOcclusion}）。 */
+    public static final VoxelShape SHAPE = Shapes.block();
 
     public IsotopeGeneratorBlock(Properties properties) {
         super(properties);
@@ -54,6 +54,11 @@ public class IsotopeGeneratorBlock extends Block implements EntityBlock {
     @Override
     protected VoxelShape getCollisionShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
         return SHAPE;
+    }
+
+    @Override
+    protected VoxelShape getOcclusionShape(BlockState state, BlockGetter level, BlockPos pos) {
+        return Shapes.empty();
     }
 
     /** 结构块占据中心格上空的一部分位置，不能让核心格遮挡它们的渲染面。 */

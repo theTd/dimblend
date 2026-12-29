@@ -1,0 +1,36 @@
+{
+  "parent": "dimblend_experience:guide/power/kinetic_recovery",
+  "display": {
+    "icon": {
+      "id": "createpropulsion:coral_generator"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.power.fuel_cell.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.power.fuel_cell.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "has_item": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "createpropulsion:coral_generator"
+          }
+        ]
+      }
+    }
+  },
+  "requirements": [
+    [
+      "has_item"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

@@ -10,9 +10,9 @@ package dimblend.experience.compat.gunsmith;
  * 覆写这一行，文本口径就锁在这里：</p>
  *
  * <ul>
- *   <li>{@code 0..49} → 只显示数字（如 {@code "0"}、{@code "49"}），<b>绝不出现 MAX</b>；</li>
- *   <li>{@code 50} → {@code "50 (MAX)"}（只有满级才 MAX）；</li>
- *   <li>越界值一律先 {@link GunsmithMath#clampLevel}（{@code -3 → "0"}、{@code 51 → "50 (MAX)"}）。</li>
+ *   <li>{@code 0..19} → 只显示数字（如 {@code "0"}、{@code "19"}），<b>绝不出现 MAX</b>；</li>
+ *   <li>{@code 20} → {@code "20 (MAX)"}（只有满级才 MAX）；</li>
+ *   <li>越界值一律先 {@link GunsmithMath#clampLevel}（{@code -3 → "0"}、{@code 21 → "20 (MAX)"}）。</li>
  * </ul>
  */
 public final class GunsmithLevelText {

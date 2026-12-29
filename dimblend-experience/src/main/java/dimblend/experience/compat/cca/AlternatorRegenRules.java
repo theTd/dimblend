@@ -39,8 +39,8 @@ public final class AlternatorRegenRules {
     public static final double LOW_SPEED_KNEE_MS = 2.0D;
     public static final float MAX_RPM = 256.0F;
     public static final float GENTLE_MAX_RPM = 128.0F;
-    /** 判定"正在减速"的最小速度差（m/s per tick）。 */
-    public static final double DECEL_THRESHOLD_MS = 0.01D;
+    /** 判定"正在减速"的最小速度差（m/s per tick）：放宽至 0.001 以免重载/弱刹在单步微抖动下断档。 */
+    public static final double DECEL_THRESHOLD_MS = 0.001D;
     /** HIGH_BURST_MASS_SCALED 单 tick 额外产能上限（FE/t，= 30,000 FE/s）。 */
     public static final double BURST_FE_PER_TICK_CAP = 1500.0D;
     /** 漏电豁免阈值（m/s）。 */

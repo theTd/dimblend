@@ -55,7 +55,12 @@ class ExperiencePonderContractTest {
             Map.entry("train/steam_whistle_train_horn", 4),
             Map.entry("kinetics/clutch_coupling", 6),
             Map.entry("engine/fuel_cell", 4),
-            Map.entry("motor/alternator_regen", 4));
+            Map.entry("motor/alternator_regen", 4),
+            Map.entry("radio/jukebox_radio", 4),
+            Map.entry("starlight/crystalborn_catalyst", 4),
+            Map.entry("sculk/sculk_transmitter", 4),
+            Map.entry("oil/pumpjack_fracturing", 4),
+            Map.entry("oil/pumpjack_anchoring", 4));
     /** 除 minecraft / create 外，每个结构只允许出现其注册守卫已保证在场的方块。 */
     private static final Map<String, Set<String>> OPTIONAL_BLOCKS = Map.ofEntries(
             Map.entry("water/filter_frame", Set.of("yet_another_thirst:filter_frame")),
@@ -81,7 +86,14 @@ class ExperiencePonderContractTest {
             Map.entry("kinetics/clutch_coupling", Set.of()),
             Map.entry("engine/fuel_cell", Set.of("createpropulsion:coral_generator")),
             Map.entry("motor/alternator_regen",
-                    Set.of("createaddition:alternator", "simurail:physics_bogey")));
+                    Set.of("createaddition:alternator", "simurail:physics_bogey")),
+            Map.entry("radio/jukebox_radio", Set.of()),
+            Map.entry("starlight/crystalborn_catalyst", Set.of("eternal_starlight:crystalborn_catalyst")),
+            Map.entry("sculk/sculk_transmitter", Set.of("simurail:physics_bogey")),
+            Map.entry("oil/pumpjack_fracturing",
+                    Set.of("createdieselgenerators:pumpjack_hole", "createdieselgenerators:pumpjack_crank")),
+            Map.entry("oil/pumpjack_anchoring",
+                    Set.of("createdieselgenerators:pumpjack_hole")));
     /** 既有思索更新所用的全部方块 → 完整属性名（取自运行 jar）；多写、漏写或拼错都会让结构按默认状态加载。 */
     private static final Map<String, Set<String>> BLOCK_PROPERTIES = Map.ofEntries(
             Map.entry("minecraft:snow_block", Set.of()),
@@ -92,6 +104,13 @@ class ExperiencePonderContractTest {
             Map.entry("minecraft:lever", Set.of("face", "facing", "powered")),
             Map.entry("minecraft:farmland", Set.of("moisture")),
             Map.entry("minecraft:wheat", Set.of("age")),
+            Map.entry("minecraft:jukebox", Set.of("has_record")),
+            Map.entry("minecraft:iron_ore", Set.of()),
+            Map.entry("minecraft:bedrock", Set.of()),
+            Map.entry("minecraft:stone", Set.of()),
+            Map.entry("minecraft:redstone_block", Set.of()),
+            Map.entry("minecraft:chest", Set.of("facing", "type", "waterlogged")),
+            Map.entry("minecraft:hopper", Set.of("enabled", "facing")),
             Map.entry("create:andesite_casing", Set.of()),
             Map.entry("create:railway_casing", Set.of()),
             Map.entry("create:item_drain", Set.of()),
@@ -116,6 +135,9 @@ class ExperiencePonderContractTest {
             Map.entry("createdieselgenerators:diesel_engine", Set.of("facing", "powered", "waterlogged")),
             Map.entry("createdieselgenerators:huge_diesel_engine", Set.of("facing", "powered")),
             Map.entry("createdieselgenerators:powered_engine_shaft", Set.of("axis", "waterlogged")),
+            Map.entry("createdieselgenerators:pumpjack_hole",
+                    Set.of("down", "east", "north", "south", "up", "west")),
+            Map.entry("createdieselgenerators:pumpjack_crank", Set.of("facing")),
             Map.entry("simulated:red_portable_engine", Set.of("facing", "lit")),
             Map.entry("simulated:blue_portable_engine", Set.of("facing", "lit")),
             Map.entry("simurail:physics_bogey", Set.of("facing", "inverted", "waterlogged")),
@@ -124,14 +146,17 @@ class ExperiencePonderContractTest {
             Map.entry("createaddition:electric_motor", Set.of("facing", "powered")),
             Map.entry("createaddition:creative_energy", Set.of("facing")),
             Map.entry("createaddition:alternator", Set.of("facing")),
-            Map.entry("createpropulsion:coral_generator", Set.of("facing")));
+            Map.entry("createpropulsion:coral_generator", Set.of("facing")),
+            Map.entry("eternal_starlight:crystalborn_catalyst", Set.of("facing", "lit")));
     /** 逐一核对属性名的场景：对既有思索的更新。 */
     private static final Set<String> UPDATED_SCENES = Set.of(
             "engine/diesel_engine_basics", "engine/diesel_running", "engine/diesel_overload",
             "engine/portable_engine_limit", "steam/steam_engine_basic_burner", "steam/steam_engine_overload",
             "motor/electric_motor_basics", "motor/electric_motor_overload", "water/item_drain_farming",
             "water/item_drain_conduit", "train/steam_whistle_train_horn", "kinetics/clutch_coupling",
-            "engine/fuel_cell", "motor/alternator_regen");
+            "engine/fuel_cell", "motor/alternator_regen",
+            "radio/jukebox_radio", "starlight/crystalborn_catalyst", "sculk/sculk_transmitter",
+            "oil/pumpjack_fracturing", "oil/pumpjack_anchoring");
 
     @Test
     void schematicsAreValidGzipStructures() throws IOException {
@@ -176,6 +201,12 @@ class ExperiencePonderContractTest {
                 }
             }
             assertEquals(palette.size(), used.size(), scene + " has unused palette entries");
+            long y0Count = blocks.stream()
+                    .map(entry -> ((CompoundTag) entry).getList("pos", Tag.TAG_INT).getInt(1))
+                    .filter(y -> y == 0)
+                    .count();
+            assertEquals((long) size.getInt(0) * size.getInt(2), y0Count,
+                    scene + " missing full y=0 checkerboard baseplate");
         }
     }
 
@@ -275,16 +306,58 @@ class ExperiencePonderContractTest {
         assertBlock(clutch, "4,1,2", "create:cogwheel", Map.of("axis", "x", "waterlogged", "false"));
         assertBlock(clutch, "2,2,2", "minecraft:lever", Map.of("face", "floor", "facing", "south", "powered", "false"));
 
-        // 燃料电池：coral_generator 朝上，侧面接流体管道
+        // 燃料电池：储罐 → 动力泵 → 管道 → 燃料电池（coral_generator 朝上）
         String fuelCell = "engine/fuel_cell";
-        assertBlock(fuelCell, "2,1,2", "createpropulsion:coral_generator", Map.of("facing", "up"));
-        assertBlock(fuelCell, "1,1,2", "create:fluid_pipe", Map.of("east", "true", "west", "true"));
+        assertBlock(fuelCell, "1,1,3", "create:fluid_tank", Map.of("bottom", "true", "top", "false"));
+        assertBlock(fuelCell, "2,1,3", "create:mechanical_pump", Map.of("facing", "east"));
+        assertBlock(fuelCell, "3,1,3", "create:fluid_pipe", Map.of("east", "true", "west", "true"));
+        assertBlock(fuelCell, "4,1,3", "createpropulsion:coral_generator", Map.of("facing", "up"));
 
-        // 交流发电机再生制动：面朝下贴在物理转向架正上方
+        // 交流发电机再生制动：轨道上物理转向架正上方贴面朝下的交流发电机
         String alternator = "motor/alternator_regen";
-        assertBlock(alternator, "2,1,2", "simurail:physics_bogey",
+        assertBlock(alternator, "2,1,2", "create:track", Map.of("shape", "xo"));
+        assertBlock(alternator, "2,2,2", "simurail:physics_bogey",
                 Map.of("facing", "east", "inverted", "false", "waterlogged", "false"));
-        assertBlock(alternator, "2,2,2", "createaddition:alternator", Map.of("facing", "down"));
+        assertBlock(alternator, "2,3,2", "createaddition:alternator", Map.of("facing", "down"));
+
+        // 批次 1229 N4：唱片机电台
+        String jukebox = "radio/jukebox_radio";
+        assertBlock(jukebox, "2,1,2", "minecraft:jukebox", Map.of("has_record", "false"));
+        assertBlock(jukebox, "2,2,2", "create:analog_lever", Map.of("face", "floor"));
+        assertBlock(jukebox, "1,1,2", "create:analog_lever", Map.of("face", "wall", "facing", "west"));
+
+        // 批次 1229 N4：晶生催化器
+        String catalyst = "starlight/crystalborn_catalyst";
+        assertBlock(catalyst, "2,1,2", "minecraft:iron_ore", Map.of());
+        assertBlock(catalyst, "2,2,2", "eternal_starlight:crystalborn_catalyst",
+                Map.of("facing", "up", "lit", "false"));
+        assertBlock(catalyst, "3,2,2", "minecraft:redstone_block", Map.of());
+
+        // 批次 1229 N11：幽匿传讯器
+        String sculkTx = "sculk/sculk_transmitter";
+        assertBlock(sculkTx, "3,1,3", "create:track", Map.of("shape", "xo"));
+        assertBlock(sculkTx, "3,2,3", "simurail:physics_bogey",
+                Map.of("facing", "east", "inverted", "false", "waterlogged", "false"));
+        assertBlock(sculkTx, "3,3,3", "minecraft:chest", Map.of("type", "single"));
+        assertBlock(sculkTx, "4,3,3", "minecraft:hopper", Map.of("facing", "west"));
+
+        // 抽油机新变化思索：压裂采油/转速 + 油井锚定/抽油管道
+        String pjFrac = "oil/pumpjack_fracturing";
+        assertBlock(pjFrac, "3,1,3", "minecraft:bedrock", Map.of());
+        assertBlock(pjFrac, "3,2,3", "create:fluid_pipe", Map.of("up", "true", "down", "true"));
+        assertBlock(pjFrac, "3,3,3", "create:fluid_pipe", Map.of("up", "true", "down", "true"));
+        assertBlock(pjFrac, "3,4,3", "createdieselgenerators:pumpjack_hole", Map.of("east", "true", "west", "true"));
+        assertBlock(pjFrac, "2,1,1", "create:creative_motor", Map.of("facing", "east"));
+        assertBlock(pjFrac, "3,1,1", "create:speedometer", Map.of("facing", "up", "axis_along_first", "true"));
+        assertBlock(pjFrac, "4,1,1", "createdieselgenerators:pumpjack_crank", Map.of("facing", "east"));
+        assertBlock(pjFrac, "1,4,3", "create:mechanical_pump", Map.of("facing", "east"));
+        assertBlock(pjFrac, "5,4,3", "create:mechanical_pump", Map.of("facing", "east"));
+
+        String pjAnchor = "oil/pumpjack_anchoring";
+        assertBlock(pjAnchor, "3,1,3", "minecraft:bedrock", Map.of());
+        assertBlock(pjAnchor, "3,2,3", "create:fluid_pipe", Map.of("up", "true", "down", "true"));
+        assertBlock(pjAnchor, "3,3,3", "create:fluid_pipe", Map.of("up", "true", "down", "true"));
+        assertBlock(pjAnchor, "3,4,3", "createdieselgenerators:pumpjack_hole", Map.of("east", "true", "west", "true"));
     }
 
     @Test
@@ -437,7 +510,11 @@ class ExperiencePonderContractTest {
                         "BLAZE_BURNER>train/observer_blaze")),
                 Map.entry("ModList.get().isLoaded(\"createdieselgenerators\")",
                 Set.of("DIESEL_ENGINE>engine/diesel_engine_basics", "diesel>engine/diesel_running",
-                        "diesel>engine/diesel_overload")),
+                        "diesel>engine/diesel_overload", "PUMPJACK_HOLE>oil/pumpjack_fracturing",
+                        "PUMPJACK_HOLE>oil/pumpjack_anchoring", "pumpjackPart>oil/pumpjack_fracturing",
+                        "pumpjackPart>oil/pumpjack_anchoring")),
+                Map.entry("ModList.get().isLoaded(\"createdieselgenerators\") && ModList.get().isLoaded(\"dimblend_blocks\")",
+                Set.of("OIL_PIPE>oil/pumpjack_fracturing", "OIL_PIPE>oil/pumpjack_anchoring")),
                 Map.entry("ModList.get().isLoaded(\"simulated\") && ModList.get().isLoaded(\"simurail\")",
                 Set.of("portable>engine/portable_engine_limit")),
                 Map.entry("ModList.get().isLoaded(\"createlowheated\")", Set.of("STEAM_ENGINE>steam/steam_engine_basic_burner")),
@@ -452,7 +529,13 @@ class ExperiencePonderContractTest {
                 Map.entry("ModList.get().isLoaded(\"createpropulsion\")",
                 Set.of("CORAL_GENERATOR>engine/fuel_cell")),
                 Map.entry("ModList.get().isLoaded(\"createdieselgenerators\") && ModList.get().isLoaded(\"createaddition\")",
-                Set.of("STEAM_WHISTLE>train/steam_whistle_train_horn")));
+                Set.of("STEAM_WHISTLE>train/steam_whistle_train_horn")),
+                Map.entry("ModList.get().isLoaded(\"dimblend_radio\")",
+                Set.of("JUKEBOX>radio/jukebox_radio")),
+                Map.entry("ModList.get().isLoaded(\"eternal_starlight\")",
+                Set.of("CRYSTALBORN_CATALYST>starlight/crystalborn_catalyst")),
+                Map.entry("ModList.get().isLoaded(\"deeperdarker\") && ModList.get().isLoaded(\"sable\") && ModList.get().isLoaded(\"simurail\")",
+                Set.of("transmitter>sculk/sculk_transmitter")));
         var registered = new TreeSet<String>();
         guarded.forEach((guard, expected) -> {
             var branch = Pattern.compile("(?ms)^ {8}if \\(" + Pattern.quote(guard) + "\\) \\{(.*?)^ {8}\\}").matcher(plugin);
@@ -476,7 +559,8 @@ class ExperiencePonderContractTest {
         for (String file : List.of("FilterFrameScenes.java", "CouplerScenes.java", "SearchlightScenes.java",
                 "DieselEngineScenes.java", "PortableEngineScenes.java", "SteamEngineScenes.java",
                 "ElectricMotorScenes.java", "ItemDrainScenes.java", "SteamWhistleScenes.java", "ClutchScenes.java",
-                "FuelCellScenes.java", "AlternatorScenes.java")) {
+                "FuelCellScenes.java", "AlternatorScenes.java", "JukeboxRadioScenes.java",
+                "CrystalbornCatalystScenes.java", "SculkTransmitterScenes.java", "PumpjackScenes.java")) {
             String scene = null;
             int index = 0;
             var calls = Pattern.compile("scene\\.title\\(\"(\\w+)\", \"([^\"]+)\"\\)|\\.text\\(\"([^\"]+)\"\\)")
@@ -503,9 +587,9 @@ class ExperiencePonderContractTest {
 
         // 定稿文案的 SHA-256：按键排序的 UTF-8 "key=value" 行，末尾带换行
         var digests = Map.of(
-                "en_us", "80413a377e9e6958fba4a1f25f885ff56ae1771347fd48f6ced84082b743427f",
-                "zh_cn", "8bb6aa2484da7c8e3d7680a30dfe7ae042e6a8575ab0ec719f8585ea779528a3",
-                "zh_tw", "66a5268b52297425a58f63ef5c839a5da8b1cb1c48813b78154f62d80a743602");
+                "en_us", "4408cd2365c7379f1499ff41c7ba2a0ba8d876122fde11c6c238b3e7cece2dab",
+                "zh_cn", "26076c57984abe4c930a7f86adbcba6618ed81e82b47149919eb3ecb26e02d06",
+                "zh_tw", "ac70e65a22c18b82d2341fd7b88f7eac9e9fc947aaab67fd5748da62778d8530");
         for (var locale : digests.entrySet()) {
             var lang = lang(locale.getKey());
             var actual = new TreeMap<String, String>();

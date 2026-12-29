@@ -6,6 +6,7 @@ import java.util.Set;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.phys.Vec3;
 
 import dimblend.experience.compat.copycat.CopycatObsidianHardness;
 
@@ -24,8 +25,11 @@ public final class GuideTriggerRules {
     public static final String PHYSICS_BOGEY_ID = "simurail:physics_bogey";
     public static final String FROGPORT_GRAPPLE_ID = "creatorsword:frogport_grapple";
     public static final String CAPTURE_BOX_ID = "creatorsword:capture_box";
-    public static final String ANDESITE_PROPELLER_ID = "aeronautics:andesite_propeller";
     public static final String THRUSTER_ID = "createpropulsion:thruster";
+    public static final String OIL_SCANNER_ID = "createdieselgenerators:oil_scanner";
+    public static final String ALTERNATOR_ID = "createaddition:alternator";
+    public static final String BIODIESEL_FLUID_ID = "createdieselgenerators:biodiesel";
+    public static final String FLOWING_BIODIESEL_FLUID_ID = "createdieselgenerators:flowing_biodiesel";
     public static final String WRENCH_ID = "create:wrench";
     public static final String STEERING_CONNECTOR_ID = "simurail:steering_connector";
     public static final String AMETHYST_SHARD_ID = "minecraft:amethyst_shard";
@@ -88,11 +92,11 @@ public final class GuideTriggerRules {
     /** 背包扫描到的物品 → 直接授予的 power 卡片 slug；非目标物品返回 null。 */
     @Nullable
     public static String powerItemCardSlug(@Nullable String itemId) {
-        if (ANDESITE_PROPELLER_ID.equals(itemId)) {
-            return "airflow_propulsion";
-        }
         if (THRUSTER_ID.equals(itemId)) {
             return "rocket_power";
+        }
+        if (OIL_SCANNER_ID.equals(itemId)) {
+            return "oil_scanner";
         }
         return null;
     }
@@ -375,6 +379,84 @@ public final class GuideTriggerRules {
             return false;
         }
         return Double.isFinite(distanceSq) && distanceSq <= ITEM_FRAME_MATCH_DISTANCE_SQ;
+    }
+
+    // ---- Guide (8): 生物燃料 / 动能回收 / 玩家拍击转向架 / 深暗保持安静 / 看守者 16 格 / 奖励车厢陷阱 ----
+
+    /** 深暗「看守者」：检测看守者的半径（Guide (8) 由 8 格改为 16 格）。 */
+    public static final double WARDEN_NEARBY_RADIUS = 16.0D;
+
+    /** 决策开关（默认 false）：动能回收卡贴装即算（处于动能回收模式）；翻为 true 时需正在刹车产电。 */
+    public static final boolean KINETIC_RECOVERY_REQUIRE_ACTIVE_BRAKING = false;
+
+    /** 深暗「保持安静」柴油机触发潜声传感器的粒子目击判定模式。 */
+    public enum DieselSensorVisibilityMode {
+        /** 优先授予飞行期间视野+视线目击到粒子的深暗区玩家；无人目击时兜底给距引擎最近且不在 Sable 上的深暗区玩家。 */
+        LOS_WITH_FALLBACK,
+        /** 收到声波粒子的 96 格内深暗区玩家全部授予（不限视角与遮挡）。 */
+        WITHIN_PARTICLE_RANGE,
+        /** 仅授予视线目击到粒子的深暗区玩家，不做无目击兜底。 */
+        LOS_ONLY
+    }
+
+    /** 决策开关（2026-12-29 玩家决策锁定为 LOS_ONLY）：柴油机每 8 秒持续发射，严格仅认视线目击且不兜底；仅对深暗区未解锁该卡的玩家采样，已解锁/非深暗零射线开销。 */
+    public static final DieselSensorVisibilityMode DIESEL_SENSOR_VISIBILITY_MODE =
+            DieselSensorVisibilityMode.LOS_ONLY;
+
+    /** 粒子目击视角圆锥半角余弦（约 70° 半角 / 140° 全视场，兼顾第一人称与广角）。 */
+    public static final double PARTICLE_FOV_MIN_COS = 0.342D;
+
+    /** 柴油机无目击者兜底扫描非 Sable 玩家的最大世界距离（格）。 */
+    public static final double DIESEL_SENSOR_FALLBACK_RADIUS = 128.0D;
+
+    /** 决策开关（默认 true）：奖励车厢幽匿感知器无明确触发玩家时，兜底给 24 格内最近深暗区玩家。 */
+    public static final boolean REWARD_WAGON_TRAP_ALLOW_NEARBY_FALLBACK = true;
+
+    /** 奖励车厢陷阱兜底半径（格）。 */
+    public static final double REWARD_WAGON_TRAP_FALLBACK_RADIUS = 24.0D;
+
+    /** 动力「生物燃料」：容器内流体是否为生物柴油（CDG 原流体或流动体）。 */
+    public static boolean isBiodieselFluidId(@Nullable String fluidId) {
+        return BIODIESEL_FLUID_ID.equals(fluidId) || FLOWING_BIODIESEL_FLUID_ID.equals(fluidId);
+    }
+
+    /** 动力「动能回收」：交流发电机是否满足动能回收解锁条件（见 {@link #KINETIC_RECOVERY_REQUIRE_ACTIVE_BRAKING}）。 */
+    public static boolean qualifiesForKineticRecovery(boolean bogeyMounted, boolean regenActive) {
+        if (!bogeyMounted) {
+            return false;
+        }
+        return !KINETIC_RECOVERY_REQUIRE_ACTIVE_BRAKING || regenActive;
+    }
+
+    /** 动力「玩家」（Guide (8)）：必须拍击含物理转向架且强制加载的 Sable 子世界并推至拍击上限速度。 */
+    public static boolean punchQualifiesForPlayerCard(boolean forceLoaded, boolean hasPhysicsBogey, double speed) {
+        return forceLoaded && hasPhysicsBogey && punchReachesSpeedCap(speed);
+    }
+
+    /** 深暗「保持安静」：目标点是否位于玩家眼位视野圆锥与最大视距之内（纯几何，不碰世界）。 */
+    public static boolean isWithinFieldOfView(
+            @Nullable Vec3 eyePos,
+            @Nullable Vec3 lookDir,
+            @Nullable Vec3 targetPos,
+            double maxDistSq,
+            double minCosHalfAngle) {
+        if (eyePos == null || lookDir == null || targetPos == null || maxDistSq <= 0.0D) {
+            return false;
+        }
+        Vec3 toTarget = targetPos.subtract(eyePos);
+        double distSq = toTarget.lengthSqr();
+        if (!Double.isFinite(distSq) || distSq > maxDistSq) {
+            return false;
+        }
+        if (distSq < 1.0E-6D) {
+            return true;
+        }
+        double lookLenSq = lookDir.lengthSqr();
+        if (!Double.isFinite(lookLenSq) || lookLenSq < 1.0E-9D) {
+            return false;
+        }
+        double cos = toTarget.dot(lookDir) / Math.sqrt(distSq * lookLenSq);
+        return Double.isFinite(cos) && cos >= minCosHalfAngle;
     }
 
     private static String namespace(@Nullable String id) {

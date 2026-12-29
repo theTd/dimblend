@@ -1,0 +1,36 @@
+{
+  "parent": "dimblend_experience:guide/power/fuel_cell",
+  "display": {
+    "icon": {
+      "id": "dimblend_blocks:solar_panel"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.power.solar_panel.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.power.solar_panel.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "has_item": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "dimblend_blocks:solar_panel"
+          }
+        ]
+      }
+    }
+  },
+  "requirements": [
+    [
+      "has_item"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

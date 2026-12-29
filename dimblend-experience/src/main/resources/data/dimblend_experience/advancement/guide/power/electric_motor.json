@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/power/alternator",
+  "parent": "dimblend_experience:guide/power/root",
   "display": {
     "icon": {
       "id": "createaddition:electric_motor"

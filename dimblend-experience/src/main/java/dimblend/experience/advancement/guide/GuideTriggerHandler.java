@@ -95,6 +95,9 @@ public final class GuideTriggerHandler {
     /** Simurail 的 {@code SimurailItemTags.CEE_WIRE_SPOOLS}：{@code electroenergetics:wire_spools}。 */
     private static final TagKey<Item> WIRE_SPOOL_TAG =
             TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("electroenergetics", "wire_spools"));
+    /** 生物柴油流体标签（{@code c:biodiesel}），用于动力「生物燃料」容器判定。 */
+    private static final TagKey<net.minecraft.world.level.material.Fluid> BIODIESEL_FLUID_TAG =
+            TagKey.create(Registries.FLUID, ResourceLocation.fromNamespaceAndPath("c", "biodiesel"));
     /** 车辆装甲放置候选：onPlace 只登记，玩家下一 tick 的 {@code PlayerTickEvent.Post} 才按世界状态结算。 */
     private static final PendingCopycatPlacements PENDING_COPYCAT_PLACEMENTS = new PendingCopycatPlacements();
     /** 列车「实体不友好」的展示框放置候选：RightClickBlock 登记，同 tick 的 EntityJoinLevelEvent 确认。 */
@@ -151,6 +154,44 @@ public final class GuideTriggerHandler {
             return;
         }
         GuideAdvancements.grant(player, id);
+    }
+
+    /** 供外部服务端触发器（柴油机潜声激活 / 奖励车厢陷阱）判定玩家是否位于深暗区域。 */
+    public static boolean isInDeeperLane(ServerLevel level, BlockPos pos) {
+        return "deeperdarker".equals(Regions.laneAt(level, pos));
+    }
+
+    /** 深暗「保持安静」（Guide (8)）：玩家处于深暗区域且尚未解锁该卡时才需要追踪飞行粒子视线（避免无效射线开销）。 */
+    public static boolean needsDeeperSensorGuide(ServerPlayer player) {
+        if (player == null || !player.isAlive() || player.isSpectator()) {
+            return false;
+        }
+        ServerLevel level = player.serverLevel();
+        BlockPos worldPos = BlockPos.containing(SableCompat.projectToWorld(level, player.position()));
+        return isInDeeperLane(level, worldPos)
+                && GuideAdvancements.isPending(player, card("threats", "deeper_sensor"));
+    }
+
+    /** 深暗「保持安静」（Guide (8)）：由柴油机激活潜声传感器链路调用，按深暗区域门控授予。 */
+    public static boolean grantDeeperSensor(ServerPlayer player) {
+        if (!needsDeeperSensorGuide(player)) {
+            return false;
+        }
+        return GuideAdvancements.grant(player, card("threats", "deeper_sensor"));
+    }
+
+    /** 深暗「奖励车厢？」（Guide (8)）：由奖励车厢幽匿感测体激活链路调用，按深暗区域门控授予。 */
+    public static boolean grantDeeperRewardWagonTrap(ServerPlayer player) {
+        if (player == null || !player.isAlive() || player.isSpectator()) {
+            return false;
+        }
+        ServerLevel level = player.serverLevel();
+        BlockPos worldPos = BlockPos.containing(SableCompat.projectToWorld(level, player.position()));
+        if (!isInDeeperLane(level, worldPos)) {
+            return false;
+        }
+        ResourceLocation id = card("threats", "deeper_reward_wagon_trap");
+        return GuideAdvancements.isPending(player, id) && GuideAdvancements.grant(player, id);
     }
 
     private static boolean anyPending(ServerPlayer player) {
@@ -235,10 +276,6 @@ public final class GuideTriggerHandler {
                     grantLane(player, lane, "threats", "twilight_curse");
                 }
             }
-            if ("deeperdarker".equals(lane) && isLoaded(level, below)
-                    && blockId(level.getBlockState(below)).equals("minecraft:sculk_sensor")) {
-                grantLane(player, lane, "threats", "deeper_sensor");
-            }
         }
         if (level.dimension().location().toString().equals("minecraft:the_end")) {
             grantLane(player, "end", "threats", "end_dragon");
@@ -268,6 +305,15 @@ public final class GuideTriggerHandler {
             if (tankHasGoodWater(level, pos, player)) {
                 grant(player, "survival", "water_storage");
             }
+        }
+        if (GuideAdvancements.isPending(player, card("power", "biofuel"))
+                && blockHasBiodiesel(level, pos, hit.getDirection())) {
+            grant(player, "power", "biofuel");
+        }
+        if (GuideAdvancements.isPending(player, card("power", "kinetic_recovery"))
+                && id.equals(GuideTriggerRules.ALTERNATOR_ID)
+                && AlternatorCompat.qualifiesForKineticRecovery(level, pos, state)) {
+            grant(player, "power", "kinetic_recovery");
         }
         if (id.equals("kaleidoscope_end:suspicious_end_stone")) {
             grantLane(player, lane, "regions", "end_suspicious_stone");
@@ -320,9 +366,13 @@ public final class GuideTriggerHandler {
             grantLane(player, lane, "threats", "underground_mobs");
         }
         if (lane != null && "deeperdarker".equals(lane)
-                && GuideAdvancements.isPending(player, card("threats", "deeper_warden"))
-                && hasWarden(level, near8)) {
-            grantLane(player, lane, "threats", "deeper_warden");
+                && GuideAdvancements.isPending(player, card("threats", "deeper_warden"))) {
+            Vec3 worldPos = SableCompat.projectToWorld(level, player.position());
+            Vec3 shift = worldPos.subtract(player.position());
+            AABB wardenBox = player.getBoundingBox().move(shift).inflate(GuideTriggerRules.WARDEN_NEARBY_RADIUS);
+            if (hasWarden(level, wardenBox)) {
+                grantLane(player, lane, "threats", "deeper_warden");
+            }
         }
         if (lane != null && ("underground".equals(lane) || "nether".equals(lane))
                 && countLavaSources(level, player.blockPosition(), 8) > 8) {
@@ -458,6 +508,48 @@ public final class GuideTriggerHandler {
                         return true;
                     }
                 }
+            }
+        }
+        return false;
+    }
+
+    private static boolean blockHasBiodiesel(ServerLevel level, BlockPos pos, Direction hitFace) {
+        try {
+            if (fluidHandlerHasBiodiesel(level.getCapability(Capabilities.FluidHandler.BLOCK, pos, hitFace))) {
+                return true;
+            }
+            if (fluidHandlerHasBiodiesel(level.getCapability(Capabilities.FluidHandler.BLOCK, pos, null))) {
+                return true;
+            }
+            for (Direction dir : Direction.values()) {
+                if (dir == hitFace) {
+                    continue;
+                }
+                if (fluidHandlerHasBiodiesel(level.getCapability(Capabilities.FluidHandler.BLOCK, pos, dir))) {
+                    return true;
+                }
+            }
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+        return false;
+    }
+
+    private static boolean fluidHandlerHasBiodiesel(IFluidHandler handler) {
+        if (handler == null) {
+            return false;
+        }
+        for (int i = 0; i < handler.getTanks(); i++) {
+            FluidStack stack = handler.getFluidInTank(i);
+            if (stack.isEmpty()) {
+                continue;
+            }
+            if (stack.is(BIODIESEL_FLUID_TAG)) {
+                return true;
+            }
+            ResourceLocation key = BuiltInRegistries.FLUID.getKey(stack.getFluid());
+            if (key != null && GuideTriggerRules.isBiodieselFluidId(key.toString())) {
+                return true;
             }
         }
         return false;
@@ -725,9 +817,7 @@ public final class GuideTriggerHandler {
         }
         // 列车「列车电力跨接」不再按「右击载具上的大型接线器」授予：改由
         // TrainElectricLinkWireSpoolMixin 在两个不同载具子层级的大型接线器成功连线后授予。
-        if (id.equals("minecraft:sculk_sensor") && "deeperdarker".equals(lane)) {
-            grantLane(player, lane, "threats", "deeper_sensor");
-        }
+        // 深暗「保持安静」改由柴油机激活潜声传感器（DieselSculkActivation）授予，不再由右键感测体授予。
         BlockPos above = pos.above();
         if (!id.equals("minecraft:cake") && held.getItem() instanceof net.minecraft.world.item.BlockItem
                 && blockId(state).contains("cake")) {
@@ -1303,8 +1393,9 @@ public final class GuideTriggerHandler {
         }
 
         /**
-         * 动力「玩家」：{@code pos} 所在的强制加载 Sable 子世界（{@code collectForceLoadedSubLevels}）
-         * 此刻的线速度是否正落在拍击上限 1 m/s 上。客户端在左键 START 处理器开头先发拍击包，服务端
+         * 动力「玩家」（Guide (8)）：{@code pos} 所在的强制加载且含物理转向架的 Sable 子世界
+         * （{@code collectForceLoadedSubLevels} + {@code simurail:physics_bogey}）此刻的线速度是否正落在
+         * 拍击上限 1 m/s 上。客户端在左键 START 处理器开头先发拍击包，服务端
          * {@code ServerboundPunchSubLevelPacket.handle} 施加冲量（核心模组的限速修正随后把速度钳到
          * 1 m/s），下一个包触发的 {@code LeftClickBlock} 立即读到该速度。
          */
@@ -1319,12 +1410,61 @@ public final class GuideTriggerHandler {
                 }
                 dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer container =
                         dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(level);
-                if (container == null || !container.collectForceLoadedSubLevels().contains(sub)) {
+                boolean forceLoaded = container != null && container.collectForceLoadedSubLevels().contains(sub);
+                if (!forceLoaded) {
+                    return false;
+                }
+                boolean hasBogey = subHasPhysicsBogey(sub);
+                if (!hasBogey) {
                     return false;
                 }
                 org.joml.Vector3d velocity = container.physicsSystem().getPipeline()
                         .getLinearVelocity(sub, new org.joml.Vector3d());
-                return GuideTriggerRules.punchReachesSpeedCap(velocity.length());
+                return GuideTriggerRules.punchQualifiesForPlayerCard(true, true, velocity.length());
+            } catch (Throwable missing) {
+                return false;
+            }
+        }
+
+        private static boolean subHasPhysicsBogey(dev.ryanhcode.sable.sublevel.ServerSubLevel sub) {
+            dev.ryanhcode.sable.sublevel.plot.LevelPlot plot = sub.getPlot();
+            if (plot == null) {
+                return false;
+            }
+            for (dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder holder : plot.getLoadedChunks()) {
+                net.minecraft.world.level.chunk.LevelChunk chunk = holder == null ? null : holder.getChunk();
+                if (chunk == null) {
+                    continue;
+                }
+                for (BlockEntity be : chunk.getBlockEntities().values()) {
+                    if (be != null && GuideTriggerRules.isPhysicsBogey(blockId(be.getBlockState()))) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+    }
+
+    private static final class AlternatorCompat {
+        private static boolean qualifiesForKineticRecovery(ServerLevel level, BlockPos pos, BlockState state) {
+            if (!ModList.get().isLoaded("createaddition") || !ModList.get().isLoaded("simurail")) {
+                return false;
+            }
+            try {
+                boolean mounted = false;
+                boolean regenActive = false;
+                BlockEntity be = level.getBlockEntity(pos);
+                if (be instanceof dimblend.experience.compat.cca.AlternatorRegenAccess access) {
+                    mounted = access.dimblend$isBogeyMounted();
+                    regenActive = access.dimblend$isRegenActive();
+                }
+                if (!mounted && state.hasProperty(DirectionalBlock.FACING)
+                        && state.getValue(DirectionalBlock.FACING) == Direction.DOWN
+                        && isLoaded(level, pos.below())) {
+                    mounted = GuideTriggerRules.isPhysicsBogey(blockId(level.getBlockState(pos.below())));
+                }
+                return GuideTriggerRules.qualifiesForKineticRecovery(mounted, regenActive);
             } catch (Throwable missing) {
                 return false;
             }
