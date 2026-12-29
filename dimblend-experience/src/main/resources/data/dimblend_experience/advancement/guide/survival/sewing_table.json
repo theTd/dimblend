@@ -1,14 +1,14 @@
 {
-  "parent": "dimblend_experience:guide/power/root",
+  "parent": "dimblend_experience:guide/survival/soul_lantern",
   "display": {
     "icon": {
-      "id": "aeronautics:andesite_propeller"
+      "id": "cold_sweat:sewing_table"
     },
     "title": {
-      "translate": "advancement.dimblend_experience.guide.power.airflow_propulsion.title"
+      "translate": "advancement.dimblend_experience.guide.survival.sewing_table.title"
     },
     "description": {
-      "translate": "advancement.dimblend_experience.guide.power.airflow_propulsion.desc"
+      "translate": "advancement.dimblend_experience.guide.survival.sewing_table.desc"
     },
     "frame": "task",
     "show_toast": true,
@@ -21,7 +21,7 @@
       "conditions": {
         "items": [
           {
-            "items": "aeronautics:andesite_propeller"
+            "items": "cold_sweat:sewing_table"
           }
         ]
       }

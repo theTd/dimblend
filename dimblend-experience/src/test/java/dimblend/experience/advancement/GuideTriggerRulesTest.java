@@ -135,7 +135,7 @@ class GuideTriggerRulesTest {
                     criteria.getAsJsonObject("impossible").get("trigger").getAsString());
             members += entry.getValue().size();
         }
-        assertEquals(26, members);
+        assertEquals(27, members);
     }
 
     @Test
@@ -146,7 +146,7 @@ class GuideTriggerRulesTest {
             assertTrue(Files.isRegularFile(DATA.resolve(card.tab()).resolve(slugOf(card.id()) + ".json")),
                     "missing json for " + card.id());
         }
-        assertEquals(190, seen.size());
+        assertEquals(199, seen.size());
         int regional = 0;
         int threats = 0;
         int survival = 0;
@@ -163,11 +163,11 @@ class GuideTriggerRulesTest {
             }
         }
         assertEquals(65, regional);
-        assertEquals(35, threats);
-        assertEquals(44, survival);
+        assertEquals(36, threats);
+        assertEquals(46, survival);
         assertEquals(29, train);
-        assertEquals(17, power);
-        assertEquals(190, regional + threats + survival + train + power);
+        assertEquals(23, power);
+        assertEquals(199, regional + threats + survival + train + power);
     }
 
     @Test
@@ -254,22 +254,23 @@ class GuideTriggerRulesTest {
     }
 
     @Test
-    void powerItemCardsMapPropellerAndThruster() throws IOException {
-        assertEquals("airflow_propulsion",
-                GuideTriggerRules.powerItemCardSlug("aeronautics:andesite_propeller"));
+    void powerItemCardsMapThrusterAndOilScannerAndDropAirflowPropulsion() throws IOException {
+        assertNull(GuideTriggerRules.powerItemCardSlug("aeronautics:andesite_propeller"),
+                "airflow_propulsion removed in Guide (8)");
         assertEquals("rocket_power",
                 GuideTriggerRules.powerItemCardSlug("createpropulsion:thruster"));
+        assertEquals("oil_scanner",
+                GuideTriggerRules.powerItemCardSlug("createdieselgenerators:oil_scanner"));
         assertNull(GuideTriggerRules.powerItemCardSlug("create:hand_crank"));
         assertNull(GuideTriggerRules.powerItemCardSlug(null));
 
-        assertInventoryCriterion("power", "airflow_propulsion", "aeronautics:andesite_propeller");
+        assertFalse(Files.exists(DATA.resolve("power").resolve("airflow_propulsion.json")));
         assertInventoryCriterion("power", "rocket_power", "createpropulsion:thruster");
-        assertEquals("aeronautics:andesite_propeller", card("power", "airflow_propulsion").icon());
         assertEquals("createpropulsion:thruster", card("power", "rocket_power").icon());
 
         String handler = readSource("src/main/java/dimblend/experience/advancement/guide/GuideTriggerHandler.java");
         assertTrue(handler.contains("GuideTriggerRules.powerItemCardSlug(id)"),
-                "checkInventory must map propeller/thruster through the pure rule");
+                "checkInventory must map thruster/oil_scanner through the pure rule");
     }
 
     @Test
@@ -577,7 +578,8 @@ class GuideTriggerRulesTest {
         // power
         assertTrue(handler.contains("PlayerInteractEvent.LeftClickBlock.Action.START"));
         assertTrue(handler.contains("SableCompat.punchAtMaxSpeed(level, event.getPos())"));
-        assertTrue(handler.contains("GuideTriggerRules.punchReachesSpeedCap(velocity.length())"));
+        assertTrue(handler.contains("GuideTriggerRules.punchQualifiesForPlayerCard(true, true, velocity.length())"));
+        assertTrue(handler.contains("subHasPhysicsBogey(sub)"));
         assertTrue(handler.contains("collectForceLoadedSubLevels().contains(sub)"));
 
         // The bogey page card must go through the empty-hand / tool guard instead of a bare id match.
@@ -1386,6 +1388,117 @@ class GuideTriggerRulesTest {
         assertTrue(jump.contains("qualifiesForLandingBoost"));
         String horn = readSource("src/main/java/dimblend/experience/compat/create/TrainHorn.java");
         assertTrue(horn.contains("WhistleSculkActivation.onSpecialWhistleHorn"));
+    }
+
+    // ---- Guide (8) additions & changes ----------------------------------------------
+
+    @Test
+    void guide8PureRulesCoverBiodieselKineticRecoveryBogeyPunchFovAndWardenRadius() {
+        assertTrue(GuideTriggerRules.isBiodieselFluidId("createdieselgenerators:biodiesel"));
+        assertTrue(GuideTriggerRules.isBiodieselFluidId("createdieselgenerators:flowing_biodiesel"));
+        assertFalse(GuideTriggerRules.isBiodieselFluidId("createdieselgenerators:diesel"));
+        assertFalse(GuideTriggerRules.isBiodieselFluidId("minecraft:water"));
+        assertFalse(GuideTriggerRules.isBiodieselFluidId(null));
+
+        assertFalse(GuideTriggerRules.KINETIC_RECOVERY_REQUIRE_ACTIVE_BRAKING);
+        assertTrue(GuideTriggerRules.qualifiesForKineticRecovery(true, false));
+        assertTrue(GuideTriggerRules.qualifiesForKineticRecovery(true, true));
+        assertFalse(GuideTriggerRules.qualifiesForKineticRecovery(false, true));
+        assertFalse(GuideTriggerRules.qualifiesForKineticRecovery(false, false));
+
+        assertTrue(GuideTriggerRules.punchQualifiesForPlayerCard(true, true, 1.0D));
+        assertFalse(GuideTriggerRules.punchQualifiesForPlayerCard(true, false, 1.0D),
+                "Guide (8) requires a physics bogey on the punched force-loaded Sable");
+        assertFalse(GuideTriggerRules.punchQualifiesForPlayerCard(false, true, 1.0D));
+        assertFalse(GuideTriggerRules.punchQualifiesForPlayerCard(true, true, 0.3D));
+
+        assertEquals(16.0D, GuideTriggerRules.WARDEN_NEARBY_RADIUS);
+        assertEquals(GuideTriggerRules.DieselSensorVisibilityMode.LOS_ONLY,
+                GuideTriggerRules.DIESEL_SENSOR_VISIBILITY_MODE,
+                "2026-12-29 player decision locked option 3 (strict LOS only, no fallback)");
+
+        net.minecraft.world.phys.Vec3 eye = new net.minecraft.world.phys.Vec3(0.0D, 65.0D, 0.0D);
+        net.minecraft.world.phys.Vec3 lookEast = new net.minecraft.world.phys.Vec3(1.0D, 0.0D, 0.0D);
+        assertTrue(GuideTriggerRules.isWithinFieldOfView(
+                eye, lookEast, new net.minecraft.world.phys.Vec3(20.0D, 65.0D, 0.0D), 96.0D * 96.0D,
+                GuideTriggerRules.PARTICLE_FOV_MIN_COS));
+        assertFalse(GuideTriggerRules.isWithinFieldOfView(
+                eye, lookEast, new net.minecraft.world.phys.Vec3(-20.0D, 65.0D, 0.0D), 96.0D * 96.0D,
+                GuideTriggerRules.PARTICLE_FOV_MIN_COS), "behind player");
+        assertFalse(GuideTriggerRules.isWithinFieldOfView(
+                eye, lookEast, new net.minecraft.world.phys.Vec3(120.0D, 65.0D, 0.0D), 96.0D * 96.0D,
+                GuideTriggerRules.PARTICLE_FOV_MIN_COS), "beyond render distance");
+        assertFalse(GuideTriggerRules.isWithinFieldOfView(
+                null, lookEast, eye, 100.0D, GuideTriggerRules.PARTICLE_FOV_MIN_COS));
+    }
+
+    @Test
+    void guide8CardsLangAndServerWiringAreExact() throws IOException {
+        assertInventoryCriterion("survival", "sewing_table", "cold_sweat:sewing_table");
+        assertInventoryCriterion("survival", "disenchanting", "disenchanting_table:disenchanting_table");
+        assertInventoryCriterion("power", "turbocharger", "createdieselgenerators:engine_turbocharger");
+        assertInventoryCriterion("power", "silencer", "createdieselgenerators:engine_silencer");
+        assertInventoryCriterion("power", "fuel_cell", "createpropulsion:coral_generator");
+        assertInventoryCriterion("power", "solar_panel", "dimblend_blocks:solar_panel");
+        assertInventoryCriterion("power", "isotope_generator", "dimblend_blocks:isotope_generator");
+
+        for (String[] imp : List.of(
+                new String[]{"power", "biofuel", "createdieselgenerators:biodiesel_bucket"},
+                new String[]{"power", "kinetic_recovery", "minecraft:iron_block"},
+                new String[]{"threats", "deeper_reward_wagon_trap", "minecraft:tnt"})) {
+            JsonObject json = read(imp[0], imp[1]);
+            assertEquals(imp[2], json.getAsJsonObject("display").getAsJsonObject("icon").get("id").getAsString());
+            assertEquals("minecraft:impossible", json.getAsJsonObject("criteria")
+                    .getAsJsonObject("impossible").get("trigger").getAsString());
+        }
+
+        JsonObject sensor = read("threats", "deeper_sensor");
+        assertEquals("createdieselgenerators:engine_silencer",
+                sensor.getAsJsonObject("display").getAsJsonObject("icon").get("id").getAsString());
+
+        JsonObject zhCn = readLang("zh_cn");
+        JsonObject enUs = readLang("en_us");
+        assertFalse(zhCn.has("advancement.dimblend_experience.guide.power.airflow_propulsion.title"));
+        assertFalse(enUs.has("advancement.dimblend_experience.guide.power.airflow_propulsion.title"));
+        assertEquals("这里不欢迎噪音", zhCn.get("advancement.dimblend_experience.guide.threats.deeper_sensor.desc").getAsString());
+        assertEquals("奖励车厢？", zhCn.get("advancement.dimblend_experience.guide.threats.deeper_reward_wagon_trap.title").getAsString());
+        assertEquals("不是所有的车厢都装着奖励",
+                zhCn.get("advancement.dimblend_experience.guide.threats.deeper_reward_wagon_trap.desc").getAsString());
+        assertFalse(enUs.get("advancement.dimblend_experience.guide.threats.deeper_warden.desc")
+                .getAsString().contains("8 blocks"));
+
+        String handler = readSource("src/main/java/dimblend/experience/advancement/guide/GuideTriggerHandler.java");
+        assertTrue(handler.contains("blockHasBiodiesel(level, pos, hit.getDirection())"));
+        assertTrue(handler.contains("AlternatorCompat.qualifiesForKineticRecovery(level, pos, state)"));
+        assertTrue(handler.contains("GuideTriggerRules.WARDEN_NEARBY_RADIUS"));
+        assertTrue(handler.contains("grantDeeperSensor("));
+        assertTrue(handler.contains("grantDeeperRewardWagonTrap("));
+        assertFalse(handler.contains("equals(\"minecraft:sculk_sensor\")"),
+                "old step-on and right-click sculk_sensor triggers must be removed");
+
+        String diesel = readSource("src/main/java/dimblend/experience/compat/cdg/DieselSculkActivation.java");
+        assertTrue(diesel.contains("GuideTriggerHandler.grantDeeperSensor("));
+        assertTrue(diesel.contains("GuideTriggerHandler.needsDeeperSensorGuide(player)"),
+                "only track DeeperDarker players who still have deeper_sensor pending (zero raycast cost otherwise)");
+        assertTrue(diesel.contains("sampleParticleViewers("));
+        // B1 回归：firePending 必须在 getBlockState(sensorPos) 之前校验 getChunkNow 与 canFireSensorNow
+        int fireIdx = diesel.indexOf("private static void firePending(");
+        int getChunkIdx = diesel.indexOf("getChunkNow(cx, cz)", fireIdx);
+        int canFireIdx = diesel.indexOf("DieselSculkRules.canFireSensorNow(", fireIdx);
+        int getStateIdx = diesel.indexOf("level.getBlockState(sensorPos)", fireIdx);
+        assertTrue(fireIdx > 0 && getChunkIdx > fireIdx && canFireIdx > getChunkIdx && getStateIdx > canFireIdx,
+                "firePending must check non-blocking getChunkNow and canFireSensorNow before getBlockState");
+        assertTrue(dimblend.experience.compat.cdg.DieselSculkRules.canFireSensorNow(true, true, true, false));
+        assertFalse(dimblend.experience.compat.cdg.DieselSculkRules.canFireSensorNow(true, true, false, false));
+        assertFalse(dimblend.experience.compat.cdg.DieselSculkRules.canFireSensorNow(true, false, true, false));
+        assertTrue(dimblend.experience.compat.cdg.DieselSculkRules.canFireSensorNow(false, true, false, true));
+        assertFalse(dimblend.experience.compat.cdg.DieselSculkRules.canFireSensorNow(false, false, false, true),
+                "unloaded Sable plot chunk must not trigger blocking getBlockState");
+        assertFalse(dimblend.experience.compat.cdg.DieselSculkRules.canFireSensorNow(false, true, false, false),
+                "removed/missing Sable sub-level must not activate stale plot coordinates");
+
+        String mixins = readSource("src/main/resources/dimblend_experience.mixins.json");
+        assertTrue(mixins.contains("SculkSensorRewardWagonMixin"));
     }
 
     private static JsonObject read(String tab, String slug) throws IOException {

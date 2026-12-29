@@ -94,8 +94,9 @@ public final class SolarPanelRules {
     /**
      * 地表分区在 {@code dayTime}（自动对 24000 取模，支持负数/跨日）下的发电倍率。
      *
-     * <p>{@code CLOCK_24H_GLASS_OK} 与 {@code STRICT_ANY_BLOCK_BLOCKS} 共同时刻表：
-     * {@code 2000..4000 → 50%}、{@code 4001..8000 → 100%}、{@code 8001..10000 → 50%}，其余 0%。
+     * <p>{@code CLOCK_24H_GLASS_OK} 与 {@code STRICT_ANY_BLOCK_BLOCKS} 共同时刻表（2026-12-29 调整）：
+     * 上午 {@code 600..2600 → 50%}、中午 {@code 2601..10000 → 100%}、
+     * 下午 {@code 10001..12000 → 50%}，其余 0%。
      * {@code FULL_DAYLIGHT_06_18}：{@code 0..4000 → 50%}、{@code 4001..8000 → 100%}、
      * {@code 8001..12000 → 50%}，其余 0%。</p>
      */
@@ -113,13 +114,13 @@ public final class SolarPanelRules {
             }
             return 0.0D;
         }
-        if (t >= 2000L && t <= 4000L) {
+        if (t >= 600L && t <= 2600L) {
             return 0.5D;
         }
-        if (t >= 4001L && t <= 8000L) {
+        if (t >= 2601L && t <= 10000L) {
             return 1.0D;
         }
-        if (t >= 8001L && t <= 10000L) {
+        if (t >= 10001L && t <= 12000L) {
             return 0.5D;
         }
         return 0.0D;

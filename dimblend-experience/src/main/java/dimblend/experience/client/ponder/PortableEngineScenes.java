@@ -60,7 +60,7 @@ final class PortableEngineScenes {
         scene.world().hideSection(util.select().position(3, 3, 3), Direction.UP);
         scene.idle(15);
 
-        scene.overlay().showText(170).attachKeyFrame()
+        scene.overlay().showText(140).attachKeyFrame()
                 .text("Connecting to a Physics Bogey breaks them all; disengaged clutches split.")
                 .pointAt(util.vector().topOf(BOGEY));
         scene.world().showSection(util.select().fromTo(4, 1, 3, 6, 1, 3), Direction.UP);
@@ -83,17 +83,17 @@ final class PortableEngineScenes {
         scene.effects().indicateSuccess(ENGINE);
         scene.overlay().showOutline(PonderPalette.GREEN, "network", util.select().fromTo(0, 2, 3, 1, 2, 3), 60);
         scene.overlay().showOutline(PonderPalette.BLUE, "bogey", util.select().fromTo(3, 2, 3, 5, 2, 3), 60);
-        scene.idle(75);
+        scene.idle(80);
 
         // 2026-12-28：禁全部自动化 I/O——只能玩家手动右键塞燃料/取出
-        scene.overlay().showText(130).attachKeyFrame()
+        scene.overlay().showText(100).attachKeyFrame()
                 .text("Only players can add or remove fuel by hand — hoppers, funnels and Mechanical Arms cannot.")
                 .pointAt(util.vector().topOf(ENGINE));
         scene.overlay().showControls(util.vector().topOf(ENGINE), Pointing.DOWN, 40)
                 .rightClick().withItem(new ItemStack(Items.COAL));
         scene.idle(30);
-        scene.overlay().showOutline(PonderPalette.RED, "automation", util.select().position(ENGINE), 40);
-        scene.idle(60);
+        scene.overlay().showOutline(PonderPalette.RED, "automation", util.select().position(ENGINE), 60);
+        scene.idle(80);
         scene.markAsFinished();
     }
 

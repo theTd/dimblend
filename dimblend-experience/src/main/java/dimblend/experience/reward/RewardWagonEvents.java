@@ -179,7 +179,7 @@ public final class RewardWagonEvents {
      * lever are not the three brick kinds, so that whole side of the deck was left with no
      * guard at all and a player could place blocks there.
      */
-    static boolean insideWagon(ServerLevel level, BlockPos pos) {
+    public static boolean insideWagon(ServerLevel level, BlockPos pos) {
         SubLevel containing = Sable.HELPER.getContaining(level, pos);
         if (!(containing instanceof ServerSubLevel)) {
             return false;

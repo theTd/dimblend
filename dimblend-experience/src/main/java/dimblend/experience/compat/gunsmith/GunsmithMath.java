@@ -7,22 +7,22 @@ import java.util.Locale;
  * 严格对齐 LOCKED DECISION #20 与 Audit Default #11）。
  *
  * <ul>
- *   <li>经验等级 {@code 0..50}（0 = 新制造未修过的枪；每在铁砧实际消耗 1 个
- *       {@code create:precision_mechanism} 升 1 级，上限 50）。</li>
+ *   <li>经验等级 {@code 0..20}（0 = 新制造未修过的枪；每在铁砧实际消耗 1 个
+ *       {@code create:precision_mechanism} 升 1 级，上限 20）。</li>
  *   <li>7 类枪型满修 100% 原耐久所需精密构件数：手枪 1、冲锋枪 2、霰弹枪 2、步枪 3、
  *       狙击枪 4、机枪 3、重武器 1；单件恢复量向上取整 {@code ceil(maxDamage / N)}。</li>
  *   <li>前置条件：原耐久必须未满（{@code currentDamage > 0}）；原耐久满时即便第二行蓝色条未满
  *       也禁止维修。满足前置条件后可单次灌注至双条 200%（原耐久 + 蓝色过度维修条各满），
  *       经验消耗严格等于 {@code used * 1} 级。</li>
- *   <li>等级线性插值（{@code t = level / 50.0f}，倍率数值本身不在任何 UI 显示；只有等级数字出现在
+ *   <li>等级线性插值（{@code t = level / 20.0f}，倍率数值本身不在任何 UI 显示；只有等级数字出现在
  *       TaCZ 原生 tooltip 的「等级」行，见 {@link GunsmithLevelText}）：
  *       伤害 {@code 1.0x..2.0x}、换弹速度 {@code 1.0x..1.5x}、卡壳排障速度 {@code 1.0x..3.0x}。</li>
  * </ul>
  */
 public final class GunsmithMath {
 
-    /** 枪械经验等级上限（0 = 新枪，50 = 满级）。 */
-    public static final int MAX_LEVEL = 50;
+    /** 枪械经验等级上限（0 = 新枪，20 = 满级）。 */
+    public static final int MAX_LEVEL = 20;
 
     /** OpenAL 音高安全上限：防止 3x 排障速度时音高破音。 */
     public static final float MAX_SOUND_PITCH = 2.0f;
@@ -131,19 +131,19 @@ public final class GunsmithMath {
         return new RepairResult(true, used, newDamage, newOver, newLevel, xpCost);
     }
 
-    // ---- 等级倍率（0..50 均匀线性，Audit Default #11） -------------------------
+    // ---- 等级倍率（0..20 均匀线性，Audit Default #11；2026-12-29 下调满级至 20） --------
 
-    /** 伤害倍率：{@code 1.0x}（0 级）→ {@code 1.02x}（1 级）→ {@code 2.0x}（50 级）。 */
+    /** 伤害倍率：{@code 1.0x}（0 级）→ {@code 1.05x}（1 级）→ {@code 2.0x}（20 级）。 */
     public static float damageMultiplier(int level) {
         return 1.0f + 1.0f * (clampLevel(level) / (float) MAX_LEVEL);
     }
 
-    /** 换弹速度倍率：{@code 1.0x}（0 级）→ {@code 1.01x}（1 级）→ {@code 1.5x}（50 级）。 */
+    /** 换弹速度倍率：{@code 1.0x}（0 级）→ {@code 1.025x}（1 级）→ {@code 1.5x}（20 级）。 */
     public static float reloadSpeedMultiplier(int level) {
         return 1.0f + 0.5f * (clampLevel(level) / (float) MAX_LEVEL);
     }
 
-    /** 卡壳排障速度倍率：{@code 1.0x}（0 级）→ {@code 1.04x}（1 级）→ {@code 3.0x}（50 级）。 */
+    /** 卡壳排障速度倍率：{@code 1.0x}（0 级）→ {@code 1.10x}（1 级）→ {@code 3.0x}（20 级）。 */
     public static float unjamSpeedMultiplier(int level) {
         return 1.0f + 2.0f * (clampLevel(level) / (float) MAX_LEVEL);
     }

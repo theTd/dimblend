@@ -34,9 +34,11 @@ public final class ClutchCouplingLogic {
 
     public static final int SOUND_INTERVAL_TICKS = 20;
     public static final float REJECT_SOUND_VOLUME = 0.5F;
-    public static final int REJECT_PARTICLE_COUNT = 5;
-    public static final double REJECT_PARTICLE_SPEED = 0.5D;
-    public static final int DUST_PARTICLE_COUNT = 12;
+    public static final int REJECT_PARTICLE_COUNT = 18;
+    public static final double REJECT_PARTICLE_SPEED = 0.08D;
+    public static final int DUST_PARTICLE_COUNT = 28;
+    /** 粒子位置与三维高斯散布参考未开启战利品箱（UnvisitedLootParticleRules.GAUSSIAN_SPREAD = 0.42）。 */
+    public static final double PARTICLE_SPREAD = 0.42D;
 
     private static final ResourceLocation SIMURAIL_COUPLER_CONNECT =
             ResourceLocation.fromNamespaceAndPath("simurail", "block.coupler.connect");
@@ -123,16 +125,16 @@ public final class ClutchCouplingLogic {
     private static void playCoupleSuccess(ServerLevel level, BlockPos pos) {
         Vec3 at = worldPosition(level, pos);
         level.playSound(null, at.x, at.y, at.z, couplerConnectSound(), SoundSource.BLOCKS, 1.0F, 1.0F);
-        level.sendParticles(DustParticleOptions.REDSTONE, at.x, at.y + 1.05D, at.z,
-                DUST_PARTICLE_COUNT, 0.35D, 0.05D, 0.35D, 0.0D);
+        level.sendParticles(DustParticleOptions.REDSTONE, at.x, at.y, at.z,
+                DUST_PARTICLE_COUNT, PARTICLE_SPREAD, PARTICLE_SPREAD, PARTICLE_SPREAD, 0.0D);
     }
 
     private static void playRejectEffects(ServerLevel level, BlockPos pos) {
         Vec3 at = worldPosition(level, pos);
         level.playSound(null, at.x, at.y, at.z, ModSounds.ELECTRIC_MOTOR_OVERSTRESS.get(),
                 SoundSource.BLOCKS, REJECT_SOUND_VOLUME, 1.0F);
-        level.sendParticles(ParticleTypes.ENCHANTED_HIT, at.x, at.y + 1.05D, at.z,
-                REJECT_PARTICLE_COUNT, 0.0D, 0.0D, 0.0D, REJECT_PARTICLE_SPEED);
+        level.sendParticles(ParticleTypes.ENCHANTED_HIT, at.x, at.y, at.z,
+                REJECT_PARTICLE_COUNT, PARTICLE_SPREAD, PARTICLE_SPREAD, PARTICLE_SPREAD, REJECT_PARTICLE_SPEED);
     }
 
     private static SoundEvent couplerConnectSound() {

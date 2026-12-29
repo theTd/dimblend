@@ -34,7 +34,7 @@ class GuideAdvancementDataTest {
         try (Stream<Path> walk = Files.walk(root)) {
             files = walk.filter(p -> p.toString().endsWith(".json")).toList();
         }
-        assertEquals(195, files.size(), "190 cards + 5 roots");
+        assertEquals(204, files.size(), "199 cards + 5 roots");
         int roots = 0;
         int cards = 0;
         for (Path file : files) {
@@ -67,9 +67,9 @@ class GuideAdvancementDataTest {
             }
         }
         assertEquals(5, roots);
-        assertEquals(190, cards);
-        assertEquals(190, GuideAdvancementData.CARD_COUNT);
-        assertEquals(190, GuideAdvancementData.CARDS.size());
+        assertEquals(199, cards);
+        assertEquals(199, GuideAdvancementData.CARD_COUNT);
+        assertEquals(199, GuideAdvancementData.CARDS.size());
         assertEquals(5, GuideAdvancementData.TAB_ROOTS.size());
     }
 
@@ -199,7 +199,7 @@ class GuideAdvancementDataTest {
                 assertFalse(containsCjk(enUs.get(key)), "English contains CJK: " + key);
             }
         }
-        assertEquals(390, keys, "195 advancements * 2 keys");
+        assertEquals(408, keys, "204 advancements * 2 keys");
     }
 
     @Test
@@ -215,7 +215,7 @@ class GuideAdvancementDataTest {
             assertTrue(usedPerTab.computeIfAbsent(card.tab(), k -> new HashSet<>()).add(key),
                     "layout overlap in " + card.tab() + " at " + key + " (" + card.id() + ")");
         }
-        assertEquals(190, GuideAdvancementData.GRID.size());
+        assertEquals(199, GuideAdvancementData.GRID.size());
     }
 
     @Test
@@ -253,8 +253,8 @@ class GuideAdvancementDataTest {
         // train
         assertCard("guide/train/train_searchlight", "train", 2, 3, null);
         assertCard("guide/train/blaze_copilot", "train", 2, 4, null);
-        // power
-        assertCard("guide/power/player", "power", 5, 0, null);
+        // power (Guide 8 shifted player to row 7, rocket_power to row 6 col 0, and removed airflow_propulsion)
+        assertCard("guide/power/player", "power", 7, 0, null);
         // threats
         assertCard("guide/threats/mineral_barren", "threats", 0, 3, "surface");
         assertCard("guide/threats/nether_lava_unpredictable", "threats", 2, 3, "nether");
@@ -264,8 +264,9 @@ class GuideAdvancementDataTest {
         assertCard("guide/survival/safe_totem", "survival", 6, 3, null);
         // Excel (5) kept cards that pin the pre-existing coordinates.
         assertCard("guide/survival/carry_animals", "survival", 3, 3, null);
-        assertCard("guide/power/airflow_propulsion", "power", 4, 0, null);
-        assertCard("guide/power/rocket_power", "power", 4, 1, null);
+        assertFalse(GuideAdvancementData.CARDS.containsKey(ResourceLocation.fromNamespaceAndPath(
+                "dimblend_experience", "guide/power/airflow_propulsion")));
+        assertCard("guide/power/rocket_power", "power", 6, 0, null);
         assertCard("guide/threats/end_ender_brake", "threats", 7, 4, "end");
         // Excel (5) removed card: threats (5,2) starlight_lava_factory is gone from the catalog.
         assertFalse(GuideAdvancementData.CARDS.containsKey(ResourceLocation.fromNamespaceAndPath(
@@ -296,14 +297,48 @@ class GuideAdvancementDataTest {
         // 威胁：保持安静II（6,1 深暗感测体）右侧，深暗守卫者（6,2 → 6,3）右移让位。
         assertCard("guide/threats/keep_quiet_ii", "threats", 6, 2, "deeperdarker");
         assertCard("guide/threats/deeper_warden", "threats", 6, 3, "deeperdarker");
-        // 威胁「深暗」行组员：感测体 / 保持安静II / 守卫者。
+        // 威胁「深暗」行组员：感测体 / 保持安静II / 守卫者 / 奖励车厢？（Guide 8 新增）。
         List<ResourceLocation> deeperMembers = GuideAdvancementData.THREAT_ROLLUP.get(
                 ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/deeper_threat"));
         assertEquals(List.of(
                 ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/deeper_sensor"),
                 ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/keep_quiet_ii"),
-                ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/deeper_warden")),
+                ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/deeper_warden"),
+                ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/deeper_reward_wagon_trap")),
                 deeperMembers);
+    }
+
+    @Test
+    void guide8UpdatesAndNewCardsSitAtTheirExcelCoordinates() {
+        // 生存新增：裁缝台 (4,8)、附魔拆解 (7,5)
+        assertCard("guide/survival/sewing_table", "survival", 4, 8, null);
+        assertCard("guide/survival/disenchanting", "survival", 7, 5, null);
+        // 动力第 2 排新增：加速 (2,3)、安静 (2,4)
+        assertCard("guide/power/turbocharger", "power", 2, 3, null);
+        assertCard("guide/power/silencer", "power", 2, 4, null);
+        // 动力第 3 排：原油探测器 (3,0) -> 抽油机 (3,1) -> 生物燃料 (3,2)
+        assertCard("guide/power/oil_scanner", "power", 3, 0, null);
+        assertCard("guide/power/pumpjack", "power", 3, 1, null);
+        assertCard("guide/power/biofuel", "power", 3, 2, null);
+        // 动力第 4 排：删除原交流发电机后，电动马达 (4,0) 与蓄电池 (4,1) 左移补位
+        assertCard("guide/power/electric_motor", "power", 4, 0, null);
+        assertCard("guide/power/accumulator", "power", 4, 1, null);
+        // 动力第 5 排：交流发电机 (5,0) -> 动能回收 (5,1) -> 燃料电池 (5,2) -> 光伏发电 (5,3) -> 同位素发电 (5,4)
+        assertCard("guide/power/alternator", "power", 5, 0, null);
+        assertCard("guide/power/kinetic_recovery", "power", 5, 1, null);
+        assertCard("guide/power/fuel_cell", "power", 5, 2, null);
+        assertCard("guide/power/solar_panel", "power", 5, 3, null);
+        assertCard("guide/power/isotope_generator", "power", 5, 4, null);
+        // 动力第 6–7 排：删除气流推进，火箭动力 (6,0) 左移补位，玩家 (7,0)
+        assertFalse(GuideAdvancementData.CARDS.containsKey(ResourceLocation.fromNamespaceAndPath(
+                "dimblend_experience", "guide/power/airflow_propulsion")));
+        assertCard("guide/power/rocket_power", "power", 6, 0, null);
+        assertCard("guide/power/player", "power", 7, 0, null);
+        // 威胁：星光不稳定的温度补位 (5,2)；深暗保持安静换引擎消音器图标；新增奖励车厢？ (6,4)
+        assertCard("guide/threats/starlight_temperature", "threats", 5, 2, "starlight");
+        assertEquals("createdieselgenerators:engine_silencer", GuideAdvancementData.CARDS.get(
+                ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/deeper_sensor")).icon());
+        assertCard("guide/threats/deeper_reward_wagon_trap", "threats", 6, 4, "deeperdarker");
     }
 
     private static void assertCard(String path, String tab, int row, int col, String lane) {
@@ -336,8 +371,8 @@ class GuideAdvancementDataTest {
                 allMembers.add(member);
             }
         }
-        assertEquals(26, allMembers.size(), "26 张威胁组员卡");
-        assertEquals(26, GuideAdvancementData.THREAT_MEMBER_COUNT);
+        assertEquals(27, allMembers.size(), "27 张威胁组员卡");
+        assertEquals(27, GuideAdvancementData.THREAT_MEMBER_COUNT);
         assertTrue(rollup.get(ResourceLocation.fromNamespaceAndPath("dimblend_experience", "guide/threats/end_threat"))
                         .contains(ResourceLocation.fromNamespaceAndPath("dimblend_experience",
                                 "guide/threats/end_ender_brake")),
@@ -360,7 +395,7 @@ class GuideAdvancementDataTest {
                 threatCards.add(c.id());
             }
         }
-        assertEquals(35, threatCards.size());
+        assertEquals(36, threatCards.size());
         threatCards.removeAll(rollup.keySet());
         assertEquals(new HashSet<>(allMembers), threatCards, "除 9 个组长外全是组员");
     }

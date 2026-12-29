@@ -62,7 +62,8 @@ class AlternatorRegenRulesTest {
         assertTrue(AlternatorRegenRules.isBraking(20.0D, 19.0D, 1.0D, true), "20->19 m/s 制动产电");
         assertTrue(AlternatorRegenRules.isBraking(10.0D, 9.5D, 0.5D, false));
         assertTrue(AlternatorRegenRules.isBraking(1.5D, 1.4D, 1.0D, true), "1.5->1.4 m/s 低速制动");
-        assertFalse(AlternatorRegenRules.isBraking(10.0D, 9.999D, 0.5D, false));
+        assertTrue(AlternatorRegenRules.isBraking(10.0D, 9.998D, 0.5D, false), "微幅减速 (>=0.001 m/s/tick) 计入制动");
+        assertFalse(AlternatorRegenRules.isBraking(10.0D, 9.9995D, 0.5D, false), "低于 0.001 浮点抖动不计入制动");
         assertFalse(AlternatorRegenRules.isBraking(10.0D, 10.2D, 0.5D, false));
     }
 

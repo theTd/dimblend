@@ -7,6 +7,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dimblend.experience.compat.simurail.ConsistBrakeStrength;
 import dimblend.experience.compat.simurail.MinimumSpeedBridge;
 import dimblend.experience.compat.simurail.PhysicsBogeyBrakeHoldRules;
 import net.minecraft.server.level.ServerLevel;
@@ -124,7 +125,9 @@ public abstract class PhysicsBogeyAxleBrakeHoldMixin {
         }
         ServerLevel serverLevel = subLevel.getLevel();
         boolean exempt = MinimumSpeedBridge.isExemptFromBrakeHold(serverLevel, subLevel.getUniqueId());
-        if (!PhysicsBogeyBrakeHoldRules.shouldCutDrive(bogey.getBrakeStrength(), exempt)) {
+        double effectiveBrake = ConsistBrakeStrength.effectiveForSubLevel(
+                serverLevel, subLevel, bogey.getBrakeStrength());
+        if (!PhysicsBogeyBrakeHoldRules.shouldCutDrive(effectiveBrake, exempt)) {
             return originalStress;
         }
         return 0.0F;

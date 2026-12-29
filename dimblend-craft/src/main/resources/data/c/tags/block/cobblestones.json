@@ -1,0 +1,7 @@
+{
+  "replace": false,
+  "values": [
+    { "id": "deeperdarker:cobbled_sculk_stone", "required": false },
+    { "id": "deeperdarker:cobbled_gloomslate", "required": false }
+  ]
+}

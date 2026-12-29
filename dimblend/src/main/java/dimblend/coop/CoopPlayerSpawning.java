@@ -1,6 +1,7 @@
 package dimblend.coop;
 
 import dimblend.DimBlendRegistries;
+import dimblend.command.DimBlendCommands;
 import java.util.Collections;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -39,7 +40,16 @@ public final class CoopPlayerSpawning {
             return;
         }
         boolean returning = LOADED_PLAYERS.remove(player);
-        if (CoopSpawnData.get(player.serverLevel().getServer()).recordFirstEntrant(player.getUUID()) || returning) {
+        boolean firstEntrant = CoopSpawnData.get(player.serverLevel().getServer()).recordFirstEntrant(player.getUUID());
+        if (returning) {
+            return;
+        }
+        if (firstEntrant) {
+            // 新建存档后首个进入的玩家直接触发 /dimblend 原点传送（无需 OP 权限）
+            if (!player.serverLevel().dimension().equals(DimBlendRegistries.ROTATING_LEVEL)
+                    && DimBlendCommands.teleportPlayerToOrigin(player)) {
+                resetMotion(player);
+            }
             return;
         }
         ServerLevel rotating = rotatingLevel(player);

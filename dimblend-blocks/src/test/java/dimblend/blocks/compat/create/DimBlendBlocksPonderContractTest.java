@@ -113,6 +113,12 @@ class DimBlendBlocksPonderContractTest {
                 for (int axis = 0; axis < 3; axis++)
                     assertTrue(pos.getInt(axis) >= 0 && pos.getInt(axis) < size.getInt(axis), scene + pos);
             }
+            long y0Count = blocks.stream()
+                    .map(entry -> ((CompoundTag) entry).getList("pos", Tag.TAG_INT).getInt(1))
+                    .filter(y -> y == 0)
+                    .count();
+            assertEquals((long) size.getInt(0) * size.getInt(2), y0Count,
+                    scene + " missing full y=0 checkerboard baseplate");
         }
         assertEquals(plugin.split("addStoryBoard\\(", -1).length - 1, storyboards, "Storyboard outside the known folders");
         assertEquals(SCENES.keySet(), registered.keySet());
@@ -249,9 +255,9 @@ class DimBlendBlocksPonderContractTest {
     void approvedTranslationsAndEnglishStoryboardDefaultsMatch() throws Exception {
         // SHA-256 over sorted UTF-8 key=value lines from the approved ponder copy, with a final LF.
         var digests = Map.of(
-                "en_us", "c28fcd5b88e9ca8e37d2688442cb286d3fb8e2feadb5f5ca9bd396b6d2a4140b",
-                "zh_cn", "592a22214aa7d67029c24967085a38fd845c91cfbc48d2ba610bc1bee81386b9",
-                "zh_tw", "de6c10819be11e3b8c8d608abee72cf717e3ff1f383fb8a2c89743b5ddcbe98f");
+                "en_us", "3dae0737c7c8a2e6317030038a5322543d16415c8a247b4d5d3f691c4a684a1d",
+                "zh_cn", "5528e1dd5e876187472ed1fd8de6b187677d07434526c70f81aa0abeb27ce8e4",
+                "zh_tw", "45d8a5a2f0c5c3f4a8a27d7b8748440643312a3b444d9c2a6ea922efe0f5031f");
         var defaults = new TreeMap<String, String>();
         try (var files = Files.list(CREATE.resolve("ponder"))) {
             for (var path : files.filter(p -> p.toString().endsWith(".java")).toList()) {
@@ -286,6 +292,14 @@ class DimBlendBlocksPonderContractTest {
             });
             var hash = MessageDigest.getInstance("SHA-256").digest(lines.toString().getBytes(StandardCharsets.UTF_8));
             assertEquals(digests.get(locale), HexFormat.of().formatHex(hash), locale);
+            // 批次 1229 N15：光伏发电板与同位素发电机思索去掉数值说明，仅保留基本操作说明
+            for (String key : translated) {
+                if (key.startsWith("dimblend_blocks.ponder.solar_panel.")
+                        || key.startsWith("dimblend_blocks.ponder.isotope_generator.")) {
+                    assertFalse(lang.get(key).getAsString().matches(".*\\d.*"),
+                            locale + " numeric spec not allowed in " + key);
+                }
+            }
         }
     }
 

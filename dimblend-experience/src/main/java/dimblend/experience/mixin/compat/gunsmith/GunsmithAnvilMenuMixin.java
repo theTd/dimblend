@@ -38,7 +38,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  *       <li>右槽为空：放行原版纯改名；</li>
  *       <li>右槽为 {@code create:precision_mechanism}：按 7 类枪型满修数量（1/2/1/3/4/3/1）计算
  *           {@link GunsmithMath#computeAnvilRepair}：原耐久满（{@code damageValue <= 0}）时即便蓝条不满也拒绝；
- *           满足前置时可灌注至 200%（原耐久 + 蓝条），每消耗 1 件精密构件隐藏经验等级 +1（上限 50），
+ *           满足前置时可灌注至 200%（原耐久 + 蓝条），每消耗 1 件精密构件隐藏经验等级 +1（上限 20），
  *           经验消耗严格等于 {@code used}（同时改名 +1），并清零 {@code REPAIR_COST} 永不出现「过于昂贵」；</li>
  *       <li>右槽为 {@link Items#ENCHANTED_BOOK}：放行原版附魔书附魔（如耐久附魔）；</li>
  *       <li>右槽为其它任何物品（铁/铜/下界合金锭、第二把枪合并等）：置空拦截。</li>

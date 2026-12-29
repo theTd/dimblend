@@ -1,0 +1,10 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "kaleidoscope_doll"
+    }
+  ],
+  "type": "dimblend_experience:doll_entity_to_block",
+  "category": "misc"
+}

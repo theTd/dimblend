@@ -9,15 +9,15 @@ import org.junit.jupiter.api.Test;
 /**
  * TaCZ 原生 tooltip「等级」行的文本口径（{@link GunsmithLevelText}）单元测试。
  *
- * <p>用户口径：{@code 0} 与 {@code 49} 都不得显示 {@code MAX}，只有 {@code 50} 显示 {@code 50 (MAX)}；
+ * <p>用户口径：{@code 0} 与 {@code 19} 都不得显示 {@code MAX}，只有 {@code 20} 显示 {@code 20 (MAX)}；
  * 早年 TaCZ 那句恒定的 {@code "0 (MAX)"} 就是本缺陷的现象（其等级 API 全是返回 0 的桩）。</p>
  */
 class GunsmithLevelTextTest {
 
     @Test
-    void onlyLevelFiftyRendersTheMaxMarker() {
-        assertEquals("50 (MAX)", GunsmithLevelText.levelText(50));
-        assertTrue(GunsmithLevelText.isMax(50));
+    void onlyLevelTwentyRendersTheMaxMarker() {
+        assertEquals("20 (MAX)", GunsmithLevelText.levelText(20));
+        assertTrue(GunsmithLevelText.isMax(20));
     }
 
     @Test
@@ -29,8 +29,8 @@ class GunsmithLevelTextTest {
     }
 
     @Test
-    void levelsBelowFiftyShowPlainNumbers() {
-        for (int level : new int[] {1, 2, 25, 48, 49}) {
+    void levelsBelowTwentyShowPlainNumbers() {
+        for (int level : new int[] {1, 2, 10, 18, 19}) {
             String text = GunsmithLevelText.levelText(level);
             assertEquals(Integer.toString(level), text, "第 " + level + " 级只显示数字");
             assertFalse(text.contains("MAX"), "第 " + level + " 级不得显示 MAX");
@@ -41,8 +41,9 @@ class GunsmithLevelTextTest {
     @Test
     void outOfRangeLevelsAreClampedBeforeFormatting() {
         assertEquals("0", GunsmithLevelText.levelText(-3));
-        assertEquals("50 (MAX)", GunsmithLevelText.levelText(51));
-        assertEquals("50 (MAX)", GunsmithLevelText.levelText(999));
+        assertEquals("20 (MAX)", GunsmithLevelText.levelText(21));
+        assertEquals("20 (MAX)", GunsmithLevelText.levelText(50));
+        assertEquals("20 (MAX)", GunsmithLevelText.levelText(999));
         assertFalse(GunsmithLevelText.isMax(-3));
         assertTrue(GunsmithLevelText.isMax(999));
     }

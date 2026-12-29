@@ -1,5 +1,5 @@
 {
-  "parent": "dimblend_experience:guide/power/airflow_propulsion",
+  "parent": "dimblend_experience:guide/power/root",
   "display": {
     "icon": {
       "id": "createpropulsion:thruster"

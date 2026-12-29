@@ -47,18 +47,18 @@ class SolarPanelRulesTest {
 
     @Test
     void clockScheduleBoundaries() {
-        // 2000..4000 → 50%，4001..8000 → 100%，8001..10000 → 50%，其余 0
+        // 批次 1229 N14：600..2600 → 50%，2601..10000 → 100%，10001..12000 → 50%，其余 0
         for (ScheduleMode mode : List.of(ScheduleMode.CLOCK_24H_GLASS_OK, ScheduleMode.STRICT_ANY_BLOCK_BLOCKS)) {
             assertEquals(0.0D, SolarPanelRules.surfaceFactor(0L, mode), EPS, mode + " @0");
-            assertEquals(0.0D, SolarPanelRules.surfaceFactor(1999L, mode), EPS, mode + " @1999");
-            assertEquals(0.5D, SolarPanelRules.surfaceFactor(2000L, mode), EPS, mode + " @2000");
-            assertEquals(0.5D, SolarPanelRules.surfaceFactor(4000L, mode), EPS, mode + " @4000");
-            assertEquals(1.0D, SolarPanelRules.surfaceFactor(4001L, mode), EPS, mode + " @4001");
+            assertEquals(0.0D, SolarPanelRules.surfaceFactor(599L, mode), EPS, mode + " @599");
+            assertEquals(0.5D, SolarPanelRules.surfaceFactor(600L, mode), EPS, mode + " @600");
+            assertEquals(0.5D, SolarPanelRules.surfaceFactor(2600L, mode), EPS, mode + " @2600");
+            assertEquals(1.0D, SolarPanelRules.surfaceFactor(2601L, mode), EPS, mode + " @2601");
             assertEquals(1.0D, SolarPanelRules.surfaceFactor(6000L, mode), EPS, mode + " @6000");
-            assertEquals(1.0D, SolarPanelRules.surfaceFactor(8000L, mode), EPS, mode + " @8000");
-            assertEquals(0.5D, SolarPanelRules.surfaceFactor(8001L, mode), EPS, mode + " @8001");
-            assertEquals(0.5D, SolarPanelRules.surfaceFactor(10000L, mode), EPS, mode + " @10000");
-            assertEquals(0.0D, SolarPanelRules.surfaceFactor(10001L, mode), EPS, mode + " @10001");
+            assertEquals(1.0D, SolarPanelRules.surfaceFactor(10000L, mode), EPS, mode + " @10000");
+            assertEquals(0.5D, SolarPanelRules.surfaceFactor(10001L, mode), EPS, mode + " @10001");
+            assertEquals(0.5D, SolarPanelRules.surfaceFactor(12000L, mode), EPS, mode + " @12000");
+            assertEquals(0.0D, SolarPanelRules.surfaceFactor(12001L, mode), EPS, mode + " @12001");
             assertEquals(0.0D, SolarPanelRules.surfaceFactor(18000L, mode), EPS, mode + " @18000");
             assertEquals(0.0D, SolarPanelRules.surfaceFactor(23999L, mode), EPS, mode + " @23999");
         }

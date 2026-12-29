@@ -263,6 +263,18 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             return isLoaded("railways") && isLoaded("dimblend")
                     && classPresent("com.railwayteam.railways.content.custom_tracks.phantom.PhantomSpriteManager");
         }
+        if (mixinClassName.endsWith(".compat.railways.WideGaugeTrackCollisionMixin")
+                || mixinClassName.endsWith(".compat.railways.PhantomWideGaugeTrackCollisionMixin")) {
+            return isLoaded("railways") && isLoaded("create") && classPresent(targetClassName);
+        }
+        if (mixinClassName.endsWith(".compat.deeperdarker.SculkTransmitterItemMixin")) {
+            return isLoaded("deeperdarker")
+                    && classPresent("com.kyanite.deeperdarker.content.items.SculkTransmitterItem");
+        }
+        if (mixinClassName.endsWith(".compat.deeperdarker.SculkTransmitterCapabilityLockMixin")
+                || mixinClassName.endsWith(".compat.deeperdarker.SculkTransmitterHopperLockMixin")) {
+            return isLoaded("deeperdarker");
+        }
         // Sable 的 vanilla 子层级区块网格需要补 Sodium 的动画贴图活跃标记；Sable 缺席时
         // 目标类不存在，mixin 不应用（Sodium 自身的动画剔除也就不影响任何子层级）。
         // 同一门控的两个粒子 mixin：绘制时按 renderPose 对齐被 Sable 子层级追踪的粒子
@@ -439,8 +451,15 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                     && classPresent("com.simibubi.create.content.kinetics.base.KineticBlockEntity");
         }
         if (mixinClassName.endsWith(".compat.cdg.CdgClientFuelDrainGuardMixin")
-                || mixinClassName.endsWith(".compat.cdg.CdgEngineRpmAudioMixin")) {
+                || mixinClassName.endsWith(".compat.cdg.CdgEngineRpmAudioMixin")
+                || mixinClassName.endsWith(".compat.cdg.DieselEngineTopShapeMixin")
+                || mixinClassName.endsWith(".compat.cdg.DieselEngineTopValueBoxMixin")
+                || mixinClassName.endsWith(".client.compat.cdg.DieselEngineTopPipeRendererMixin")) {
             return isLoaded("createdieselgenerators") && isLoaded("create") && classPresent(targetClassName);
+        }
+        if (mixinClassName.endsWith(".compat.cdg.DieselEngineSculkMixin")
+                || mixinClassName.endsWith(".compat.cdg.ModularDieselSilencerBanMixin")) {
+            return isLoaded("createdieselgenerators") && classPresent(targetClassName);
         }
         if (mixinClassName.endsWith(".compat.cca.ElectricMotorMixin")) {
             return isLoaded("createaddition") && classPresent(targetClassName);
@@ -466,8 +485,13 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
         // simurail 的 PhysicsBogeyBlockEntity，故要求 createaddition + simurail 双在场；
         // RegenKineticMixin 目标为 Create 的 KineticBlockEntity，handler 以 instanceof 门控、
         // 仅对 CCA 交流发电机生效，同门控。
+        if (mixinClassName.endsWith(".compat.sable.SableLivingSleepTrackingMixin")
+                || mixinClassName.endsWith(".client.compat.sable.SableSleepingCameraMixin")) {
+            return isLoaded("sable") && classPresent("dev.ryanhcode.sable.Sable");
+        }
         if (mixinClassName.endsWith(".compat.cca.AlternatorRegenMixin")
-                || mixinClassName.endsWith(".compat.cca.AlternatorRegenKineticMixin")) {
+                || mixinClassName.endsWith(".compat.cca.AlternatorRegenKineticMixin")
+                || mixinClassName.endsWith(".client.compat.cca.AlternatorCollarKineticRendererMixin")) {
             return isLoaded("createaddition") && isLoaded("simurail") && isLoaded("create")
                     && classPresent("com.mrh0.createaddition.blocks.alternator.AlternatorBlockEntity")
                     && classPresent("com.crystaelix.simurail.content.bogey.PhysicsBogeyBlockEntity")

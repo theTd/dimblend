@@ -3,7 +3,6 @@ package dimblend.blocks.power.client;
 import dimblend.blocks.DimBlendBlocks;
 import dimblend.blocks.power.PowerCompat;
 import dimblend.blocks.power.client.isotope.IsotopeGeneratorHumClient;
-import dimblend.blocks.power.client.isotope.IsotopeGeneratorPreviewClient;
 import dimblend.blocks.power.client.isotope.IsotopeGeneratorRenderer;
 import dimblend.blocks.power.client.solar.SolarPanelCT;
 import dimblend.blocks.power.isotope.IsotopeGenerators;
@@ -80,7 +79,6 @@ public final class PowerClient {
 
     private static void onClientTick(ClientTickEvent.Post event) {
         IsotopeGeneratorHumClient.tick(event);
-        IsotopeGeneratorPreviewClient.tick();
     }
 
     private static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {

@@ -90,6 +90,7 @@ public class DimBlend {
         dimblend.experience.item.ExperienceItems.ITEMS.register(modEventBus);
         dimblend.experience.compat.cdg.LighterSkinRecipe.register(modEventBus);
         dimblend.experience.compat.cdg.LighterExtinguishData.register(modEventBus);
+        dimblend.experience.compat.dolls.DollEntityToBlockRecipe.register(modEventBus);
 
         // 音效事件注册（无条件，播放侧由条件 mixin + Config 门控）
         ModSounds.SOUNDS.register(modEventBus);
@@ -154,10 +155,15 @@ public class DimBlend {
             dimblend.experience.compat.cdg.ExplosiveCanisters.ENTITIES.register(modEventBus);
             dimblend.experience.compat.cdg.CdgNewOilChunksSavedData.register();
             dimblend.experience.compat.cdg.CdgEngineDamageEvents.register();
+            dimblend.experience.compat.cdg.DieselSculkActivation.register();
             if (ModList.get().isLoaded("create")) {
+                modEventBus.addListener(dimblend.experience.compat.cdg.SmallDieselTopInputRules::registerCapabilities);
                 net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
                         dimblend.experience.compat.cdg.PumpjackAnchorEvents::onBlockDrops);
             }
+        }
+        if (ModList.get().isLoaded("deeperdarker")) {
+            dimblend.experience.compat.deeperdarker.SculkTransmitterBoundStorageData.registerEvents();
         }
         if (ModList.get().isLoaded("yet_another_thirst")) {
             modEventBus.addListener(dimblend.experience.compat.yat.ThirstFilterBalance::setup);
@@ -221,6 +227,9 @@ public class DimBlend {
             }
             dimblend.experience.compat.simurail.TrainLateralShakeScheduler.register();
             dimblend.experience.compat.simurail.TrainBrakeBroadcast.register();
+            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
+                    (net.neoforged.neoforge.event.server.ServerStoppingEvent event) ->
+                            dimblend.experience.compat.simurail.ConsistBrakeStrength.clearCache());
         }
         dimblend.experience.compat.simurail.MinimumSpeedSync.register();
         dimblend.experience.compat.simurail.BogeyJadeStatusSync.register();
