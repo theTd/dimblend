@@ -111,7 +111,21 @@ class ExperienceCommonSideIsolationTest {
                 "compat/sable/ThrusterMountRules.java",
                 // Batch 1230: ColdSweat negative log math + copycat particle resolver
                 "compat/coldsweat/ColdSweatLogMath.java",
-                "compat/copycat/CopycatParticleResolver.java");
+                "compat/copycat/CopycatParticleResolver.java",
+                // Batch 1230b: drawer enchanted book, firefighting wrench, gauge half-shaft, kinetic wrench guard, train HVAC
+                "compat/createitemdrawers/EnchantedBookCanonicalizer.java",
+                "compat/createitemdrawers/DrawerEnchantedBookDisplay.java",
+                "compat/firefighting/FireFightingWrenchRotation.java",
+                "compat/create/GaugeHalfShaftRules.java",
+                "compat/create/GaugeShaftSideAccess.java",
+                "compat/create/GaugeHalfShaftHelper.java",
+                "compat/create/KineticWrenchGuardRules.java",
+                "compat/create/KineticWrenchGuard.java",
+                "compat/coldsweat/TrainHvacRules.java",
+                "compat/coldsweat/PumpDrivenHvacAccess.java",
+                "compat/coldsweat/PumpLockedExtractOnlySlot.java",
+                "compat/coldsweat/TrainHvacHelper.java",
+                "compat/coldsweat/TrainHvacVentRuntime.java");
         for (String relative : classes) {
             Path source = moduleRoot.resolve("src/main/java/dimblend/experience/" + relative);
             assertTrue(Files.exists(source), "Missing common class: " + source);

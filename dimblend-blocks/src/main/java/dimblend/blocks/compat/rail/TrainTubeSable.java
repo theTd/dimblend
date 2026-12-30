@@ -1,6 +1,8 @@
 package dimblend.blocks.compat.rail;
 
+import java.util.HashSet;
 import java.util.Iterator;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 
@@ -27,7 +29,48 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class TrainTubeSable {
 
+    private static Set<UUID> forceLoadedCache = Set.of();
+    private static ServerLevel forceLoadedCacheLevel;
+    private static long forceLoadedCacheTick = Long.MIN_VALUE;
+
     private TrainTubeSable() {
+    }
+
+    /** 本 tick 该维度所有强加载的 Sable 子层级 UUID 集合（按 level + gameTime 缓存，每 tick 最多采一次）。 */
+    public static Set<UUID> forceLoadedSubLevels(ServerLevel level) {
+        long gameTime = level.getGameTime();
+        if (level == forceLoadedCacheLevel && gameTime == forceLoadedCacheTick) {
+            return forceLoadedCache;
+        }
+        var container = SubLevelContainer.getContainer(level);
+        if (container == null) {
+            forceLoadedCache = Set.of();
+        } else {
+            Set<UUID> ids = new HashSet<>();
+            for (SubLevel sub : container.collectForceLoadedSubLevels()) {
+                if (sub != null && !sub.isRemoved() && sub.getUniqueId() != null) {
+                    ids.add(sub.getUniqueId());
+                }
+            }
+            forceLoadedCache = Set.copyOf(ids);
+        }
+        forceLoadedCacheLevel = level;
+        forceLoadedCacheTick = gameTime;
+        return forceLoadedCache;
+    }
+
+    public static boolean isForceLoaded(ServerLevel level, @Nullable UUID subLevelId) {
+        return subLevelId != null && forceLoadedSubLevels(level).contains(subLevelId);
+    }
+
+    public static boolean isForceLoaded(ServerLevel level, BlockPos pos) {
+        return isForceLoaded(level, subLevelId(level, pos));
+    }
+
+    static void clearForceLoadedCache() {
+        forceLoadedCache = Set.of();
+        forceLoadedCacheLevel = null;
+        forceLoadedCacheTick = Long.MIN_VALUE;
     }
 
     /** 放置判定：管道只能装在 Sable 子层级（列车结构）上，创造模式也不放宽（与末影物流箱同口径）。 */

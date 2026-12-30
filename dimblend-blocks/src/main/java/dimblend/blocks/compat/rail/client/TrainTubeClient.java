@@ -1,5 +1,6 @@
 package dimblend.blocks.compat.rail.client;
 
+import java.util.List;
 import java.util.Map;
 
 import com.simibubi.create.content.fluids.PipeAttachmentModel;
@@ -7,6 +8,7 @@ import com.simibubi.create.foundation.model.ModelSwapper;
 
 import dimblend.blocks.DimBlendBlocks;
 import dimblend.blocks.compat.rail.TrainTubeClientBridge;
+import dimblend.blocks.compat.rail.TrainTubeClimateBridge;
 import dimblend.blocks.compat.rail.TrainTubes;
 
 import net.minecraft.client.resources.model.BakedModel;
@@ -15,9 +17,10 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ModelEvent;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.level.LevelEvent;
 
 /**
- * 列车加压管道的客户端接入点：支架渲染、跨车厢线缆渲染、"登出即清连接表与液池快照"。
+ * 列车加压管道的客户端接入点：支架渲染、跨车厢线缆渲染、"登出/卸载即清连接表与液池快照"。
  *
  * <p>只在 {@code create && sable && dist.isClient()} 下由 {@link dimblend.blocks.DimBlendBlocks}
  * 调用；本类硬引用 {@code ClientSubLevel} 等客户端类型。</p>
@@ -30,16 +33,29 @@ public final class TrainTubeClient {
     public static void register(IEventBus modEventBus) {
         TrainTubeClientBridge.install(payload -> {
             ClientTrainTubeLinks.accept(payload.dimension(), payload.links(), payload.selection());
-            ClientTrainTubePools.accept(payload.dimension(), payload.pools());
-        }, ClientTrainTubePools::fluidFor);
+            ClientTrainTubePools.accept(payload.dimension(), payload.pools(), payload.climates());
+            TrainTubeClimateBridge.dispatchClientVents(payload.dimension(), payload.activeVents());
+        }, ClientTrainTubePools::fluidFor, ClientTrainTubePools::climateFor);
         NeoForge.EVENT_BUS.addListener(TrainTubeCableRenderer::onRenderLevelStage);
         NeoForge.EVENT_BUS.addListener(TrainTubeClient::onLoggingOut);
+        NeoForge.EVENT_BUS.addListener(TrainTubeClient::onLevelUnload);
         modEventBus.addListener(TrainTubeClient::onModifyBakingResult);
     }
 
     private static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        clearClientSnapshots();
+    }
+
+    private static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel().isClientSide()) {
+            clearClientSnapshots();
+        }
+    }
+
+    private static void clearClientSnapshots() {
         ClientTrainTubeLinks.clear();
         ClientTrainTubePools.clear();
+        TrainTubeClimateBridge.dispatchClientVents(null, List.of());
     }
 
     /**

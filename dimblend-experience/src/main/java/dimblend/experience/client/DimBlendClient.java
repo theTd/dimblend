@@ -172,6 +172,11 @@ public final class DimBlendClient {
         if (net.neoforged.fml.ModList.get().isLoaded("cold_sweat")) {
             dimblend.experience.compat.multimeter.MultimeterSeasonNetwork.RECEIVER
                     .install(dimblend.experience.client.MultimeterHud::acceptSeason);
+            if (net.neoforged.fml.ModList.get().isLoaded("dimblend_blocks")
+                    && net.neoforged.fml.ModList.get().isLoaded("create")
+                    && net.neoforged.fml.ModList.get().isLoaded("sable")) {
+                event.enqueueWork(dimblend.experience.client.compat.coldsweat.TrainHvacClientParticles::register);
+            }
         }
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(
                 dimblend.experience.compat.starlight.CrystalbornCatalystTooltips::onItemTooltip));

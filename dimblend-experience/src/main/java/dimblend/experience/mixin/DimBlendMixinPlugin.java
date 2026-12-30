@@ -22,6 +22,37 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        // 批次 1230b：ColdSweat 2.4.2 壁炉扩散防占坑毒死（ASM 字节码门控，防 2.4.5 签名变更崩溃）
+        if (mixinClassName.endsWith(".compat.coldsweat.HearthSpreadNoPoisonMixin")) {
+            return isLoaded("cold_sweat") && hearthHasTickPaths242(targetClassName);
+        }
+        // 批次 1230b：铜机壳烟囱兼容 + 列车集中温控（锅炉/冷冻盒泵驱虚拟烟囱 + 槽位锁）
+        if (mixinClassName.endsWith(".compat.coldsweat.HearthPumpHvacMixin")
+                || mixinClassName.endsWith(".compat.coldsweat.BoilerPumpHvacMixin")
+                || mixinClassName.endsWith(".compat.coldsweat.IceboxPumpHvacMixin")
+                || mixinClassName.endsWith(".compat.coldsweat.BoilerBlockHvacMixin")
+                || mixinClassName.endsWith(".compat.coldsweat.IceboxBlockHvacMixin")
+                || mixinClassName.endsWith(".compat.coldsweat.SmokestackCopperFacingMixin")
+                || mixinClassName.endsWith(".compat.coldsweat.BoilerContainerPumpLockMixin")
+                || mixinClassName.endsWith(".compat.coldsweat.IceboxContainerPumpLockMixin")
+                || mixinClassName.endsWith(".client.compat.coldsweat.BoilerScreenPumpLockMixin")
+                || mixinClassName.endsWith(".client.compat.coldsweat.IceboxScreenPumpLockMixin")) {
+            return isLoaded("cold_sweat") && classPresent(targetClassName);
+        }
+        // 批次 1230b：Create 应力表/转速表单端半轴 + 扳手停机编辑守卫
+        if (mixinClassName.endsWith(".compat.create.GaugeBlockEntityShaftSideMixin")
+                || mixinClassName.endsWith(".compat.create.DirectionalAxisGaugeShaftMixin")
+                || mixinClassName.endsWith(".compat.create.GaugeBlockPlacementMixin")
+                || mixinClassName.endsWith(".compat.create.WrenchItemKineticGuardMixin")
+                || mixinClassName.endsWith(".client.compat.create.SingleAxisGaugeVisualMixin")
+                || mixinClassName.endsWith(".client.compat.create.GaugeRendererHalfShaftMixin")) {
+            return isLoaded("create") && classPresent(targetClassName);
+        }
+        // 批次 1230b：消防附属高压水泵/流量计恢复扳手旋转
+        if (mixinClassName.endsWith(".compat.firefightingadd.FireFightingWrenchFixMixin")) {
+            return isLoaded("createfirefightingadd") && isLoaded("create")
+                    && classPresent("com.mikoalopex.createfirefightingadd.content.blocks.FireFightingWrenchableBlock");
+        }
         // 批次 1230：ColdSweat 对数负温保号求幂修复 + 套壳小齿轮防穿模（Flywheel/BER）
         if (mixinClassName.endsWith(".compat.coldsweat.BlockTempModifierNegativeLogMixin")) {
             return isLoaded("cold_sweat")
@@ -96,6 +127,14 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
                         && classPresent("dev.emythiel.createitemdrawers.block.entity.DrawerStorageBlockEntity")
                         && classPresent("dev.emythiel.createitemdrawers.storage.DrawerStorage")
                         && classPresent("dev.emythiel.createitemdrawers.storage.DrawerSlot");
+            }
+            if (mixinClassName.endsWith(".DrawerSlotEnchantedBookMixin")) {
+                return isLoaded("create_item_drawers")
+                        && classPresent("dev.emythiel.createitemdrawers.storage.DrawerSlot");
+            }
+            if (mixinClassName.endsWith(".DrawerWailaEnchantmentMixin")) {
+                return isLoaded("create_item_drawers") && isLoaded("jade")
+                        && classPresent("dev.emythiel.createitemdrawers.compat.Waila$WailaDrawer");
             }
             return false;
         }
@@ -1109,6 +1148,54 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
             default -> null;
         };
         return modId != null && isLoaded(modId) && classPresent(target);
+    }
+
+    /** 仅对 Cold Sweat 2.4.2 的 {@code HearthBlockEntity#tickPaths(II)V}（Set pathLookup/invalidPaths）启用防毒死修复。 */
+    public static boolean hearthHasTickPaths242(String target) {
+        ClassLoader contextLoader = Thread.currentThread().getContextClassLoader();
+        if (hearthHasTickPaths242(target, contextLoader)) {
+            return true;
+        }
+        ClassLoader pluginLoader = DimBlendMixinPlugin.class.getClassLoader();
+        return pluginLoader != contextLoader && hearthHasTickPaths242(target, pluginLoader);
+    }
+
+    public static boolean hearthHasTickPaths242(String target, ClassLoader loader) {
+        if (target == null || target.isEmpty() || loader == null) {
+            return false;
+        }
+        String resource = target.replace('.', '/') + ".class";
+        var url = loader.getResource(resource);
+        if (url == null) {
+            return false;
+        }
+        try (var input = url.openStream()) {
+            ClassNode node = new ClassNode();
+            new ClassReader(input).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            boolean hasTickPaths = false;
+            for (var method : node.methods) {
+                if ("tickPaths".equals(method.name) && "(II)V".equals(method.desc)) {
+                    hasTickPaths = true;
+                    break;
+                }
+            }
+            if (!hasTickPaths) {
+                return false;
+            }
+            boolean hasPathLookup = false;
+            boolean hasInvalidPaths = false;
+            for (var field : node.fields) {
+                if ("pathLookup".equals(field.name) && "Ljava/util/Set;".equals(field.desc)) {
+                    hasPathLookup = true;
+                } else if ("invalidPaths".equals(field.name) && "Ljava/util/Set;".equals(field.desc)) {
+                    hasInvalidPaths = true;
+                }
+            }
+            return hasPathLookup && hasInvalidPaths;
+        } catch (IOException e) {
+            LOGGER.warn("Skipping HearthSpreadNoPoisonMixin: failed to read bytecode for {}", target, e);
+            return false;
+        }
     }
 
     // Both jars advertise 1.5.2. Only TrainTripWorld's build takes the bucket before BucketItem.use.

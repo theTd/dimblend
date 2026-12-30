@@ -103,7 +103,7 @@ public class TrainPressuredTubeBlock extends PipeBlock implements EntityBlock, I
         return state.getValue(PROPERTY_BY_DIRECTION.get(direction));
     }
 
-    /** 邻方块是否算"连上"：本模组管道，或朝该方向同轴的高压水泵。 */
+    /** 邻方块是否算"连上"：本模组管道、朝该方向同轴的高压水泵、或烟囱（含铜机壳烟囱）。 */
     public static boolean connectsToState(@Nullable BlockState neighborState, Direction direction) {
         if (neighborState == null) {
             return false;
@@ -111,7 +111,10 @@ public class TrainPressuredTubeBlock extends PipeBlock implements EntityBlock, I
         if (TrainTubes.isTube(neighborState)) {
             return true;
         }
-        return TrainTubes.isHighPressurePump(neighborState, direction.getAxis());
+        if (TrainTubes.isHighPressurePump(neighborState, direction.getAxis())) {
+            return true;
+        }
+        return TrainTubes.isSmokestack(neighborState);
     }
 
     /** 由 6 个连接布尔推 {@code single_end} / {@code casing}。 */

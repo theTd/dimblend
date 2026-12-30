@@ -1,0 +1,78 @@
+{
+  "multipart": [
+    {
+      "when": { "facing": "up", "end": "true" },
+      "apply": { "model": "dimblend_blocks:block/copper_encased_smokestack/middle" }
+    },
+    {
+      "when": { "facing": "down", "end": "true" },
+      "apply": { "model": "dimblend_blocks:block/copper_encased_smokestack/middle", "x": 180 }
+    },
+    {
+      "when": { "facing": "north", "end": "true" },
+      "apply": { "model": "dimblend_blocks:block/copper_encased_smokestack/middle", "x": 90 }
+    },
+    {
+      "when": { "facing": "east", "end": "true" },
+      "apply": { "model": "dimblend_blocks:block/copper_encased_smokestack/middle", "x": 90, "y": 90 }
+    },
+    {
+      "when": { "facing": "south", "end": "true" },
+      "apply": { "model": "dimblend_blocks:block/copper_encased_smokestack/middle", "x": 90, "y": 180 }
+    },
+    {
+      "when": { "facing": "west", "end": "true" },
+      "apply": { "model": "dimblend_blocks:block/copper_encased_smokestack/middle", "x": 90, "y": 270 }
+    },
+
+    {
+      "when": { "facing": "up", "end": "false", "base": "false" },
+      "apply": { "model": "dimblend_blocks:block/copper_encased_smokestack/outlet" }
+    },
+    {
+      "when": { "facing": "down", "end": "false", "base": "false" },
+      "apply": { "model": "dimblend_blocks:block/copper_encased_smokestack/outlet", "x": 180 }
+    },
+    {
+      "when": { "facing": "north", "end": "false", "base": "false" },
+      "apply": { "model": "dimblend_blocks:block/copper_encased_smokestack/outlet", "x": 90 }
+    },
+    {
+      "when": { "facing": "east", "end": "false", "base": "false" },
+      "apply": { "model": "dimblend_blocks:block/copper_encased_smokestack/outlet", "x": 90, "y": 90 }
+    },
+    {
+      "when": { "facing": "south", "end": "false", "base": "false" },
+      "apply": { "model": "dimblend_blocks:block/copper_encased_smokestack/outlet", "x": 90, "y": 180 }
+    },
+    {
+      "when": { "facing": "west", "end": "false", "base": "false" },
+      "apply": { "model": "dimblend_blocks:block/copper_encased_smokestack/outlet", "x": 90, "y": 270 }
+    },
+
+    {
+      "when": { "facing": "up", "end": "false", "base": "true" },
+      "apply": { "model": "dimblend_blocks:block/copper_encased_smokestack/outlet_base" }
+    },
+    {
+      "when": { "facing": "down", "end": "false", "base": "true" },
+      "apply": { "model": "dimblend_blocks:block/copper_encased_smokestack/outlet_base", "x": 180 }
+    },
+    {
+      "when": { "facing": "north", "end": "false", "base": "true" },
+      "apply": { "model": "dimblend_blocks:block/copper_encased_smokestack/outlet_base", "x": 90 }
+    },
+    {
+      "when": { "facing": "east", "end": "false", "base": "true" },
+      "apply": { "model": "dimblend_blocks:block/copper_encased_smokestack/outlet_base", "x": 90, "y": 90 }
+    },
+    {
+      "when": { "facing": "south", "end": "false", "base": "true" },
+      "apply": { "model": "dimblend_blocks:block/copper_encased_smokestack/outlet_base", "x": 90, "y": 180 }
+    },
+    {
+      "when": { "facing": "west", "end": "false", "base": "true" },
+      "apply": { "model": "dimblend_blocks:block/copper_encased_smokestack/outlet_base", "x": 90, "y": 270 }
+    }
+  ]
+}

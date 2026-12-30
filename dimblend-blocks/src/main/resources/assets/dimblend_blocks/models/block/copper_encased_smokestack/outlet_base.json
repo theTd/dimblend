@@ -1,0 +1,33 @@
+{
+  "textures": {
+    "casing": "create:block/copper_casing",
+    "collar": "create:block/encased_pipe",
+    "smokestack": "cold_sweat:block/smokestack_connected_base",
+    "particle": "create:block/copper_casing"
+  },
+  "elements": [
+    {
+      "from": [0, 0, 0],
+      "to": [16, 14, 16],
+      "faces": {
+        "north": {"uv": [0, 2, 16, 16], "texture": "#casing", "cullface": "north"},
+        "east": {"uv": [0, 2, 16, 16], "texture": "#casing", "cullface": "east"},
+        "south": {"uv": [0, 2, 16, 16], "texture": "#casing", "cullface": "south"},
+        "west": {"uv": [0, 2, 16, 16], "texture": "#casing", "cullface": "west"},
+        "up": {"uv": [0, 0, 16, 16], "texture": "#collar"},
+        "down": {"uv": [0, 0, 16, 16], "texture": "#collar", "cullface": "down"}
+      }
+    },
+    {
+      "from": [4, 14, 4],
+      "to": [12, 16, 12],
+      "faces": {
+        "north": {"uv": [0, 0, 8, 2], "texture": "#smokestack"},
+        "east": {"uv": [0, 0, 8, 2], "texture": "#smokestack"},
+        "south": {"uv": [0, 0, 8, 2], "texture": "#smokestack"},
+        "west": {"uv": [0, 0, 8, 2], "texture": "#smokestack"},
+        "up": {"uv": [8, 0, 16, 8], "texture": "#smokestack", "cullface": "up"}
+      }
+    }
+  ]
+}

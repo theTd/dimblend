@@ -44,6 +44,10 @@
     {
       "id": "dimblend_blocks:isotope_generator_structural",
       "required": false
+    },
+    {
+      "id": "dimblend_blocks:copper_encased_smokestack",
+      "required": false
     }
   ]
 }

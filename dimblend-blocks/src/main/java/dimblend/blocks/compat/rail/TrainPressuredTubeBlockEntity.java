@@ -60,10 +60,43 @@ public class TrainPressuredTubeBlockEntity extends SmartBlockEntity implements I
      * </ol>
      */
     @Override
+    public void onLoad() {
+        super.onLoad();
+        if (this.level instanceof ServerLevel serverLevel) {
+            TrainTubeNetworkManager.registerTube(serverLevel, getBlockPos());
+        }
+    }
+
+    @Override
+    public void remove() {
+        if (this.level instanceof ServerLevel serverLevel) {
+            TrainTubeNetworkManager.unregisterTube(serverLevel, getBlockPos());
+        }
+        super.remove();
+    }
+
+    @Override
+    public void onChunkUnloaded() {
+        if (this.level instanceof ServerLevel serverLevel) {
+            TrainTubeNetworkManager.unregisterTube(serverLevel, getBlockPos());
+        }
+        super.onChunkUnloaded();
+    }
+
+    @Override
     public boolean addToGoggleTooltip(List<Component> tooltip, boolean isPlayerSneaking) {
         Level level = getLevel();
         if (level == null || !level.isClientSide) {
             return false;
+        }
+        TrainTubeClimateStatus climate = TrainTubeClientBridge.climateFor(level.dimension(), this);
+        if (climate != null && climate.isActive()) {
+            tooltip.add(TrainTubeGoggleLayout.climateModeLine(climate.mode()));
+            if (climate.mode() != TrainTubeClimateMode.NEUTRALIZED) {
+                tooltip.add(TrainTubeGoggleLayout.climateVentSupplyLine(
+                        climate.activeVents(), climate.totalCapacity()));
+            }
+            return true;
         }
         FluidStack fluid = TrainTubeClientBridge.fluidFor(level.dimension(), this);
         if (fluid == null || fluid.isEmpty()) {

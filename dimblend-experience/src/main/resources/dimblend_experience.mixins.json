@@ -479,6 +479,21 @@
 		"compat.copyfox.CopyfoxOcclusionMixin",
 		"compat.propulsion.CoralGeneratorFuelCellMixin",
 		"compat.coldsweat.BlockTempModifierNegativeLogMixin",
+		"compat.coldsweat.HearthSpreadNoPoisonMixin",
+		"compat.coldsweat.HearthPumpHvacMixin",
+		"compat.coldsweat.BoilerPumpHvacMixin",
+		"compat.coldsweat.IceboxPumpHvacMixin",
+		"compat.coldsweat.BoilerBlockHvacMixin",
+		"compat.coldsweat.IceboxBlockHvacMixin",
+		"compat.coldsweat.SmokestackCopperFacingMixin",
+		"compat.coldsweat.BoilerContainerPumpLockMixin",
+		"compat.coldsweat.IceboxContainerPumpLockMixin",
+		"compat.createitemdrawers.DrawerSlotEnchantedBookMixin",
+		"compat.firefightingadd.FireFightingWrenchFixMixin",
+		"compat.create.GaugeBlockEntityShaftSideMixin",
+		"compat.create.DirectionalAxisGaugeShaftMixin",
+		"compat.create.GaugeBlockPlacementMixin",
+		"compat.create.WrenchItemKineticGuardMixin",
 		"LivingEntityCopycatLandingMixin"
 	],
 	"client": [
@@ -621,7 +636,12 @@
 		"compat.propulsion.CoralFuelTooltipProviderMixin",
 		"client.TerrainParticleMissingTextureMixin",
 		"client.compat.create.EncasedCogVisualMixin",
-		"client.compat.create.EncasedCogRendererMixin"
+		"client.compat.create.EncasedCogRendererMixin",
+		"client.compat.createitemdrawers.DrawerWailaEnchantmentMixin",
+		"client.compat.create.SingleAxisGaugeVisualMixin",
+		"client.compat.create.GaugeRendererHalfShaftMixin",
+		"client.compat.coldsweat.BoilerScreenPumpLockMixin",
+		"client.compat.coldsweat.IceboxScreenPumpLockMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

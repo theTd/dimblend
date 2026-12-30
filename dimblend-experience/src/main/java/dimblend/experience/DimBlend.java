@@ -179,6 +179,9 @@ public class DimBlend {
             if (ModList.get().isLoaded("dimblend_blocks")) {
                 dimblend.experience.compat.coldsweat.HotIceColdSweatFuel.register(modEventBus);
                 dimblend.experience.compat.coldsweat.FragileIceColdSweatCompat.register(modEventBus);
+                if (ModList.get().isLoaded("create") && ModList.get().isLoaded("sable")) {
+                    dimblend.experience.compat.coldsweat.TrainHvacVentRuntime.register();
+                }
             }
             // M5：点燃的打火机按 1 个篝火的体温发热。自带 cold_sweat + createdieselgenerators 双门禁，
             // 与 dimblend_blocks 无关，所以放在内层守卫外、仍在本 cold_sweat 守卫内。
@@ -283,6 +286,10 @@ public class DimBlend {
             // 蒸汽引擎 32 秒排气期防破坏 / 防爆 / 防扳手拆卸守卫
             net.neoforged.neoforge.common.NeoForge.EVENT_BUS.register(
                     dimblend.experience.compat.create.SteamEngineExhaustGuard.class);
+            // 零转速动力放置守卫、扳手编辑停机守卫与仪表盘单端半轴（依赖 Create 类型，仅 Create 在场时显式注册）
+            dimblend.experience.compat.create.KineticPlacementGuard.register();
+            dimblend.experience.compat.create.KineticWrenchGuard.register();
+            dimblend.experience.compat.create.GaugeHalfShaftHelper.register();
             if (ModList.get().isLoaded("create_connected")) {
                 dimblend.experience.compat.connected.mobdisplay.MobDisplayCatalystBlocks.register(modEventBus);
                 dimblend.experience.compat.connected.mobdisplay.MobDisplayCatalystInteraction.register();
@@ -500,6 +507,7 @@ public class DimBlend {
         }
         if (ModList.get().isLoaded("cold_sweat")) {
             event.register(dimblend.experience.gametest.SoulspringLampGameTests.class);
+            event.register(dimblend.experience.gametest.HearthSpreadNoPoisonGameTests.class);
             // 体温计等价用例引用 PlayerTempCap，且需要 Curios charm 槽
             if (ModList.get().isLoaded("curios")) {
                 event.register(dimblend.experience.gametest.MultimeterGameTests.WithColdSweat.class);

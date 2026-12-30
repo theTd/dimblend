@@ -6,6 +6,8 @@ import java.util.List;
 import org.jetbrains.annotations.Nullable;
 
 import dimblend.blocks.DimBlendBlocks;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.FriendlyByteBuf;
@@ -42,7 +44,8 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
  * "不是本维度"而整根线缆不画（旧实现正是这个坑）。</p>
  */
 public record TrainTubeLinksPayload(ResourceKey<Level> dimension, List<TrainTubeLink> links,
-        List<PoolEntry> pools, @Nullable TrainTubeSelection selection) implements CustomPacketPayload {
+        List<PoolEntry> pools, List<ClimateEntry> climates, List<TrainTubeActiveVent> activeVents,
+        @Nullable TrainTubeSelection selection) implements CustomPacketPayload {
 
     /**
      * 一个管道节点的液池内容：{@code nodeKey} = 子层级 UUID + plot 坐标（{@link TrainTubeNetworkManager#nodeKey}），
@@ -56,8 +59,20 @@ public record TrainTubeLinksPayload(ResourceKey<Level> dimension, List<TrainTube
         }
     }
 
+    /** 一个管道节点的集中温控状态（热气 / 冷气 / 中和 + 出风口供应计数）。 */
+    public record ClimateEntry(String nodeKey, TrainTubeClimateStatus status) {
+
+        public ClimateEntry {
+            nodeKey = nodeKey == null ? "" : nodeKey;
+            status = status == null ? TrainTubeClimateStatus.NONE : status;
+        }
+    }
+
+    /** 载荷协议版本：新增集中温控与活跃出风口字段后显式升级，确保旧/新两端在协商期拒绝而非错位解码。 */
+    public static final String PROTOCOL_VERSION = "2";
+
     public static final Type<TrainTubeLinksPayload> TYPE =
-            new Type<>(ResourceLocation.fromNamespaceAndPath(DimBlendBlocks.MODID, "train_tube_links"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(DimBlendBlocks.MODID, "train_tube_links_v2"));
 
     public static final StreamCodec<FriendlyByteBuf, TrainTubeLinksPayload> STREAM_CODEC =
             StreamCodec.of(TrainTubeLinksPayload::encode, TrainTubeLinksPayload::decode);
@@ -65,11 +80,21 @@ public record TrainTubeLinksPayload(ResourceKey<Level> dimension, List<TrainTube
     public TrainTubeLinksPayload {
         links = links == null ? List.of() : List.copyOf(links);
         pools = pools == null ? List.of() : List.copyOf(pools);
+        climates = climates == null ? List.of() : List.copyOf(climates);
+        activeVents = activeVents == null ? List.of() : List.copyOf(activeVents);
     }
 
     public static TrainTubeLinksPayload of(ResourceKey<Level> dimension, List<TrainTubeLink> links,
             List<PoolEntry> pools, @Nullable TrainTubeSelection selection) {
-        return new TrainTubeLinksPayload(dimension, List.copyOf(links), List.copyOf(pools), selection);
+        return new TrainTubeLinksPayload(dimension, List.copyOf(links), List.copyOf(pools),
+                List.of(), List.of(), selection);
+    }
+
+    public static TrainTubeLinksPayload of(ResourceKey<Level> dimension, List<TrainTubeLink> links,
+            List<PoolEntry> pools, List<ClimateEntry> climates, List<TrainTubeActiveVent> activeVents,
+            @Nullable TrainTubeSelection selection) {
+        return new TrainTubeLinksPayload(dimension, List.copyOf(links), List.copyOf(pools),
+                List.copyOf(climates), List.copyOf(activeVents), selection);
     }
 
     @Override
@@ -93,6 +118,19 @@ public record TrainTubeLinksPayload(ResourceKey<Level> dimension, List<TrainTube
             if (!entry.fluid().isEmpty()) {
                 buffer.writeResourceLocation(BuiltInRegistries.FLUID.getKey(entry.fluid().getFluid()));
             }
+        }
+        buffer.writeVarInt(payload.climates.size());
+        for (ClimateEntry entry : payload.climates) {
+            buffer.writeUtf(entry.nodeKey());
+            buffer.writeByte(entry.status().mode().wireId());
+            buffer.writeVarInt(entry.status().activeVents());
+            buffer.writeVarInt(entry.status().totalCapacity());
+        }
+        buffer.writeVarInt(payload.activeVents.size());
+        for (TrainTubeActiveVent vent : payload.activeVents) {
+            buffer.writeBlockPos(vent.smokestackPos());
+            buffer.writeByte(vent.outletFace().get3DDataValue());
+            buffer.writeByte(vent.mode().wireId());
         }
         TrainTubeSelection selection = payload.selection;
         buffer.writeBoolean(selection != null);
@@ -124,11 +162,29 @@ public record TrainTubeLinksPayload(ResourceKey<Level> dimension, List<TrainTube
             }
             pools.add(new PoolEntry(nodeKey, fluid));
         }
+        int climateCount = buffer.readVarInt();
+        List<ClimateEntry> climates = new ArrayList<>(climateCount);
+        for (int index = 0; index < climateCount; index++) {
+            String nodeKey = buffer.readUtf();
+            TrainTubeClimateMode mode = TrainTubeClimateMode.fromWireId(buffer.readByte());
+            int activeVents = buffer.readVarInt();
+            int totalCapacity = buffer.readVarInt();
+            climates.add(new ClimateEntry(nodeKey, new TrainTubeClimateStatus(mode, activeVents, totalCapacity)));
+        }
+        int ventCount = buffer.readVarInt();
+        List<TrainTubeActiveVent> activeVents = new ArrayList<>(ventCount);
+        for (int index = 0; index < ventCount; index++) {
+            BlockPos smokestackPos = buffer.readBlockPos();
+            Direction face = Direction.from3DDataValue(buffer.readByte());
+            TrainTubeClimateMode mode = TrainTubeClimateMode.fromWireId(buffer.readByte());
+            activeVents.add(new TrainTubeActiveVent(smokestackPos, face, smokestackPos.relative(face), mode));
+        }
         TrainTubeSelection selection = null;
         if (buffer.readBoolean()) {
             selection = new TrainTubeSelection(buffer.readUUID(), buffer.readBlockPos());
         }
-        return new TrainTubeLinksPayload(dimension, List.copyOf(links), List.copyOf(pools), selection);
+        return new TrainTubeLinksPayload(dimension, List.copyOf(links), List.copyOf(pools),
+                List.copyOf(climates), List.copyOf(activeVents), selection);
     }
 
     private static void handle(TrainTubeLinksPayload payload, IPayloadContext context) {
@@ -143,7 +199,7 @@ public record TrainTubeLinksPayload(ResourceKey<Level> dimension, List<TrainTube
     }
 
     private static void onRegisterPayloads(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar(DimBlendBlocks.MODID);
+        PayloadRegistrar registrar = event.registrar(PROTOCOL_VERSION);
         registrar.playToClient(TYPE, STREAM_CODEC, TrainTubeLinksPayload::handle);
     }
 }
