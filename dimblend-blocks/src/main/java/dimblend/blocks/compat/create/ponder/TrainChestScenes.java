@@ -92,18 +92,20 @@ public final class TrainChestScenes {
         pair(scene, TrainChestStatus.NORMAL);
         chest(scene, PLATFORM, CHANNEL, TrainChestStatus.UNAVAILABLE_POSITION);
         scene.world().showSection(util.select().fromTo(4, 2, 4, 10, 4, 6), Direction.DOWN);
-        var coupler = util.select().position(3, 2, 5);
+        var coupler = util.select().position(3, 3, 5);
         scene.world().showSection(coupler, Direction.DOWN);
         var car = scene.world().showIndependentSection(util.select().fromTo(0, 2, 4, 2, 4, 6), Direction.DOWN);
         scene.world().showSection(util.select().fromTo(4, 1, 2, 6, 2, 2), Direction.DOWN);
         scene.idle(35);
 
         Vec3 shift = new Vec3(-1.5, 0, 0);
+        BlockPos leftBogey = new BlockPos(1, 2, 5);
         scene.overlay().showText(90).attachKeyFrame()
                 .text("If uncoupling splits a channel across two trains, the latch turns red automatically.")
-                .pointAt(new Vec3(3.5, 2.5, 5.5));
+                .pointAt(new Vec3(3.5, 3.5, 5.5));
         scene.world().hideSection(coupler, Direction.DOWN);
         scene.world().moveSection(car, shift, 20);
+        scene.world().animateBogey(leftBogey, (float) -shift.x, 20);
         pair(scene, TrainChestStatus.CHANNEL_SPLIT);
         scene.idle(20);
         highlight(scene, A, Vec3.ZERO, PonderPalette.RED);
@@ -130,6 +132,7 @@ public final class TrainChestScenes {
                 .text("Recouple the carriages, or recolor/remove the split chest, to restore full access.")
                 .pointAt(A.getCenter());
         scene.world().moveSection(car, shift.reverse(), 20);
+        scene.world().animateBogey(leftBogey, (float) shift.x, 20);
         scene.idle(20);
         scene.world().showSection(coupler, Direction.UP);
         pair(scene, TrainChestStatus.NORMAL);

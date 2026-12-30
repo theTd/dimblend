@@ -2,6 +2,7 @@ package dimblend.experience.chassis;
 
 import com.simibubi.create.AllBlocks;
 import dimblend.experience.reward.RewardWagonBuilder;
+import dimblend.experience.reward.RewardWagonContent;
 import dimblend.experience.reward.RewardWagonPlan;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
@@ -74,7 +75,8 @@ public final class ChassisPresetSpawner {
         if (car == null) {
             return false;
         }
-        RewardWagonBuilder.registerDebugWagon(level, controlsPos.getX(), car);
+        RewardWagonBuilder.registerDebugWagon(
+                level, controlsPos.getX(), car, preset.content() == RewardWagonContent.MOTOR_WAGON);
         return true;
     }
 

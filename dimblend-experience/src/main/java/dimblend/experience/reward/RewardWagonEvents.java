@@ -188,6 +188,43 @@ public final class RewardWagonEvents {
     }
 
     /**
+     * 仅天域动车奖励车厢（{@link RewardWagonContent#MOTOR_WAGON}）返回 {@code true}。
+     * 用于豁免该车厢上反向离合器的转速匹配耦合限制（其余奖励车厢与玩家车厢均不豁免）。
+     */
+    public static boolean isAetherMotorWagon(ServerLevel level, BlockPos pos) {
+        if (level == null || pos == null || !RewardWagonBuilder.inDimension(level)) {
+            return false;
+        }
+        SubLevel containing = Sable.HELPER.getContaining(level, pos);
+        if (!(containing instanceof ServerSubLevel)) {
+            return false;
+        }
+        RewardWagonSites.Site site = RewardWagonSites.get(level).findBySubLevel(containing.getUniqueId());
+        if (site == null) {
+            return false;
+        }
+        if (site.motorWagon) {
+            return true;
+        }
+        if (!site.motorWagonUnknown) {
+            return false;
+        }
+        // 兼容尚未被 ticker 回填 motorWagon 标记的旧存档：仅天域奖励车厢在离合器东西邻格装有创造马达
+        for (net.minecraft.core.Direction dir : new net.minecraft.core.Direction[] {
+                net.minecraft.core.Direction.WEST, net.minecraft.core.Direction.EAST }) {
+            BlockPos neighbor = pos.relative(dir);
+            if (level.getChunkSource().getChunkNow(neighbor.getX() >> 4, neighbor.getZ() >> 4) == null) {
+                continue;
+            }
+            String id = BuiltInRegistries.BLOCK.getKey(level.getBlockState(neighbor).getBlock()).toString();
+            if (RewardWagonBlocks.CREATIVE_MOTOR.equals(id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * True when this block can only belong to a reward wagon.
      *
      * <p>The clean copycat slab and the bogey appear nowhere else in this dimension, so

@@ -70,9 +70,9 @@ public final class IsotopeGeneratorScenes {
         scene.overlay().chaseBoundingBoxOutline(PonderPalette.BLUE, "frozen", new AABB(core).inflate(1.0D), 75);
         scene.idle(100);
 
-        // 5) 休眠期间散发灵魂营火级寒气
+        // 5) 休眠期间散发极寒
         scene.overlay().showText(90).attachKeyFrame()
-                .text("While dormant, the generator radiates strong Soul Campfire-grade cold around itself.")
+                .text("While dormant, the generator radiates extreme cold around itself.")
                 .pointAt(core.getCenter());
         scene.overlay().showOutline(PonderPalette.BLUE, "cold", cube, 75);
         scene.idle(100);

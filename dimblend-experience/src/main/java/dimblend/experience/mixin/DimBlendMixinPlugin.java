@@ -22,6 +22,19 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        // 批次 1230：ColdSweat 对数负温保号求幂修复 + 套壳小齿轮防穿模（Flywheel/BER）
+        if (mixinClassName.endsWith(".compat.coldsweat.BlockTempModifierNegativeLogMixin")) {
+            return isLoaded("cold_sweat")
+                    && classPresent("com.momosoftworks.coldsweat.api.temperature.modifier.BlockTempModifier");
+        }
+        if (mixinClassName.endsWith(".client.compat.create.EncasedCogVisualMixin")) {
+            return isLoaded("create")
+                    && classPresent("com.simibubi.create.content.kinetics.simpleRelays.encased.EncasedCogVisual");
+        }
+        if (mixinClassName.endsWith(".client.compat.create.EncasedCogRendererMixin")) {
+            return isLoaded("create")
+                    && classPresent("com.simibubi.create.content.kinetics.simpleRelays.encased.EncasedCogRenderer");
+        }
         if (mixinClassName.endsWith(".compat.connected.BasicBurnerFluidVesselMixin")) {
             return isLoaded("createlowheated") && isLoaded("create_connected") && classPresent(targetClassName);
         }

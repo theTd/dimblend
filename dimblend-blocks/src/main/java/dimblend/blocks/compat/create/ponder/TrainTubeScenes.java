@@ -115,7 +115,8 @@ public final class TrainTubeScenes {
         track(scene, util);
         scene.world().showSection(util.select().fromTo(5, 2, 3, 8, 4, 5), Direction.DOWN);
         var car = scene.world().showIndependentSection(util.select().fromTo(0, 2, 3, 3, 4, 5), Direction.DOWN);
-        var coupler = util.select().position(4, 2, 4);
+        var coupler = util.select().position(4, 3, 4);
+        BlockPos leftBogey = new BlockPos(1, 2, 4);
         scene.world().showSection(coupler, Direction.DOWN);
         scene.idle(18);
         scene.overlay().showText(90).attachKeyFrame()
@@ -139,11 +140,13 @@ public final class TrainTubeScenes {
         Vec3 shift = new Vec3(-1.5, 0, 0);
         scene.world().hideSection(coupler, Direction.DOWN);
         scene.world().moveSection(car, shift, 18);
+        scene.world().animateBogey(leftBogey, (float) -shift.x, 18);
         scene.idle(18);
         scene.overlay().chaseBoundingBoxOutline(PonderPalette.RED, FIRST, new AABB(FIRST), 32);
         scene.overlay().chaseBoundingBoxOutline(PonderPalette.RED, SECOND, new AABB(SECOND).move(shift), 32);
         scene.idle(38);
         scene.world().moveSection(car, shift.reverse(), 18);
+        scene.world().animateBogey(leftBogey, (float) shift.x, 18);
         scene.idle(18);
         scene.world().showSection(coupler, Direction.UP);
         scene.idle(14);

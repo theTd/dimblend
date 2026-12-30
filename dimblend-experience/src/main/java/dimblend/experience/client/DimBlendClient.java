@@ -35,6 +35,14 @@ import net.neoforged.neoforge.common.NeoForge;
 @EventBusSubscriber(modid = DimBlend.MODID, value = Dist.CLIENT, bus = EventBusSubscriber.Bus.MOD)
 public final class DimBlendClient {
 
+    static {
+        // 模组构造期（AutomaticEventSubscriber 扫描加载本类时）抢先向 Flywheel 登记套壳小齿轮局部模型，
+        // 必须在 ModelEvent.RegisterAdditional 之前执行，否则 Flywheel 不会烘焙该 PartialModel。
+        if (net.neoforged.fml.ModList.get() != null && net.neoforged.fml.ModList.get().isLoaded("create")) {
+            dimblend.experience.client.compat.create.EncasedCogwheelPartialModels.init();
+        }
+    }
+
     // B&W 18 个排障器（*_pilot）视觉放大 125%：烘焙完成时按 blockstate key 换模型，物品图标不动。
     // 必须挂在本类这个 mod 总线 @EventBusSubscriber 上（mod 加载期就注册），不能等 onClientSetup：
     // ModelManager#reload 的第一次烘焙可能早于 FMLClientSetupEvent，那时再挂就漏掉首轮。

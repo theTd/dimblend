@@ -144,25 +144,40 @@ class SolarPanelRulesTest {
     }
 
     @Test
-    void weatherDampeningAcceptsBothRainAndSnowAndExcludesDryBiomes() {
-        // B10 回归：雪地降雪同样 ×50%（2 FE/s），沙漠等无降水群系维持 100%（4 FE/s）
+    void regionWeatherDampeningIgnoresLocalBiomeAndIsolatesNonSurfaceRotatingLanes() {
+        // 批次 1230：按区域整体天气降功率（沙漠/恶地阴天同样 ×50%），旋转维度非地表带不受地表雨天连坐
+        assertFalse(SolarPanelRules.isRegionWeatherDampening("minecraft:overworld", "", false));
+        assertTrue(SolarPanelRules.isRegionWeatherDampening("minecraft:overworld", "", true));
+        assertTrue(SolarPanelRules.isRegionWeatherDampening("aether:the_aether", "", true));
+        assertTrue(SolarPanelRules.isRegionWeatherDampening("twilightforest:twilight_forest", "", true));
+        assertTrue(SolarPanelRules.isRegionWeatherDampening("eternal_starlight:starlight", "", true));
+
+        assertTrue(SolarPanelRules.isRegionWeatherDampening("dimblend:rotating", "surface", true),
+                "旋转维度地表带整体雨天（含沙漠阴天）降功率 ×50%");
+        assertFalse(SolarPanelRules.isRegionWeatherDampening("dimblend:rotating", "surface", false));
+        assertFalse(SolarPanelRules.isRegionWeatherDampening("dimblend:rotating", "aether", true),
+                "旋转维度天域带不受地表全局雨天连坐");
+        assertFalse(SolarPanelRules.isRegionWeatherDampening("dimblend:rotating", "twilight", true),
+                "旋转维度暮色带不受地表全局雨天连坐");
+        assertFalse(SolarPanelRules.isRegionWeatherDampening("dimblend:rotating", "starlight", true),
+                "旋转维度星光带不受地表全局雨天连坐");
+
+        // 沙漠阴天（无局部降水，但区域整体下雨）同样产出 2.0 FE/s
+        assertEquals(2.0D, SolarPanelRules.perSecondRate(SolarPanelRules.effectiveFactor(
+                SolarRegion.SURFACE, 6000L, SolarPanelRules.ACTIVE_SCHEDULE_MODE, true,
+                SolarPanelRules.isRegionWeatherDampening("dimblend:rotating", "surface", true))), EPS);
+        assertEquals(6.0D, SolarPanelRules.perSecondRate(SolarPanelRules.effectiveFactor(
+                SolarRegion.AETHER, 6000L, SolarPanelRules.ACTIVE_SCHEDULE_MODE, true,
+                SolarPanelRules.isRegionWeatherDampening("dimblend:rotating", "aether", true))), EPS);
+        assertEquals(0.0D, SolarPanelRules.perSecondRate(SolarPanelRules.effectiveFactor(
+                SolarRegion.SURFACE, 6000L, SolarPanelRules.ACTIVE_SCHEDULE_MODE, false,
+                SolarPanelRules.isRegionWeatherDampening("dimblend:rotating", "surface", true))), EPS);
+
+        // 保留旧辅助方法单测覆盖
         assertFalse(SolarPanelRules.isWeatherDampening(false, PrecipitationKind.RAIN));
-        assertFalse(SolarPanelRules.isWeatherDampening(false, PrecipitationKind.SNOW));
         assertFalse(SolarPanelRules.isWeatherDampening(true, PrecipitationKind.NONE));
         assertTrue(SolarPanelRules.isWeatherDampening(true, PrecipitationKind.RAIN));
         assertTrue(SolarPanelRules.isWeatherDampening(true, PrecipitationKind.SNOW));
-        assertEquals(2.0D, SolarPanelRules.perSecondRate(SolarPanelRules.effectiveFactor(
-                SolarRegion.SURFACE, 6000L, SolarPanelRules.ACTIVE_SCHEDULE_MODE, true,
-                SolarPanelRules.isWeatherDampening(true, PrecipitationKind.RAIN))), EPS);
-        assertEquals(2.0D, SolarPanelRules.perSecondRate(SolarPanelRules.effectiveFactor(
-                SolarRegion.SURFACE, 6000L, SolarPanelRules.ACTIVE_SCHEDULE_MODE, true,
-                SolarPanelRules.isWeatherDampening(true, PrecipitationKind.SNOW))), EPS);
-        assertEquals(4.0D, SolarPanelRules.perSecondRate(SolarPanelRules.effectiveFactor(
-                SolarRegion.SURFACE, 6000L, SolarPanelRules.ACTIVE_SCHEDULE_MODE, true,
-                SolarPanelRules.isWeatherDampening(true, PrecipitationKind.NONE))), EPS);
-        assertEquals(0.0D, SolarPanelRules.perSecondRate(SolarPanelRules.effectiveFactor(
-                SolarRegion.SURFACE, 6000L, SolarPanelRules.ACTIVE_SCHEDULE_MODE, false,
-                SolarPanelRules.isWeatherDampening(true, PrecipitationKind.SNOW))), EPS);
     }
 
     @Test
@@ -173,8 +188,8 @@ class SolarPanelRulesTest {
     }
 
     @Test
-    void solarPanelWeatherUsesNonBlockingChunkBiomeLookup() throws Exception {
-        // R2-4 回归：SolarPanelEnvironment 不得调用会跨邻区阻塞的 Level#getBiome，必须走 PowerLevelAccess#biomeNow
+    void solarPanelWeatherUsesRegionWideCheckWithoutBiomeLookup() throws Exception {
+        // 批次 1230：按区域整体天气降功率，SolarPanelEnvironment 走 isRegionWeatherDampening 且绝不调用 getBiome
         var biomeNow = PowerLevelAccess.class.getDeclaredMethod(
                 "biomeNow", net.minecraft.world.level.Level.class, BlockPos.class);
         assertEquals(net.minecraft.world.level.biome.Biome.class, biomeNow.getReturnType());
@@ -183,22 +198,23 @@ class SolarPanelRulesTest {
             assertTrue(in != null, "SolarPanelEnvironment.class must exist");
             var cn = new org.objectweb.asm.tree.ClassNode();
             new org.objectweb.asm.ClassReader(in).accept(cn, org.objectweb.asm.ClassReader.SKIP_DEBUG);
-            boolean callsBiomeNow = false;
+            boolean callsRegionWeather = false;
             boolean callsBlockingGetBiome = false;
             for (var m : cn.methods) {
                 for (var insn : m.instructions) {
                     if (insn instanceof org.objectweb.asm.tree.MethodInsnNode mi) {
-                        if ("dimblend/blocks/power/PowerLevelAccess".equals(mi.owner) && "biomeNow".equals(mi.name)) {
-                            callsBiomeNow = true;
+                        if ("dimblend/blocks/power/solar/SolarPanelRules".equals(mi.owner)
+                                && "isRegionWeatherDampening".equals(mi.name)) {
+                            callsRegionWeather = true;
                         }
-                        if ("getBiome".equals(mi.name)) {
+                        if ("getBiome".equals(mi.name) || "biomeNow".equals(mi.name)) {
                             callsBlockingGetBiome = true;
                         }
                     }
                 }
             }
-            assertTrue(callsBiomeNow, "SolarPanelEnvironment 必须调用 PowerLevelAccess#biomeNow");
-            assertFalse(callsBlockingGetBiome, "SolarPanelEnvironment 不得直接调用 Level/LevelReader#getBiome");
+            assertTrue(callsRegionWeather, "SolarPanelEnvironment 必须调用 SolarPanelRules#isRegionWeatherDampening");
+            assertFalse(callsBlockingGetBiome, "SolarPanelEnvironment 不得按本地群系查降水或调用 getBiome/biomeNow");
         }
     }
 

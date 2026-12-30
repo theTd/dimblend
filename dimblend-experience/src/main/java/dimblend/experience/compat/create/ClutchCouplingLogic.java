@@ -1,5 +1,6 @@
 package dimblend.experience.compat.create;
 
+import com.simibubi.create.content.kinetics.RotationPropagator;
 import com.simibubi.create.content.kinetics.base.IRotate;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import com.simibubi.create.content.kinetics.transmission.GearshiftBlock;
@@ -19,6 +20,7 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.ticks.TickPriority;
 import net.neoforged.fml.ModList;
 
 /**
@@ -55,12 +57,19 @@ public final class ClutchCouplingLogic {
             return;
         }
         if (ClutchCouplingRules.isCouplingAttemptStart(wasPowered, nowPowered, invertedClutch)) {
-            Direction.Axis axis = state.getValue(BlockStateProperties.AXIS);
-            float a = connectedSideSpeed(level, pos,
-                    Direction.fromAxisAndDirection(axis, Direction.AxisDirection.POSITIVE));
-            float b = connectedSideSpeed(level, pos,
-                    Direction.fromAxisAndDirection(axis, Direction.AxisDirection.NEGATIVE));
-            if (ClutchCouplingRules.canCouple(a, b)) {
+            boolean exempt = isExemptClutch(level, pos);
+            boolean allowed;
+            if (exempt) {
+                allowed = ClutchCouplingRules.canCouple(0.0F, 0.0F, true);
+            } else {
+                Direction.Axis axis = state.getValue(BlockStateProperties.AXIS);
+                float a = connectedSideSpeed(level, pos,
+                        Direction.fromAxisAndDirection(axis, Direction.AxisDirection.POSITIVE));
+                float b = connectedSideSpeed(level, pos,
+                        Direction.fromAxisAndDirection(axis, Direction.AxisDirection.NEGATIVE));
+                allowed = ClutchCouplingRules.canCouple(a, b, false);
+            }
+            if (allowed) {
                 clearRejected(clutch, be);
                 playCoupleSuccess(level, pos);
             } else {
@@ -74,12 +83,19 @@ public final class ClutchCouplingLogic {
         }
     }
 
-    /** BE 每 tick 钩子（仅服务端生效）：拒绝期间累计计时并每 20 tick 播一次过载音+粒子。 */
+    /** BE 每 tick 钩子（仅服务端生效）：拒绝期间累计计时并每 20 tick 播一次过载音+粒子；天域奖励车厢旧档自愈。 */
     public static void serverTick(KineticBlockEntity be) {
         if (!(be instanceof ClutchCouplingAccessor clutch) || !clutch.dimblend$isCouplingRejected()) {
             return;
         }
         if (!(be.getLevel() instanceof ServerLevel level)) {
+            return;
+        }
+        if (isExemptClutch(level, be.getBlockPos())) {
+            clearRejected(clutch, be);
+            BlockPos pos = be.getBlockPos();
+            RotationPropagator.handleRemoved(level, pos, be);
+            level.scheduleTick(pos, be.getBlockState().getBlock(), 1, TickPriority.EXTREMELY_HIGH);
             return;
         }
         int ticks = clutch.dimblend$getRejectTicks() + 1;
@@ -153,6 +169,23 @@ public final class ClutchCouplingLogic {
             return projected == null ? center : projected;
         } catch (Throwable missing) {
             return center;
+        }
+    }
+
+    /** 仅天域动车奖励车厢的离合器豁免转速匹配限制；Sable 缺席时不加载奖励车厢类。 */
+    private static boolean isExemptClutch(ServerLevel level, BlockPos pos) {
+        if (!ModList.get().isLoaded("sable")) {
+            return false;
+        }
+        return AetherWagonExemption.matches(level, pos);
+    }
+
+    private static final class AetherWagonExemption {
+        private static boolean matches(ServerLevel level, BlockPos pos) {
+            return dimblend.experience.reward.RewardWagonEvents.isAetherMotorWagon(level, pos);
+        }
+
+        private AetherWagonExemption() {
         }
     }
 

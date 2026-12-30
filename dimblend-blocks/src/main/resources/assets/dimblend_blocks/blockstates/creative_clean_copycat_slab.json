@@ -1,7 +1,7 @@
 {
   "variants": {
     "": {
-      "model": "minecraft:block/air"
+      "model": "dimblend_blocks:block/creative_copycat_particle"
     }
   }
 }

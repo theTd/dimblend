@@ -477,7 +477,9 @@
 		"compat.copyfox.CopyfoxEdgeCutPrismMixin",
 		"compat.copyfox.CopyfoxEdgeCutCenteredPrismMixin",
 		"compat.copyfox.CopyfoxOcclusionMixin",
-		"compat.propulsion.CoralGeneratorFuelCellMixin"
+		"compat.propulsion.CoralGeneratorFuelCellMixin",
+		"compat.coldsweat.BlockTempModifierNegativeLogMixin",
+		"LivingEntityCopycatLandingMixin"
 	],
 	"client": [
 		"advancement.client.AdvancementTabDblMixin",
@@ -616,7 +618,10 @@
 		"client.AdvancementToastAccessor",
 		"compat.starlight.alloyfurnace.AlloyFurnaceScreenMixin",
 		"compat.starlight.alloyfurnace.AlloyFurnaceRendererMixin",
-		"compat.propulsion.CoralFuelTooltipProviderMixin"
+		"compat.propulsion.CoralFuelTooltipProviderMixin",
+		"client.TerrainParticleMissingTextureMixin",
+		"client.compat.create.EncasedCogVisualMixin",
+		"client.compat.create.EncasedCogRendererMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

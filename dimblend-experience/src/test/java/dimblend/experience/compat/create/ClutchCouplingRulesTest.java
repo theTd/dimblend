@@ -109,4 +109,16 @@ class ClutchCouplingRulesTest {
         assertTrue(ClutchCouplingRules.canCouple(disengagedSplitFace, 0.0F));
         assertFalse(ClutchCouplingRules.canCouple(disengagedSplitFace, 32.0F));
     }
+
+    @Test
+    void aetherRewardWagonExemptionAllowsCouplingAtAnySpeedMismatch() {
+        // 批次 1230：仅天域奖励车厢（exempt = true）豁免转速匹配，256 RPM 创造马达 ↔ 0 RPM 转向架可随时耦合
+        assertTrue(ClutchCouplingRules.canCouple(256.0F, 0.0F, true));
+        assertTrue(ClutchCouplingRules.canCouple(0.0F, 256.0F, true));
+        assertTrue(ClutchCouplingRules.canCouple(-256.0F, 64.0F, MatchMode.EXACT_SPEED_MATCH, true));
+        assertTrue(ClutchCouplingRules.canCouple(-256.0F, 64.0F, MatchMode.STRICT_ZERO_OR_SAME_DIR, true));
+        // 非豁免车厢仍严格按转速匹配判定
+        assertFalse(ClutchCouplingRules.canCouple(256.0F, 0.0F, false));
+        assertFalse(ClutchCouplingRules.canCouple(-256.0F, 64.0F, MatchMode.EXACT_SPEED_MATCH, false));
+    }
 }

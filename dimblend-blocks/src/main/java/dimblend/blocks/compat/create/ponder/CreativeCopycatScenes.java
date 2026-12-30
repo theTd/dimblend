@@ -175,10 +175,13 @@ public final class CreativeCopycatScenes {
                 .text("Moving trains dirty non-clean slabs and down-facing panels; rain rinses")
                 .pointAt(deck);
         Vec3 trip = new Vec3(1.75, 0, 0);
+        BlockPos bogey = new BlockPos(4, 2, 4);
         scene.world().moveSection(car, trip, 45);
+        scene.world().animateBogey(bogey, (float) -trip.x, 45);
         grime(scene, dirty, 64);
         scene.idle(45);
         scene.world().moveSection(car, trip.reverse(), 45);
+        scene.world().animateBogey(bogey, (float) trip.x, 45);
         grime(scene, dirty, 128);
         scene.idle(45);
         grime(scene, dirty, 192);

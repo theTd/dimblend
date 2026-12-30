@@ -108,7 +108,10 @@ class ExperienceCommonSideIsolationTest {
                 "compat/create/DeployerRestockRules.java",
                 "compat/create/DeployerUnpackingHandler.java",
                 "compat/sable/ThrusterMountGuard.java",
-                "compat/sable/ThrusterMountRules.java");
+                "compat/sable/ThrusterMountRules.java",
+                // Batch 1230: ColdSweat negative log math + copycat particle resolver
+                "compat/coldsweat/ColdSweatLogMath.java",
+                "compat/copycat/CopycatParticleResolver.java");
         for (String relative : classes) {
             Path source = moduleRoot.resolve("src/main/java/dimblend/experience/" + relative);
             assertTrue(Files.exists(source), "Missing common class: " + source);

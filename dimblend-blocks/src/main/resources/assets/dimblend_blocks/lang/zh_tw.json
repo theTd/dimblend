@@ -163,7 +163,7 @@
 	"dimblend_blocks.ponder.isotope_generator.text_2": "可從底部四面正中的任意一個取電口匯出電力。",
 	"dimblend_blocks.ponder.isotope_generator.text_3": "僅在下界、終界與虛空區域工作，運轉時燃料棒會上下運動並發出嗡鳴。",
 	"dimblend_blocks.ponder.isotope_generator.text_4": "離開工作區域後機身會結冰變藍，進入休眠並停止發電。",
-	"dimblend_blocks.ponder.isotope_generator.text_5": "休眠期間，整個機體會持續向周圍散發靈魂營火等級的寒氣。",
+	"dimblend_blocks.ponder.isotope_generator.text_5": "休眠期間，整個機體會持續向周圍散發極寒。",
 	"block.dimblend_blocks.solar_panel": "光伏發電板",
 	"block.dimblend_blocks.isotope_generator": "同位素發電機",
 	"block.dimblend_blocks.isotope_generator_structural": "同位素發電機（結構）",

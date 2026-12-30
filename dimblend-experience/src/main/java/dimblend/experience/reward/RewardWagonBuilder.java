@@ -353,6 +353,11 @@ public final class RewardWagonBuilder {
      */
     public static void registerDebugWagon(ServerLevel level, int centerX,
             dev.ryanhcode.sable.sublevel.ServerSubLevel car) {
+        registerDebugWagon(level, centerX, car, false);
+    }
+
+    public static void registerDebugWagon(ServerLevel level, int centerX,
+            dev.ryanhcode.sable.sublevel.ServerSubLevel car, boolean motorWagon) {
         RewardWagonSites data = RewardWagonSites.get(level);
         RewardWagonSites.Site site = data.site(centerX);
         site.built = true;
@@ -361,6 +366,8 @@ public final class RewardWagonBuilder {
         site.dissolveDeadline = 0;
         site.effectsPlayed = false;
         site.subLevelId = car.getUniqueId();
+        site.motorWagon = motorWagon;
+        site.motorWagonUnknown = false;
         // A fresh car has no lever yet, exactly like a planned one.
         site.leverPlaced = false;
         data.setDirty();
