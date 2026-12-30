@@ -1,5 +1,7 @@
 package dimblend.blocks.compat.rail;
 
+import org.jetbrains.annotations.Nullable;
+
 import com.simibubi.create.content.decoration.bracket.BracketBlockItem;
 import dimblend.blocks.DimBlendBlocks;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -39,6 +41,12 @@ public final class TrainTubes {
     /** 唯一允许灌入/泵出的泵：消防模组的高压水泵。 */
     public static final ResourceLocation HIGH_PRESSURE_PUMP =
             ResourceLocation.fromNamespaceAndPath("createfirefightingadd", "high_pressure_pump");
+
+    /** Cold Sweat 烟囱与本模组铜机壳烟囱（可接入加压管道排放热气/冷气）。 */
+    public static final ResourceLocation COLD_SWEAT_SMOKESTACK =
+            ResourceLocation.fromNamespaceAndPath("cold_sweat", "smokestack");
+    public static final ResourceLocation COPPER_ENCASED_SMOKESTACK =
+            ResourceLocation.fromNamespaceAndPath(DimBlendBlocks.MODID, "copper_encased_smokestack");
 
     /** 创造模式玩家是否同样受「仅能放置于 Sable 上」限制（与末影物流箱同口径）。 */
     public static final boolean STRICT_SABLE_IN_CREATIVE = true;
@@ -134,6 +142,51 @@ public final class TrainTubes {
 
     public static boolean isTube(BlockState state) {
         return state != null && state.is(TUBE.get());
+    }
+
+    public static boolean isSmokestack(@Nullable BlockState state) {
+        if (state == null) {
+            return false;
+        }
+        ResourceLocation id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        return COLD_SWEAT_SMOKESTACK.equals(id) || COPPER_ENCASED_SMOKESTACK.equals(id);
+    }
+
+    public static boolean isSmokestackBend(@Nullable BlockState state) {
+        if (!isSmokestack(state)) {
+            return false;
+        }
+        String facing = dimblend.blocks.compat.create.smokestack.CopperEncasedSmokestackBlock
+                .readPropertySerializedName(state, "facing");
+        return "bend".equals(facing);
+    }
+
+    @org.jetbrains.annotations.Nullable
+    public static Direction smokestackFacing(@Nullable BlockState state) {
+        if (!isSmokestack(state)) {
+            return null;
+        }
+        if (state.hasProperty(BlockStateProperties.FACING)) {
+            return state.getValue(BlockStateProperties.FACING);
+        }
+        String facing = dimblend.blocks.compat.create.smokestack.CopperEncasedSmokestackBlock
+                .readPropertySerializedName(state, "facing");
+        if (facing == null || "bend".equals(facing)) {
+            return null;
+        }
+        return Direction.byName(facing);
+    }
+
+    /** 烟囱在该方向上是否与邻方块（管道或其他烟囱）连通。 */
+    public static boolean smokestackConnectsAlong(@Nullable BlockState state, Direction.Axis axis) {
+        if (!isSmokestack(state)) {
+            return false;
+        }
+        if (isSmokestackBend(state)) {
+            return true;
+        }
+        Direction facing = smokestackFacing(state);
+        return facing != null && facing.getAxis() == axis;
     }
 
     private TrainTubes() {

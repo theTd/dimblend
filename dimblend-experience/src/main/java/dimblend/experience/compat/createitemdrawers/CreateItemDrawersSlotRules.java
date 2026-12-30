@@ -111,7 +111,7 @@ public final class CreateItemDrawersSlotRules {
                 continue;
             }
             ItemStack stored = safeStack(view.storedItem(j));
-            if (stored.isEmpty() || !ItemStack.isSameItemSameComponents(stored, incoming)) {
+            if (stored.isEmpty() || !EnchantedBookCanonicalizer.matchesForDrawer(stored, incoming)) {
                 continue;
             }
             int cap = view.capacity(j, incoming);
@@ -161,7 +161,7 @@ public final class CreateItemDrawersSlotRules {
             for (int i = 0; i < slotCount && remaining > 0; i++) {
                 SlotSnapshot slot = sim[i];
                 ItemStack stored = safeStack(slot.storedItem);
-                if (stored.isEmpty() || !ItemStack.isSameItemSameComponents(stored, raw)) {
+                if (stored.isEmpty() || !EnchantedBookCanonicalizer.matchesForDrawer(stored, raw)) {
                     continue;
                 }
                 if (!canAcceptAtSlot.test(i, raw)) {

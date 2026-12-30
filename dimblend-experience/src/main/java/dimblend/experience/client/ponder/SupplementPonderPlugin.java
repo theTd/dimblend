@@ -81,6 +81,20 @@ public final class SupplementPonderPlugin implements PonderPlugin {
             ResourceLocation.fromNamespaceAndPath("create", "steam_whistle");
     private static final ResourceLocation CLUTCH =
             ResourceLocation.fromNamespaceAndPath("create", "clutch");
+    private static final ResourceLocation SHAFT =
+            ResourceLocation.fromNamespaceAndPath("create", "shaft");
+    private static final ResourceLocation COGWHEEL =
+            ResourceLocation.fromNamespaceAndPath("create", "cogwheel");
+    private static final ResourceLocation LARGE_COGWHEEL =
+            ResourceLocation.fromNamespaceAndPath("create", "large_cogwheel");
+    private static final ResourceLocation THERMOLITH =
+            ResourceLocation.fromNamespaceAndPath("cold_sweat", "thermolith");
+    private static final ResourceLocation BOILER =
+            ResourceLocation.fromNamespaceAndPath("cold_sweat", "boiler");
+    private static final ResourceLocation ICEBOX =
+            ResourceLocation.fromNamespaceAndPath("cold_sweat", "icebox");
+    private static final ResourceLocation SMOKESTACK =
+            ResourceLocation.fromNamespaceAndPath("cold_sweat", "smokestack");
     private static final ResourceLocation CORAL_GENERATOR =
             ResourceLocation.fromNamespaceAndPath("createpropulsion", "coral_generator");
     private static final ResourceLocation JUKEBOX =
@@ -161,6 +175,10 @@ public final class SupplementPonderPlugin implements PonderPlugin {
             helper.addStoryBoard(ITEM_DRAIN, "water/item_drain_farming", ItemDrainScenes::farming);
             // 2026-12-28：离合器的转速匹配耦合（仅 create:clutch，反向离合器不做）
             helper.addStoryBoard(CLUTCH, "kinetics/clutch_coupling", ClutchScenes::coupling);
+            // 2026-12-30：DimBlend 机械动力停机编辑规则 + 仪表盘单端半轴（追加在传动杆/齿轮/大齿轮末尾）
+            helper.addStoryBoard(SHAFT, "kinetics/kinetic_safety_rules", KineticRulesScenes::safetyRules);
+            helper.addStoryBoard(COGWHEEL, "kinetics/kinetic_safety_rules", KineticRulesScenes::safetyRules);
+            helper.addStoryBoard(LARGE_COGWHEEL, "kinetics/kinetic_safety_rules", KineticRulesScenes::safetyRules);
         }
         if (ModList.get().isLoaded("create") && ModList.get().isLoaded("sable")) {
             if (INCLUDE_ITEM_DRAIN_CONDUIT) {
@@ -198,6 +216,16 @@ public final class SupplementPonderPlugin implements PonderPlugin {
             for (ResourceLocation transmitter : SCULK_TRANSMITTERS) {
                 helper.addStoryBoard(transmitter, "sculk/sculk_transmitter", SculkTransmitterScenes::transmitter);
             }
+        }
+        // 批次 1230b：温石模式与红石抑制思索
+        if (ModList.get().isLoaded("cold_sweat")) {
+            helper.addStoryBoard(THERMOLITH, "coldsweat/thermolith_modes", ThermolithScenes::modes);
+        }
+        // 批次 1230b：列车集中供暖/冷气（强加载 Sable 专属），锅炉 / 冷冻盒 / 烟囱均可查看
+        if (ModList.get().isLoaded("cold_sweat") && ModList.get().isLoaded("create") && ModList.get().isLoaded("sable") && ModList.get().isLoaded("createfirefightingadd") && ModList.get().isLoaded("dimblend_blocks")) {
+            helper.addStoryBoard(BOILER, "coldsweat/train_central_hvac", TrainHvacScenes::centralHvac);
+            helper.addStoryBoard(ICEBOX, "coldsweat/train_central_hvac", TrainHvacScenes::centralHvac);
+            helper.addStoryBoard(SMOKESTACK, "coldsweat/train_central_hvac", TrainHvacScenes::centralHvac);
         }
     }
 

@@ -60,7 +60,10 @@ class ExperiencePonderContractTest {
             Map.entry("starlight/crystalborn_catalyst", 4),
             Map.entry("sculk/sculk_transmitter", 4),
             Map.entry("oil/pumpjack_fracturing", 4),
-            Map.entry("oil/pumpjack_anchoring", 4));
+            Map.entry("oil/pumpjack_anchoring", 4),
+            Map.entry("coldsweat/thermolith_modes", 4),
+            Map.entry("kinetics/kinetic_safety_rules", 5),
+            Map.entry("coldsweat/train_central_hvac", 6));
     /** 除 minecraft / create 外，每个结构只允许出现其注册守卫已保证在场的方块。 */
     private static final Map<String, Set<String>> OPTIONAL_BLOCKS = Map.ofEntries(
             Map.entry("water/filter_frame", Set.of("yet_another_thirst:filter_frame")),
@@ -93,7 +96,14 @@ class ExperiencePonderContractTest {
             Map.entry("oil/pumpjack_fracturing",
                     Set.of("createdieselgenerators:pumpjack_hole", "createdieselgenerators:pumpjack_crank")),
             Map.entry("oil/pumpjack_anchoring",
-                    Set.of("createdieselgenerators:pumpjack_hole")));
+                    Set.of("createdieselgenerators:pumpjack_hole")),
+            Map.entry("coldsweat/thermolith_modes", Set.of("cold_sweat:thermolith")),
+            Map.entry("kinetics/kinetic_safety_rules", Set.of()),
+            Map.entry("coldsweat/train_central_hvac", Set.of(
+                    "cold_sweat:boiler", "cold_sweat:icebox", "cold_sweat:smokestack",
+                    "createfirefightingadd:high_pressure_pump",
+                    "dimblend_blocks:train_pressured_tube",
+                    "dimblend_blocks:copper_encased_smokestack")));
     /** 既有思索更新所用的全部方块 → 完整属性名（取自运行 jar）；多写、漏写或拼错都会让结构按默认状态加载。 */
     private static final Map<String, Set<String>> BLOCK_PROPERTIES = Map.ofEntries(
             Map.entry("minecraft:snow_block", Set.of()),
@@ -147,7 +157,19 @@ class ExperiencePonderContractTest {
             Map.entry("createaddition:creative_energy", Set.of("facing")),
             Map.entry("createaddition:alternator", Set.of("facing")),
             Map.entry("createpropulsion:coral_generator", Set.of("facing")),
-            Map.entry("eternal_starlight:crystalborn_catalyst", Set.of("facing", "lit")));
+            Map.entry("eternal_starlight:crystalborn_catalyst", Set.of("facing", "lit")),
+            Map.entry("minecraft:redstone_wire", Set.of("east", "north", "power", "south", "west")),
+            Map.entry("minecraft:redstone_lamp", Set.of("lit")),
+            Map.entry("create:large_cogwheel", Set.of("axis", "waterlogged")),
+            Map.entry("create:andesite_encased_shaft", Set.of("axis")),
+            Map.entry("cold_sweat:thermolith", Set.of("dimblend_mode", "dimblend_suppressed", "facing", "powered")),
+            Map.entry("cold_sweat:boiler", Set.of("facing", "lit")),
+            Map.entry("cold_sweat:icebox", Set.of("facing", "frosted", "smokestack")),
+            Map.entry("cold_sweat:smokestack", Set.of("base", "encased", "end", "facing", "waterlogged")),
+            Map.entry("createfirefightingadd:high_pressure_pump", Set.of("facing", "waterlogged")),
+            Map.entry("dimblend_blocks:train_pressured_tube",
+                    Set.of("casing", "down", "east", "north", "single_end", "south", "up", "west")),
+            Map.entry("dimblend_blocks:copper_encased_smokestack", Set.of("base", "end", "facing", "waterlogged")));
     /** 逐一核对属性名的场景：对既有思索的更新。 */
     private static final Set<String> UPDATED_SCENES = Set.of(
             "engine/diesel_engine_basics", "engine/diesel_running", "engine/diesel_overload",
@@ -156,7 +178,8 @@ class ExperiencePonderContractTest {
             "water/item_drain_conduit", "train/steam_whistle_train_horn", "kinetics/clutch_coupling",
             "engine/fuel_cell", "motor/alternator_regen",
             "radio/jukebox_radio", "starlight/crystalborn_catalyst", "sculk/sculk_transmitter",
-            "oil/pumpjack_fracturing", "oil/pumpjack_anchoring");
+            "oil/pumpjack_fracturing", "oil/pumpjack_anchoring",
+            "coldsweat/thermolith_modes", "kinetics/kinetic_safety_rules", "coldsweat/train_central_hvac");
 
     @Test
     void schematicsAreValidGzipStructures() throws IOException {
@@ -358,6 +381,23 @@ class ExperiencePonderContractTest {
         assertBlock(pjAnchor, "3,2,3", "create:fluid_pipe", Map.of("up", "true", "down", "true"));
         assertBlock(pjAnchor, "3,3,3", "create:fluid_pipe", Map.of("up", "true", "down", "true"));
         assertBlock(pjAnchor, "3,4,3", "createdieselgenerators:pumpjack_hole", Map.of("east", "true", "west", "true"));
+
+        // 批次 1230b：温石、机械动力停机规则、列车集中温控
+        assertBlock("coldsweat/thermolith_modes", "2,1,2", "cold_sweat:thermolith",
+                Map.of("facing", "east", "powered", "false", "dimblend_mode", "normal", "dimblend_suppressed", "false"));
+        assertBlock("coldsweat/thermolith_modes", "2,1,3", "minecraft:lever", Map.of("facing", "north", "powered", "false"));
+
+        assertBlock("kinetics/kinetic_safety_rules", "2,1,2", "create:shaft", Map.of("axis", "x"));
+        assertBlock("kinetics/kinetic_safety_rules", "3,1,2", "create:cogwheel", Map.of("axis", "x"));
+        assertBlock("kinetics/kinetic_safety_rules", "4,1,2", "create:andesite_encased_shaft", Map.of("axis", "x"));
+        assertBlock("kinetics/kinetic_safety_rules", "5,1,2", "create:stressometer", Map.of("facing", "up"));
+        assertBlock("kinetics/kinetic_safety_rules", "3,2,3", "create:large_cogwheel", Map.of("axis", "x"));
+
+        assertBlock("coldsweat/train_central_hvac", "1,1,2", "cold_sweat:boiler", Map.of("facing", "south", "lit", "false"));
+        assertBlock("coldsweat/train_central_hvac", "2,1,2", "createfirefightingadd:high_pressure_pump", Map.of("facing", "east"));
+        assertBlock("coldsweat/train_central_hvac", "4,2,2", "cold_sweat:smokestack", Map.of("facing", "up", "end", "false", "base", "true"));
+        assertBlock("coldsweat/train_central_hvac", "6,2,2", "dimblend_blocks:copper_encased_smokestack", Map.of("facing", "up", "end", "false", "base", "true"));
+        assertBlock("coldsweat/train_central_hvac", "8,1,2", "cold_sweat:icebox", Map.of("facing", "south", "smokestack", "false"));
     }
 
     @Test
@@ -520,7 +560,10 @@ class ExperiencePonderContractTest {
                 Map.entry("ModList.get().isLoaded(\"createlowheated\")", Set.of("STEAM_ENGINE>steam/steam_engine_basic_burner")),
                 Map.entry("ModList.get().isLoaded(\"create\")",
                 Set.of("STEAM_ENGINE>steam/steam_engine_overload", "ITEM_DRAIN>water/item_drain_farming",
-                        "CLUTCH>kinetics/clutch_coupling")),
+                        "CLUTCH>kinetics/clutch_coupling",
+                        "SHAFT>kinetics/kinetic_safety_rules",
+                        "COGWHEEL>kinetics/kinetic_safety_rules",
+                        "LARGE_COGWHEEL>kinetics/kinetic_safety_rules")),
                 Map.entry("ModList.get().isLoaded(\"create\") && ModList.get().isLoaded(\"sable\")",
                 Set.of("ITEM_DRAIN>water/item_drain_conduit")),
                 Map.entry("ModList.get().isLoaded(\"createaddition\")",
@@ -535,7 +578,13 @@ class ExperiencePonderContractTest {
                 Map.entry("ModList.get().isLoaded(\"eternal_starlight\")",
                 Set.of("CRYSTALBORN_CATALYST>starlight/crystalborn_catalyst")),
                 Map.entry("ModList.get().isLoaded(\"deeperdarker\") && ModList.get().isLoaded(\"sable\") && ModList.get().isLoaded(\"simurail\")",
-                Set.of("transmitter>sculk/sculk_transmitter")));
+                Set.of("transmitter>sculk/sculk_transmitter")),
+                Map.entry("ModList.get().isLoaded(\"cold_sweat\")",
+                Set.of("THERMOLITH>coldsweat/thermolith_modes")),
+                Map.entry("ModList.get().isLoaded(\"cold_sweat\") && ModList.get().isLoaded(\"create\") && ModList.get().isLoaded(\"sable\") && ModList.get().isLoaded(\"createfirefightingadd\") && ModList.get().isLoaded(\"dimblend_blocks\")",
+                Set.of("BOILER>coldsweat/train_central_hvac",
+                        "ICEBOX>coldsweat/train_central_hvac",
+                        "SMOKESTACK>coldsweat/train_central_hvac")));
         var registered = new TreeSet<String>();
         guarded.forEach((guard, expected) -> {
             var branch = Pattern.compile("(?ms)^ {8}if \\(" + Pattern.quote(guard) + "\\) \\{(.*?)^ {8}\\}").matcher(plugin);
@@ -560,7 +609,8 @@ class ExperiencePonderContractTest {
                 "DieselEngineScenes.java", "PortableEngineScenes.java", "SteamEngineScenes.java",
                 "ElectricMotorScenes.java", "ItemDrainScenes.java", "SteamWhistleScenes.java", "ClutchScenes.java",
                 "FuelCellScenes.java", "AlternatorScenes.java", "JukeboxRadioScenes.java",
-                "CrystalbornCatalystScenes.java", "SculkTransmitterScenes.java", "PumpjackScenes.java")) {
+                "CrystalbornCatalystScenes.java", "SculkTransmitterScenes.java", "PumpjackScenes.java",
+                "ThermolithScenes.java", "KineticRulesScenes.java", "TrainHvacScenes.java")) {
             String scene = null;
             int index = 0;
             var calls = Pattern.compile("scene\\.title\\(\"(\\w+)\", \"([^\"]+)\"\\)|\\.text\\(\"([^\"]+)\"\\)")
@@ -587,9 +637,9 @@ class ExperiencePonderContractTest {
 
         // 定稿文案的 SHA-256：按键排序的 UTF-8 "key=value" 行，末尾带换行
         var digests = Map.of(
-                "en_us", "4408cd2365c7379f1499ff41c7ba2a0ba8d876122fde11c6c238b3e7cece2dab",
-                "zh_cn", "26076c57984abe4c930a7f86adbcba6618ed81e82b47149919eb3ecb26e02d06",
-                "zh_tw", "ac70e65a22c18b82d2341fd7b88f7eac9e9fc947aaab67fd5748da62778d8530");
+                "en_us", "3208f270e156b7473a83103a492a512a4c6020ac502bff8c3737e016b0429c33",
+                "zh_cn", "631483d56d623ab8a7f1caa5808d9e3867600ee7b4692dcbbe847a545ed9e9c8",
+                "zh_tw", "da5d96e8bf09d9b9ba1faee8d658626beb7b649f69ab479a5e1b767467068fdf");
         for (var locale : digests.entrySet()) {
             var lang = lang(locale.getKey());
             var actual = new TreeMap<String, String>();

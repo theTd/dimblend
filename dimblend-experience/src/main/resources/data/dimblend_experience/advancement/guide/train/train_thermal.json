@@ -2,7 +2,7 @@
   "parent": "dimblend_experience:guide/train/train_electric_link",
   "display": {
     "icon": {
-      "id": "cold_sweat:hearth"
+      "id": "cold_sweat:smokestack"
     },
     "title": {
       "translate": "advancement.dimblend_experience.guide.train.train_thermal.title"
@@ -16,13 +16,46 @@
     "hidden": false
   },
   "criteria": {
-    "impossible": {
-      "trigger": "minecraft:impossible"
+    "has_smokestack": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "cold_sweat:smokestack"
+          }
+        ]
+      }
+    },
+    "has_boiler": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "cold_sweat:boiler"
+          }
+        ]
+      }
+    },
+    "has_icebox": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "cold_sweat:icebox"
+          }
+        ]
+      }
     }
   },
   "requirements": [
     [
-      "impossible"
+      "has_smokestack"
+    ],
+    [
+      "has_boiler"
+    ],
+    [
+      "has_icebox"
     ]
   ],
   "sends_telemetry_event": false

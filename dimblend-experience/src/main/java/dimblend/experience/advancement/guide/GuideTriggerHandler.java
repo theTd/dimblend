@@ -321,9 +321,6 @@ public final class GuideTriggerHandler {
         if ("voidscape".equals(lane) && id.equals("createfirefightingadd:water_intake")) {
             grantLane(player, lane, "regions", "void_water_intake");
         }
-        if (id.contains("hearth")) {
-            grant(player, "train", "train_thermal");
-        }
         FluidState fluid = state.getFluidState();
         if (fluid.is(Fluids.WATER) && fluid.isSource()) {
             int purity = YatCompat.blockPurity(level, pos);
@@ -381,10 +378,6 @@ public final class GuideTriggerHandler {
             } else {
                 grantLane(player, lane, "threats", "nether_lava_sea");
             }
-        }
-        if (GuideAdvancements.isPending(player, card("train", "train_thermal"))
-                && findBlock(level, player.blockPosition(), 4, "hearth")) {
-            grant(player, "train", "train_thermal");
         }
         if (player.tickCount % SCAN_INTERVAL == 0) {
             checkChassisProximity(player, level);

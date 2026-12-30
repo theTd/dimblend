@@ -9,9 +9,9 @@ import com.simibubi.create.content.kinetics.RotationPropagator;
 import com.simibubi.create.content.kinetics.base.IRotate;
 import com.simibubi.create.content.kinetics.base.KineticBlock;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
+import com.simibubi.create.content.kinetics.gauge.GaugeBlock;
 
 import dimblend.experience.Config;
-import dimblend.experience.DimBlend;
 import dimblend.experience.mixin.compat.create.RotationPropagatorInvoker;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
@@ -20,8 +20,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
@@ -37,8 +36,12 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
  * <p>过滤：旧状态已是动力学方块 / 新旧同一方块（扳手换轴、外壳包覆、杆↔带转换）一律跳过。
  * 独立放置的发电机（水车、手摇、创造马达、柴油机等自身产速且放置时四邻无转动方块）不拆。</p>
  */
-@EventBusSubscriber(modid = DimBlend.MODID)
 public final class KineticPlacementGuard {
+
+    public static void register() {
+        NeoForge.EVENT_BUS.addListener(KineticPlacementGuard::onPlace);
+        NeoForge.EVENT_BUS.addListener(KineticPlacementGuard::onServerTick);
+    }
 
     /** 待判定项：hadSpinningNeighbor 在放置瞬间采样，creative 记录放置者模式。 */
     private record PendingCheck(ServerLevel level, BlockPos pos, Block placedBlock,
@@ -48,7 +51,6 @@ public final class KineticPlacementGuard {
     private static final List<PendingCheck> PENDING = new ArrayList<>();
     private static final List<PendingCheck> READY = new ArrayList<>();
 
-    @SubscribeEvent
     public static void onPlace(BlockEvent.EntityPlaceEvent event) {
         if (!Config.isLoaded() || !Config.KINETIC_PLACEMENT_GUARD.get()) {
             return;
@@ -76,6 +78,9 @@ public final class KineticPlacementGuard {
     private static void considerSnapshot(ServerLevel level, BlockPos pos, BlockState oldState,
             BlockState newState, boolean creative, Set<BlockPos> placedInSameEvent) {
         Block block = newState.getBlock();
+        if (block instanceof GaugeBlock) {
+            return;
+        }
         boolean kinetic = isKinetic(block);
         if (!KineticPlacementGuardRules.isCandidateBlock(kinetic, namespace(block),
                 KineticPlacementGuardRules.ACTIVE_SCOPE_MODE)) {
@@ -89,7 +94,6 @@ public final class KineticPlacementGuard {
         PENDING.add(new PendingCheck(level, pos.immutable(), block, hadSpinningConnectedNeighbor, creative));
     }
 
-    @SubscribeEvent
     public static void onServerTick(ServerTickEvent.Post event) {
         if (!READY.isEmpty()) {
             List<PendingCheck> batch = List.copyOf(READY);

@@ -128,6 +128,11 @@ public class DimBlendBlocks {
                     dimblend.blocks.compat.deployer.client.DumpGaugeClient.register(modEventBus);
                 }
             }
+
+            // 铜机壳烟囱：仅 Create + Cold Sweat 双在场时注册（避免无 Cold Sweat 时的缺失贴图告警）
+            if (ModList.get().isLoaded("cold_sweat")) {
+                dimblend.blocks.compat.create.smokestack.CopperEncasedSmokestacks.register();
+            }
         }
 
         // 列车末影物流箱：仅 EnderStorage 在场时注册（硬引用 EnderStorage/CCL 类型，经 isLoaded 守卫触达）

@@ -88,10 +88,12 @@ class CreateItemDrawersMixinContractTest {
 
         assertTrue(region.contains("mixinClassName.endsWith(\".DrawerItemHandlerMixin\")"));
         assertTrue(region.contains("mixinClassName.endsWith(\".DrawerUnpackingHandlerMixin\")"));
-        assertEquals(2, countOccurrences(region, "isLoaded(\"create_item_drawers\")"),
-                "both drawer mixins must require create_item_drawers");
+        assertTrue(region.contains("mixinClassName.endsWith(\".DrawerSlotEnchantedBookMixin\")"));
+        assertTrue(region.contains("mixinClassName.endsWith(\".DrawerWailaEnchantmentMixin\")"));
+        assertEquals(4, countOccurrences(region, "isLoaded(\"create_item_drawers\")"),
+                "all four drawer mixins must require create_item_drawers");
         assertEquals(2, countOccurrences(region, "isLoaded(\"create\")"),
-                "both drawer mixins must require create");
+                "handler and unpacking drawer mixins must require create");
 
         for (String className : List.of(
                 HANDLER_TARGET,
@@ -199,8 +201,11 @@ class CreateItemDrawersMixinContractTest {
                     .sorted()
                     .toList();
         }
-        assertEquals(List.of("DrawerItemHandlerMixin.java", "DrawerUnpackingHandlerMixin.java"), files,
-                "mixin package must contain only the two registered mixin classes (AGENTS.md discipline)");
+        assertEquals(List.of(
+                        "DrawerItemHandlerMixin.java",
+                        "DrawerSlotEnchantedBookMixin.java",
+                        "DrawerUnpackingHandlerMixin.java"), files,
+                "mixin package must contain only the registered mixin classes (AGENTS.md discipline)");
         for (String file : files) {
             String source = MixinSourceContractSupport.stripComments(
                     MixinSourceContractSupport.readSource(MIXIN_PACKAGE_DIR + "/" + file));

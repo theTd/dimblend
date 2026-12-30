@@ -1,0 +1,13 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "required": false,
+      "id": "dimblend_blocks:copper_encased_smokestack"
+    },
+    {
+      "required": false,
+      "id": "dimblend_blocks:train_pressured_tube"
+    }
+  ]
+}

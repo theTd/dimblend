@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -13,13 +14,17 @@ import java.util.UUID;
 
 import org.jetbrains.annotations.Nullable;
 
+import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
+
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
@@ -56,7 +61,13 @@ public final class TrainTubeNetworkManager {
      */
     private static final double LINK_DROP_DISTANCE = 26.0;
 
+    private static final int CLIMATE_TICK_INTERVAL = 5;
+
     private static final Map<ServerLevel, Set<BlockPos>> PENDING = new HashMap<>();
+    private static final Map<ServerLevel, Set<BlockPos>> ACTIVE_TUBES = new HashMap<>();
+    private static final Map<ServerLevel, Map<String, TrainTubeClimateStatus>> CLIMATE_BY_LEVEL = new HashMap<>();
+    private static final Map<ServerLevel, List<TrainTubeActiveVent>> VENTS_BY_LEVEL = new HashMap<>();
+    private static final Set<ServerLevel> CLIMATE_DIRTY = new HashSet<>();
 
     /**
      * 液池<b>流体身份</b>变过、还没把新快照推给客户端的维度（见 {@link #flushPoolSync}）。
@@ -89,8 +100,11 @@ public final class TrainTubeNetworkManager {
         if (!(event.getLevel() instanceof ServerLevel level)) {
             return;
         }
-        flushPending(level);
+        boolean topologyChanged = flushPending(level);
         validateLinks(level);
+        if (topologyChanged || CLIMATE_DIRTY.remove(level) || level.getGameTime() % CLIMATE_TICK_INTERVAL == 0L) {
+            evaluateClimate(level);
+        }
         flushPoolSync(level);
     }
 
@@ -98,6 +112,12 @@ public final class TrainTubeNetworkManager {
         if (event.getLevel() instanceof ServerLevel level) {
             PENDING.remove(level);
             POOL_DIRTY.remove(level);
+            ACTIVE_TUBES.remove(level);
+            CLIMATE_BY_LEVEL.remove(level);
+            VENTS_BY_LEVEL.remove(level);
+            CLIMATE_DIRTY.remove(level);
+            TrainTubeSable.clearForceLoadedCache();
+            TrainTubeClimateBridge.provider().clearLevel(level);
             if (cacheLevel == level) {
                 invalidateCache();
             }
@@ -108,8 +128,44 @@ public final class TrainTubeNetworkManager {
     public static void onServerStopping(ServerStoppingEvent event) {
         PENDING.clear();
         POOL_DIRTY.clear();
+        ACTIVE_TUBES.clear();
+        CLIMATE_BY_LEVEL.clear();
+        VENTS_BY_LEVEL.clear();
+        CLIMATE_DIRTY.clear();
+        TrainTubeSable.clearForceLoadedCache();
+        TrainTubeClimateBridge.provider().clearLevel(null);
         invalidateCache();
         TrainTubeLinkInteraction.clearSelections();
+    }
+
+    public static void registerTube(ServerLevel level, BlockPos pos) {
+        ACTIVE_TUBES.computeIfAbsent(level, k -> new HashSet<>()).add(pos.immutable());
+        CLIMATE_DIRTY.add(level);
+    }
+
+    public static void unregisterTube(ServerLevel level, BlockPos pos) {
+        Set<BlockPos> set = ACTIVE_TUBES.get(level);
+        if (set != null) {
+            set.remove(pos);
+            if (set.isEmpty()) {
+                ACTIVE_TUBES.remove(level);
+            }
+        }
+        CLIMATE_DIRTY.add(level);
+    }
+
+    public static void markClimateDirty(ServerLevel level) {
+        CLIMATE_DIRTY.add(level);
+    }
+
+    public static TrainTubeClimateStatus climateStatus(ServerLevel level, BlockPos pos) {
+        Map<String, TrainTubeClimateStatus> map = CLIMATE_BY_LEVEL.get(level);
+        if (map == null || map.isEmpty()) {
+            return TrainTubeClimateStatus.NONE;
+        }
+        UUID subLevel = TrainTubeSable.subLevelId(level, pos);
+        TrainTubeClimateStatus status = map.get(nodeKey(pos, subLevel));
+        return status == null ? TrainTubeClimateStatus.NONE : status;
     }
 
     public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
@@ -144,22 +200,25 @@ public final class TrainTubeNetworkManager {
         invalidateCache();
     }
 
-    private static void flushPending(ServerLevel level) {
+    private static boolean flushPending(ServerLevel level) {
         Set<BlockPos> pending = PENDING.get(level);
         if (pending == null || pending.isEmpty()) {
-            return;
+            return false;
         }
         Iterator<BlockPos> iterator = pending.iterator();
         int budget = PENDING_BUDGET;
+        boolean processed = false;
         while (iterator.hasNext() && budget-- > 0) {
             BlockPos pos = iterator.next();
             iterator.remove();
             onTopologyChanged(level, pos);
+            processed = true;
         }
         if (pending.isEmpty()) {
             PENDING.remove(level);
         }
         pruneInvalidPools(level);
+        return processed;
     }
 
     // ------------------------------------------------------------------ 拓扑变更
@@ -470,13 +529,410 @@ public final class TrainTubeNetworkManager {
         return new Component(key, List.copyOf(nodes), Set.copyOf(usedLinks), truncated);
     }
 
+    // ------------------------------------------------------------------ 集中温控（仅强加载 Sable）
+
+    private record VentSearchStep(BlockPos pos, boolean smokestack, @Nullable Direction enterFace, int distance) {
+    }
+
+    private static void evaluateClimate(ServerLevel level) {
+        TrainTubeClimateBridge.Provider provider = TrainTubeClimateBridge.provider();
+        if (!TrainTubeClimateBridge.hasProvider()) {
+            clearLevelClimateIfPresent(level);
+            return;
+        }
+        Set<BlockPos> registered = ACTIVE_TUBES.get(level);
+        if (registered == null || registered.isEmpty()) {
+            clearLevelClimateIfPresent(level);
+            provider.publishLevelSnapshot(level, List.of(), Map.of());
+            return;
+        }
+        Set<UUID> forceLoaded = TrainTubeSable.forceLoadedSubLevels(level);
+        if (forceLoaded.isEmpty()) {
+            clearLevelClimateIfPresent(level);
+            provider.publishLevelSnapshot(level, List.of(), Map.of());
+            return;
+        }
+
+        Map<String, TrainTubeClimateStatus> nextClimate = new LinkedHashMap<>();
+        List<TrainTubeActiveVent> nextVents = new ArrayList<>();
+        Map<BlockPos, Integer> totalMachineServedVents = new LinkedHashMap<>();
+        Set<Long> visitedTubes = new HashSet<>();
+        List<BlockPos> toExplode = new ArrayList<>();
+        TrainTubeSavedData savedData = TrainTubeSavedData.get(level);
+
+        List<BlockPos> snapshotPositions = new ArrayList<>(registered);
+        for (BlockPos seedPos : snapshotPositions) {
+            if (visitedTubes.contains(seedPos.asLong())) {
+                continue;
+            }
+            BlockState seedState = stateOrNull(level, seedPos);
+            if (seedState == null) {
+                continue;
+            }
+            if (!TrainTubes.isTube(seedState)) {
+                registered.remove(seedPos);
+                continue;
+            }
+            UUID seedSub = TrainTubeSable.subLevelId(level, seedPos);
+            if (seedSub == null || !forceLoaded.contains(seedSub)) {
+                visitedTubes.add(seedPos.asLong());
+                continue;
+            }
+
+            // 仅沿强加载 Sable 边界构造集中温控分量（B2），并共享 visitedTubes 避免 O(N^2) 重复遍历（B12）
+            Component component = traceForceLoadedClimateComponent(
+                    level, seedPos, seedSub, savedData, forceLoaded, visitedTubes);
+            if (component.truncated()) {
+                continue;
+            }
+
+            int hotQuota = 0;
+            int coldQuota = 0;
+            List<BlockPos> hotSources = new ArrayList<>();
+            List<BlockPos> coldSources = new ArrayList<>();
+            Map<BlockPos, Integer> hotMachines = new LinkedHashMap<>();
+            Map<BlockPos, Integer> coldMachines = new LinkedHashMap<>();
+            BlockPos firstGasEntryTube = null;
+
+            for (Node node : component.nodes()) {
+                for (Direction dir : Direction.values()) {
+                    BlockPos pumpPos = node.pos().relative(dir);
+                    BlockState pumpState = stateOrNull(level, pumpPos);
+                    if (!TrainTubes.isHighPressurePump(pumpState, dir.getAxis())) {
+                        continue;
+                    }
+                    Direction pumpFacing = pumpState.getValue(BlockStateProperties.FACING);
+                    // 泵必须朝向管网节点（pumpFacing == dir.getOpposite()），其背面才接在锅炉/冷冻盒上
+                    if (pumpFacing != dir.getOpposite()) {
+                        continue;
+                    }
+                    BlockEntity pumpBe = blockEntityOrNull(level, pumpPos);
+                    if (!(pumpBe instanceof KineticBlockEntity kinetic)) {
+                        continue;
+                    }
+                    float absRpm = Math.abs(kinetic.getSpeed());
+                    int quota = TrainTubeHvacRules.ventQuotaForRpm(absRpm);
+                    if (quota <= 0) {
+                        continue;
+                    }
+                    BlockPos machinePos = pumpPos.relative(dir);
+                    TrainTubeClimateMode sourceMode =
+                            provider.inspectPumpSource(level, machinePos, pumpPos, pumpFacing, absRpm);
+                    if (sourceMode == TrainTubeClimateMode.HOT) {
+                        hotQuota += quota;
+                        hotSources.add(node.pos());
+                        hotMachines.merge(machinePos.immutable(), quota, Integer::sum);
+                        if (firstGasEntryTube == null) {
+                            firstGasEntryTube = node.pos();
+                        }
+                    } else if (sourceMode == TrainTubeClimateMode.COLD) {
+                        coldQuota += quota;
+                        coldSources.add(node.pos());
+                        coldMachines.merge(machinePos.immutable(), quota, Integer::sum);
+                        if (firstGasEntryTube == null) {
+                            firstGasEntryTube = node.pos();
+                        }
+                    }
+                }
+            }
+
+            TrainTubeClimateMode mode = TrainTubeHvacRules.combineInputs(hotQuota, coldQuota);
+            if (mode == TrainTubeClimateMode.NONE) {
+                continue;
+            }
+
+            FluidStack existingPool = pool(level, seedPos);
+            if (!existingPool.isEmpty()) {
+                if (TrainTubeHvacRules.shouldExplodeOnGasIntoLiquid(existingPool.getAmount(), mode)) {
+                    toExplode.add(firstGasEntryTube != null ? firstGasEntryTube : seedPos);
+                    continue;
+                }
+                clearComponentPool(level, seedPos);
+            }
+
+            if (mode == TrainTubeClimateMode.NEUTRALIZED) {
+                TrainTubeClimateStatus status =
+                        new TrainTubeClimateStatus(TrainTubeClimateMode.NEUTRALIZED, 0, 0);
+                for (Node node : component.nodes()) {
+                    nextClimate.put(nodeKey(node.pos(), node.subLevel()), status);
+                }
+                continue;
+            }
+
+            int totalCapacity = mode == TrainTubeClimateMode.HOT ? hotQuota : coldQuota;
+            List<BlockPos> sources = mode == TrainTubeClimateMode.HOT ? hotSources : coldSources;
+            Map<BlockPos, Integer> machineQuotas = mode == TrainTubeClimateMode.HOT ? hotMachines : coldMachines;
+
+            List<TrainTubeHvacRules.CandidateVent> candidates =
+                    findCandidateVents(level, component, sources, forceLoaded, provider);
+            List<TrainTubeHvacRules.CandidateVent> chosen =
+                    TrainTubeHvacRules.selectNearestVents(candidates, totalCapacity);
+
+            TrainTubeClimateStatus status = new TrainTubeClimateStatus(mode, chosen.size(), totalCapacity);
+            for (Node node : component.nodes()) {
+                nextClimate.put(nodeKey(node.pos(), node.subLevel()), status);
+            }
+            for (TrainTubeHvacRules.CandidateVent vent : chosen) {
+                nextVents.add(new TrainTubeActiveVent(vent.smokestackPos(), vent.outletFace(), vent.airPos(), mode));
+            }
+            Map<BlockPos, Integer> served = TrainTubeHvacRules.distributeServedVents(machineQuotas, chosen.size());
+            for (Map.Entry<BlockPos, Integer> entry : served.entrySet()) {
+                totalMachineServedVents.merge(entry.getKey(), entry.getValue(), Integer::sum);
+            }
+        }
+
+        for (BlockPos explodePos : toExplode) {
+            BlockState current = stateOrNull(level, explodePos);
+            if (TrainTubes.isTube(current)) {
+                TrainPressuredTubeBlock.destroyForMixedFluid(level, explodePos);
+            }
+        }
+
+        Map<String, TrainTubeClimateStatus> prevClimate = CLIMATE_BY_LEVEL.getOrDefault(level, Map.of());
+        List<TrainTubeActiveVent> prevVents = VENTS_BY_LEVEL.getOrDefault(level, List.of());
+        boolean changed = !nextClimate.equals(prevClimate) || !nextVents.equals(prevVents);
+
+        if (nextClimate.isEmpty()) {
+            CLIMATE_BY_LEVEL.remove(level);
+        } else {
+            CLIMATE_BY_LEVEL.put(level, Map.copyOf(nextClimate));
+        }
+        if (nextVents.isEmpty()) {
+            VENTS_BY_LEVEL.remove(level);
+        } else {
+            VENTS_BY_LEVEL.put(level, List.copyOf(nextVents));
+        }
+        if (changed) {
+            markPoolDirty(level);
+        }
+        provider.publishLevelSnapshot(level, List.copyOf(nextVents), totalMachineServedVents);
+    }
+
+    /**
+     * 仅在强加载 Sable 子层级内部遍历温控分量：跨车厢连接只有在对端同样强加载时才通过，
+     * 且与本轮 {@code evaluateClimate} 共用 {@code globalVisited}。
+     *
+     * <p>边界保证（B12）：</p>
+     * <ul>
+     *   <li>恰好 {@code MAX_NODES}（1024）个节点的连通分量被完整接受，不会被提前判成截断；</li>
+     *   <li>超过 {@code MAX_NODES}（≥1025）或遇到未加载区块时，BFS 仍会排空队列把整张物理连通分量
+     *       全部标入 {@code globalVisited} 并返回 {@code truncated=true}，彻底杜绝同一超大管网被拆成
+     *       未访问碎片、部分发布错误温控状态。</li>
+     * </ul>
+     */
+    private static Component traceForceLoadedClimateComponent(ServerLevel level, BlockPos start, UUID startSubLevel,
+            TrainTubeSavedData data, Set<UUID> forceLoaded, Set<Long> globalVisited) {
+        Set<TrainTubeLink> usedLinks = new LinkedHashSet<>();
+        Node first = new Node(start.immutable(), startSubLevel);
+
+        TrainTubeHvacRules.BoundedComponent<Node> result = TrainTubeHvacRules.collectBoundedComponent(
+                first,
+                MAX_NODES,
+                node -> node.pos().asLong(),
+                globalVisited,
+                (node, emit) -> {
+                    BlockState nodeState = stateOrNull(level, node.pos());
+                    if (nodeState == null) {
+                        return true;
+                    }
+                    if (!TrainTubes.isTube(nodeState)) {
+                        return false;
+                    }
+                    boolean hitUnloaded = false;
+                    for (Direction direction : Direction.values()) {
+                        if (!TrainPressuredTubeBlock.isConnected(nodeState, direction)) {
+                            continue;
+                        }
+                        BlockPos neighbor = node.pos().relative(direction);
+                        BlockState neighborState = stateOrNull(level, neighbor);
+                        if (neighborState == null) {
+                            hitUnloaded = true;
+                            continue;
+                        }
+                        if (!TrainTubes.isTube(neighborState)) {
+                            continue;
+                        }
+                        UUID neighborSub = TrainTubeSable.subLevelId(level, neighbor);
+                        if (neighborSub == null || !forceLoaded.contains(neighborSub)) {
+                            continue;
+                        }
+                        emit.accept(new Node(neighbor.immutable(), neighborSub));
+                    }
+
+                    if (!TrainTubeNetworkMath.isValidEndpoint(connectionCount(nodeState))) {
+                        return hitUnloaded;
+                    }
+                    for (TrainTubeLink link : data.links()) {
+                        if (usedLinks.contains(link) || !link.anchoredAt(node.subLevel(), node.pos())) {
+                            continue;
+                        }
+                        UUID otherSubLevel = link.otherSubLevel(node.subLevel(), node.pos());
+                        if (otherSubLevel == null || !forceLoaded.contains(otherSubLevel)) {
+                            continue;
+                        }
+                        BlockPos otherPos = link.otherPos(node.subLevel(), node.pos());
+                        emit.accept(new Node(otherPos.immutable(), otherSubLevel));
+                        usedLinks.add(link);
+                    }
+                    return hitUnloaded;
+                });
+
+        String key = null;
+        for (Node node : result.nodes()) {
+            String candidate = nodeKey(node.pos(), node.subLevel());
+            if (key == null || candidate.compareTo(key) < 0) {
+                key = candidate;
+            }
+        }
+        if (key == null) {
+            key = nodeKey(start, startSubLevel);
+        }
+        return new Component(key, result.nodes(), Set.copyOf(usedLinks), result.truncated());
+    }
+
+    private static void clearLevelClimateIfPresent(ServerLevel level) {
+        boolean hadClimate = CLIMATE_BY_LEVEL.remove(level) != null;
+        boolean hadVents = VENTS_BY_LEVEL.remove(level) != null;
+        if (hadClimate || hadVents) {
+            markPoolDirty(level);
+        }
+    }
+
+    private static List<TrainTubeHvacRules.CandidateVent> findCandidateVents(ServerLevel level, Component component,
+            List<BlockPos> sources, Set<UUID> forceLoaded, TrainTubeClimateBridge.Provider provider) {
+        List<TrainTubeHvacRules.CandidateVent> candidates = new ArrayList<>();
+        ArrayDeque<VentSearchStep> queue = new ArrayDeque<>();
+        Set<Long> allowedTubes = new HashSet<>(component.nodes().size() * 2);
+        for (Node node : component.nodes()) {
+            allowedTubes.add(node.pos().asLong());
+        }
+        Set<Long> visitedTubes = new HashSet<>();
+        Set<String> visitedSmokestacks = new HashSet<>();
+
+        for (BlockPos source : sources) {
+            if (allowedTubes.contains(source.asLong()) && visitedTubes.add(source.asLong())) {
+                queue.add(new VentSearchStep(source.immutable(), false, null, 0));
+            }
+        }
+
+        int stepLimit = MAX_NODES * 2;
+        while (!queue.isEmpty() && stepLimit-- > 0) {
+            VentSearchStep step = queue.poll();
+            BlockPos pos = step.pos();
+            BlockState state = stateOrNull(level, pos);
+            if (state == null) {
+                continue;
+            }
+
+            if (!step.smokestack()) {
+                if (!TrainTubes.isTube(state)) {
+                    continue;
+                }
+                for (Direction dir : Direction.values()) {
+                    if (!TrainPressuredTubeBlock.isConnected(state, dir)) {
+                        continue;
+                    }
+                    BlockPos neighborPos = pos.relative(dir);
+                    BlockState neighborState = stateOrNull(level, neighborPos);
+                    if (neighborState == null) {
+                        continue;
+                    }
+                    if (TrainTubes.isTube(neighborState)) {
+                        if (allowedTubes.contains(neighborPos.asLong())
+                                && visitedTubes.add(neighborPos.asLong())) {
+                            queue.add(new VentSearchStep(neighborPos.immutable(), false, null, step.distance() + 1));
+                        }
+                    } else if (TrainTubes.smokestackConnectsAlong(neighborState, dir.getAxis())) {
+                        Direction enterFace = dir.getOpposite();
+                        if (visitedSmokestacks.add(smokestackVisitKey(neighborPos, enterFace))) {
+                            queue.add(new VentSearchStep(
+                                    neighborPos.immutable(), true, enterFace, step.distance() + 1));
+                        }
+                    }
+                }
+
+                UUID curSub = TrainTubeSable.subLevelId(level, pos);
+                if (curSub != null && TrainTubeNetworkMath.isValidEndpoint(connectionCount(state))) {
+                    for (TrainTubeLink link : component.links()) {
+                        if (!link.anchoredAt(curSub, pos)) {
+                            continue;
+                        }
+                        BlockPos otherPos = link.otherPos(curSub, pos);
+                        if (allowedTubes.contains(otherPos.asLong())
+                                && visitedTubes.add(otherPos.asLong())) {
+                            queue.add(new VentSearchStep(otherPos.immutable(), false, null, step.distance() + 1));
+                        }
+                    }
+                }
+            } else {
+                if (!TrainTubes.isSmokestack(state) || step.enterFace() == null) {
+                    continue;
+                }
+                if (TrainTubes.isSmokestackBend(state)) {
+                    if (!TrainTubeHvacRules.ALLOW_SMOKESTACK_CHAINS) {
+                        continue;
+                    }
+                    for (Direction outDir : Direction.values()) {
+                        if (outDir == step.enterFace()) {
+                            continue;
+                        }
+                        BlockPos nextPos = pos.relative(outDir);
+                        BlockState nextState = stateOrNull(level, nextPos);
+                        if (nextState != null && TrainTubes.smokestackConnectsAlong(nextState, outDir.getAxis())) {
+                            Direction nextEnter = outDir.getOpposite();
+                            if (visitedSmokestacks.add(smokestackVisitKey(nextPos, nextEnter))) {
+                                queue.add(new VentSearchStep(
+                                        nextPos.immutable(), true, nextEnter, step.distance() + 1));
+                            }
+                        }
+                    }
+                } else {
+                    Direction outDir = step.enterFace().getOpposite();
+                    BlockPos nextPos = pos.relative(outDir);
+                    BlockState nextState = stateOrNull(level, nextPos);
+                    if (nextState == null) {
+                        continue;
+                    }
+                    if (TrainTubes.smokestackConnectsAlong(nextState, outDir.getAxis())) {
+                        if (TrainTubeHvacRules.ALLOW_SMOKESTACK_CHAINS) {
+                            Direction nextEnter = outDir.getOpposite();
+                            if (visitedSmokestacks.add(smokestackVisitKey(nextPos, nextEnter))) {
+                                queue.add(new VentSearchStep(
+                                        nextPos.immutable(), true, nextEnter, step.distance() + 1));
+                            }
+                        }
+                    } else if (!TrainTubes.isTube(nextState)) {
+                        if (!provider.isOutletBlocked(level, nextPos, nextState, step.enterFace(), outDir)
+                                && provider.isVentOccupied(level, pos)) {
+                            candidates.add(new TrainTubeHvacRules.CandidateVent(
+                                    pos, outDir, nextPos, step.distance()));
+                        }
+                    }
+                }
+            }
+        }
+        return candidates;
+    }
+
+    private static String smokestackVisitKey(BlockPos pos, Direction enterFace) {
+        return pos.asLong() + ":" + enterFace.ordinal();
+    }
+
+    @Nullable
+    private static BlockEntity blockEntityOrNull(ServerLevel level, BlockPos pos) {
+        LevelChunk chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+        return chunk == null ? null : chunk.getBlockEntity(pos);
+    }
+
     // ------------------------------------------------------------------ 同步
 
     public static void syncLinks(ServerLevel level) {
-        // 每个玩家的快照都必须带上"他自己的挂起选择"，所以逐人构造；液池条目与选择无关，只算一次
+        // 每个玩家的快照都必须带上"他自己的挂起选择"，所以逐人构造；液池与温控条目与选择无关，只算一次
         List<TrainTubeLinksPayload.PoolEntry> pools = poolEntries(level);
+        List<TrainTubeLinksPayload.ClimateEntry> climates = climateEntries(level);
+        List<TrainTubeActiveVent> vents = VENTS_BY_LEVEL.getOrDefault(level, List.of());
         for (ServerPlayer player : level.players()) {
-            PacketDistributor.sendToPlayer(player, payloadFor(level, player, pools));
+            PacketDistributor.sendToPlayer(player, payloadFor(level, player, pools, climates, vents));
         }
     }
 
@@ -484,13 +940,28 @@ public final class TrainTubeNetworkManager {
         if (!(player.level() instanceof ServerLevel level)) {
             return;
         }
-        PacketDistributor.sendToPlayer(player, payloadFor(level, player, poolEntries(level)));
+        PacketDistributor.sendToPlayer(player, payloadFor(
+                level, player, poolEntries(level), climateEntries(level),
+                VENTS_BY_LEVEL.getOrDefault(level, List.of())));
     }
 
     private static TrainTubeLinksPayload payloadFor(ServerLevel level, ServerPlayer player,
-            List<TrainTubeLinksPayload.PoolEntry> pools) {
-        return TrainTubeLinksPayload.of(level.dimension(), TrainTubeSavedData.get(level).links(), pools,
-                TrainTubeLinkInteraction.selectionOf(player));
+            List<TrainTubeLinksPayload.PoolEntry> pools, List<TrainTubeLinksPayload.ClimateEntry> climates,
+            List<TrainTubeActiveVent> vents) {
+        return TrainTubeLinksPayload.of(level.dimension(), TrainTubeSavedData.get(level).links(),
+                pools, climates, vents, TrainTubeLinkInteraction.selectionOf(player));
+    }
+
+    private static List<TrainTubeLinksPayload.ClimateEntry> climateEntries(ServerLevel level) {
+        Map<String, TrainTubeClimateStatus> map = CLIMATE_BY_LEVEL.get(level);
+        if (map == null || map.isEmpty()) {
+            return List.of();
+        }
+        List<TrainTubeLinksPayload.ClimateEntry> entries = new ArrayList<>(map.size());
+        for (Map.Entry<String, TrainTubeClimateStatus> entry : map.entrySet()) {
+            entries.add(new TrainTubeLinksPayload.ClimateEntry(entry.getKey(), entry.getValue()));
+        }
+        return entries;
     }
 
     /**

@@ -30,6 +30,12 @@ public final class TrainTubeGoggleLayout {
 
     /** 首行 label 的语言键（{@code zh_cn} / {@code zh_tw} / {@code en_us} 三语齐全）。 */
     public static final String HEADER_KEY = "tooltip.dimblend_blocks.train_pressured_tube.goggles.header";
+    public static final String CLIMATE_HOT_KEY = "tooltip.dimblend_blocks.train_pressured_tube.goggles.hot";
+    public static final String CLIMATE_COLD_KEY = "tooltip.dimblend_blocks.train_pressured_tube.goggles.cold";
+    public static final String CLIMATE_NEUTRALIZED_KEY =
+            "tooltip.dimblend_blocks.train_pressured_tube.goggles.neutralized";
+    public static final String CLIMATE_VENT_SUPPLY_KEY =
+            "tooltip.dimblend_blocks.train_pressured_tube.goggles.vent_supply";
 
     private TrainTubeGoggleLayout() {
     }
@@ -45,5 +51,25 @@ public final class TrainTubeGoggleLayout {
     public static Component fluidLine(Component fluidName) {
         return Component.literal(GUTTER + INDENT)
                 .append(fluidName.copy().withStyle(ChatFormatting.GRAY));
+    }
+
+    /** 气体模式首行：「热气」/「冷气」/「中和」。 */
+    public static Component climateModeLine(TrainTubeClimateMode mode) {
+        return switch (mode) {
+            case HOT -> Component.literal(GUTTER)
+                    .append(Component.translatable(CLIMATE_HOT_KEY).withStyle(ChatFormatting.GOLD));
+            case COLD -> Component.literal(GUTTER)
+                    .append(Component.translatable(CLIMATE_COLD_KEY).withStyle(ChatFormatting.AQUA));
+            case NEUTRALIZED -> Component.literal(GUTTER)
+                    .append(Component.translatable(CLIMATE_NEUTRALIZED_KEY).withStyle(ChatFormatting.GRAY));
+            case NONE -> Component.empty();
+        };
+    }
+
+    /** 气体模式第二行：「<排放中的烟囱数量>/<烟囱数量> 出风口供应」。 */
+    public static Component climateVentSupplyLine(int activeVents, int totalCapacity) {
+        return Component.literal(GUTTER)
+                .append(Component.translatable(CLIMATE_VENT_SUPPLY_KEY, activeVents, totalCapacity))
+                .withStyle(ChatFormatting.GRAY);
     }
 }

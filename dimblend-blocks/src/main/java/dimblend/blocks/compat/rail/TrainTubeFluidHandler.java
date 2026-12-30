@@ -34,6 +34,10 @@ public class TrainTubeFluidHandler implements IFluidHandler {
         return stack == null ? FluidStack.EMPTY : stack;
     }
 
+    private TrainTubeClimateMode climateMode() {
+        return TrainTubeNetworkManager.climateStatus(level, pos).mode();
+    }
+
     @Override
     public int getTanks() {
         return 1;
@@ -41,12 +45,15 @@ public class TrainTubeFluidHandler implements IFluidHandler {
 
     @Override
     public FluidStack getFluidInTank(int tank) {
+        if (climateMode().carriesGas()) {
+            return FluidStack.EMPTY;
+        }
         return pool().copy();
     }
 
     @Override
     public int getTankCapacity(int tank) {
-        return TrainTubeNetworkMath.CAPACITY_MB;
+        return climateMode().carriesGas() ? 0 : TrainTubeNetworkMath.CAPACITY_MB;
     }
 
     @Override
@@ -58,6 +65,16 @@ public class TrainTubeFluidHandler implements IFluidHandler {
     public int fill(FluidStack resource, FluidAction action) {
         if (resource == null || resource.isEmpty()) {
             return 0;
+        }
+        TrainTubeClimateMode climate = climateMode();
+        if (TrainTubeHvacRules.shouldExplodeOnLiquidIntoGas(climate)) {
+            // 通入热气/冷气/中和态时无实际流体储存、不再接受液体；强制输入会炸管。
+            // SIMULATE 返回正数让 Create 高压泵真正执行 EXECUTE 并触发炸管（与混液自毁同口径）。
+            if (action == FluidAction.EXECUTE) {
+                TrainPressuredTubeBlock.destroyForMixedFluid(level, pos);
+                return 0;
+            }
+            return Math.min(TrainTubeNetworkMath.CAPACITY_MB, resource.getAmount());
         }
         FluidStack current = pool();
         int poolAmount = current.getAmount();
@@ -82,7 +99,7 @@ public class TrainTubeFluidHandler implements IFluidHandler {
 
     @Override
     public FluidStack drain(FluidStack resource, FluidAction action) {
-        if (resource == null || resource.isEmpty()) {
+        if (resource == null || resource.isEmpty() || climateMode().carriesGas()) {
             return FluidStack.EMPTY;
         }
         FluidStack current = pool();
@@ -94,6 +111,9 @@ public class TrainTubeFluidHandler implements IFluidHandler {
 
     @Override
     public FluidStack drain(int maxDrain, FluidAction action) {
+        if (climateMode().carriesGas()) {
+            return FluidStack.EMPTY;
+        }
         return drainAmount(pool(), maxDrain, action);
     }
 
