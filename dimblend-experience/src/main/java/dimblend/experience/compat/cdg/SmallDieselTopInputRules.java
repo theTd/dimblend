@@ -10,11 +10,14 @@ import com.simibubi.create.foundation.blockEntity.behaviour.fluid.SmartFluidTank
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
@@ -32,7 +35,29 @@ public final class SmallDieselTopInputRules {
     /** 水平小型柴油机顶面高度为 13px，顶部连接管段补齐 13..16px 缝隙。 */
     public static final VoxelShape TOP_PIPE_SHAPE = Block.box(4.0D, 13.0D, 4.0D, 12.0D, 16.0D, 12.0D);
 
+    /** Create: Fluid 流体连通器（无 FluidTransportBehaviour 且自身不注册 FluidHandler 能力，直接桥接两端）。 */
+    public static final ResourceLocation COMMUNICATING_VESSEL_ID =
+            ResourceLocation.fromNamespaceAndPath("fluid", "communicating_vessel");
+
     private SmallDieselTopInputRules() {
+    }
+
+    /** 仅竖直放置（AXIS == Y）的流体连通器会从上下两端接入下方柴油机顶部端口。 */
+    public static boolean isVerticalCommunicatingVessel(
+            @Nullable ResourceLocation blockId, @Nullable Direction.Axis axis) {
+        return COMMUNICATING_VESSEL_ID.equals(blockId) && axis == Direction.Axis.Y;
+    }
+
+    /** 判定方块状态是否为竖直放置的 {@code fluid:communicating_vessel}（纯注册名+属性判定，无硬依赖）。 */
+    public static boolean isVerticalCommunicatingVessel(@Nullable BlockState state) {
+        if (state == null || state.isAir()) {
+            return false;
+        }
+        ResourceLocation id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        Direction.Axis axis = state.hasProperty(BlockStateProperties.AXIS)
+                ? state.getValue(BlockStateProperties.AXIS)
+                : null;
+        return isVerticalCommunicatingVessel(id, axis);
     }
 
     /** 仅水平朝向的小型柴油机支持顶部液体输入。 */
@@ -85,6 +110,9 @@ public final class SmallDieselTopInputRules {
         BlockState aboveState = level.getBlockState(above);
         if (aboveState.isAir()) {
             return false;
+        }
+        if (isVerticalCommunicatingVessel(aboveState)) {
+            return true;
         }
         FluidTransportBehaviour transport = BlockEntityBehaviour.get(level, above, FluidTransportBehaviour.TYPE);
         if (transport != null) {

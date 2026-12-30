@@ -254,9 +254,9 @@ public class IsotopeGeneratorBlockEntity extends BlockEntity {
         return amount;
     }
 
-    /** 当前对外显示输出速率（FE/s）：运行中才输出，按内部储能可支撑量折算。 */
+    /** 当前对外显示输出速率（FE/s）：运行中按额定 2000 FE/s 显示（即使满速外推致缓存为 0），休眠为 0。 */
     public double currentOutputPerSecond() {
-        return isActiveState() ? IsotopeGeneratorRules.outputPerSecond(energy) : 0.0D;
+        return isActiveState() ? (double) IsotopeGeneratorRules.RATED_FE_PER_SECOND : 0.0D;
     }
 
     // ------------------------------------------------------------------ 燃料棒动画辅助（客户端/渲染共用）

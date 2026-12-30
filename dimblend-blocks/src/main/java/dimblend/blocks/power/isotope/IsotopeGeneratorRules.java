@@ -26,16 +26,37 @@ public final class IsotopeGeneratorRules {
     public static final int MAX_EXTRACT_PER_CALL = 10_000;
     /** 每个端口每 tick 最大推送量（FE/t）。 */
     public static final int PUSH_PER_PORT_PER_TICK = 2500;
-    /** 燃料棒下潜动画周期（tick）。 */
-    public static final int ROD_CYCLE_TICKS = 80;
-    /** 燃料棒最大下潜深度（方块单位，0.375 = 3/8 格）。 */
-    public static final float ROD_MAX_DIP = 0.375F;
+    /** 燃料棒根数（结构内 4 根）。 */
+    public static final int ROD_COUNT = 4;
+    /** 单根燃料棒下沉用时（0.5 秒 = 10 tick）。 */
+    public static final int ROD_SINK_TICKS = 10;
+    /** 单根燃料棒底部停顿用时（0.5 秒 = 10 tick）。 */
+    public static final int ROD_HOLD_TICKS = 10;
+    /** 单根燃料棒缓慢抬起用时（2.0 秒 = 40 tick）。 */
+    public static final int ROD_RISE_TICKS = 40;
+    /** 单根燃料棒完整一轮时长（下沉 10 + 停顿 10 + 抬起 40 = 60 tick = 3.0 秒）。 */
+    public static final int ROD_SLOT_TICKS = ROD_SINK_TICKS + ROD_HOLD_TICKS + ROD_RISE_TICKS;
+    /** 四根燃料棒轮流完成一轮的总周期（60 × 4 = 240 tick = 12.0 秒）。 */
+    public static final int ROD_CYCLE_TICKS = ROD_SLOT_TICKS * ROD_COUNT;
+    /** 燃料棒最大下潜深度（方块单位，1.0 = 整整 1 格 / 16px）。 */
+    public static final float ROD_MAX_DIP = 1.0F;
     /** 工作维度/分带判定的刷新间隔（tick）。 */
     public static final int REGION_REFRESH_TICKS = 20;
     /** 能量显示快照的同步间隔（tick）：每秒最多 1 包。 */
     public static final int DISPLAY_SYNC_TICKS = 20;
-    /** 燃料棒根数（结构内 4 根）。 */
-    public static final int ROD_COUNT = 4;
+
+    /** 燃料棒下沉与抬起阶段的缓动曲线模式。 */
+    public enum RodEasing {
+        /** 下沉与抬起均采用平滑余弦缓入缓出（0.5 - 0.5 cos(πp)）。 */
+        COSINE_EASE_IN_OUT,
+        /** 默认（2026-12-30 决策锁定）：重力二次加速下沉 + 余弦平滑液压抬起。 */
+        ACCEL_DROP_SMOOTH_LIFT,
+        /** 全程严格匀速线性插值。 */
+        LINEAR
+    }
+
+    /** 当前生效的燃料棒运动缓动模式（2026-12-30 决策页锁定为重力加速下沉 + 平滑抬起）。 */
+    public static volatile RodEasing ACTIVE_ROD_EASING = RodEasing.ACCEL_DROP_SMOOTH_LIFT;
 
     private IsotopeGeneratorRules() {
     }
@@ -117,31 +138,68 @@ public final class IsotopeGeneratorRules {
     }
 
     /**
-     * 第 {@code rodIndex} 根燃料棒在某时刻的下潜偏移（方块单位，非正数：静止 0、最深 {@code -ROD_MAX_DIP}）。
+     * 第 {@code rodIndex} 根燃料棒在某时刻的下潜偏移（方块单位，非正数：静止 0、最深 {@code -ROD_MAX_DIP = -1.0}）。
      *
-     * <p>每根棒以 {@link #ROD_CYCLE_TICKS} tick 为周期，彼此错开 {@code ROD_CYCLE_TICKS / ROD_COUNT} = 20 tick：
-     * {@code local = floorMod(gameTime, 80) + partialTick - index * 20}，负数时加回 80；
-     * {@code local ∈ [0, 20)} 区间内 {@code dy = -0.375 × sin(π × local / 20)}，其余时间为 0。
+     * <p>四根能量棒依次轮流运动，整轮 {@link #ROD_CYCLE_TICKS} = 240 tick（12 秒），每根占
+     * {@link #ROD_SLOT_TICKS} = 60 tick（3 秒）：
+     * <ul>
+     *   <li>{@code [0, 10)}（0.5 秒）：下沉 1 格（0 → -1.0）；</li>
+     *   <li>{@code [10, 20)}（0.5 秒）：底部停顿（恒定 -1.0）；</li>
+     *   <li>{@code [20, 60)}（2.0 秒）：缓慢抬起回顶（-1.0 → 0），随后无缝切下一根。</li>
+     * </ul>
      * 非运行状态（{@code active == false}）渲染静止模型，返回值恒为 0。</p>
      */
-    public static float rodDip(int rodIndex, long gameTime, float partialTick, boolean active) {
+    public static float rodDip(int rodIndex, long gameTime, float partialTick, boolean active, RodEasing easing) {
         if (!active) {
             return 0.0F;
         }
-        int spacing = ROD_CYCLE_TICKS / ROD_COUNT; // 20
-        double local = (double) Math.floorMod(gameTime, (long) ROD_CYCLE_TICKS) + partialTick - rodIndex * spacing;
-        if (local < 0.0D) {
+        RodEasing mode = easing == null ? ACTIVE_ROD_EASING : easing;
+        double cyclePos = (double) Math.floorMod(gameTime, (long) ROD_CYCLE_TICKS) + partialTick;
+        double local = cyclePos - (double) rodIndex * ROD_SLOT_TICKS;
+        while (local < 0.0D) {
             local += ROD_CYCLE_TICKS;
         }
-        if (local < 0.0D || local >= spacing) {
+        while (local >= ROD_CYCLE_TICKS) {
+            local -= ROD_CYCLE_TICKS;
+        }
+        if (local >= ROD_SLOT_TICKS) {
             return 0.0F;
         }
-        double phase = Math.PI * local / (double) spacing;
-        return (float) (-ROD_MAX_DIP * Math.sin(phase));
+        if (local < ROD_SINK_TICKS) {
+            double p = local / (double) ROD_SINK_TICKS;
+            return (float) (-ROD_MAX_DIP * sinkProgress(p, mode));
+        }
+        if (local < ROD_SINK_TICKS + ROD_HOLD_TICKS) {
+            return -ROD_MAX_DIP;
+        }
+        double p = (local - (ROD_SINK_TICKS + ROD_HOLD_TICKS)) / (double) ROD_RISE_TICKS;
+        return (float) (-ROD_MAX_DIP * (1.0D - riseProgress(p, mode)));
+    }
+
+    private static double sinkProgress(double p, RodEasing mode) {
+        double clamped = Math.max(0.0D, Math.min(1.0D, p));
+        return switch (mode) {
+            case COSINE_EASE_IN_OUT -> 0.5D - 0.5D * Math.cos(Math.PI * clamped);
+            case ACCEL_DROP_SMOOTH_LIFT -> clamped * clamped;
+            case LINEAR -> clamped;
+        };
+    }
+
+    private static double riseProgress(double p, RodEasing mode) {
+        double clamped = Math.max(0.0D, Math.min(1.0D, p));
+        return switch (mode) {
+            case COSINE_EASE_IN_OUT, ACCEL_DROP_SMOOTH_LIFT -> 0.5D - 0.5D * Math.cos(Math.PI * clamped);
+            case LINEAR -> clamped;
+        };
+    }
+
+    /** 便捷重载：使用当前生效的 {@link #ACTIVE_ROD_EASING}。 */
+    public static float rodDip(int rodIndex, long gameTime, float partialTick, boolean active) {
+        return rodDip(rodIndex, gameTime, partialTick, active, ACTIVE_ROD_EASING);
     }
 
     /** 便捷重载：仅整数 tick（不需要 partialTick 时）。 */
     public static float rodDip(int rodIndex, long gameTime, boolean active) {
-        return rodDip(rodIndex, gameTime, 0.0F, active);
+        return rodDip(rodIndex, gameTime, 0.0F, active, ACTIVE_ROD_EASING);
     }
 }

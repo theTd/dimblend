@@ -61,7 +61,7 @@ class DimBlendBlocksPonderContractTest {
             "addStoryBoard\\(([^,]+),\\s*\"(logistics|kinetics|copycat|power)/(\\w+)\"");
     private static final Set<String> VANILLA = Set.of("white_concrete", "snow_block", "chest", "lever",
             "spruce_log", "polished_andesite", "redstone_wall_torch", "oak_wall_sign", "rail",
-            "polished_basalt", "stripped_dark_oak_log", "spruce_planks", "spruce_slab", "chain",
+            "polished_basalt", "stripped_dark_oak_log", "spruce_planks", "spruce_slab", "dark_oak_slab", "chain",
             "stone_bricks", "iron_block", "smithing_table", "furnace", "crafting_table");
 
     @Test
@@ -255,9 +255,9 @@ class DimBlendBlocksPonderContractTest {
     void approvedTranslationsAndEnglishStoryboardDefaultsMatch() throws Exception {
         // SHA-256 over sorted UTF-8 key=value lines from the approved ponder copy, with a final LF.
         var digests = Map.of(
-                "en_us", "3dae0737c7c8a2e6317030038a5322543d16415c8a247b4d5d3f691c4a684a1d",
-                "zh_cn", "5528e1dd5e876187472ed1fd8de6b187677d07434526c70f81aa0abeb27ce8e4",
-                "zh_tw", "45d8a5a2f0c5c3f4a8a27d7b8748440643312a3b444d9c2a6ea922efe0f5031f");
+                "en_us", "92ed5aaf51975741c5b19f949d0e46043955376b0ec0327c75d2852fde71dc64",
+                "zh_cn", "ef3b8cfe7f7fd7b6582e34d92debb3af299f987df9e020e875a48732aaf01ae6",
+                "zh_tw", "43fe8793fd8bea4b488fe000b374a5bf3d76804f7d4131fb0c2d9a8c9167131b");
         var defaults = new TreeMap<String, String>();
         try (var files = Files.list(CREATE.resolve("ponder"))) {
             for (var path : files.filter(p -> p.toString().endsWith(".java")).toList()) {

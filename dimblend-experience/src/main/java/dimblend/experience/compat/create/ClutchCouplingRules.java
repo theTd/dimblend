@@ -50,6 +50,15 @@ public final class ClutchCouplingRules {
         return canCouple(speedA, speedB, ACTIVE_MATCH_MODE);
     }
 
+    /** 带车厢豁免的耦合判定：仅天域奖励车厢（{@code exempt == true}）可无视两侧转速差随时耦合。 */
+    public static boolean canCouple(float speedA, float speedB, MatchMode mode, boolean exempt) {
+        return exempt || canCouple(speedA, speedB, mode);
+    }
+
+    public static boolean canCouple(float speedA, float speedB, boolean exempt) {
+        return exempt || canCouple(speedA, speedB, ACTIVE_MATCH_MODE);
+    }
+
     /** 断开的邻居/未连接的一侧按 0 转速参与判定。 */
     public static float sideSpeed(Float connectedSpeed) {
         return connectedSpeed == null ? 0.0F : connectedSpeed;

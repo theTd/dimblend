@@ -298,17 +298,21 @@ public final class ColdSweatHeatSources {
     private static final class IsotopeGeneratorHeatSources {
 
         private static void register(BlockTempRegisterEvent event) {
+            // 核心与外侧 26 个结构块合并注册到同一条 BlockTemp 实例，确保整台 3×3×3 共享单个 -200°F 对数封顶
+            List<Block> blocks = new ArrayList<>(2);
             Block generator = block("dimblend_blocks", "isotope_generator");
             if (generator != null) {
-                event.register(ColdSweatHeatBlockTemps.cooling(
-                        IsotopeGeneratorHeat::profile,
-                        (level, pos, state) -> IsotopeGeneratorHeat.isCooling(state), generator));
+                blocks.add(generator);
             }
             Block structural = block("dimblend_blocks", "isotope_generator_structural");
             if (structural != null) {
+                blocks.add(structural);
+            }
+            if (!blocks.isEmpty()) {
                 event.register(ColdSweatHeatBlockTemps.cooling(
                         IsotopeGeneratorHeat::profile,
-                        (level, pos, state) -> IsotopeGeneratorHeat.isCooling(state), structural));
+                        (level, pos, state) -> IsotopeGeneratorHeat.isCooling(state),
+                        blocks.toArray(new Block[0])));
             }
         }
 

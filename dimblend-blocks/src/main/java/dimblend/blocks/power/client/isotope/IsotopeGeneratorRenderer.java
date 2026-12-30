@@ -26,7 +26,7 @@ import net.minecraft.world.phys.AABB;
  * 视锥剔除/光照采样截断。</p>
  *
  * <p>4 根燃料棒按 {@link IsotopeGeneratorRules#rodDip(int, long, float, boolean)}：
- * 80 tick 周期、每根错开 20 tick，运行中依次下潜（{@code -0.375 × sin(π × local / 20)}），
+ * 240 tick 总周期（每根 60 tick：0.5s 下沉 1 格 → 0.5s 停顿 → 2s 缓慢抬起，随后切下一根），
  * 静止时渲染 frozen 模型不下潜。</p>
  */
 public final class IsotopeGeneratorRenderer implements BlockEntityRenderer<IsotopeGeneratorBlockEntity> {

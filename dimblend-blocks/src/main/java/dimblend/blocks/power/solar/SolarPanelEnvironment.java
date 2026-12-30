@@ -1,15 +1,12 @@
 package dimblend.blocks.power.solar;
 
 import dimblend.blocks.power.PowerCompat;
-import dimblend.blocks.power.PowerLevelAccess;
 import dimblend.blocks.power.PowerSky;
-import dimblend.blocks.power.solar.SolarPanelRules.PrecipitationKind;
 import dimblend.blocks.power.solar.SolarPanelRules.ScheduleMode;
 import dimblend.blocks.power.solar.SolarPanelRules.SolarRegion;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.biome.Biome;
 
 /**
  * 服务端世界侧的光伏环境采集：把「投影后的世界坐标 / 所在分区 / 遮挡 / 天气 / 时间」
@@ -49,32 +46,33 @@ public final class SolarPanelEnvironment {
         if (regionFactor <= 0.0D) {
             return 0.0D;
         }
-        return SolarPanelRules.combine(true, regionFactor, isRaining(level, worldPos));
+        boolean weatherDampened = isRegionWeatherDampening(level, dimensionId, lane);
+        return SolarPanelRules.combine(true, regionFactor, weatherDampened);
     }
 
     /**
-     * 是否处于降雨/降雪/雷暴衰减。
+     * 所在区域整体天气是否处于雨/雪/雷暴衰减（不以面板所在格群系降水为准，沙漠/恶地阴天同样降功率）。
      *
-     * <p>原版 {@code Level#isRainingAt} 只认 {@code Biome.Precipitation.RAIN}，雪地下雪会误判为晴天。
-     * 这里在全局天气处于雨/雪/雷暴态时，按投影位置的本地群系 {@code getPrecipitationAt(above)} 同时接受
-     * {@code RAIN} 与 {@code SNOW}、排除 {@code NONE}（沙漠/恶地等无降水群系）；区块未加载时不触发同步加载。</p>
+     * <p>旋转维度 {@code dimblend:rotating} 仅地表带 {@code surface} 受原版全局雨/雷影响，
+     * 其余分带强加载时不受地表雨天连坐；原生维度直接以该维度 {@code isRaining || isThundering} 为准。</p>
      */
-    public static boolean isRaining(Level level, BlockPos worldPos) {
-        boolean weatherActive = level.isRaining() || level.isThundering();
-        if (!weatherActive) {
+    public static boolean isRegionWeatherDampening(Level level, String dimensionId, String lane) {
+        if (level == null) {
             return false;
         }
-        BlockPos above = worldPos.above();
-        Biome biome = PowerLevelAccess.biomeNow(level, above);
-        if (biome == null) {
-            return !level.dimension().equals(Level.OVERWORLD);
+        boolean weatherActive = level.isRaining() || level.isThundering();
+        return SolarPanelRules.isRegionWeatherDampening(dimensionId, lane, weatherActive);
+    }
+
+    /** 便捷重载：根据投影坐标解析维度/分带并判定所在区域整体天气是否降功率（绝不查询或加载群系区块）。 */
+    public static boolean isRaining(Level level, BlockPos worldPos) {
+        if (level == null) {
+            return false;
         }
-        Biome.Precipitation mcPrecip = biome.getPrecipitationAt(above);
-        PrecipitationKind kind = switch (mcPrecip) {
-            case RAIN -> PrecipitationKind.RAIN;
-            case SNOW -> PrecipitationKind.SNOW;
-            case NONE -> PrecipitationKind.NONE;
-        };
-        return SolarPanelRules.isWeatherDampening(true, kind);
+        String dimensionId = level.dimension().location().toString();
+        String lane = level instanceof ServerLevel serverLevel && worldPos != null
+                ? PowerCompat.laneAt(serverLevel, worldPos.getX())
+                : "";
+        return isRegionWeatherDampening(level, dimensionId, lane);
     }
 }

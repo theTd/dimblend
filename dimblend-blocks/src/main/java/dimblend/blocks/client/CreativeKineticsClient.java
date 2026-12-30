@@ -72,6 +72,10 @@ public final class CreativeKineticsClient {
             PartialModel.of(ResourceLocation.fromNamespaceAndPath(DimBlendBlocks.MODID, "block/creative_shaft"));
     private static final PartialModel CREATIVE_COGWHEEL_PARTIAL =
             PartialModel.of(ResourceLocation.fromNamespaceAndPath(DimBlendBlocks.MODID, "block/creative_cogwheel"));
+    /** 套壳小齿轮用无轴且径向缩至 0.865 倍的模型，旋转 360° 角点最大半径 7.89px < 7.95px 机壳内壁，避免穿透上方薄地毯/地板。 */
+    private static final PartialModel CREATIVE_ENCASED_COGWHEEL_PARTIAL =
+            PartialModel.of(ResourceLocation.fromNamespaceAndPath(
+                    DimBlendBlocks.MODID, "block/creative_encased_cogwheel_shaftless"));
 
     @SubscribeEvent
     public static void onClientSetup(FMLClientSetupEvent event) {
@@ -136,11 +140,11 @@ public final class CreativeKineticsClient {
         return new SingleAxisRotatingVisual<>(context, blockEntity, partialTick, model);
     }
 
-    /** 套壳齿轮 visual：同 {@code EncasedCogVisual::small}，partial 换识别色模型。 */
+    /** 套壳齿轮 visual：同 {@code EncasedCogVisual::small}，partial 换无轴防穿模识别色模型。 */
     private static EncasedCogVisual createEncasedCogVisual(VisualizationContext context,
             com.simibubi.create.content.kinetics.base.KineticBlockEntity blockEntity, float partialTick) {
         return new EncasedCogVisual(context, blockEntity, false, partialTick,
-                Models.partial(CREATIVE_COGWHEEL_PARTIAL));
+                Models.partial(CREATIVE_ENCASED_COGWHEEL_PARTIAL));
     }
 
     private static void registerRenderLayers() {

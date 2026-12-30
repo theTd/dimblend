@@ -55,4 +55,37 @@ class IsotopeColdBlockTempTest {
                 IsotopeGeneratorHeat.ISOTOPE_GENERATOR_STRUCTURAL_ID);
         assertFalse(IsotopeGeneratorHeat.isCooling(null));
     }
+
+    @Test
+    void signedLogPowPreservesPositiveExactnessAndFixesNegativeNan() {
+        double invExp = 1.0D / ColdSweatHeatSources.COLD_SWEAT_LOGARITHMIC_EXPONENT;
+        double exp = ColdSweatHeatSources.COLD_SWEAT_LOGARITHMIC_EXPONENT;
+
+        // 正数与零：与原版 Math.pow 逐位一致
+        assertEquals(0.0D, ColdSweatLogMath.signedPow(0.0D, invExp), 0.0D);
+        assertEquals(0.0D, ColdSweatLogMath.signedPow(0.0D, exp), 0.0D);
+        assertEquals(Math.pow(1.75D, invExp), ColdSweatLogMath.signedPow(1.75D, invExp), 0.0D);
+        assertEquals(Math.pow(2.5D, exp), ColdSweatLogMath.signedPow(2.5D, exp), 0.0D);
+
+        // 负数：奇对称保号，不再返回 NaN
+        assertEquals(-Math.pow(0.5555555555555556D, exp),
+                ColdSweatLogMath.signedPow(-0.5555555555555556D, exp), 1.0e-12);
+        assertEquals(-Math.pow(1.5D, invExp), ColdSweatLogMath.signedPow(-1.5D, invExp), 1.0e-12);
+        assertTrue(Double.isNaN(ColdSweatLogMath.signedPow(Double.NaN, exp)));
+
+        // 模拟 27 格同位素发电机（HIGH_200F_LOG）逐格叠加：单调降温、无 NaN、被 -200°F 封顶
+        HeatProfile p = IsotopeGeneratorHeat.HIGH_200F_LOG;
+        double total = 0.0D;
+        for (int i = 0; i < 27; i++) {
+            double tempToAdd = p.temperatureMc() * 0.8D; // 约 1.8 格距离的线性衰减样本
+            double next = ColdSweatLogMath.signedPow(
+                    ColdSweatLogMath.signedPow(total, invExp) + tempToAdd, exp);
+            assertFalse(Double.isNaN(next), "cell " + i + " must not produce NaN");
+            assertTrue(next < total, "cell " + i + " must deepen cooling");
+            total = Math.max(p.minEffectMc(), Math.min(p.maxEffectMc(), next));
+        }
+        assertTrue(total < -ColdSweatHeatSources.fahrenheitToMc(100.0D, false),
+                "27 cells should deliver severe cold (>100°F drop), got MC=" + total);
+        assertTrue(total >= p.minEffectMc() - 1.0e-9, "clamped by minEffect -200°F");
+    }
 }

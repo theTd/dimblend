@@ -163,7 +163,7 @@
 	"dimblend_blocks.ponder.isotope_generator.text_2": "Energy can be extracted from the bottom-center port on any of its four sides.",
 	"dimblend_blocks.ponder.isotope_generator.text_3": "It only operates in the Nether, the End, and the Voidscape, animating and humming while active.",
 	"dimblend_blocks.ponder.isotope_generator.text_4": "Outside those regions it freezes into an ice-blue dormant state and stops generating power.",
-	"dimblend_blocks.ponder.isotope_generator.text_5": "While dormant, the generator radiates strong Soul Campfire-grade cold around itself.",
+	"dimblend_blocks.ponder.isotope_generator.text_5": "While dormant, the generator radiates extreme cold around itself.",
 	"block.dimblend_blocks.solar_panel": "Solar Panel",
 	"block.dimblend_blocks.isotope_generator": "Isotope Generator",
 	"block.dimblend_blocks.isotope_generator_structural": "Isotope Generator Structure",

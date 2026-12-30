@@ -79,7 +79,24 @@ public final class SolarPanelRules {
         SNOW
     }
 
-    /** 全局存在降水天气且本地群系实际降下雨水或雪花时返回 {@code true}。 */
+    /**
+     * 区域整体天气衰减判定：不看本地群系降水（沙漠/恶地阴天同样降功率），只看所在区域的整体天气。
+     *
+     * <p>旋转维度 {@code dimblend:rotating} 中，原版雨/雷状态归属地表分带（{@code surface}）；
+     * 非地表分带（{@code aether}/{@code twilight}/{@code starlight}）在远程强加载时不受地表带雨天连坐。
+     * 各原生维度（主世界/天域/暮色/星光）直接以该维度整体雨/雷为准。</p>
+     */
+    public static boolean isRegionWeatherDampening(String dimensionId, String lane, boolean dimensionWeatherActive) {
+        if (!dimensionWeatherActive) {
+            return false;
+        }
+        if ("dimblend:rotating".equals(dimensionId)) {
+            return "surface".equals(lane);
+        }
+        return true;
+    }
+
+    /** 全局存在降水天气且本地群系实际降下雨水或雪花时返回 {@code true}（历史兼容辅助）。 */
     public static boolean isWeatherDampening(boolean weatherActive, PrecipitationKind precipitation) {
         return weatherActive && (precipitation == PrecipitationKind.RAIN || precipitation == PrecipitationKind.SNOW);
     }
