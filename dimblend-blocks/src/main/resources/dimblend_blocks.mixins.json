@@ -27,6 +27,7 @@
 	"client": [
 		"compat.create.CreateCopycatLoadRenderMixin",
 		"compat.create.LinkRendererMiniTorchMixin",
+		"compat.create.SmokestackGoggleProxyMixin",
 		"client.GameRendererPullRingSwitchMixin",
 		"compat.copycats.CopycatsLoadRenderMixin"
 	],

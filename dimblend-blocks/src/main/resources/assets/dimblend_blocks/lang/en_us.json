@@ -71,7 +71,7 @@
 	"tooltip.dimblend_blocks.train_pressured_tube.goggles.hot": "Hot Air",
 	"tooltip.dimblend_blocks.train_pressured_tube.goggles.cold": "Cold Air",
 	"tooltip.dimblend_blocks.train_pressured_tube.goggles.neutralized": "Neutralized",
-	"tooltip.dimblend_blocks.train_pressured_tube.goggles.vent_supply": "%s/%s Outlets Supplied",
+	"tooltip.dimblend_blocks.train_pressured_tube.goggles.vent_supply": "Active %s / Total %s / Supply %s",
 	"block.dimblend_blocks.copper_encased_smokestack": "Copper Encased Smokestack",
 	"dimblend_blocks.train_pressured_tube.link.selected": "Endpoint selected: wrench the endpoint on a directly coupled carriage",
 	"dimblend_blocks.train_pressured_tube.link.cancelled": "Endpoint selection cleared",

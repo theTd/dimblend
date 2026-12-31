@@ -3,12 +3,14 @@ package dimblend.experience.mixin.compat.fluid;
 import com.adonis.fluid.block.GutterOutlet.GutterOutletBlockEntity;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import dimblend.experience.compat.fluid.GutterStrictSkyRules;
 import dimblend.experience.compat.sable.SableWorldPosition;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import org.apache.commons.lang3.tuple.Pair;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
@@ -27,6 +29,33 @@ import org.spongepowered.asm.mixin.injection.At;
  */
 @Mixin(GutterOutletBlockEntity.class)
 public abstract class GutterOutletBiomeProjectionMixin {
+
+    @WrapOperation(
+            method = "handlePrecipitationCollection",
+            at = @At(value = "INVOKE",
+                    target = "Lcom/adonis/fluid/compat/TwilightForestHelper;getCloudPrecipitationAt(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;)Lorg/apache/commons/lang3/tuple/Pair;"),
+            require = 1,
+            allow = 1,
+            remap = false)
+    private Pair<Biome.Precipitation, Float> dimblend$requireUnobstructedTwilightCloud(
+            Level level, BlockPos abovePos, Operation<Pair<Biome.Precipitation, Float>> original) {
+        if (!GutterStrictSkyRules.isTwilightCloudPathUnobstructed(level, abovePos)) {
+            return Pair.of(Biome.Precipitation.NONE, 0.0F);
+        }
+        return original.call(level, abovePos);
+    }
+
+    @WrapOperation(
+            method = "handlePrecipitationCollection",
+            at = @At(value = "INVOKE",
+                    target = "Lnet/minecraft/world/level/Level;canSeeSky(Lnet/minecraft/core/BlockPos;)Z"),
+            require = 1,
+            allow = 1,
+            remap = false)
+    private boolean dimblend$requireStrictlyUnobstructedSky(
+            Level level, BlockPos abovePos, Operation<Boolean> original) {
+        return GutterStrictSkyRules.hasUnobstructedSky(level, ((BlockEntity) (Object) this).getBlockPos());
+    }
 
     @WrapOperation(
             method = "handlePrecipitationCollection",

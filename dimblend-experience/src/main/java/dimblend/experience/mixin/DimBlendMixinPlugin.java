@@ -22,6 +22,24 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        // 批次 1231：速度表/应力表无轴侧安山木板封堵、TaCZ 非持枪趴下、水瓶禁摆地面与动态结构
+        if (mixinClassName.endsWith(".client.compat.create.GaugeVisualCapMixin")
+                || mixinClassName.endsWith(".client.compat.create.GaugeRendererCapMixin")) {
+            return isLoaded("create") && classPresent(targetClassName);
+        }
+        if (mixinClassName.endsWith(".client.compat.tacz.CrawlKeyMixin")
+                || mixinClassName.endsWith(".client.compat.tacz.NonGunLocalCrawlMixin")
+                || mixinClassName.endsWith(".compat.tacz.NonGunLivingCrawlMixin")) {
+            return isLoaded("tacz") && classPresent(targetClassName);
+        }
+        if (mixinClassName.endsWith(".compat.tavern.VanillaBottlePlaceEventMixin")) {
+            return isLoaded("kaleidoscope_tavern")
+                    && classPresent("com.github.ysbbbbbb.kaleidoscopetavern.event.VanillaBottlePlaceEvent");
+        }
+        if (mixinClassName.endsWith(".compat.tavern.TavernSurfacePlacementRuleMixin")) {
+            return isLoaded("kaleidoscope_contraption") && isLoaded("kaleidoscope_tavern")
+                    && classPresent("com.sshakusora.kaleidoscope_contraption.content.behaviour.placement.TavernSurfacePlacementRule");
+        }
         // 批次 1230b：ColdSweat 2.4.2 壁炉扩散防占坑毒死（ASM 字节码门控，防 2.4.5 签名变更崩溃）
         if (mixinClassName.endsWith(".compat.coldsweat.HearthSpreadNoPoisonMixin")) {
             return isLoaded("cold_sweat") && hearthHasTickPaths242(targetClassName);

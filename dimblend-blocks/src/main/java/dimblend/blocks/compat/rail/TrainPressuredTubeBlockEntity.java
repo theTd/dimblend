@@ -94,7 +94,7 @@ public class TrainPressuredTubeBlockEntity extends SmartBlockEntity implements I
             tooltip.add(TrainTubeGoggleLayout.climateModeLine(climate.mode()));
             if (climate.mode() != TrainTubeClimateMode.NEUTRALIZED) {
                 tooltip.add(TrainTubeGoggleLayout.climateVentSupplyLine(
-                        climate.activeVents(), climate.totalCapacity()));
+                        climate.activeVents(), climate.totalVents(), climate.totalCapacity()));
             }
             return true;
         }

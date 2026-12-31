@@ -47,6 +47,9 @@ public class DimBlendBlocksMixinPlugin implements IMixinConfigPlugin {
                 || mixinClassName.endsWith(".compat.copycats.CopycatsLoadRenderMixin")) {
             return isLoaded("copycats");
         }
+        if (mixinClassName.endsWith(".compat.create.SmokestackGoggleProxyMixin")) {
+            return isLoaded("create") && isLoaded("sable");
+        }
         if (mixinClassName.endsWith(".compat.create.CreateCopycatObsidianHardnessMixin")
                 || mixinClassName.endsWith(".compat.create.CreateCopycatLoadRenderMixin")
                 || mixinClassName.endsWith(".client.GameRendererPullRingSwitchMixin")

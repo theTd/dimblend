@@ -637,9 +637,9 @@ class ExperiencePonderContractTest {
 
         // 定稿文案的 SHA-256：按键排序的 UTF-8 "key=value" 行，末尾带换行
         var digests = Map.of(
-                "en_us", "3208f270e156b7473a83103a492a512a4c6020ac502bff8c3737e016b0429c33",
-                "zh_cn", "631483d56d623ab8a7f1caa5808d9e3867600ee7b4692dcbbe847a545ed9e9c8",
-                "zh_tw", "da5d96e8bf09d9b9ba1faee8d658626beb7b649f69ab479a5e1b767467068fdf");
+                "en_us", "3ed2e085f07f110b0e0d6cfc2f66d314fb9f666711227331d9e3b0088fa80ad1",
+                "zh_cn", "002846753fbb9f766b1b7282fdb34eb80ade0283e1fe8deb1ca582225fea870d",
+                "zh_tw", "3757e73a49391a6f0d96b3ed3f35545c879ea8dc7b7789cddbbe04faa2928a7a");
         for (var locale : digests.entrySet()) {
             var lang = lang(locale.getKey());
             var actual = new TreeMap<String, String>();

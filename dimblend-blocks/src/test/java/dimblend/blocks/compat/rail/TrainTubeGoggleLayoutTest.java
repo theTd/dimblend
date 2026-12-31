@@ -73,4 +73,22 @@ class TrainTubeGoggleLayoutTest {
                 "语言键必须落在本方块自己的 tooltip 命名空间: " + TrainTubeGoggleLayout.HEADER_KEY);
         assertTrue(TrainTubeGoggleLayout.HEADER_KEY.endsWith(".goggles.header"));
     }
+
+    @Test
+    void climateVentSupplyLineShowsActiveTotalCapacityAndHighlightsOverloadInRed() {
+        Component ok = TrainTubeGoggleLayout.climateVentSupplyLine(2, 4, 4);
+        assertEquals(TextColor.fromLegacyFormat(ChatFormatting.GRAY), ok.getStyle().getColor());
+        TranslatableContents okTc = (TranslatableContents) ok.getSiblings().get(0).getContents();
+        assertEquals(TrainTubeGoggleLayout.CLIMATE_VENT_SUPPLY_KEY, okTc.getKey());
+        assertEquals(2, okTc.getArgs()[0]);
+        assertEquals(4, okTc.getArgs()[1]);
+        assertEquals(4, okTc.getArgs()[2]);
+
+        Component overflow = TrainTubeGoggleLayout.climateVentSupplyLine(4, 5, 4);
+        assertEquals(TextColor.fromLegacyFormat(ChatFormatting.RED), overflow.getStyle().getColor());
+        TranslatableContents ovTc = (TranslatableContents) overflow.getSiblings().get(0).getContents();
+        assertEquals(4, ovTc.getArgs()[0]);
+        assertEquals(5, ovTc.getArgs()[1]);
+        assertEquals(4, ovTc.getArgs()[2]);
+    }
 }

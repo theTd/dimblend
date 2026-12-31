@@ -68,11 +68,11 @@ public record TrainTubeLinksPayload(ResourceKey<Level> dimension, List<TrainTube
         }
     }
 
-    /** 载荷协议版本：新增集中温控与活跃出风口字段后显式升级，确保旧/新两端在协商期拒绝而非错位解码。 */
-    public static final String PROTOCOL_VERSION = "2";
+    /** 载荷协议版本：v3 新增同步整条管网烟囱总量 {@code totalVents}，供护目镜显示「启动/总数/供应」。 */
+    public static final String PROTOCOL_VERSION = "3";
 
     public static final Type<TrainTubeLinksPayload> TYPE =
-            new Type<>(ResourceLocation.fromNamespaceAndPath(DimBlendBlocks.MODID, "train_tube_links_v2"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(DimBlendBlocks.MODID, "train_tube_links_v3"));
 
     public static final StreamCodec<FriendlyByteBuf, TrainTubeLinksPayload> STREAM_CODEC =
             StreamCodec.of(TrainTubeLinksPayload::encode, TrainTubeLinksPayload::decode);
@@ -124,6 +124,7 @@ public record TrainTubeLinksPayload(ResourceKey<Level> dimension, List<TrainTube
             buffer.writeUtf(entry.nodeKey());
             buffer.writeByte(entry.status().mode().wireId());
             buffer.writeVarInt(entry.status().activeVents());
+            buffer.writeVarInt(entry.status().totalVents());
             buffer.writeVarInt(entry.status().totalCapacity());
         }
         buffer.writeVarInt(payload.activeVents.size());
@@ -168,8 +169,10 @@ public record TrainTubeLinksPayload(ResourceKey<Level> dimension, List<TrainTube
             String nodeKey = buffer.readUtf();
             TrainTubeClimateMode mode = TrainTubeClimateMode.fromWireId(buffer.readByte());
             int activeVents = buffer.readVarInt();
+            int totalVents = buffer.readVarInt();
             int totalCapacity = buffer.readVarInt();
-            climates.add(new ClimateEntry(nodeKey, new TrainTubeClimateStatus(mode, activeVents, totalCapacity)));
+            climates.add(new ClimateEntry(nodeKey,
+                    new TrainTubeClimateStatus(mode, activeVents, totalVents, totalCapacity)));
         }
         int ventCount = buffer.readVarInt();
         List<TrainTubeActiveVent> activeVents = new ArrayList<>(ventCount);

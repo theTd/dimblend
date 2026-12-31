@@ -494,7 +494,11 @@
 		"compat.create.DirectionalAxisGaugeShaftMixin",
 		"compat.create.GaugeBlockPlacementMixin",
 		"compat.create.WrenchItemKineticGuardMixin",
-		"LivingEntityCopycatLandingMixin"
+		"LivingEntityCopycatLandingMixin",
+		"LivingEntityJumpingAccessor",
+		"compat.tacz.NonGunLivingCrawlMixin",
+		"compat.tavern.VanillaBottlePlaceEventMixin",
+		"compat.tavern.TavernSurfacePlacementRuleMixin"
 	],
 	"client": [
 		"advancement.client.AdvancementTabDblMixin",
@@ -641,7 +645,11 @@
 		"client.compat.create.SingleAxisGaugeVisualMixin",
 		"client.compat.create.GaugeRendererHalfShaftMixin",
 		"client.compat.coldsweat.BoilerScreenPumpLockMixin",
-		"client.compat.coldsweat.IceboxScreenPumpLockMixin"
+		"client.compat.coldsweat.IceboxScreenPumpLockMixin",
+		"client.compat.create.GaugeVisualCapMixin",
+		"client.compat.create.GaugeRendererCapMixin",
+		"client.compat.tacz.CrawlKeyMixin",
+		"client.compat.tacz.NonGunLocalCrawlMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

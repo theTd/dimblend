@@ -29,7 +29,7 @@ public abstract class UnderwaterCrawlPacketMixin {
             allow = 1)
     private static void dimblend$blockCrawl(IPayloadContext context, @Coerce Object message, CallbackInfo ci) {
         if (UnderwaterGunHands.crawlRequest(message)
-                && UnderwaterGunHands.isUnderwaterWithGun(context.player())) {
+                && UnderwaterGunHands.isUnderwater(context.player())) {
             ci.cancel();
         }
     }
