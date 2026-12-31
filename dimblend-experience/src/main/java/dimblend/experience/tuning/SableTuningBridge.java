@@ -36,7 +36,7 @@ final class SableTuningBridge {
                     DRAGON_CHASE_FIREBALL_DAMAGE_THRESHOLD, DRAGON_CHASE_DAMAGE_CAP_PERCENT,
                     DRAGON_CHASE_KEEP_AWAY_DISTANCE, DRAGON_CHASE_REVEAL_END_REGION, KEEP_INVENTORY,
                     DEADMAN_GRACE_SECONDS, SHEAR_PIN_RECIPES, FISHING_ABUNDANCE, KILL_FEED_GLOBAL,
-                    FUEL_CELL_EXTRA_LOSS ->
+                    FUEL_CELL_EXTRA_LOSS, ALTERNATOR_IDLE_DRAIN_FE_PER_SEC ->
                     throw new IllegalArgumentException("Not a sable tuning option: " + option);
         };
     }
@@ -76,7 +76,7 @@ final class SableTuningBridge {
                     DRAGON_CHASE_FIREBALL_DAMAGE_THRESHOLD, DRAGON_CHASE_DAMAGE_CAP_PERCENT,
                     DRAGON_CHASE_KEEP_AWAY_DISTANCE, DRAGON_CHASE_REVEAL_END_REGION,
                     KEEP_INVENTORY, DEADMAN_GRACE_SECONDS, SHEAR_PIN_RECIPES, FISHING_ABUNDANCE, KILL_FEED_GLOBAL,
-                    FUEL_CELL_EXTRA_LOSS ->
+                    FUEL_CELL_EXTRA_LOSS, ALTERNATOR_IDLE_DRAIN_FE_PER_SEC ->
                     throw new IllegalArgumentException("Not a sable tuning option: " + option);
         }
     }

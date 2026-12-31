@@ -52,6 +52,14 @@ public final class TaczGunshotAttractRules {
     public static final double PASSIVE_FLEE_FALLBACK_DISTANCE = 8.0D;
     /** 寻找「最近 1 只未敌对中立生物」的搜索半径（格）。 */
     public static final double NEUTRAL_AGGRO_SEARCH_RADIUS = TaczAmmoLoudnessRules.NEUTRAL_AGGRO_SEARCH_RADIUS;
+    /** 任意 TaCZ 枪械每次激发（不论口径与消音）直接激怒近距中立生物的半径（格，闭区间）。 */
+    public static final double CLOSE_RANGE_NEUTRAL_AGGRO_RADIUS = 2.0D;
+    /**
+     * 近距激怒粗筛盒子的外扩余量（格）：原版 {@code AABB#intersects} 使用严格不等号（{@code <}/{@code >}），
+     * 若只按 {@code ±2.0} 建粗筛盒，正上方距离恰好 {@code (0, +2.0, 0)} 的实体其包围盒底面
+     * {@code minY == box.maxY} 会被严格相交判定漏掉；外扩 0.25 格后仍以精确平方距离 {@code <= 4.0} 收口。
+     */
+    public static final double CLOSE_RANGE_BROAD_PHASE_PADDING = 0.25D;
 
     /** 单只生物的枪声分类（判定顺序：IGNORED → NEUTRAL → HOSTILE → PASSIVE）。 */
     public enum MobKind {
@@ -117,16 +125,59 @@ public final class TaczGunshotAttractRules {
     /**
      * 这只中立生物是否够格成为「最近 1 只被激怒的中立生物」：
      * 活着、非 NoAI、非幼年、当前未敌对（{@code getTarget() == null} 且 {@code !isAngryAt(shooter)}）、
-     * 非已驯服宠物、非玩家建造的铁傀儡。创造/旁观者玩家在入口处已整体跳过。
+     * 非已驯服宠物、非玩家建造的铁傀儡、且未处于无法再攻击态（如已蜇人蜜蜂）。创造/旁观者玩家在入口处已整体跳过。
      */
     public static boolean canAngerNeutral(boolean alive, boolean noAi, boolean baby, boolean alreadyHostile,
                                           boolean tame, boolean playerCreatedIronGolem) {
-        return alive && !noAi && !baby && !alreadyHostile && !tame && !playerCreatedIronGolem;
+        return canAngerNeutral(alive, noAi, baby, alreadyHostile, tame, playerCreatedIronGolem, false);
+    }
+
+    /** {@link #canAngerNeutral(boolean, boolean, boolean, boolean, boolean, boolean)} 带无法再攻击态（如已蜇人蜜蜂）守卫。 */
+    public static boolean canAngerNeutral(boolean alive, boolean noAi, boolean baby, boolean alreadyHostile,
+                                          boolean tame, boolean playerCreatedIronGolem, boolean cannotAttackNow) {
+        return alive && !noAi && !baby && !alreadyHostile && !tame && !playerCreatedIronGolem && !cannotAttackNow;
     }
 
     /** 距离是否落在中立激怒搜索半径（128 格，闭区间）内。 */
     public static boolean withinNeutralSearchRadius(double distance) {
         return distance >= 0.0D && distance <= NEUTRAL_AGGRO_SEARCH_RADIUS;
+    }
+
+    /** 距离是否落在「任意 TaCZ 枪械激发必激怒中立生物」的近距半径（2 格，闭区间）内。 */
+    public static boolean withinCloseRangeNeutralAggro(double distance) {
+        return distance >= 0.0D && distance <= CLOSE_RANGE_NEUTRAL_AGGRO_RADIUS;
+    }
+
+    /** 平方距离是否落在近距中立激怒半径内（{@code 0 <= distSq <= 4.0}，闭区间，避免开方舍入）。 */
+    public static boolean withinCloseRangeNeutralAggroSq(double distanceSq) {
+        double maxSq = CLOSE_RANGE_NEUTRAL_AGGRO_RADIUS * CLOSE_RANGE_NEUTRAL_AGGRO_RADIUS;
+        return distanceSq >= 0.0D && distanceSq <= maxSq;
+    }
+
+    /** 近距中立激怒粗筛 AABB 半边长：严格大于 {@code radius}，确保 {@code (0, ±2.0, 0)} 等边界实体被收入。 */
+    public static double closeRangeBroadPhaseHalfExtent(double radius) {
+        if (Double.isNaN(radius) || radius < 0.0D) {
+            return 0.0D;
+        }
+        return radius + CLOSE_RANGE_BROAD_PHASE_PADDING;
+    }
+
+    /**
+     * 半径 2 格内任意 TaCZ 枪械激发的中立生物激怒资格（与 128 格大口径单目标规则独立）：
+     * <ul>
+     *   <li>覆盖所有 {@code NeutralMob}（僵尸猪灵、末影人、狼、蜜蜂、北极熊、铁傀儡及三方实现）
+     *       以及原版不实现 {@code NeutralMob} 但会反击的中立生物（熊猫、羊驼/行商羊驼、海豚、蜘蛛/洞穴蜘蛛、猪灵）；</li>
+     *   <li>保留有反击能力的幼体（如幼年僵尸猪灵、野生幼狼/幼蜂/幼年熊猫/野生幼年羊驼），
+     *       仅排除原版无反击 AI 的幼体（幼年北极熊、幼年猪灵）；</li>
+     *   <li>保护已驯服宠物/已驯服羊驼、玩家建造的铁傀儡、已蜇人无法再攻击的蜜蜂、Boss、NoAI 与已死亡生物；</li>
+     *   <li>不因「已敌对」跳过，确保每次近距激发都能建立或刷新敌对目标。</li>
+     * </ul>
+     */
+    public static boolean canAngerCloseRangeNeutral(boolean closeRangeNeutral, boolean alive, boolean noAi,
+                                                    boolean boss, boolean combatIncapableBaby, boolean tame,
+                                                    boolean playerCreatedIronGolem, boolean cannotAttackNow) {
+        return closeRangeNeutral && alive && !noAi && !boss && !combatIncapableBaby
+                && !tame && !playerCreatedIronGolem && !cannotAttackNow;
     }
 
     /** 被动生物是否在本次枪声的驱散范围内（距离 ≤ 生效半径；NaN/负值不算）。 */

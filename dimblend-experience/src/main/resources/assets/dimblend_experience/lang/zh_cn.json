@@ -1061,6 +1061,8 @@
   "dimblend_experience.ponder.clutch_coupling.text_6": "建议使用模拟传动器控制列车速度和离合",
   "screen.dimblend_experience.tuning.fuel_cell_extra_loss": "燃料发电额外折损",
   "screen.dimblend_experience.tuning.fuel_cell_extra_loss.description": "乘在燃料电池（createpropulsion:coral_generator）实时发电公式结果上的额外折损系数，范围 0.2~1.0，步进 0.1，默认 0.8。数值越低发电越少；JEI 与护目镜提示同步显示当前值。",
+  "screen.dimblend_experience.tuning.alternator_idle_drain_fe_per_sec": "交流发电机自放电速率（FE/s）",
+  "screen.dimblend_experience.tuning.alternator_idle_drain_fe_per_sec.description": "交流发电机停转或过载锁存期间的储电自放电速率，整数 0~10000 FE/s，默认 100（0=不自放电）。可直接输入数字或用 -/+ 微调，实时生效。",
   "hud.dimblend_experience.fuel_cell.title": "燃料电池",
   "hud.dimblend_experience.fuel_cell.status_active": "正在燃烧燃料",
   "hud.dimblend_experience.fuel_cell.status_idle": "待机",

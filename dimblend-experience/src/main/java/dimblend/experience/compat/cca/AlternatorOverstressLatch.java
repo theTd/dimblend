@@ -64,8 +64,45 @@ public final class AlternatorOverstressLatch {
         return currentSpeed != latchedSpeed;
     }
 
-    /** 与 D5 同一扣减量：每 tick 250 FE（= 每秒 5000 FE，扣到 0 为止）。 */
-    public static final int STASH_DRAIN_PER_TICK = 250;
+    /** 默认自放电速度（FE/s，可经 /dbx tune 在 0–10000 整数范围内调整；默认 100 FE/s = 5 FE/t）。 */
+    public static final int DEFAULT_IDLE_DRAIN_FE_PER_SEC = 100;
+    public static final int MIN_IDLE_DRAIN_FE_PER_SEC = 0;
+    public static final int MAX_IDLE_DRAIN_FE_PER_SEC = 10_000;
+    public static final int TICKS_PER_SECOND = 20;
+
+    /** 默认每 tick 自放电量：5 FE/t × 20 tick = 100 FE/s（兼容旧常量引用）。 */
+    public static final int STASH_DRAIN_PER_TICK = DEFAULT_IDLE_DRAIN_FE_PER_SEC / TICKS_PER_SECOND;
+
+    /** 单 tick 自放电结算结果：本 tick 应扣减的整数 FE 与留给下一 tick 的余数（0..19）。 */
+    public record DrainStep(int drainNow, int nextRemainder) {
+    }
+
+    /** 将配置与开关合成为本 tick 有效的自放电速率（FE/s，钳定在 [0, 10000]）。 */
+    public static int effectiveIdleDrainFePerSec(boolean enabled, int configuredFePerSec) {
+        if (!enabled) {
+            return 0;
+        }
+        return Math.max(MIN_IDLE_DRAIN_FE_PER_SEC, Math.min(MAX_IDLE_DRAIN_FE_PER_SEC, configuredFePerSec));
+    }
+
+    /**
+     * 按 Bresenham 余数累加器将每秒整数 FE/s 精确折算到每个 tick：
+     * <ul>
+     *   <li>{@code 100 FE/s -> 每 tick 精确 5 FE}；</li>
+     *   <li>{@code 10000 FE/s -> 每 tick 精确 500 FE}；</li>
+     *   <li>任意不能被 20 整除的整数（如 {@code 1 / 15 / 25 FE/s}）连续 20 tick 累计扣减量严格等于
+     *       {@code fePerSecond}，避免低速整除归零。</li>
+     * </ul>
+     */
+    public static DrainStep stepIdleDrain(int remainder, int fePerSecond) {
+        int safeRate = Math.max(MIN_IDLE_DRAIN_FE_PER_SEC, Math.min(MAX_IDLE_DRAIN_FE_PER_SEC, fePerSecond));
+        if (safeRate == 0) {
+            return new DrainStep(0, 0);
+        }
+        int safeRem = Math.max(0, Math.min(TICKS_PER_SECOND - 1, remainder));
+        int acc = safeRem + safeRate;
+        return new DrainStep(acc / TICKS_PER_SECOND, acc % TICKS_PER_SECOND);
+    }
 
     /**
      * 存量是否本 tick 应流失（2026-11-11 用户需求「过载与零转速期间都扣存量」）。

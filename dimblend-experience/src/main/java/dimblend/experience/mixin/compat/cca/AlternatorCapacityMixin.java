@@ -3,69 +3,88 @@ package dimblend.experience.mixin.compat.cca;
 import com.mrh0.createaddition.blocks.alternator.AlternatorBlockEntity;
 import com.mrh0.createaddition.energy.InternalEnergyStorage;
 import dimblend.experience.Config;
+import dimblend.experience.compat.cca.AlternatorExtractOnlyEnergyStorage;
+import net.minecraft.core.Direction;
+import net.neoforged.neoforge.energy.IEnergyStorage;
+import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Mutable;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * D9 交流发电机内部储能上限（2026-11-11 用户需求：500K FE）。
+ * D9 交流发电机内部储能上限（2026-11-11 用户需求：500K FE）与严格只输出防外部充能保护（2026-12-31）：
  *
- * <p>字节码基线（运行 jar createaddition 1.5.10，javap -c 核实）：
- * {@code AlternatorBlockEntity.<init>(BlockEntityType, BlockPos, BlockState)} 内
- * offset 35-64 为
- * {@code new InternalEnergyStorage(CommonConfig.ALTERNATOR_CAPACITY.get(),
- * 0, CommonConfig.ALTERNATOR_MAX_OUTPUT.get())}，随后 offset 67 putfield energy。
- * CCA 的容量来自自己的 common 配置 {@code generator_capacity}（默认 5000），
- * 整合包 toml 里同样是 5000，且该配置项没有"按方块区分"的维度——直接改 toml 会同时
- * 影响所有读取它的路径。本 mixin 只在发电机的构造返回后把 <b>本实例</b> 的
- * capacity 抬到 {@code alternatorCapacityFe}（默认 500000），不碰 CCA 配置、
- * 不碰 {@code ALTERNATOR_MAX_OUTPUT}（最大输出仍是 5000 FE/t，属独立需求）。</p>
- *
- * <p>生效面：容量在 BE 构造器定型——新放置 / 区块重进（BE 重建）生效。
- * {@code read(CompoundTag, Provider, boolean)} 只回填存量（
- * {@code energy.read(tag)} → {@code setEnergy}），<b>不重设容量</b>，所以读档不会
- * 把容量打回 5000。同一处 read 在 TAIL 里把存量钳到容量：若玩家把配置下调到低于
- * 存量，下一 tick 不会出现"存量 &gt; 上限"的异常读数（NeoForge 21.1.249
- * {@code EnergyStorage} 的 extract 只看 energy 字段，钳定只影响显示与
- * {@code getSpace()}）。配置未加载（标题画面等无 SERVER 配置场景）透传 CCA 原值。</p>
- *
- * <p>注入 {@code require=1}（mixins.json defaultRequire 钉死）：CCA 若改构造器签名或
- * 改 InternalEnergyStorage 的持有方式，启动期 InjectionError 即响，不静默失效。
- * 与 {@code AlternatorIdleDrainMixin} 同目标类，两者互不重叠（一个改容量、一个改 tick 扣减）。</p>
+ * <p>构造返回后：① 将对外暴露的 {@code capability} 替换为 {@link AlternatorExtractOnlyEnergyStorage}
+ * （同时拦截 {@code getEnergyStorage} 与 {@code isEnergyInput}），确保任何外部模组/线缆/接线器都无法向交流发电机
+ * 注入电力（含强转 {@code InternalEnergyStorage} 绕过的防御），交流发电机只能通过转速自行产生并存储；
+ * ② 将内部 {@code energy} 容量抬到 {@code alternatorCapacityFe}（默认 500000）。</p>
  */
 @Mixin(AlternatorBlockEntity.class)
 public abstract class AlternatorCapacityMixin {
 
-    /**
-     * 目标为 protected final（构造器初始化）。按 AGENTS.md 的 mixin 纪律，shadow 成员本身
-     * 一律 private —— shadow 声明只是编译期占位，apply 期会被剥离并改写为对目标字段的访问，
-     * 因此这里的可见性不影响对目标 protected 字段的读写；本 mixin 只读该实例以调用其 setter。
-     */
     @Shadow(remap = false)
     @Final
     private InternalEnergyStorage energy;
 
-    /** 构造返回后抬上限：容量定型，后续 read 不重设容量。 */
+    @Shadow(remap = false)
+    @Final
+    @Mutable
+    private IEnergyStorage capability;
+
+    /** 构造返回后：封死外部电力输入（只输出包装）并抬高内部储电上限。 */
     @Inject(
             method = "<init>(Lnet/minecraft/world/level/block/entity/BlockEntityType;"
                     + "Lnet/minecraft/core/BlockPos;"
                     + "Lnet/minecraft/world/level/block/state/BlockState;)V",
-            at = @At("RETURN"))
-    private void dimblend$applyConfiguredCapacity(CallbackInfo ci) {
+            at = @At("RETURN"),
+            require = 1,
+            allow = 1)
+    private void dimblend$applyConfiguredCapacityAndExtractOnlyCap(CallbackInfo ci) {
+        this.capability = new AlternatorExtractOnlyEnergyStorage(this.energy);
         if (!Config.isLoaded()) {
             return;
         }
         this.energy.setCapacity(Config.ALTERNATOR_CAPACITY_FE.get());
     }
 
+    /** 经 IEnergyProvider#getEnergyStorage 查询时同样返回严格只输出包装，防止外部绕过 capability 注入电力。 */
+    @Inject(
+            method = "getEnergyStorage(Lnet/minecraft/core/Direction;)Lnet/neoforged/neoforge/energy/IEnergyStorage;",
+            at = @At("HEAD"),
+            cancellable = true,
+            remap = false,
+            require = 1,
+            allow = 1)
+    private void dimblend$exposeExtractOnlyEnergyStorage(
+            @Nullable Direction direction, CallbackInfoReturnable<IEnergyStorage> cir) {
+        cir.setReturnValue(this.capability);
+    }
+
+    /** 明确声明交流发电机任何面都不接受外部电力输入。 */
+    @Inject(
+            method = "isEnergyInput(Lnet/minecraft/core/Direction;)Z",
+            at = @At("HEAD"),
+            cancellable = true,
+            remap = false,
+            require = 1,
+            allow = 1)
+    private void dimblend$rejectExternalEnergyInput(
+            @Nullable Direction side, CallbackInfoReturnable<Boolean> cir) {
+        cir.setReturnValue(false);
+    }
+
     /** 读档只回填存量，这里把存量钳到容量（配置下调后的存量兼容）。 */
     @Inject(
             method = "read(Lnet/minecraft/nbt/CompoundTag;"
                     + "Lnet/minecraft/core/HolderLookup$Provider;Z)V",
-            at = @At("TAIL"))
+            at = @At("TAIL"),
+            require = 1,
+            allow = 1)
     private void dimblend$clampStoredEnergyToCapacity(CallbackInfo ci) {
         if (!Config.isLoaded()) {
             return;

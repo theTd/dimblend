@@ -14,7 +14,7 @@ saved once, and a failure rolls the whole batch back); **Cancel** or a second
 Esc discards the drafts. The status line counts unconfirmed changes. Missing
 optional mods leave their controls disabled.
 
-There are now 57 server-owned options (the bulk on the main page, the rest on
+There are now 58 server-owned options (the bulk on the main page, the rest on
 carwash, dragon chase, spyglass and Sable sub-pages) plus two client-only
 switches that never leave this machine: **sky time trace** and **band rift
 visuals** (`bandRiftVisual`, default on; the latter also lives in
@@ -63,6 +63,7 @@ visuals** (`bandRiftVisual`, default on; the latter also lives in
 | Fishing water abundance | on | Checkbox; on shows the cross-chunk abundance percentage on the action bar when the bobber lands and after each fish caught, and blocks all bites when the landing chunk plus its 4 cardinal neighbors reach 20 points (each chunk caps at 4, filled center-first then a random non-full neighbor). Cross sums 0-3 / 4-7 / 8-11 / 12-15 / 16-19 / >=20 map to 100% / 80% / 60% / 40% / 20% / 0%. Off hides the message and stops blocking bites, but catches still record abundance. Sable plot grids are exempt | experience |
 | Global kill feed | on | Checkbox; needs TaCZ (`tacz`); client-side rendering uses `tacz_kill_feed` when present. On broadcasts every gun kill (from TaCZ's `EntityKillByGunEvent`, SERVER side) to all players on the server through `dimblend_experience:kill_feed_broadcast` and suppresses the upstream local-only line on each client, so each player sees the line exactly once at any distance. Off restores `tacz_kill_feed`'s original tracking-range display. The broadcast keeps the upstream formatting and `FeedConfig` filters (`enabled`, `showMobKills`, `showPlayerKills`, `showWeapon`, `showDistance`, `showHeadshots`). The client switch state arrives via the tuning snapshot (protocol v40) | experience |
 | Fuel Cell extra efficiency factor | 0.8 | 0.2-1.0, step 0.1; multiplied onto the live Fuel Cell (`createpropulsion:coral_generator`) FE/s formula on top of the CCA/CDG values; the JEI category and goggle tooltip show the resulting FE/s. `docs/parameter-tuning.md` protocol v40 appended this option at the tail | experience |
+| Alternator self-discharge rate (FE/s) | 100 FE/s | 0-10000, integer step 1 (directly editable in the input box); rate at which an Alternator's stored FE drains while idle or overstress-latched (0 disables self-discharge), converted per tick via an exact remainder accumulator so any integer FE/s matches over 20 ticks. Alternators expose a strict extract-only `IEnergyStorage` facade (`canReceive=false`, `receiveEnergy=0`) so external cables/connectors cannot inject FE. Appended at the tail in protocol v41 | experience |
 
 ### Dragon Chase page
 

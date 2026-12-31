@@ -705,6 +705,8 @@
   "dimblend_experience.ponder.clutch_coupling.text_6": "建議使用模擬傳動器控制列車速度與離合",
   "screen.dimblend_experience.tuning.fuel_cell_extra_loss": "燃料發電額外折損",
   "screen.dimblend_experience.tuning.fuel_cell_extra_loss.description": "乘在燃料電池（createpropulsion:coral_generator）即時發電公式結果上的額外折損係數，範圍 0.2~1.0，步進 0.1，預設 0.8。數值越低發電越少；JEI 與護目鏡提示同步顯示目前值。",
+  "screen.dimblend_experience.tuning.alternator_idle_drain_fe_per_sec": "交流發電機自放電速率（FE/s）",
+  "screen.dimblend_experience.tuning.alternator_idle_drain_fe_per_sec.description": "交流發電機停轉或過載鎖存期間的儲電自放電速率，整數 0~10000 FE/s，預設 100（0=不自放電）。可直接輸入數字或用 -/+ 微調，即時生效。",
   "hud.dimblend_experience.fuel_cell.title": "燃料電池",
   "hud.dimblend_experience.fuel_cell.status_active": "正在燃燒燃料",
   "hud.dimblend_experience.fuel_cell.status_idle": "待機",
