@@ -46,14 +46,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(AlternatorBlockEntity.class)
 public abstract class AlternatorIdleDrainMixin {
 
-    /** 每 tick 流失量：250 FE × 20 tick = 5000 FE/s（与可测常量同源）。 */
-    @Unique
-    private static final int dimblend$DRAIN_PER_TICK = AlternatorOverstressLatch.STASH_DRAIN_PER_TICK;
-
     /** 目标为 protected final（构造器初始化），本 mixin 仅只读访问，标注 @Final 匹配目标修饰符。 */
     @Shadow(remap = false)
     @Final
     protected InternalEnergyStorage energy;
+
+    /** 按 tick 结算 FE/s 时的 Bresenham 余数（0..19），使任意整数 FE/s 长期精确不丢零头。 */
+    @Unique
+    private int dimblend$drainRemainder;
 
     @Inject(method = "tick()V", at = @At("HEAD"), require = 1, allow = 1)
     private void dimblend$drainWhenIdle(CallbackInfo ci) {
@@ -61,27 +61,43 @@ public abstract class AlternatorIdleDrainMixin {
         if (!(self.getLevel() instanceof ServerLevel)) {
             return;
         }
-        if (!Config.ALTERNATOR_IDLE_DRAIN.get()) {
+        if (!Config.isLoaded()) {
             return;
         }
-        // 2026-12-28（Item 8 / B8）：贴装在物理转向架上的交流发电机由 priority=900 的
-        // AlternatorRegenMixin 在本 tick 稍早采样最新速度与贴装态；其储能衰减独立于普通交流发电机的
-        // 产电门判定（HOLD_ABOVE_2MS_DRAIN_BELOW 下车速 < 2.0 m/s 时含低速制动段也执行 250 FE/t 衰减，
-        // >= 2.0 m/s 时保电不漏）。
+        int rateFePerSec = AlternatorOverstressLatch.effectiveIdleDrainFePerSec(
+                Config.ALTERNATOR_IDLE_DRAIN.get(), Config.ALTERNATOR_IDLE_DRAIN_FE_PER_SEC.get());
+        if (rateFePerSec <= 0 || this.energy.getEnergyStored() <= 0) {
+            this.dimblend$drainRemainder = 0;
+            return;
+        }
+        // 贴装在物理转向架上的交流发电机由 priority=900 的 AlternatorRegenMixin 在本 tick 稍早采样最新速度与贴装态；
+        // 其储能衰减独立于普通交流发电机的产电门判定，并共用同一 /dbx tune 自放电速率。
         if ((Object) this instanceof AlternatorRegenAccess regen && regen.dimblend$isBogeyMounted()) {
             if (AlternatorRegenRules.shouldDrainWhenBogeyMounted(AlternatorRegenRules.drainMode,
                     regen.dimblend$getBogeySpeedMs(), regen.dimblend$isRegenActive())) {
-                this.energy.internalConsumeEnergy(dimblend$DRAIN_PER_TICK);
+                dimblend$applyIdleDrainStep(self, rateFePerSec);
+            } else {
+                this.dimblend$drainRemainder = 0;
             }
             return;
         }
         boolean latched = (Object) this instanceof AlternatorOverstressLatchAccess access
                 && access.dimblend$isOverstressLatched();
         if (!AlternatorOverstressLatch.drainsStoredEnergy(latched, dimblend$isProducing(self))) {
+            this.dimblend$drainRemainder = 0;
             return;
         }
-        // 2026-11-11：过量按存量钳定（internalConsumeEnergy 本身即 Math.max(0, ...)）
-        this.energy.internalConsumeEnergy(dimblend$DRAIN_PER_TICK);
+        dimblend$applyIdleDrainStep(self, rateFePerSec);
+    }
+
+    @Unique
+    private void dimblend$applyIdleDrainStep(AlternatorBlockEntity self, int rateFePerSec) {
+        AlternatorOverstressLatch.DrainStep step =
+                AlternatorOverstressLatch.stepIdleDrain(this.dimblend$drainRemainder, rateFePerSec);
+        this.dimblend$drainRemainder = step.nextRemainder();
+        if (step.drainNow() > 0 && this.energy.internalConsumeEnergy(step.drainNow()) > 0) {
+            self.setChanged();
+        }
     }
 
     /**

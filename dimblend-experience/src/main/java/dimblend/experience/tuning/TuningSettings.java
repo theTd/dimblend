@@ -38,6 +38,7 @@ public final class TuningSettings {
             case FISHING_ABUNDANCE -> Config.FISHING_ABUNDANCE_ENABLED.get() ? 1.0D : 0.0D;
             case KILL_FEED_GLOBAL -> Config.KILL_FEED_GLOBAL_ENABLED.get() ? 1.0D : 0.0D;
             case FUEL_CELL_EXTRA_LOSS -> Config.FUEL_CELL_EXTRA_LOSS.get();
+            case ALTERNATOR_IDLE_DRAIN_FE_PER_SEC -> Config.ALTERNATOR_IDLE_DRAIN_FE_PER_SEC.get();
             case BOGIE_ROLL_TORQUE -> available(option) ? SimurailTuningBridge.get() : option.defaultValue();
             case SOILING_MULTIPLIER -> available(option) ? CarwashTuningBridge.get() : option.defaultValue();
             case COUPLER_REDSTONE -> Config.COUPLER_REDSTONE.get() ? 0.0D : 1.0D;
@@ -154,6 +155,7 @@ public final class TuningSettings {
             case FISHING_ABUNDANCE -> Config.FISHING_ABUNDANCE_ENABLED.set(enabled);
             case KILL_FEED_GLOBAL -> Config.KILL_FEED_GLOBAL_ENABLED.set(enabled);
             case FUEL_CELL_EXTRA_LOSS -> Config.FUEL_CELL_EXTRA_LOSS.set(value);
+            case ALTERNATOR_IDLE_DRAIN_FE_PER_SEC -> Config.ALTERNATOR_IDLE_DRAIN_FE_PER_SEC.set((int) Math.round(value));
             case COUPLER_REDSTONE -> Config.COUPLER_REDSTONE.set(!enabled);
             case COUPLER_SURVIVAL -> Config.ALLOW_SURVIVAL_COUPLER_INTERACTION.set(enabled);
             case LIMITED_WATER -> Config.LIMITED_WATER.set(enabled);

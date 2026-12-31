@@ -269,23 +269,20 @@ public final class TuningScreen extends Screen {
         }
         escapeArmed = false;
         drafts.put(option, text);
-        try {
-            double value = Double.parseDouble(text);
-            if (option.isValid(value)) {
-                invalid.remove(option);
-                rejected.remove(option);
-                input(option).setTextColor(0xFFE0E0E0);
-                if (Math.abs(value - snapshot.value(option)) < 1.0E-9D) {
-                    pending.remove(option);
-                    drafts.remove(option);
-                } else {
-                    pending.put(option, value);
-                }
-                updateStatus();
-                refreshControls();
-                return;
+        double value = option.parseInput(text);
+        if (!Double.isNaN(value)) {
+            invalid.remove(option);
+            rejected.remove(option);
+            input(option).setTextColor(0xFFE0E0E0);
+            if (Math.abs(value - snapshot.value(option)) < 1.0E-9D) {
+                pending.remove(option);
+                drafts.remove(option);
+            } else {
+                pending.put(option, value);
             }
-        } catch (NumberFormatException ignored) {
+            updateStatus();
+            refreshControls();
+            return;
         }
         pending.remove(option);
         invalid.add(option);

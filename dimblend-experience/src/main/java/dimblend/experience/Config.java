@@ -146,9 +146,14 @@ public final class Config {
 
     public static final ModConfigSpec.BooleanValue ALTERNATOR_IDLE_DRAIN = BUILDER
             .comment("D 板块 D5：CCA 交流发电机无有效转速输入（本 tick 不产电：停转 0rpm /"
-                    + " 过载·冻结网络读数归零 / 最低转速门未满足）时内部储存 FE 自行流失"
-                    + "（每 tick 250、约每秒 5000，扣到 0 为止；有输入产电时不流失）")
+                    + " 过载·冻结网络读数归零 / 最低转速门未满足）时内部储存 FE 自行流失开关"
+                    + "（具体速率由 alternatorIdleDrainFePerSec 控制，默认 100 FE/s，可经 /dbx tune 调整）")
             .define("alternatorIdleDrain", true);
+
+    public static final ModConfigSpec.IntValue ALTERNATOR_IDLE_DRAIN_FE_PER_SEC = BUILDER
+            .comment("D 板块 D5 配套（2026-12-31）：CCA 交流发电机无有效转速输入/过载锁存期间的自放电速率"
+                    + "（整数 FE/s，默认 100，范围 0-10000；0=不自放电；经 /dbx tune 面板可直接填写数据并实时生效）")
+            .defineInRange("alternatorIdleDrainFePerSec", 100, 0, 10_000);
 
     public static final ModConfigSpec.BooleanValue ALTERNATOR_OVERSTRESS_LATCH = BUILDER
             .comment("D 板块 D8：CCA 交流发电机过载解列锁存——kinetic 网络过载且被驱动中时"

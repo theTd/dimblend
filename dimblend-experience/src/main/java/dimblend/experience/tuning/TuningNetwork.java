@@ -41,8 +41,10 @@ public final class TuningNetwork {
      * {@code tacz_kill_feed} mod only supplies the client-side formatting/filters).
      * v40 appends {@code fuel_cell_extra_loss} (the Fuel Cell extra efficiency factor, owned by
      * experience's server config, default 0.8, range 0.2..1.0).
+     * v41 appends {@code alternator_idle_drain_fe_per_sec} (the Alternator self-discharge rate in FE/s,
+     * integer 0..10000, default 100, owned by experience's server config, gated by {@code createaddition}).
      */
-    public static final String PROTOCOL_VERSION = "40";
+    public static final String PROTOCOL_VERSION = "41";
 
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {

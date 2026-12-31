@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dimblend.experience.compat.tacz.TaczGunshotAttractRules.Action;
 import dimblend.experience.compat.tacz.TaczGunshotAttractRules.MobKind;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -123,6 +125,11 @@ class TaczGunshotAttractRulesTest {
         assertFalse(TaczGunshotAttractRules.canAngerNeutral(true, false, false, false, true, false), "tamed wolf");
         assertFalse(TaczGunshotAttractRules.canAngerNeutral(true, false, false, false, false, true),
                 "player-built iron golem");
+        // B1-R2 regression: loud-shot (>128) neutral path shares the stung-bee exclusion.
+        assertTrue(TaczGunshotAttractRules.canAngerNeutral(true, false, false, false, false, false, false),
+                "unstung bee eligible on loud-shot neutral path");
+        assertFalse(TaczGunshotAttractRules.canAngerNeutral(true, false, false, false, false, false, true),
+                "stung bee excluded on loud-shot neutral path");
     }
 
     @Test
@@ -133,6 +140,78 @@ class TaczGunshotAttractRulesTest {
         assertFalse(TaczGunshotAttractRules.withinNeutralSearchRadius(128.0001D));
         assertFalse(TaczGunshotAttractRules.withinNeutralSearchRadius(-1.0D));
         assertFalse(TaczGunshotAttractRules.withinNeutralSearchRadius(Double.NaN));
+    }
+
+    @Test
+    void closeRangeNeutralAggroRadiusIsTwoBlocksInclusiveForEveryGunshot() {
+        assertEquals(2.0D, TaczGunshotAttractRules.CLOSE_RANGE_NEUTRAL_AGGRO_RADIUS);
+        assertTrue(TaczGunshotAttractRules.withinCloseRangeNeutralAggro(0.0D));
+        assertTrue(TaczGunshotAttractRules.withinCloseRangeNeutralAggro(1.5D));
+        assertTrue(TaczGunshotAttractRules.withinCloseRangeNeutralAggro(1.99D));
+        assertTrue(TaczGunshotAttractRules.withinCloseRangeNeutralAggro(2.0D));
+        assertFalse(TaczGunshotAttractRules.withinCloseRangeNeutralAggro(2.0001D));
+        assertFalse(TaczGunshotAttractRules.withinCloseRangeNeutralAggro(2.01D));
+        assertFalse(TaczGunshotAttractRules.withinCloseRangeNeutralAggro(-0.1D));
+        assertFalse(TaczGunshotAttractRules.withinCloseRangeNeutralAggro(Double.NaN));
+
+        // Squared distance gate matches inclusive 2.0-block physical radius (B2/B3 regression).
+        assertTrue(TaczGunshotAttractRules.withinCloseRangeNeutralAggroSq(0.0D));
+        assertTrue(TaczGunshotAttractRules.withinCloseRangeNeutralAggroSq(1.99D * 1.99D));
+        assertTrue(TaczGunshotAttractRules.withinCloseRangeNeutralAggroSq(4.0D));
+        assertFalse(TaczGunshotAttractRules.withinCloseRangeNeutralAggroSq(2.0001D * 2.0001D));
+        assertFalse(TaczGunshotAttractRules.withinCloseRangeNeutralAggroSq(2.01D * 2.01D));
+        assertFalse(TaczGunshotAttractRules.withinCloseRangeNeutralAggroSq(-0.01D));
+        assertFalse(TaczGunshotAttractRules.withinCloseRangeNeutralAggroSq(Double.NaN));
+    }
+
+    @Test
+    void closeRangeBroadPhaseBoxStrictlyIncludesExactTwoBlockOverheadEntity() {
+        // B3 regression: vanilla AABB#intersects uses strict inequalities (< / >).
+        // An exact 4x4x4 box misses a mob standing at (0, +2.0, 0) whose minY == box.maxY.
+        Vec3 shooterPos = Vec3.ZERO;
+        AABB exactMobOverhead = new AABB(-0.3D, 2.0D, -0.3D, 0.3D, 3.8D, 0.3D);
+        AABB unpaddedBox = AABB.ofSize(shooterPos, 4.0D, 4.0D, 4.0D);
+        assertFalse(unpaddedBox.intersects(exactMobOverhead),
+                "pre-fix sanity check: unpadded 4x4x4 box fails strict AABB overlap at (0, +2.0, 0)");
+
+        double paddedHalf = TaczGunshotAttractRules.closeRangeBroadPhaseHalfExtent(
+                TaczGunshotAttractRules.CLOSE_RANGE_NEUTRAL_AGGRO_RADIUS);
+        assertTrue(paddedHalf > TaczGunshotAttractRules.CLOSE_RANGE_NEUTRAL_AGGRO_RADIUS);
+        AABB paddedBox = AABB.ofSize(shooterPos, paddedHalf * 2.0D, paddedHalf * 2.0D, paddedHalf * 2.0D);
+        assertTrue(paddedBox.intersects(exactMobOverhead),
+                "padded broad-phase box strictly overlaps an entity standing at exact (0, +2.0, 0)");
+        assertTrue(TaczGunshotAttractRules.withinCloseRangeNeutralAggroSq(
+                new Vec3(0.0D, 2.0D, 0.0D).distanceToSqr(shooterPos)));
+        assertFalse(TaczGunshotAttractRules.withinCloseRangeNeutralAggroSq(
+                new Vec3(0.0D, 2.0001D, 0.0D).distanceToSqr(shooterPos)));
+    }
+
+    @Test
+    void closeRangeNeutralEligibilityCoversNonNeutralMobRetaliatorsAndCombatCapableBabies() {
+        // B1 regression: NeutralMob + non-NeutralMob retaliators (Panda/Llama/Dolphin/Spider/Piglin)
+        // and combat-capable juveniles (e.g. baby Zombified Piglin, wild baby Wolf/Bee/Panda/Llama) are eligible.
+        assertTrue(TaczGunshotAttractRules.canAngerCloseRangeNeutral(
+                true, true, false, false, false, false, false, false),
+                "adult neutral / non-NeutralMob retaliator / combat-capable juvenile");
+        // Non-neutral passive or hostile mobs not in the neutral set -> excluded.
+        assertFalse(TaczGunshotAttractRules.canAngerCloseRangeNeutral(
+                false, true, false, false, false, false, false, false), "non-neutral mob");
+        // Combat-incapable babies (baby PolarBear / baby Piglin) -> excluded.
+        assertFalse(TaczGunshotAttractRules.canAngerCloseRangeNeutral(
+                true, true, false, false, true, false, false, false), "combat-incapable baby");
+        // Protections remain enforced: dead, NoAI, boss, tamed pet/llama, player iron golem, stung bee.
+        assertFalse(TaczGunshotAttractRules.canAngerCloseRangeNeutral(
+                true, false, false, false, false, false, false, false), "dead");
+        assertFalse(TaczGunshotAttractRules.canAngerCloseRangeNeutral(
+                true, true, true, false, false, false, false, false), "NoAI");
+        assertFalse(TaczGunshotAttractRules.canAngerCloseRangeNeutral(
+                true, true, false, true, false, false, false, false), "boss");
+        assertFalse(TaczGunshotAttractRules.canAngerCloseRangeNeutral(
+                true, true, false, false, false, true, false, false), "tamed pet or tamed llama");
+        assertFalse(TaczGunshotAttractRules.canAngerCloseRangeNeutral(
+                true, true, false, false, false, false, true, false), "player-created iron golem");
+        assertFalse(TaczGunshotAttractRules.canAngerCloseRangeNeutral(
+                true, true, false, false, false, false, false, true), "stung bee that cannot attack");
     }
 
     @Test

@@ -93,7 +93,11 @@ public enum TuningOption {
     KILL_FEED_GLOBAL("kill_feed_global", 1.0D, "tacz"),
     // 批次 1228 Item 6：燃料电池额外效率系数（0.2~1.0，步进 0.1，默认 0.8）。只能追加在末尾，快照按 ordinal 逐位传值。
     // 默认值镜像 Config.FUEL_CELL_EXTRA_LOSS，由 TuningOptionTest 钉死。
-    FUEL_CELL_EXTRA_LOSS("fuel_cell_extra_loss", 0.8D, 0.2D, 1.0D, 1, "");
+    FUEL_CELL_EXTRA_LOSS("fuel_cell_extra_loss", 0.8D, 0.2D, 1.0D, 1, ""),
+    // 批次 1231b：交流发电机无输入/过载自放电速率（FE/s，整数 0~10000，默认 100，可手动填写）。只能追加在末尾。
+    // 默认值镜像 Config.ALTERNATOR_IDLE_DRAIN_FE_PER_SEC，由 TuningOptionTest 钉死。
+    ALTERNATOR_IDLE_DRAIN_FE_PER_SEC("alternator_idle_drain_fe_per_sec", 100.0D, 0.0D, 10000.0D, 0,
+            "createaddition", Section.MAIN);
 
     /** Maximum UTF-8 character length for option identifiers on the tuning wire. */
     public static final int MAX_ID_LENGTH = 64;
@@ -208,11 +212,49 @@ public enum TuningOption {
         if (isCheckbox()) {
             return value == 0.0D || value == 1.0D;
         }
+        if (decimals == 0) {
+            if (value != Math.rint(value)) {
+                return false;
+            }
+            long intStep = Math.round(step());
+            return intStep <= 1L || Math.floorMod((long) value, intStep) == 0L;
+        }
         if (value > 0.0D && value < step()) {
             return false;
         }
         double scaled = value / step();
         return Math.abs(scaled - Math.rint(scaled)) < 1.0E-7D;
+    }
+
+    /**
+     * Parses a user-entered string from the tuning input box and validates it against this option.
+     * Integer options ({@code decimals == 0}) require an exact decimal integer string so fractional
+     * values such as {@code "99.99999999"} or {@code "100.0"} are rejected instead of truncated.
+     *
+     * @return the validated numeric value, or {@link Double#NaN} when invalid
+     */
+    public double parseInput(String text) {
+        if (text == null || text.isEmpty()) {
+            return Double.NaN;
+        }
+        double value;
+        if (decimals == 0) {
+            if (text.startsWith("-") && minimum >= 0.0D) {
+                return Double.NaN;
+            }
+            try {
+                value = Long.parseLong(text);
+            } catch (NumberFormatException ignored) {
+                return Double.NaN;
+            }
+        } else {
+            try {
+                value = Double.parseDouble(text);
+            } catch (NumberFormatException ignored) {
+                return Double.NaN;
+            }
+        }
+        return isValid(value) ? value : Double.NaN;
     }
 
     public String format(double value) {

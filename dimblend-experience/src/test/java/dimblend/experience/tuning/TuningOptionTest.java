@@ -461,19 +461,53 @@ class TuningOptionTest {
     }
 
     @Test
+    void alternatorIdleDrainRateDefaultsToOneHundredWholeFePerSecAndMirrorsConfig() {
+        var option = TuningOption.ALTERNATOR_IDLE_DRAIN_FE_PER_SEC;
+        assertFalse(option.isCheckbox());
+        assertEquals("alternator_idle_drain_fe_per_sec", option.id());
+        assertEquals("createaddition", option.modId());
+        assertSame(TuningOption.Section.MAIN, option.section());
+        assertSame(TuningOption.Owner.EXPERIENCE, option.owner());
+        assertEquals(100.0D, option.defaultValue());
+        assertEquals((double) Config.ALTERNATOR_IDLE_DRAIN_FE_PER_SEC.getDefault(), option.defaultValue());
+        assertEquals(0.0D, option.minimum());
+        assertEquals(10000.0D, option.maximum());
+        assertEquals(1.0D, option.step());
+        for (double valid : new double[] {0.0D, 1.0D, 99.0D, 100.0D, 5000.0D, 9999.0D, 10000.0D}) {
+            assertTrue(option.isValid(valid), "valid: " + valid);
+            String formatted = option.format(valid);
+            assertEquals(valid, option.parseInput(formatted), "round-trip input: " + formatted);
+        }
+        // B4 regression: reject near-integer fractional inputs that previously slipped past 1e-7 step tolerance.
+        for (double invalid : new double[] {
+                -1.0D, 0.5D, 1.5D, 99.99999999D, 100.00000001D, 100.5D, 10001.0D,
+                Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY}) {
+            assertFalse(option.isValid(invalid), "invalid double: " + invalid);
+        }
+        for (String invalidText : new String[] {
+                "", " ", "-1", "-0", "1.5", "99.99999999", "100.00000001", "100.0", "1e2", "10001", "abc"}) {
+            assertTrue(Double.isNaN(option.parseInput(invalidText)), "invalid UI text: " + invalidText);
+        }
+        assertEquals("100", option.format(option.defaultValue()));
+        assertEquals("10000", option.format(option.maximum()));
+        assertTrue(TuningSettings.hasClientRuntimeValue(option));
+    }
+
+    @Test
     void keepInventoryStaysAheadOfTheBatch1205TailAndMirrorsTheConfigDefault() {
         var option = TuningOption.KEEP_INVENTORY;
         // Appended at the end of its batch on purpose: the snapshot carries one value per ordinal,
         // so inserting an option anywhere else would shift every older option on the wire.
-        // Batch 1205's two additions, batch 1218's fishing switch and batch 1219's kill-feed switch
-        // sit after it, and nothing may ever be inserted in between.
+        // Batch 1205's two additions, batch 1218's fishing switch, batch 1219's kill-feed switch,
+        // batch 1228's fuel-cell loss and batch 1231b's alternator drain sit after it.
         int last = TuningOption.values().length - 1;
-        assertSame(TuningOption.FUEL_CELL_EXTRA_LOSS, TuningOption.values()[last]);
-        assertSame(TuningOption.KILL_FEED_GLOBAL, TuningOption.values()[last - 1]);
-        assertSame(TuningOption.FISHING_ABUNDANCE, TuningOption.values()[last - 2]);
-        assertSame(TuningOption.SHEAR_PIN_RECIPES, TuningOption.values()[last - 3]);
-        assertSame(TuningOption.DEADMAN_GRACE_SECONDS, TuningOption.values()[last - 4]);
-        assertSame(option, TuningOption.values()[last - 5]);
+        assertSame(TuningOption.ALTERNATOR_IDLE_DRAIN_FE_PER_SEC, TuningOption.values()[last]);
+        assertSame(TuningOption.FUEL_CELL_EXTRA_LOSS, TuningOption.values()[last - 1]);
+        assertSame(TuningOption.KILL_FEED_GLOBAL, TuningOption.values()[last - 2]);
+        assertSame(TuningOption.FISHING_ABUNDANCE, TuningOption.values()[last - 3]);
+        assertSame(TuningOption.SHEAR_PIN_RECIPES, TuningOption.values()[last - 4]);
+        assertSame(TuningOption.DEADMAN_GRACE_SECONDS, TuningOption.values()[last - 5]);
+        assertSame(option, TuningOption.values()[last - 6]);
         assertEquals("keep_inventory", option.id());
         assertTrue(option.isCheckbox());
         assertSame(TuningOption.Section.MAIN, option.section());

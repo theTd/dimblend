@@ -19,17 +19,29 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.NeutralMob;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.TamableAnimal;
+import net.minecraft.world.entity.ai.Brain;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+import net.minecraft.world.entity.ai.sensing.Sensor;
 import net.minecraft.world.entity.ai.util.DefaultRandomPos;
+import net.minecraft.world.entity.animal.Bee;
+import net.minecraft.world.entity.animal.Dolphin;
 import net.minecraft.world.entity.animal.IronGolem;
+import net.minecraft.world.entity.animal.Panda;
+import net.minecraft.world.entity.animal.PolarBear;
+import net.minecraft.world.entity.animal.horse.AbstractHorse;
+import net.minecraft.world.entity.animal.horse.Llama;
 import net.minecraft.world.entity.boss.wither.WitherBoss;
 import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.monster.Spider;
 import net.minecraft.world.entity.monster.Zoglin;
 import net.minecraft.world.entity.monster.breeze.Breeze;
 import net.minecraft.world.entity.monster.hoglin.Hoglin;
 import net.minecraft.world.entity.monster.piglin.AbstractPiglin;
+import net.minecraft.world.entity.monster.piglin.Piglin;
 import net.minecraft.world.entity.monster.warden.Warden;
 import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.world.entity.player.Player;
@@ -37,6 +49,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.fml.LogicalSide;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.NeoForge;
@@ -145,11 +158,15 @@ public final class TaczGunshotMobAttract {
             if (mob == null || !mob.isAlive()) {
                 return;
             }
-            mob.setTarget(shooter);
-            if (mob instanceof NeutralMob neutral) {
-                neutral.setPersistentAngerTarget(shooter.getUUID());
-                neutral.startPersistentAngerTimer();
-            }
+            angerNeutral(mob, shooter);
+        }
+    }
+
+    private static void angerNeutral(Mob mob, LivingEntity shooter) {
+        mob.setTarget(shooter);
+        if (mob instanceof NeutralMob neutral) {
+            neutral.setPersistentAngerTarget(shooter.getUUID());
+            neutral.startPersistentAngerTimer();
         }
     }
 
@@ -185,9 +202,9 @@ public final class TaczGunshotMobAttract {
             Method getShooter = eventType.getMethod("getShooter");
             Method getGunItemStack = eventType.getMethod("getGunItemStack");
             Consumer<Object> listener = event -> handle(event, getLogicalSide, getShooter, getGunItemStack);
-            // No compile-time TaCZ type exists here: the raw (Class, Consumer) overload lets the bus
-            // dispatch by the reflected event class while our consumer receives a plain Object.
-            NeoForge.EVENT_BUS.addListener((Class) eventType, (Consumer) listener);
+            // No compile-time TaCZ type exists here: subscribe at LOWEST with receiveCancelled=false
+            // so shots cancelled by other listeners never prematurely anger or attract mobs.
+            NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, false, (Class) eventType, (Consumer) listener);
             NeoForge.EVENT_BUS.addListener((Consumer<ServerStoppingEvent>) event -> clearState());
             registered = true;
         } catch (Throwable t) {
@@ -229,13 +246,25 @@ public final class TaczGunshotMobAttract {
             if (!(getGunItemStack.invoke(event) instanceof ItemStack gunStack) || gunStack.isEmpty()) {
                 return;
             }
+            if (!isTaczGun(gunStack)) {
+                return;
+            }
+            boolean sable = ModList.get() != null && ModList.get().isLoaded("sable");
+            Vec3 soundWorld = worldSoundOrigin(level, shooter);
+            boolean shooterInSubLevel = sable && TaczGunshotSableBridge.isInSubLevel(shooter);
+
+            // 任意 TaCZ 枪械每次激发（不论口径、消音或弹药响度，且不受 10 tick 全半径扫描冷却节流），
+            // 立即让物理半径 2 格内所有够格中立生物（僵尸猪灵含幼体、末影人、狼、蜜蜂、北极熊、铁傀儡、
+            // 熊猫、羊驼、海豚、蜘蛛、成年猪灵及三方 NeutralMob）对开枪者敌对。
+            angerCloseRangeNeutrals(level, shooter, sable, soundWorld);
+
             ResourceLocation ammoId = readAmmoId(gunStack);
             if (ammoId == null) {
                 return;
             }
             int rawLoudness = TaczAmmoLoudnessRegistry.rawLoudnessFor(level.getRecipeManager(), ammoId);
             if (rawLoudness <= 0) {
-                // 无配方或火药为 0 的弹药（如 create_armorer:melee_weapon）：整发无行为，也不占节流/预算。
+                // 无配方或火药为 0 的弹药（如 create_armorer:melee_weapon）：跳过常规大半径吸引/驱散。
                 return;
             }
             boolean silenced = readSilenced(shooter);
@@ -263,9 +292,6 @@ public final class TaczGunshotMobAttract {
             state.lastScanTick = now;
             state.hasScanned = true;
 
-            boolean sable = ModList.get() != null && ModList.get().isLoaded("sable");
-            Vec3 soundWorld = worldSoundOrigin(level, shooter);
-
             // Rate-limited vibration: lets Wardens / Sculk Sensors "hear" the gunshot as an explosion.
             if (TaczGunshotAttractRules.isGameEventReady(now, state.lastGameEventTick, state.hasFiredGameEvent)) {
                 state.lastGameEventTick = now;
@@ -273,7 +299,6 @@ public final class TaczGunshotMobAttract {
                 level.gameEvent(shooter, GameEvent.EXPLODE, BlockPos.containing(soundWorld));
             }
 
-            boolean shooterInSubLevel = sable && TaczGunshotSableBridge.isInSubLevel(shooter);
             NeutralTracker neutrals = triggerNeutralAggro ? new NeutralTracker(shooter) : null;
 
             // Scan 1 — world-space mobs around the world-projected sound origin (world coordinates).
@@ -394,8 +419,82 @@ public final class TaczGunshotMobAttract {
                 mob.isAlive(), mob.isNoAi(), isBoss(mob), mob.isBaby(), tame, playerGolem, villager);
     }
 
-    /** 中立生物够不够格被这一发激怒（已敌对、幼年、已驯服、玩家建造铁傀儡一律排除）。 */
-    private static boolean canAnger(PathfinderMob mob, LivingEntity shooter) {
+    /**
+     * 半径 2 格内全口径近距中立生物激怒（对称支持 Sable 跨空间 world↔plot / plot↔plot 与非 Sable 世界）：
+     * 粗筛盒外扩 {@link TaczGunshotAttractRules#CLOSE_RANGE_BROAD_PHASE_PADDING} 保证精确 {@code 2.0} 格边界
+     * （含正上方 {@code (0, +2.0, 0)}）不因严格 AABB 相交丢失，随后按精确平方距离 {@code <= 4.0} 收口。
+     */
+    private static void angerCloseRangeNeutrals(ServerLevel level, LivingEntity shooter, boolean sable,
+            Vec3 soundWorld) {
+        double radius = TaczGunshotAttractRules.CLOSE_RANGE_NEUTRAL_AGGRO_RADIUS;
+        List<Mob> nearby;
+        if (sable) {
+            nearby = TaczGunshotSableBridge.collectMobsWithinPhysicalRadius(level, shooter, soundWorld,
+                    radius, TaczGunshotAttractRules.CLOSE_RANGE_BROAD_PHASE_PADDING);
+        } else {
+            Vec3 origin = shooter.position();
+            double halfExtent = TaczGunshotAttractRules.closeRangeBroadPhaseHalfExtent(radius);
+            AABB box = AABB.ofSize(origin, halfExtent * 2.0D, halfExtent * 2.0D, halfExtent * 2.0D);
+            nearby = level.getEntitiesOfClass(Mob.class, box,
+                    mob -> mob != shooter
+                            && mob.isAlive()
+                            && !mob.isRemoved()
+                            && TaczGunshotAttractRules.withinCloseRangeNeutralAggroSq(
+                                    mob.position().distanceToSqr(origin)));
+        }
+        for (Mob mob : nearby) {
+            if (canAngerCloseRangeNeutral(mob)) {
+                angerCloseRangeNeutral(mob, shooter);
+            }
+        }
+    }
+
+    /** 2 格近距中立激怒的目标资格判定（完整覆盖原版/三方中立反击生物与战斗幼体）。 */
+    private static boolean canAngerCloseRangeNeutral(Mob mob) {
+        boolean closeRangeNeutral = isCloseRangeNeutralMob(mob);
+        boolean combatIncapableBaby = mob.isBaby() && (mob instanceof PolarBear || mob instanceof Piglin);
+        boolean tame = (mob instanceof TamableAnimal tamable && tamable.isTame())
+                || (mob instanceof AbstractHorse horse && horse.isTamed());
+        boolean playerGolem = mob instanceof IronGolem golem && golem.isPlayerCreated();
+        return TaczGunshotAttractRules.canAngerCloseRangeNeutral(closeRangeNeutral, mob.isAlive(),
+                mob.isNoAi(), isBoss(mob), combatIncapableBaby, tame, playerGolem, cannotAttackNow(mob));
+    }
+
+    private static boolean cannotAttackNow(Mob mob) {
+        return mob instanceof Bee bee && bee.hasStung();
+    }
+
+    private static boolean isCloseRangeNeutralMob(Mob mob) {
+        return mob instanceof NeutralMob
+                || mob instanceof Panda
+                || mob instanceof Llama
+                || mob instanceof Dolphin
+                || mob instanceof Spider
+                || mob instanceof Piglin;
+    }
+
+    /** 对近距够格中立生物施加真实敌对态（含 Brain 驱动的成年猪灵）。 */
+    private static void angerCloseRangeNeutral(Mob mob, LivingEntity shooter) {
+        if (mob instanceof Piglin piglin) {
+            if (Sensor.isEntityAttackableIgnoringLineOfSight(piglin, shooter)) {
+                Brain<Piglin> brain = piglin.getBrain();
+                brain.eraseMemory(MemoryModuleType.CELEBRATE_LOCATION);
+                brain.eraseMemory(MemoryModuleType.DANCING);
+                brain.eraseMemory(MemoryModuleType.ADMIRING_ITEM);
+                brain.eraseMemory(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE);
+                if (shooter instanceof Player) {
+                    brain.setMemoryWithExpiry(MemoryModuleType.ADMIRING_DISABLED, true, 400L);
+                }
+                brain.setMemoryWithExpiry(MemoryModuleType.ANGRY_AT, shooter.getUUID(), 600L);
+                brain.setMemory(MemoryModuleType.ATTACK_TARGET, shooter);
+            }
+            return;
+        }
+        angerNeutral(mob, shooter);
+    }
+
+    /** 中立生物够不够格被这一发激怒（已敌对、幼年、已驯服、玩家建造铁傀儡、已蜇人蜜蜂一律排除）。 */
+    private static boolean canAnger(Mob mob, LivingEntity shooter) {
         if (!(mob instanceof NeutralMob neutral)) {
             return false;
         }
@@ -403,7 +502,7 @@ public final class TaczGunshotMobAttract {
         boolean tame = mob instanceof TamableAnimal tamable && tamable.isTame();
         boolean playerGolem = mob instanceof IronGolem golem && golem.isPlayerCreated();
         return TaczGunshotAttractRules.canAngerNeutral(mob.isAlive(), mob.isNoAi(), mob.isBaby(),
-                alreadyHostile, tame, playerGolem);
+                alreadyHostile, tame, playerGolem, cannotAttackNow(mob));
     }
 
     private static void processHostile(PathfinderMob mob, LivingEntity shooter, Vec3 center, double radius,
@@ -462,9 +561,8 @@ public final class TaczGunshotMobAttract {
         return new Vec3(pos.x + dx * step, pos.y, pos.z + dz * step);
     }
 
-    private static boolean isBoss(PathfinderMob mob) {
-        // 末影龙不是 PathfinderMob（extends Mob），进不了候选集；这里只需挡 wither / warden 及
-        // neoforge:bosses 标签里的其它 Boss。
+    private static boolean isBoss(Mob mob) {
+        // 挡 wither / warden 及 neoforge:bosses 标签里的 Boss。
         return mob.getType().is(Tags.EntityTypes.BOSSES)
                 || mob instanceof WitherBoss
                 || mob instanceof Warden;
@@ -483,6 +581,18 @@ public final class TaczGunshotMobAttract {
     }
 
     // ---- TaCZ 枪械 / 弹药 / 消音反射 ----
+
+    private static boolean isTaczGun(ItemStack gunStack) {
+        resolveRefs();
+        if (getIGunOrNullMethod == null) {
+            return false;
+        }
+        try {
+            return getIGunOrNullMethod.invoke(null, gunStack) != null;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
 
     /**
      * 从开火事件携带的枪械物品栈解析弹药 id：

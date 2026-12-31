@@ -8,14 +8,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 
 import dimblend.experience.Config;
+import net.neoforged.neoforge.energy.EnergyStorage;
+import net.neoforged.neoforge.energy.IEnergyStorage;
 
 /**
- * D9 交流发电机储能 500K + 存量流失判据（2026-11-11 用户需求）的纯规则自检。
+ * D9 交流发电机储能 500K + 存量流失判据 + 对外只输出（2026-11-11 / 2026-12-31 用户需求）的纯规则自检。
  *
- * <p>这里钉的是三件事，都是运行期看不出来的口径：
+ * <p>这里钉的是四件事，都是运行期看不出来的口径：
  * ① 配置键默认 500000（500K），且与 CCA 原生 5000 明确区分；
  * ② 存量流失判据在「锁存中」与「零转速」两种情况下都为真（需求要求两段都扣）；
- * ③ 每 tick 扣减量是 250 FE（= 每秒 5000），与 D5 原有量一致，不因新增过载路径翻倍。
+ * ③ 自放电速度改为 {@code /dbx tune} 可调（默认 100 FE/s = 5 FE/t，范围 0-10000 整数，按余数累加精确扣减）；
+ * ④ 对外 {@link IEnergyStorage} 严格只输出，禁止外部充能且无法强转回底层 {@link EnergyStorage}。
  *
  * <p>容量真正生效要看 mixin 是否作用到 CCA 的构造器（{@code AlternatorCapacityMixin}）
  * 与读档钳定——那需要 CCA 进 dev 运行的 GameTest / 实机，本类只锁纯数值与纯判据。</p>
@@ -49,16 +52,49 @@ class AlternatorCapacityTest {
                 "正常产电且未锁存时不扣——有输入也漏电是 2026-09-25 已经被否掉的口径");
     }
 
-    /** 扣减量与 D5 一致：250 FE/t = 5000 FE/s，且只有一份。 */
+    /** 默认自放电速率经 tune 调整为 100 FE/s（= 5 FE/t），且余数累加器对任意 0..10000 整数每秒精确。 */
     @Test
-    void drainPerTickMatchesFiveThousandPerSecond() {
-        assertEquals(250, AlternatorOverstressLatch.STASH_DRAIN_PER_TICK);
-        assertEquals(5_000, AlternatorOverstressLatch.STASH_DRAIN_PER_TICK * 20,
-                "每 tick 250 FE × 20 tick 必须正好是需求里的每秒 5000 FE");
+    void idleDrainRateDefaultsToOneHundredFePerSecAndAccumulatesExactlyOverTwentyTicks() {
+        assertEquals(100, Config.ALTERNATOR_IDLE_DRAIN_FE_PER_SEC.getDefault());
+        assertEquals(100, AlternatorOverstressLatch.DEFAULT_IDLE_DRAIN_FE_PER_SEC);
+        assertEquals(5, AlternatorOverstressLatch.STASH_DRAIN_PER_TICK);
+        assertEquals(0, AlternatorOverstressLatch.effectiveIdleDrainFePerSec(false, 100));
+        assertEquals(0, AlternatorOverstressLatch.effectiveIdleDrainFePerSec(true, -5));
+        assertEquals(10_000, AlternatorOverstressLatch.effectiveIdleDrainFePerSec(true, 99_999));
+
+        for (int rate : new int[] {0, 1, 7, 15, 25, 100, 333, 5_000, 10_000}) {
+            int rem = 0;
+            int total = 0;
+            for (int tick = 0; tick < 20; tick++) {
+                var step = AlternatorOverstressLatch.stepIdleDrain(rem, rate);
+                total += step.drainNow();
+                rem = step.nextRemainder();
+            }
+            assertEquals(rate, total, "20 ticks must drain exact FE/s for rate=" + rate);
+            assertEquals(0, rem, "remainder returns to 0 after full second for rate=" + rate);
+        }
+
         // 锁存不另设扣减量：任何组合下都只走这一条路径
         assertTrue(AlternatorOverstressLatch.drainsStoredEnergy(true, false)
                         && AlternatorOverstressLatch.drainsStoredEnergy(true, true),
                 "锁存期两条产电路径都并入同一判据，避免重复扣减");
+    }
+
+    /** 对外能源接口严格只输出：禁止任何外部充能且无法强转回底层 EnergyStorage。 */
+    @Test
+    void extractOnlyEnergyStorageRejectsAllExternalInputAndPreservesExtraction() {
+        EnergyStorage backing = new EnergyStorage(500_000, 5_000, 5_000, 1_000);
+        IEnergyStorage exposed = new AlternatorExtractOnlyEnergyStorage(backing);
+
+        assertFalse(exposed.canReceive());
+        assertFalse(exposed instanceof EnergyStorage, "cannot be downcast to EnergyStorage/InternalEnergyStorage");
+        assertEquals(0, exposed.receiveEnergy(10_000, false));
+        assertEquals(0, exposed.receiveEnergy(10_000, true));
+        assertEquals(1_000, exposed.getEnergyStored(), "external receive attempts must never increase stored FE");
+        assertEquals(500_000, exposed.getMaxEnergyStored());
+        assertTrue(exposed.canExtract());
+        assertEquals(400, exposed.extractEnergy(400, false));
+        assertEquals(600, exposed.getEnergyStored());
     }
 
     /** 500K 容量在 5000 FE/t 的输出上限下不会被"一 tick 放空"的旧口径假设锁死。 */
