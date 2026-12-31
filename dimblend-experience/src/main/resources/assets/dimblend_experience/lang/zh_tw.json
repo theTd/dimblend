@@ -522,6 +522,7 @@
   "jade.dimblend_experience.stove.smoldering": "燜燒（需要添加燃料）",
   "pack.dimblend_experience.stove_smoldering_overrides": "DimBlend 爐灶燜燒模型覆蓋",
   "pack.dimblend_experience.andesite_funnel_overrides": "DimBlend 安山漏斗貼圖覆蓋",
+  "pack.dimblend_experience.batch1231_overrides": "DimBlend 翻譯與水泵齒輪微縮覆蓋",
   "jei.dimblend_experience.water_purity.tooltip": "水質：%s",
   "jei.dimblend_experience.water_purity.name.0": "骯髒",
   "jei.dimblend_experience.water_purity.name.1": "生水",
@@ -792,7 +793,7 @@
   "dimblend_experience.ponder.train_central_hvac.header": "列車集中供暖與冷氣",
   "dimblend_experience.ponder.train_central_hvac.text_1": "僅在強載入列車上生效：在鍋爐或冷凍盒任意一面貼上背對其的高壓水泵，即進入泵驅供氣模式（外觀不變、物品槽禁入僅可手動取出，單台機器最多同時供 1 台水泵）。",
   "dimblend_experience.ponder.train_central_hvac.text_2": "給機器通入紅石並讓高壓水泵達到 64 RPM 及以上，即可把熱氣／冷氣送入列車加壓管道（管內不存液，強制灌液會爆管）。",
-  "dimblend_experience.ponder.train_central_hvac.text_3": "每 64 RPM 可驅動距離最近的 1 處連通煙囪出風（64/128/192/256 RPM 分別對應 1/2/3/4 處出風口；每個出風口覆蓋 16 格／4000 空間、溫暖／寒意 VIII 級）。",
+  "dimblend_experience.ponder.train_central_hvac.text_3": "每 64 RPM 可驅動距離最近的 1 處連通煙囪出風（64/128/192/256 RPM 分別對應 1/2/3/4 處出風口；每個出風口覆蓋 16 格／4000 空間、溫暖／涼爽 V~VIII 級）。",
   "dimblend_experience.ponder.train_central_hvac.text_4": "提高泵速或多台機器疊加可供應更遠處的煙囪（裸露煙囪可套銅機殼，出風口處高 7/8 格並微露煙囪口），燃料按實際工作出風口數量倍率消耗。",
   "dimblend_experience.ponder.train_central_hvac.text_5": "車廂上沒人，或車上玩家全都坐在坐墊上掛機時，該車廂的出風口會自動停止出風；無活躍出風口時機器自動待機，不消耗燃料。",
   "dimblend_experience.ponder.train_central_hvac.text_6": "同一管道同時接收熱氣與冷氣時會顯示「中和」，不會炸管，但所有出風口都會停止運作。"

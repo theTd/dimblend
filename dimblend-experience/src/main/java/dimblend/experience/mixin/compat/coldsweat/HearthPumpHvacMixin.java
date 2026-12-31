@@ -167,6 +167,7 @@ public abstract class HearthPumpHvacMixin implements PumpDrivenHvacAccess {
         }
         WorldHelper.syncBlockEntityData(self);
         serverLevel.getChunkSource().blockChanged(pos);
+        serverLevel.invalidateCapabilities(pos);
         serverLevel.updateNeighborsAt(pos, self.getBlockState().getBlock());
         TrainHvacHelper.markTubeClimateDirty(serverLevel);
     }

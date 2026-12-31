@@ -534,6 +534,9 @@ public final class TrainTubeNetworkManager {
     private record VentSearchStep(BlockPos pos, boolean smokestack, @Nullable Direction enterFace, int distance) {
     }
 
+    private record VentDiscovery(List<TrainTubeHvacRules.CandidateVent> occupiedCandidates, int totalOpenVents) {
+    }
+
     private static void evaluateClimate(ServerLevel level) {
         TrainTubeClimateBridge.Provider provider = TrainTubeClimateBridge.provider();
         if (!TrainTubeClimateBridge.hasProvider()) {
@@ -663,12 +666,17 @@ public final class TrainTubeNetworkManager {
             List<BlockPos> sources = mode == TrainTubeClimateMode.HOT ? hotSources : coldSources;
             Map<BlockPos, Integer> machineQuotas = mode == TrainTubeClimateMode.HOT ? hotMachines : coldMachines;
 
-            List<TrainTubeHvacRules.CandidateVent> candidates =
+            VentDiscovery discovery =
                     findCandidateVents(level, component, sources, forceLoaded, provider);
-            List<TrainTubeHvacRules.CandidateVent> chosen =
-                    TrainTubeHvacRules.selectNearestVents(candidates, totalCapacity);
+            List<TrainTubeHvacRules.CandidateVent> occupiedUnique =
+                    TrainTubeHvacRules.deduplicateVents(discovery.occupiedCandidates());
+            List<TrainTubeHvacRules.CandidateVent> chosen = occupiedUnique.size() <= totalCapacity
+                    ? occupiedUnique
+                    : List.copyOf(occupiedUnique.subList(0, totalCapacity));
+            int totalVents = Math.max(chosen.size(), discovery.totalOpenVents());
 
-            TrainTubeClimateStatus status = new TrainTubeClimateStatus(mode, chosen.size(), totalCapacity);
+            TrainTubeClimateStatus status =
+                    new TrainTubeClimateStatus(mode, chosen.size(), totalVents, totalCapacity);
             for (Node node : component.nodes()) {
                 nextClimate.put(nodeKey(node.pos(), node.subLevel()), status);
             }
@@ -798,9 +806,10 @@ public final class TrainTubeNetworkManager {
         }
     }
 
-    private static List<TrainTubeHvacRules.CandidateVent> findCandidateVents(ServerLevel level, Component component,
+    private static VentDiscovery findCandidateVents(ServerLevel level, Component component,
             List<BlockPos> sources, Set<UUID> forceLoaded, TrainTubeClimateBridge.Provider provider) {
         List<TrainTubeHvacRules.CandidateVent> candidates = new ArrayList<>();
+        Set<String> openOutletKeys = new HashSet<>();
         ArrayDeque<VentSearchStep> queue = new ArrayDeque<>();
         Set<Long> allowedTubes = new HashSet<>(component.nodes().size() * 2);
         for (Node node : component.nodes()) {
@@ -902,16 +911,18 @@ public final class TrainTubeNetworkManager {
                             }
                         }
                     } else if (!TrainTubes.isTube(nextState)) {
-                        if (!provider.isOutletBlocked(level, nextPos, nextState, step.enterFace(), outDir)
-                                && provider.isVentOccupied(level, pos)) {
-                            candidates.add(new TrainTubeHvacRules.CandidateVent(
-                                    pos, outDir, nextPos, step.distance()));
+                        if (!provider.isOutletBlocked(level, nextPos, nextState, step.enterFace(), outDir)) {
+                            openOutletKeys.add(pos.asLong() + ":" + outDir.ordinal());
+                            if (provider.isVentOccupied(level, pos)) {
+                                candidates.add(new TrainTubeHvacRules.CandidateVent(
+                                        pos, outDir, nextPos, step.distance()));
+                            }
                         }
                     }
                 }
             }
         }
-        return candidates;
+        return new VentDiscovery(candidates, openOutletKeys.size());
     }
 
     private static String smokestackVisitKey(BlockPos pos, Direction enterFace) {

@@ -171,6 +171,7 @@ public class DimBlend {
             dimblend.experience.compat.yat.EdibleThirstOverrides.register();
         }
         if (ModList.get().isLoaded("cold_sweat")) {
+            dimblend.experience.compat.coldsweat.ColdSweatItemCapabilities.register(modEventBus);
             dimblend.experience.compat.coldsweat.ColdSweatHeatSources.register();
             dimblend.experience.compat.coldsweat.ThermolithModeRules.register();
             if (ModList.get().isLoaded("create")) {
@@ -346,6 +347,9 @@ public class DimBlend {
         // setup 阶段按方块 id 取 create_sabers:saber_table 再登记进 Create 的 BlockStressValues.IMPACTS。
         if (ModList.get().isLoaded("create_sabers") && ModList.get().isLoaded("create")) {
             event.enqueueWork(dimblend.experience.compat.createsabers.SaberTableStressRegistration::register);
+        }
+        if (ModList.get().isLoaded("aeronautics_utility_objects") && ModList.get().isLoaded("create")) {
+            event.enqueueWork(dimblend.experience.compat.create.AddonStressRegistration::registerMissingImpacts);
         }
     }
 

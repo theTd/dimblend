@@ -24,6 +24,10 @@ public final class EncasedCogwheelPartialModels {
     public static final PartialModel ENCASED_SHAFTLESS_COGWHEEL = PartialModel.of(
             ResourceLocation.fromNamespaceAndPath(DimBlend.MODID, "block/encased_shaftless_cogwheel"));
 
+    /** Batch 1231：速度表 / 应力表无转轴一侧的安山机壳木板封堵补片（仅封平内圈 8×8 轴孔，保留外圈铁框与四角铆钉）。 */
+    public static final PartialModel GAUGE_SHAFT_CAP = PartialModel.of(
+            ResourceLocation.fromNamespaceAndPath(DimBlend.MODID, "block/gauge_shaft_cap"));
+
     private EncasedCogwheelPartialModels() {
     }
 

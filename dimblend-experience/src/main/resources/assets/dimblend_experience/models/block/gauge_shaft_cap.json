@@ -1,0 +1,17 @@
+{
+  "parent": "block/block",
+  "textures": {
+    "0": "create:block/andesite_casing",
+    "particle": "create:block/andesite_casing"
+  },
+  "elements": [
+    {
+      "name": "ShaftCap",
+      "from": [4, 4, 15.055],
+      "to": [12, 12, 15.06],
+      "faces": {
+        "south": {"uv": [4, 4, 12, 12], "texture": "#0"}
+      }
+    }
+  ]
+}

@@ -878,6 +878,7 @@
   "jade.dimblend_experience.stove.smoldering": "Smoldering (needs fuel)",
   "pack.dimblend_experience.stove_smoldering_overrides": "DimBlend Stove Smoldering Model Overrides",
   "pack.dimblend_experience.andesite_funnel_overrides": "DimBlend Andesite Funnel Texture Overrides",
+  "pack.dimblend_experience.batch1231_overrides": "DimBlend Translation & Pump Cogwheel Overrides",
   "jei.dimblend_experience.water_purity.tooltip": "Water Purity: %s",
   "jei.dimblend_experience.water_purity.name.0": "Dirty",
   "jei.dimblend_experience.water_purity.name.1": "Raw",
@@ -1148,7 +1149,7 @@
   "dimblend_experience.ponder.train_central_hvac.header": "Train Central Heating & Cooling",
   "dimblend_experience.ponder.train_central_hvac.text_1": "On force-loaded trains, placing an outward High Pressure Pump on any side of a Boiler or Icebox switches it to central HVAC mode (at most 1 pump per machine).",
   "dimblend_experience.ponder.train_central_hvac.text_2": "Power the machine with redstone and run the pump at 64 RPM or more to feed Hot or Cold Air into Pressured Tubes (liquids explode it).",
-  "dimblend_experience.ponder.train_central_hvac.text_3": "Each 64 RPM step supplies 1 nearest connected Smokestack (64/128/192/256 RPM for 1/2/3/4 outlets; each active outlet gives Level VIII across 16 blocks / 4000 volume).",
+  "dimblend_experience.ponder.train_central_hvac.text_3": "Each 64 RPM step supplies 1 nearest connected Smokestack (64/128/192/256 RPM for 1/2/3/4 outlets; each active outlet starts at Level V and ramps to Level VIII across 16 blocks / 4000 volume).",
   "dimblend_experience.ponder.train_central_hvac.text_4": "Raising pump speed to 128 RPM — or adding more machines — supplies farther outlets (copper-encased outlets stay 7/8 tall). Fuel burn scales with active outlets.",
   "dimblend_experience.ponder.train_central_hvac.text_5": "If a carriage has no players — or everyone on it is sitting on a Seat — its vents automatically shut off, and idle machines enter standby without burning fuel.",
   "dimblend_experience.ponder.train_central_hvac.text_6": "Feeding both Hot Air and Cold Air into the same tube neutralizes it: goggles show Neutralized and all vents stop safely."

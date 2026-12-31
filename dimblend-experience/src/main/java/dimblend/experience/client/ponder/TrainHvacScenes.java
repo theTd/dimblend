@@ -63,9 +63,9 @@ final class TrainHvacScenes {
         scene.effects().rotationSpeedIndicator(HOT_PUMP);
         scene.idle(95);
 
-        // 3) 64 RPM 只供应距离最近的 1 个出风口烟囱（16 格 / 4000 格空间 / VIII 级）
+        // 3) 64 RPM 只供应距离最近的 1 个出风口烟囱（16 格 / 4000 格空间 / 温暖/凉爽 V~VIII 级）
         scene.overlay().showText(105).attachKeyFrame()
-                .text("Each 64 RPM step supplies 1 nearest connected Smokestack (64/128/192/256 RPM for 1/2/3/4 outlets; each active outlet gives Level VIII across 16 blocks / 4000 volume).")
+                .text("Each 64 RPM step supplies 1 nearest connected Smokestack (64/128/192/256 RPM for 1/2/3/4 outlets; each active outlet starts at Level V and ramps to Level VIII across 16 blocks / 4000 volume).")
                 .pointAt(util.vector().topOf(VENT_1));
         scene.overlay().showOutline(PonderPalette.GREEN, "vent1", util.select().position(VENT_1), 80);
         var warm1 = scene.effects().particleEmitterWithinBlockSpace(ParticleTypes.FLAME, new Vec3(0.0, 0.08, 0.0));

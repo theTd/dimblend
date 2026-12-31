@@ -81,6 +81,8 @@ public final class DimBlendClient {
             // 所以这里只需要 Create 在场即可注册插件。
             event.enqueueWork(() -> net.createmod.ponder.foundation.PonderIndex.addPlugin(
                     new dimblend.experience.client.ponder.SupplementPonderPlugin()));
+            // Batch 1231：为未挂接 KineticStats 的 Create 附属机械按原生格式补齐应力需求/容量提示
+            event.enqueueWork(dimblend.experience.client.compat.create.AddonKineticStressTooltips::register);
         }
         if (net.neoforged.fml.ModList.get().isLoaded("sable")) {
             if (net.neoforged.fml.ModList.get().isLoaded("sodiumdynamiclights")) {
@@ -296,6 +298,8 @@ public final class DimBlendClient {
         dimblend.experience.compat.cookery.StoveSmolderingResourcePack.onAddPackFinders(event);
         // 安山漏斗贴图去红（Batch 1217 #9）：两个红石贴图 PNG 换成安山岩灰，同样钉在 TOP。
         dimblend.experience.compat.create.AndesiteFunnelTexturePack.onAddPackFinders(event);
+        // Batch 1231：冷汗「寒冷→凉爽」、日历汉化、动力泵/高压水泵齿轮微缩覆盖包，钉在 TOP。
+        dimblend.experience.client.compat.Batch1231ResourcePack.onAddPackFinders(event);
     }
 
     @SubscribeEvent

@@ -97,11 +97,10 @@ public final class TrainTubeHvacRules {
     }
 
     /**
-     * 按距最近有效泵入口的管道距离从小到大去重并截取前 {@code capacity} 个出风口。
-     * 同距离按方块坐标与朝向做确定性排序，避免不同 tick 间抖动切换。
+     * 按距最近有效泵入口的管道距离从小到大去重并保留全部候选出风口。
      */
-    public static List<CandidateVent> selectNearestVents(List<CandidateVent> candidates, int capacity) {
-        if (capacity <= 0 || candidates == null || candidates.isEmpty()) {
+    public static List<CandidateVent> deduplicateVents(List<CandidateVent> candidates) {
+        if (candidates == null || candidates.isEmpty()) {
             return List.of();
         }
         Map<String, CandidateVent> bestByOutlet = new LinkedHashMap<>();
@@ -114,10 +113,27 @@ public final class TrainTubeHvacRules {
         }
         List<CandidateVent> sorted = new ArrayList<>(bestByOutlet.values());
         sorted.sort(NEAREST_FIRST);
+        return List.copyOf(sorted);
+    }
+
+    /**
+     * 按距最近有效泵入口的管道距离从小到大去重并截取前 {@code capacity} 个出风口。
+     * 同距离按方块坐标与朝向做确定性排序，避免不同 tick 间抖动切换。
+     */
+    public static List<CandidateVent> selectNearestVents(List<CandidateVent> candidates, int capacity) {
+        if (capacity <= 0 || candidates == null || candidates.isEmpty()) {
+            return List.of();
+        }
+        List<CandidateVent> sorted = deduplicateVents(candidates);
         if (sorted.size() <= capacity) {
-            return List.copyOf(sorted);
+            return sorted;
         }
         return List.copyOf(sorted.subList(0, capacity));
+    }
+
+    /** 当前管路接入的敞开烟囱总量是否超出高压水泵可供应上限（用于护目镜超限红色高亮）。 */
+    public static boolean isVentOverCapacity(int totalVents, int totalCapacity) {
+        return Math.max(0, totalVents) > Math.max(0, totalCapacity);
     }
 
     /**

@@ -135,17 +135,101 @@ class TrainTubeHvacRulesTest {
         assertEquals(TrainTubeGoggleLayout.CLIMATE_NEUTRALIZED_KEY,
                 ((TranslatableContents) neutralized.getSiblings().get(0).getContents()).getKey());
 
-        Component supply = TrainTubeGoggleLayout.climateVentSupplyLine(2, 4);
+        Component supply = TrainTubeGoggleLayout.climateVentSupplyLine(2, 5, 4);
         TranslatableContents tc = (TranslatableContents) supply.getSiblings().get(0).getContents();
         assertEquals(TrainTubeGoggleLayout.CLIMATE_VENT_SUPPLY_KEY, tc.getKey());
         assertEquals(2, tc.getArgs()[0]);
-        assertEquals(4, tc.getArgs()[1]);
+        assertEquals(5, tc.getArgs()[1]);
+        assertEquals(4, tc.getArgs()[2]);
+    }
+
+    @Test
+    void climateStatusTracksActiveTotalAndSupplyCapacityIndependently() {
+        assertFalse(TrainTubeHvacRules.isVentOverCapacity(0, 4));
+        assertFalse(TrainTubeHvacRules.isVentOverCapacity(4, 4));
+        assertTrue(TrainTubeHvacRules.isVentOverCapacity(5, 4));
+        assertTrue(TrainTubeHvacRules.isVentOverCapacity(1, 0));
+
+        TrainTubeClimateStatus partial = new TrainTubeClimateStatus(TrainTubeClimateMode.HOT, 2, 4, 4);
+        assertEquals(2, partial.activeVents());
+        assertEquals(4, partial.totalVents());
+        assertEquals(4, partial.totalCapacity());
+        assertFalse(partial.isOverCapacity());
+
+        TrainTubeClimateStatus overflow = new TrainTubeClimateStatus(TrainTubeClimateMode.HOT, 4, 6, 4);
+        assertEquals(4, overflow.activeVents());
+        assertEquals(6, overflow.totalVents());
+        assertEquals(4, overflow.totalCapacity());
+        assertTrue(overflow.isOverCapacity());
+
+        // totalVents 始终不小于 activeVents
+        TrainTubeClimateStatus clamped = new TrainTubeClimateStatus(TrainTubeClimateMode.COLD, 3, 1, 4);
+        assertEquals(3, clamped.totalVents());
+    }
+
+    @Test
+    void outletGoggleHelperTracesDirectChainAndRejectsInactiveOrDisconnected() {
+        BlockPos tube = new BlockPos(0, 1, 0);
+        BlockPos stack1 = new BlockPos(0, 2, 0);
+        BlockPos bend = new BlockPos(0, 3, 0);
+        BlockPos outlet = new BlockPos(1, 3, 0);
+
+        // 直接贴在管道上的出风口
+        BlockPos direct = TrainTubeOutletGoggleHelper.traceSmokestackToActiveTube(
+                stack1,
+                TrainTubeOutletGoggleHelper.MAX_SMOKESTACK_TRACE_STEPS,
+                true,
+                p -> p.equals(stack1) ? new Direction[] { Direction.UP, Direction.DOWN } : null,
+                (p, axis) -> false,
+                (p, face) -> p.equals(tube) && face == Direction.UP);
+        assertEquals(tube, direct);
+
+        // 经弯头延伸的多节烟囱出风口
+        BlockPos chained = TrainTubeOutletGoggleHelper.traceSmokestackToActiveTube(
+                outlet,
+                TrainTubeOutletGoggleHelper.MAX_SMOKESTACK_TRACE_STEPS,
+                true,
+                p -> {
+                    if (p.equals(outlet)) {
+                        return new Direction[] { Direction.EAST, Direction.WEST };
+                    }
+                    if (p.equals(bend)) {
+                        return Direction.values();
+                    }
+                    if (p.equals(stack1)) {
+                        return new Direction[] { Direction.UP, Direction.DOWN };
+                    }
+                    return null;
+                },
+                (p, axis) -> p.equals(bend)
+                        || (p.equals(stack1) && axis == Direction.Axis.Y)
+                        || (p.equals(outlet) && axis == Direction.Axis.X),
+                (p, face) -> p.equals(tube) && face == Direction.UP);
+        assertEquals(tube, chained);
+
+        // 关闭多节延伸时，非直连出风口返回 null
+        assertNull(TrainTubeOutletGoggleHelper.traceSmokestackToActiveTube(
+                outlet,
+                TrainTubeOutletGoggleHelper.MAX_SMOKESTACK_TRACE_STEPS,
+                false,
+                p -> p.equals(outlet) ? new Direction[] { Direction.EAST, Direction.WEST } : null,
+                (p, axis) -> true,
+                (p, face) -> p.equals(tube) && face == Direction.UP));
+
+        // 管道未激活（空管或仅液体）时返回 null
+        assertNull(TrainTubeOutletGoggleHelper.traceSmokestackToActiveTube(
+                stack1,
+                TrainTubeOutletGoggleHelper.MAX_SMOKESTACK_TRACE_STEPS,
+                true,
+                p -> p.equals(stack1) ? new Direction[] { Direction.UP, Direction.DOWN } : null,
+                (p, axis) -> false,
+                (p, face) -> false));
     }
 
     @Test
     void trainTubeLinksPayloadUsesVersionedProtocolAndRoundTripsEmptyAndPopulated() {
-        assertEquals("2", TrainTubeLinksPayload.PROTOCOL_VERSION);
-        assertEquals("dimblend_blocks:train_tube_links_v2", TrainTubeLinksPayload.TYPE.id().toString());
+        assertEquals("3", TrainTubeLinksPayload.PROTOCOL_VERSION);
+        assertEquals("dimblend_blocks:train_tube_links_v3", TrainTubeLinksPayload.TYPE.id().toString());
 
         // Empty lists & absent selection
         TrainTubeLinksPayload empty = TrainTubeLinksPayload.of(
@@ -172,7 +256,7 @@ class TrainTubeHvacRulesTest {
                 List.of(new TrainTubeLink(subA, posA, subB, posB)),
                 List.of(new TrainTubeLinksPayload.PoolEntry(subA + "|1,2,3", new FluidStack(Fluids.WATER, 1))),
                 List.of(new TrainTubeLinksPayload.ClimateEntry(
-                        subB + "|4,5,6", new TrainTubeClimateStatus(TrainTubeClimateMode.HOT, 2, 4))),
+                        subB + "|4,5,6", new TrainTubeClimateStatus(TrainTubeClimateMode.HOT, 2, 5, 4))),
                 List.of(new TrainTubeActiveVent(ventPos, Direction.UP, ventPos.above(), TrainTubeClimateMode.HOT)),
                 new TrainTubeSelection(subA, posA));
         FriendlyByteBuf buf2 = new FriendlyByteBuf(Unpooled.buffer());
@@ -184,8 +268,9 @@ class TrainTubeHvacRulesTest {
         assertEquals(1, decodedFull.pools().size());
         assertEquals(Fluids.WATER, decodedFull.pools().get(0).fluid().getFluid());
         assertEquals(1, decodedFull.climates().size());
-        assertEquals(new TrainTubeClimateStatus(TrainTubeClimateMode.HOT, 2, 4),
+        assertEquals(new TrainTubeClimateStatus(TrainTubeClimateMode.HOT, 2, 5, 4),
                 decodedFull.climates().get(0).status());
+        assertTrue(decodedFull.climates().get(0).status().isOverCapacity());
         assertEquals(1, decodedFull.activeVents().size());
         assertEquals(ventPos.above(), decodedFull.activeVents().get(0).airPos());
         assertEquals(new TrainTubeSelection(subA, posA), decodedFull.selection());
