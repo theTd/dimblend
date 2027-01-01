@@ -34,7 +34,7 @@ class GuideAdvancementDataTest {
         try (Stream<Path> walk = Files.walk(root)) {
             files = walk.filter(p -> p.toString().endsWith(".json")).toList();
         }
-        assertEquals(204, files.size(), "199 cards + 5 roots");
+        assertEquals(209, files.size(), "204 cards + 5 roots");
         int roots = 0;
         int cards = 0;
         for (Path file : files) {
@@ -54,7 +54,8 @@ class GuideAdvancementDataTest {
             } else {
                 cards++;
                 assertTrue(GuideAdvancementData.CARDS.containsKey(id), "card missing in catalog: " + id);
-                assertFalse(display.get("hidden").getAsBoolean(), path + " card hidden must be false");
+                boolean expectHidden = GuideAdvancementData.HIDDEN_UNTIL_DONE_CARDS.contains(id);
+                assertEquals(expectHidden, display.get("hidden").getAsBoolean(), path + " card hidden mismatch");
                 assertTrue(display.get("show_toast").getAsBoolean(), path + " card toast true");
                 assertFalse(display.get("announce_to_chat").getAsBoolean(), path + " card announce false");
                 GuideAdvancementData.Card card = GuideAdvancementData.CARDS.get(id);
@@ -67,9 +68,9 @@ class GuideAdvancementDataTest {
             }
         }
         assertEquals(5, roots);
-        assertEquals(199, cards);
-        assertEquals(199, GuideAdvancementData.CARD_COUNT);
-        assertEquals(199, GuideAdvancementData.CARDS.size());
+        assertEquals(204, cards);
+        assertEquals(204, GuideAdvancementData.CARD_COUNT);
+        assertEquals(204, GuideAdvancementData.CARDS.size());
         assertEquals(5, GuideAdvancementData.TAB_ROOTS.size());
     }
 
@@ -199,7 +200,7 @@ class GuideAdvancementDataTest {
                 assertFalse(containsCjk(enUs.get(key)), "English contains CJK: " + key);
             }
         }
-        assertEquals(408, keys, "204 advancements * 2 keys");
+        assertEquals(418, keys, "209 advancements * 2 keys");
     }
 
     @Test
@@ -215,7 +216,7 @@ class GuideAdvancementDataTest {
             assertTrue(usedPerTab.computeIfAbsent(card.tab(), k -> new HashSet<>()).add(key),
                     "layout overlap in " + card.tab() + " at " + key + " (" + card.id() + ")");
         }
-        assertEquals(199, GuideAdvancementData.GRID.size());
+        assertEquals(204, GuideAdvancementData.GRID.size());
     }
 
     @Test

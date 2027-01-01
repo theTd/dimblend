@@ -34,7 +34,10 @@ public abstract class BoilerPumpHvacMixin {
     protected boolean hasDrinkables;
 
     @Unique
-    private static final int[] DIMBLEND_EMPTY_SLOTS = new int[0];
+    private static final int[] DIMBLEND_ALL_SLOTS = new int[] { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+
+    @Unique
+    private static final int[] DIMBLEND_FUEL_ONLY_SLOTS = new int[] { 0 };
 
     @Inject(method = "tickPaths(II)V", at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
     private void dimblend$skipLocalSpreadWhenPumpDriven(int firstIndex, int lastIndex, CallbackInfo ci) {
@@ -80,10 +83,11 @@ public abstract class BoilerPumpHvacMixin {
 
     @Inject(method = "getSlotsForFace(Lnet/minecraft/core/Direction;)[I",
             at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
-    private void dimblend$hideItemSlotsFromAutomation(Direction side, CallbackInfoReturnable<int[]> cir) {
-        if (PumpDrivenHvacAccess.isPumpAttached(this) && side.getAxis() == Direction.Axis.Y) {
-            cir.setReturnValue(DIMBLEND_EMPTY_SLOTS);
-        }
+    private void dimblend$sixSidedLogisticsAndPumpLock(Direction side, CallbackInfoReturnable<int[]> cir) {
+        // Batch 0101：锅炉六个方向均可接入物流；泵驱模式下六个方向均只暴露燃料槽 0，物品槽 1..9 严格封锁。
+        cir.setReturnValue(PumpDrivenHvacAccess.isPumpAttached(this)
+                ? DIMBLEND_FUEL_ONLY_SLOTS
+                : DIMBLEND_ALL_SLOTS);
     }
 
     @Inject(method = "canPlaceItemThroughFace(ILnet/minecraft/world/item/ItemStack;Lnet/minecraft/core/Direction;)Z",

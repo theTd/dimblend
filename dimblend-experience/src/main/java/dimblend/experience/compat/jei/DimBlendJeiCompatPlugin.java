@@ -7,12 +7,16 @@ import dimblend.experience.DimBlend;
 import java.util.List;
 import mezz.jei.api.IModPlugin;
 import mezz.jei.api.JeiPlugin;
+import mezz.jei.api.constants.VanillaTypes;
 import mezz.jei.api.recipe.IRecipeManager;
 import mezz.jei.api.registration.IRecipeCategoryRegistration;
+import mezz.jei.api.registration.IRecipeRegistration;
 import mezz.jei.api.runtime.IJeiRuntime;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.level.material.Fluid;
@@ -53,6 +57,9 @@ public final class DimBlendJeiCompatPlugin implements IModPlugin {
         return ID;
     }
 
+    private static final ResourceLocation SEWING_TABLE_ITEM =
+            ResourceLocation.fromNamespaceAndPath("cold_sweat", "sewing_table");
+
     @Override
     public void registerCategories(IRecipeCategoryRegistration registration) {
         // JEI 生命周期保证 registerCategories 先于所有插件的 registerRecipes 执行；Create 的分类
@@ -60,6 +67,20 @@ public final class DimBlendJeiCompatPlugin implements IModPlugin {
         // 才能被它一并注册（同一 RecipeType，不会出现第二份）。
         if (ModList.get().isLoaded("create") && ModList.get().isLoaded("voidscape")) {
             VoidicConversion.register();
+        }
+    }
+
+    @Override
+    public void registerRecipes(IRecipeRegistration registration) {
+        // Batch 0101：为 Cold Sweat 裁缝台添加 JEI 说明（隔热材料用途与剪刀拆除方式）。
+        if (ModList.get().isLoaded("cold_sweat")) {
+            BuiltInRegistries.ITEM.getOptional(SEWING_TABLE_ITEM).ifPresent(item ->
+                    registration.addIngredientInfo(
+                            new ItemStack(item),
+                            VanillaTypes.ITEM_STACK,
+                            Component.translatable("jei.dimblend_experience.sewing_table.info.1"),
+                            Component.translatable("jei.dimblend_experience.sewing_table.info.2"),
+                            Component.translatable("jei.dimblend_experience.sewing_table.info.3")));
         }
     }
 

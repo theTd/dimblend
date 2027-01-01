@@ -131,9 +131,9 @@ public final class TrainTubeHvacRules {
         return List.copyOf(sorted.subList(0, capacity));
     }
 
-    /** 当前管路接入的敞开烟囱总量是否超出高压水泵可供应上限（用于护目镜超限红色高亮）。 */
-    public static boolean isVentOverCapacity(int totalVents, int totalCapacity) {
-        return Math.max(0, totalVents) > Math.max(0, totalCapacity);
+    /** 当前管路已启动（开启请求）的烟囱数量是否超出高压水泵可供应上限（仅用于护目镜超限红色高亮）。 */
+    public static boolean isVentOverCapacity(int requestedVents, int totalCapacity) {
+        return Math.max(0, requestedVents) > Math.max(0, totalCapacity);
     }
 
     /**

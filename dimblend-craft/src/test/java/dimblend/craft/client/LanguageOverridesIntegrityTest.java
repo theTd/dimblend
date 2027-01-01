@@ -171,9 +171,11 @@ class LanguageOverridesIntegrityTest {
     void coreEnchantmentDescriptionsAndModEnchantmentsPresent() {
         Map<String, String> zhCn = LanguageOverrides.load("zh_cn");
         List<String> requiredKeys = List.of(
-                // Vanilla 1.21 Mace enchantments
+                // Vanilla 1.21 Mace enchantments + DBL curse overrides (enchdesc)
+                "enchantment.minecraft.binding_curse.desc",
                 "enchantment.minecraft.breach.desc",
                 "enchantment.minecraft.density.desc",
+                "enchantment.minecraft.vanishing_curse.desc",
                 "enchantment.minecraft.wind_burst.desc",
                 // Mod enchantments + descriptions
                 "enchantment.dnt.antidote",

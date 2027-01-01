@@ -2,6 +2,7 @@ package dimblend.experience.mixin.advancement;
 
 import dimblend.experience.advancement.DblAdvancements;
 import dimblend.experience.advancement.GuideAdvancements;
+import dimblend.experience.advancement.GuideVisibilityContext;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Optional;
@@ -61,11 +62,20 @@ public abstract class AdvancementVisibilityEvaluatorMixin {
         if (!GuideAdvancements.isInGuideTab(node)) {
             return;
         }
+        boolean dragonBreathDone = GuideVisibilityContext.currentDragonBreathDone();
         Deque<AdvancementNode> stack = new ArrayDeque<>();
         stack.push(node.root());
         while (!stack.isEmpty()) {
             AdvancementNode current = stack.pop();
-            output.accept(current, current.advancement().display().isPresent());
+            Optional<DisplayInfo> display = current.advancement().display();
+            boolean visible = GuideVisibilityContext.isGuideNodeVisible(
+                    display.isPresent(),
+                    GuideAdvancements.isGuideRoot(current),
+                    display.isPresent() && display.get().isHidden(),
+                    done.test(current),
+                    GuideAdvancements.isDragonBreathGated(current.holder().id()),
+                    dragonBreathDone);
+            output.accept(current, visible);
             for (AdvancementNode child : current.children()) {
                 stack.push(child);
             }

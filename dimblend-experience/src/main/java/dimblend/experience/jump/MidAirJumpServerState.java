@@ -15,6 +15,7 @@ final class MidAirJumpServerState {
     private int requestTick;
     private float pendingFallDistance;
     private float acceptedFallDistance;
+    private boolean pendingFallJet;
 
     boolean request(int tick, boolean onGround, boolean eligibleExceptGround) {
         return request(tick, onGround, eligibleExceptGround, 0.0F);
@@ -60,5 +61,26 @@ final class MidAirJumpServerState {
     /** 最近一次被接受的请求携带的下落高度（宽限期接受时是原请求保存下来的值）。 */
     float acceptedFallDistance() {
         return acceptedFallDistance;
+    }
+
+    /** 标记已触发高空二段跳（fallDistance > 16），待存活落地后授予「落地喷射」。 */
+    void armFallJet() {
+        pendingFallJet = true;
+    }
+
+    boolean hasPendingFallJet() {
+        return pendingFallJet;
+    }
+
+    boolean consumePendingFallJet() {
+        if (!pendingFallJet) {
+            return false;
+        }
+        pendingFallJet = false;
+        return true;
+    }
+
+    void clearPendingFallJet() {
+        pendingFallJet = false;
     }
 }

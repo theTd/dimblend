@@ -45,8 +45,9 @@ public final class DblAdvancements {
     public static final String CRITERION_LAVA_MELTED_SABLE_BLOCK = "lava_melted_sable_block";
     public static final String CRITERION_QUENCHED_LAVA_SOURCE = "quenched_lava_source";
     public static final String CRITERION_STOOD_ON_SURFACE_BEDROCK = "stood_on_surface_bedrock";
+    public static final String CRITERION_LASER_TEASED_CAT = "laser_teased_cat";
 
-    /** 存活子项 19 个：3 项本模组玩法 + 16 项挑战，全部靠代码里的 impossible 判据授予。 */
+    /** 存活子项 20 个：3 项本模组玩法 + 17 项挑战，全部靠代码里的 impossible 判据授予。 */
     public static final ResourceLocation TRAIN_ENDER_CHEST = child("train_ender_chest");
     public static final ResourceLocation THREE_IN_ONE = child("three_in_one");
     public static final ResourceLocation ATLAS_CREATION = child("atlas_creation");
@@ -66,13 +67,14 @@ public final class DblAdvancements {
     public static final ResourceLocation DONT_TOUCH_MY_CAR = child("dont_touch_my_car");
     public static final ResourceLocation NOT_COOL_MAN = child("not_cool_man");
     public static final ResourceLocation HOW_DID_I_GET_HERE = child("how_did_i_get_here");
+    public static final ResourceLocation CAT_TEASER = child("cat_teaser");
 
-    /** 19 个子成就（不含 root）。 */
+    /** 20 个子成就（不含 root）。 */
     public static final Set<ResourceLocation> ALL_CHILDREN = setOf(
             TRAIN_ENDER_CHEST, THREE_IN_ONE, ATLAS_CREATION,
             BACK_TO_THE_FUTURE, NOPE_WATER, NOPE_COBBLE, CHOOOOOOOO, BAZOOOOKA, TASTY_AND_FLAMMABLE,
             SHES_GORGEOUS, DRINK_DRIVING, PORTABLE, OVERPRESSURE, BOOM_BOOM_BOOM, MY_EARS,
-            LIGHTSABER_COLLECTION, DONT_TOUCH_MY_CAR, NOT_COOL_MAN, HOW_DID_I_GET_HERE);
+            LIGHTSABER_COLLECTION, DONT_TOUCH_MY_CAR, NOT_COOL_MAN, HOW_DID_I_GET_HERE, CAT_TEASER);
 
     private DblAdvancements() {
     }

@@ -6,6 +6,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.effect.MobEffects;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
@@ -33,6 +34,7 @@ public final class MidAirJumpNetwork {
         modEventBus.addListener(MidAirJumpNetwork::onRegisterPayloads);
         NeoForge.EVENT_BUS.addListener(MidAirJumpNetwork::onPlayerTickPre);
         NeoForge.EVENT_BUS.addListener(MidAirJumpNetwork::onDimensionChange);
+        NeoForge.EVENT_BUS.addListener(MidAirJumpNetwork::onPlayerDeath);
     }
 
     private static void onRegisterPayloads(RegisterPayloadHandlersEvent event) {
@@ -40,7 +42,7 @@ public final class MidAirJumpNetwork {
                 MidAirJumpNetwork::handleServer);
     }
 
-    /** 落地/入流体/攀爬/乘骑/飞行/鞘翅都重新装满一次空中跳。 */
+    /** 落地/入流体/攀爬/乘骑/飞行/鞘翅都重新装满一次空中跳；高空二段跳后存活落地时结算「落地喷射」。 */
     private static void onPlayerTickPre(PlayerTickEvent.Pre event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;
@@ -49,19 +51,36 @@ public final class MidAirJumpNetwork {
             return;
         }
         boolean inFluid = inFluid(player);
-        boolean recharge = MidAirJumpRules.shouldRecharge(player.onGround(), inFluid,
+        boolean onGround = player.onGround();
+        boolean nonGroundReset = inFluid || player.onClimbable() || player.isPassenger()
+                || player.getAbilities().flying || player.isFallFlying();
+        boolean recharge = MidAirJumpRules.shouldRecharge(onGround, inFluid,
                 player.onClimbable(), player.isPassenger(), player.getAbilities().flying, player.isFallFlying());
         MidAirJumpServerState state = player.getData(MidAirJumpAttachments.SERVER_STATE.get());
+        if (state.hasPendingFallJet()) {
+            if (!player.isAlive() || player.isDeadOrDying() || player.isSpectator() || nonGroundReset) {
+                state.clearPendingFallJet();
+            } else if (onGround && state.consumePendingFallJet()) {
+                GuideAdvancements.grant(player, GuideAdvancements.id(FALL_JET_CARD));
+            }
+        }
         if (state.tick(player.server.getTickCount(),
-                recharge, player.onGround(), eligibleExceptGround(player, inFluid))) {
+                recharge, onGround, eligibleExceptGround(player, inFluid))) {
             // 宽限期接受：用 request 时保存的下落高度，而不是当前 tick 的玩家状态。
-            acknowledge(player, state.acceptedFallDistance());
+            acknowledge(player, state, state.acceptedFallDistance());
         }
     }
 
     private static void onDimensionChange(PlayerEvent.PlayerChangedDimensionEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             player.removeData(MidAirJumpAttachments.SERVER_STATE.get());
+        }
+    }
+
+    private static void onPlayerDeath(LivingDeathEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player
+                && player.hasData(MidAirJumpAttachments.SERVER_STATE.get())) {
+            player.getData(MidAirJumpAttachments.SERVER_STATE.get()).clearPendingFallJet();
         }
     }
 
@@ -76,17 +95,17 @@ public final class MidAirJumpNetwork {
                 player.hasEffect(MobEffects.LEVITATION), !player.isAlive());
     }
 
-    private static void acknowledge(ServerPlayer player, float fallDistance) {
+    private static void acknowledge(ServerPlayer player, MidAirJumpServerState state, float fallDistance) {
         player.resetFallDistance();
         MidAirJumpEffects.broadcastServerCloudToOthers(player);
-        grantJumpCards(player, fallDistance);
+        grantJumpCards(player, state, fallDistance);
     }
 
-    /** 服务端确认接受一次二段跳：总是授予「二段跳」；重置前下落超过 16 格再授予「落地喷射」。 */
-    private static void grantJumpCards(ServerPlayer player, float fallDistance) {
+    /** 服务端确认接受一次二段跳：总是授予「二段跳」；重置前下落超过 16 格时登记待存活落地授予「落地喷射」。 */
+    private static void grantJumpCards(ServerPlayer player, MidAirJumpServerState state, float fallDistance) {
         GuideAdvancements.grant(player, GuideAdvancements.id(DOUBLE_JUMP_CARD));
         if (GuideTriggerRules.qualifiesForLandingBoost(fallDistance)) {
-            GuideAdvancements.grant(player, GuideAdvancements.id(FALL_JET_CARD));
+            state.armFallJet();
         }
     }
 
@@ -99,9 +118,10 @@ public final class MidAirJumpNetwork {
             if (!(context.player() instanceof ServerPlayer player)) {
                 return;
             }
-            if (player.getData(MidAirJumpAttachments.SERVER_STATE.get()).request(player.server.getTickCount(),
+            MidAirJumpServerState state = player.getData(MidAirJumpAttachments.SERVER_STATE.get());
+            if (state.request(player.server.getTickCount(),
                     player.onGround(), eligibleExceptGround(player, inFluid(player)), payload.fallDistance())) {
-                acknowledge(player, payload.fallDistance());
+                acknowledge(player, state, payload.fallDistance());
             }
         });
     }

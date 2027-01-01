@@ -118,6 +118,8 @@ public final class DimBlendClient {
         // G8/G11 探照灯与观察者烈焰人的物品提示（纯客户端，按注册名判定，不解析第三方类型）
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(SearchlightTooltips::onItemTooltip));
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(SupplementTooltips::onItemTooltip));
+        // Batch 0101：绑定诅咒与消失诅咒 DBL 改版机制说明（未装 enchdesc 时补显灰色说明行）
+        event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(CurseDescriptionTooltips::onItemTooltip));
         // E5c 潮涌核心 / 信标：列车用法与重量两条灰字提示（只按原版物品判定，无第三方类型）
         event.enqueueWork(() -> NeoForge.EVENT_BUS.addListener(TrainUtilityTooltips::onItemTooltip));
         // 床：载具上照样能休息 + 只回血不跳时间（BlockItem + BedBlock 判定，不用 beds 物品标签）

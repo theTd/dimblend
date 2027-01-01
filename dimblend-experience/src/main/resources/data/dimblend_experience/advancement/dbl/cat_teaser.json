@@ -1,0 +1,35 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "tacz"
+    }
+  ],
+  "parent": "dimblend_experience:dbl/root",
+  "display": {
+    "icon": {
+      "id": "tacz:attachment",
+      "components": {
+        "minecraft:custom_data": {
+          "AttachmentId": "tacz:laser_compact"
+        }
+      }
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.dbl.cat_teaser.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.dbl.cat_teaser.desc"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": true
+  },
+  "criteria": {
+    "laser_teased_cat": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "sends_telemetry_event": true
+}

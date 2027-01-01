@@ -1,0 +1,29 @@
+{
+  "parent": "dimblend_experience:guide/survival/safe_totem",
+  "display": {
+    "icon": {
+      "id": "minecraft:dragon_egg"
+    },
+    "title": {
+      "translate": "advancement.dimblend_experience.guide.survival.travel_limit_2.title"
+    },
+    "description": {
+      "translate": "advancement.dimblend_experience.guide.survival.travel_limit_2.desc"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": true
+  },
+  "criteria": {
+    "impossible": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "impossible"
+    ]
+  ],
+  "sends_telemetry_event": false
+}

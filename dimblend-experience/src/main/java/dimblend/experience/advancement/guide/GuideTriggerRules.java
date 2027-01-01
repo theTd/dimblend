@@ -26,6 +26,8 @@ public final class GuideTriggerRules {
     public static final String FROGPORT_GRAPPLE_ID = "creatorsword:frogport_grapple";
     public static final String CAPTURE_BOX_ID = "creatorsword:capture_box";
     public static final String THRUSTER_ID = "createpropulsion:thruster";
+    public static final String ION_THRUSTER_ID = "createpropulsion:ion_thruster";
+    public static final String ANALOG_TRANSMISSION_ID = "simulated:analog_transmission";
     public static final String OIL_SCANNER_ID = "createdieselgenerators:oil_scanner";
     public static final String ALTERNATOR_ID = "createaddition:alternator";
     public static final String BIODIESEL_FLUID_ID = "createdieselgenerators:biodiesel";
@@ -99,6 +101,16 @@ public final class GuideTriggerRules {
             return "oil_scanner";
         }
         return null;
+    }
+
+    /** 列车「可以断开的动力」：持有模拟传动器（{@code simulated:analog_transmission}）。 */
+    public static boolean isAnalogTransmissionItem(@Nullable String itemId) {
+        return ANALOG_TRANSMISSION_ID.equals(itemId);
+    }
+
+    /** 列车「其他动力」：持有推进器或离子推进器。 */
+    public static boolean isAlternativeThrusterItem(@Nullable String itemId) {
+        return THRUSTER_ID.equals(itemId) || ION_THRUSTER_ID.equals(itemId);
     }
 
     /** 生存「远行限制」：只有旋转维度带 lane，走出 |z| ≥ 256 就离开铁轨的庇护。 */

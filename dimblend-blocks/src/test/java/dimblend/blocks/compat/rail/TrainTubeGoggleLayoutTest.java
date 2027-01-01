@@ -75,7 +75,7 @@ class TrainTubeGoggleLayoutTest {
     }
 
     @Test
-    void climateVentSupplyLineShowsActiveTotalCapacityAndHighlightsOverloadInRed() {
+    void climateVentSupplyLineShowsActiveTotalCapacityAndHighlightsRedOnlyWhenActiveExceedsCapacity() {
         Component ok = TrainTubeGoggleLayout.climateVentSupplyLine(2, 4, 4);
         assertEquals(TextColor.fromLegacyFormat(ChatFormatting.GRAY), ok.getStyle().getColor());
         TranslatableContents okTc = (TranslatableContents) ok.getSiblings().get(0).getContents();
@@ -84,11 +84,20 @@ class TrainTubeGoggleLayoutTest {
         assertEquals(4, okTc.getArgs()[1]);
         assertEquals(4, okTc.getArgs()[2]);
 
-        Component overflow = TrainTubeGoggleLayout.climateVentSupplyLine(4, 5, 4);
-        assertEquals(TextColor.fromLegacyFormat(ChatFormatting.RED), overflow.getStyle().getColor());
-        TranslatableContents ovTc = (TranslatableContents) overflow.getSiblings().get(0).getContents();
-        assertEquals(4, ovTc.getArgs()[0]);
-        assertEquals(5, ovTc.getArgs()[1]);
+        // 总数 6 > 供应 4，但启动 4 <= 供应 4 → 仍为灰字
+        Component totalOverOnly = TrainTubeGoggleLayout.climateVentSupplyLine(4, 6, 4);
+        assertEquals(TextColor.fromLegacyFormat(ChatFormatting.GRAY), totalOverOnly.getStyle().getColor());
+        TranslatableContents toTc = (TranslatableContents) totalOverOnly.getSiblings().get(0).getContents();
+        assertEquals(4, toTc.getArgs()[0]);
+        assertEquals(6, toTc.getArgs()[1]);
+        assertEquals(4, toTc.getArgs()[2]);
+
+        // 启动 5 > 供应 4 → 标红
+        Component activeOverflow = TrainTubeGoggleLayout.climateVentSupplyLine(5, 6, 4);
+        assertEquals(TextColor.fromLegacyFormat(ChatFormatting.RED), activeOverflow.getStyle().getColor());
+        TranslatableContents ovTc = (TranslatableContents) activeOverflow.getSiblings().get(0).getContents();
+        assertEquals(5, ovTc.getArgs()[0]);
+        assertEquals(6, ovTc.getArgs()[1]);
         assertEquals(4, ovTc.getArgs()[2]);
     }
 }

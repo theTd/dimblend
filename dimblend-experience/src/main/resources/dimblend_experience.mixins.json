@@ -498,7 +498,19 @@
 		"LivingEntityJumpingAccessor",
 		"compat.tacz.NonGunLivingCrawlMixin",
 		"compat.tavern.VanillaBottlePlaceEventMixin",
-		"compat.tavern.TavernSurfacePlacementRuleMixin"
+		"compat.tavern.TavernSurfacePlacementRuleMixin",
+		"compat.create.FluidNetworkPipelineFlowMixin",
+		"compat.firefightingadd.PipelineTurbineFlowGateMixin",
+		"compat.firefightingadd.PipelineTurbineReconcileMixin",
+		"compat.simulated.AnalogTransmissionSpeedClampMixin",
+		"compat.dragonchase.ChaseDirectorDragonKillMixin",
+		"VillagerGoalPackagesMixin",
+		"PoiCompetitorScanMixin",
+		"YieldJobSiteMixin",
+		"CatLaserGoalMixin",
+		"SitWhenOrderedToGoalLaserMixin",
+		"EndDragonFightMixin",
+		"EnderDragonKillMixin"
 	],
 	"client": [
 		"advancement.client.AdvancementTabDblMixin",

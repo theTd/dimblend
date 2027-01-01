@@ -161,6 +161,8 @@
   "createpropulsion.coral_generator.tooltip.summary": "Converts diesel-class liquid fuels into FE energy, outputting power from top and bottom faces.",
   "createpropulsion.platinum_fluid_tank.tooltip.summary": "Stores fluids like a Copper Fluid Tank, but with doubled capacity per block.",
   "emi.category.kaleidoscope_cookery.millstone": "Soul Donkey Mill",
+  "enchantment.minecraft.binding_curse.desc": "Removing from an armor slot inflicts a curse",
+  "enchantment.minecraft.vanishing_curse.desc": "May vanish suddenly at any time",
   "entity.minecraft.hopper_minecart": "Transfer Hopper Minecart",
   "entity.minecraft.villager.tf_dnv.alchemy_trader": "Alchemist",
   "entity.minecraft.villager.tf_dnv.butcher_trader": "Hunter",

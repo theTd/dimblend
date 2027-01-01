@@ -44,6 +44,21 @@ public final class ExplorationAttachments {
                     .serialize(com.mojang.serialization.Codec.BOOL)
                     .build());
 
+    /** Batch 0101：玩家是否已参与/达成首杀末影龙（用于 Q2 PER_PLAYER 模式下跳过远行限制首次 -25%）。 */
+    public static final DeferredHolder<AttachmentType<?>, AttachmentType<Boolean>> ENDER_DRAGON_SLAIN =
+            ATTACHMENTS.register("ender_dragon_slain", () -> AttachmentType
+                    .builder(() -> false)
+                    .serialize(com.mojang.serialization.Codec.BOOL)
+                    .copyOnDeath()
+                    .build());
+
+    /** Batch 0101：该村民是否已释放其职业砖块 POI 占用名额（防止死亡或拆除方块时二次释放偷走他人名额）。 */
+    public static final DeferredHolder<AttachmentType<?>, AttachmentType<Boolean>> WORKSTATION_POI_RELEASED =
+            ATTACHMENTS.register("workstation_poi_released", () -> AttachmentType
+                    .builder(() -> false)
+                    .serialize(com.mojang.serialization.Codec.BOOL)
+                    .build());
+
     private ExplorationAttachments() {
     }
 }

@@ -211,13 +211,13 @@ class Batch1230bRulesTest {
         assertEquals(0, TrainHvacRules.fuelDrainAmountForTick(
                 TrainHvacRules.FuelPolicy.FIXED_ALWAYS_ON_REDSTONE, true, 0, 2));
 
-        // Batch 1231：接入加压管道的烟囱出风口温暖/凉爽起始等级为 V（放大值 4），随预热升至 maxLevel
+        // Batch 0101：接入加压管道的烟囱出风口温暖/凉爽起始等级提至 VIII（放大值 7）
         assertEquals(4, TrainHvacRules.effectAmplifier(0, 1200, 5));
         assertEquals(4, TrainHvacRules.effectAmplifier(600, 1200, 5));
         assertEquals(4, TrainHvacRules.effectAmplifier(1200, 1200, 5));
         assertEquals(4, TrainHvacRules.effectAmplifier(5000, 1200, 5));
-        assertEquals(4, TrainHvacRules.effectAmplifier(0, 1200, 8));
-        assertEquals(5, TrainHvacRules.effectAmplifier(600, 1200, 8));
+        assertEquals(7, TrainHvacRules.effectAmplifier(0, 1200, 8));
+        assertEquals(7, TrainHvacRules.effectAmplifier(600, 1200, 8));
         assertEquals(7, TrainHvacRules.effectAmplifier(1200, 1200, 8));
         assertEquals(2, TrainHvacRules.effectAmplifier(0, 1200, 3));
 

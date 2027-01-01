@@ -220,6 +220,31 @@ public final class TrainDeadmanMath {
         return false;
     }
 
+    /**
+     * 判定本 tick 是否有至少一组被龙息末影锁存（{@code previousEnder}）的编组被红石信号沿
+     * （{@code signalChanges}）解除（用于列车指南「手边的刹车」全员授予）。
+     * 无人值守锁存的解除、区块卸载或关开关均不触发本判定。
+     */
+    public static boolean hasEnderRedstoneRelease(Set<UUID> previousEnder, Set<UUID> nextLatched,
+            List<Consist> consists, Set<UUID> signalChanges) {
+        if (previousEnder.isEmpty() || signalChanges.isEmpty() || consists.isEmpty()) {
+            return false;
+        }
+        for (Consist consist : consists) {
+            List<UUID> ids = consist.carriageIds();
+            if (ids.isEmpty()) {
+                continue;
+            }
+            boolean wasEnder = ids.stream().anyMatch(previousEnder::contains);
+            boolean redstoneEdge = ids.stream().anyMatch(signalChanges::contains);
+            boolean stillLatched = ids.stream().anyMatch(nextLatched::contains);
+            if (wasEnder && redstoneEdge && !stillLatched) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static int find(int[] parent, int i) {
         while (parent[i] != i) {
             parent[i] = parent[parent[i]];

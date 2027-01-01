@@ -670,13 +670,16 @@ public final class TrainTubeNetworkManager {
                     findCandidateVents(level, component, sources, forceLoaded, provider);
             List<TrainTubeHvacRules.CandidateVent> occupiedUnique =
                     TrainTubeHvacRules.deduplicateVents(discovery.occupiedCandidates());
-            List<TrainTubeHvacRules.CandidateVent> chosen = occupiedUnique.size() <= totalCapacity
+            // <启动> 统计全部被开启（所在车厢存在活跃玩家）的烟囱，即便供应不足未能实际出风也计入；
+            // 实际出风与机器耗燃分摊仍严格按 totalCapacity 截断为 chosen。
+            int requestedVents = occupiedUnique.size();
+            List<TrainTubeHvacRules.CandidateVent> chosen = requestedVents <= totalCapacity
                     ? occupiedUnique
                     : List.copyOf(occupiedUnique.subList(0, totalCapacity));
-            int totalVents = Math.max(chosen.size(), discovery.totalOpenVents());
+            int totalVents = Math.max(requestedVents, discovery.totalOpenVents());
 
             TrainTubeClimateStatus status =
-                    new TrainTubeClimateStatus(mode, chosen.size(), totalVents, totalCapacity);
+                    new TrainTubeClimateStatus(mode, requestedVents, totalVents, totalCapacity);
             for (Node node : component.nodes()) {
                 nextClimate.put(nodeKey(node.pos(), node.subLevel()), status);
             }
