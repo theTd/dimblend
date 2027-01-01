@@ -26,7 +26,10 @@ public abstract class IceboxPumpHvacMixin {
     private boolean hasItemStacks;
 
     @Unique
-    private static final int[] DIMBLEND_EMPTY_SLOTS = new int[0];
+    private static final int[] DIMBLEND_ALL_SLOTS = new int[] { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+
+    @Unique
+    private static final int[] DIMBLEND_FUEL_ONLY_SLOTS = new int[] { 0 };
 
     @Inject(method = "tickPaths(II)V", at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
     private void dimblend$skipLocalSpreadWhenPumpDriven(int firstIndex, int lastIndex, CallbackInfo ci) {
@@ -71,10 +74,17 @@ public abstract class IceboxPumpHvacMixin {
 
     @Inject(method = "getSlotsForFace(Lnet/minecraft/core/Direction;)[I",
             at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
-    private void dimblend$hideItemSlotsFromAutomation(Direction side, CallbackInfoReturnable<int[]> cir) {
-        if (PumpDrivenHvacAccess.isPumpAttached(this) && side.getAxis() == Direction.Axis.Y) {
-            cir.setReturnValue(DIMBLEND_EMPTY_SLOTS);
-        }
+    private void dimblend$sixSidedLogisticsAndPumpLock(Direction side, CallbackInfoReturnable<int[]> cir) {
+        // Batch 0101：冷冻盒六个方向均可接入物流；泵驱模式下六个方向均只暴露燃料槽 0，物品槽 1..9 严格封锁。
+        cir.setReturnValue(PumpDrivenHvacAccess.isPumpAttached(this)
+                ? DIMBLEND_FUEL_ONLY_SLOTS
+                : DIMBLEND_ALL_SLOTS);
+    }
+
+    @Inject(method = "getOpenNess(F)F", at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
+    private void dimblend$cancelLidOpenAnimation(float partialTick, CallbackInfoReturnable<Float> cir) {
+        // Batch 0101：取消冷冻盒盖子打开动画，openersCounter 播放开关音效的路径完全保留。
+        cir.setReturnValue(0.0F);
     }
 
     @Inject(method = "canPlaceItemThroughFace(ILnet/minecraft/world/item/ItemStack;Lnet/minecraft/core/Direction;)Z",

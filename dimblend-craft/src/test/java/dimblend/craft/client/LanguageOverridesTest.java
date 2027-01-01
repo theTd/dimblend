@@ -71,8 +71,8 @@ class LanguageOverridesTest {
         assertFalse(zhCn.isEmpty(), "zh_cn.json 解析失败（缺文件、JSON 非法或资源路径变了）");
         assertFalse(zhTw.isEmpty(), "zh_tw.json 解析失败（缺文件、JSON 非法或资源路径变了）");
         assertFalse(en.isEmpty(), "en_us.json 解析失败（缺文件、JSON 非法或资源路径变了）");
-        assertEquals(202, en.size(),
-                "覆盖表应为 149 基线键 + 50 新键 + 1 浮力键 + 2 燃料电池键 = 202（2026-12-28 燃料电池改名）");
+        assertEquals(204, en.size(),
+                "覆盖表应为 149 基线键 + 50 新键 + 1 浮力键 + 2 燃料电池键 + 2 诅咒描述键 = 204（2027-01-01 enchdesc 诅咒覆盖）");
         // 语义是「先铺英文、再叠当前语言」：zh_cn 为全量汉化超集，必须包含全部 en_us 基线键。
         assertTrue(zhCn.keySet().containsAll(en.keySet()), "zh_cn 必须包含全部 en_us 基线键");
         assertEquals(en.keySet(), zhTw.keySet(), "zh_tw 与 en_us 的键集必须一致");
@@ -112,6 +112,22 @@ class LanguageOverridesTest {
         assertEquals("浮力", LanguageOverrides.load("zh_cn").get(key));
         assertEquals("浮力", LanguageOverrides.load("zh_tw").get(key));
         assertEquals("Buoyancy", LanguageOverrides.load("en_us").get(key));
+    }
+
+    /**
+     * 2027-01-01 批次 0101（Q3 enchdesc 覆写）：通过最高优先级 OverlayLanguage 覆写绑定诅咒与消失诅咒的
+     * {@code .desc} 键，确保安装了 {@code enchdesc-neoforge-1.21.1} 时必显 DBL 改版说明。
+     */
+    @Test
+    void curseEnchantmentDescriptionsOverrideEnchdescInAllLanguages() {
+        String binding = "enchantment.minecraft.binding_curse.desc";
+        String vanishing = "enchantment.minecraft.vanishing_curse.desc";
+        assertEquals("从盔甲栏移除会承受诅咒", LanguageOverrides.load("zh_cn").get(binding));
+        assertEquals("随时可能突然消失", LanguageOverrides.load("zh_cn").get(vanishing));
+        assertEquals("從盔甲欄移除會承受詛咒", LanguageOverrides.load("zh_tw").get(binding));
+        assertEquals("隨時可能突然消失", LanguageOverrides.load("zh_tw").get(vanishing));
+        assertEquals("Removing from an armor slot inflicts a curse", LanguageOverrides.load("en_us").get(binding));
+        assertEquals("May vanish suddenly at any time", LanguageOverrides.load("en_us").get(vanishing));
     }
 
     /**

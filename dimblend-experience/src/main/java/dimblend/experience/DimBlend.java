@@ -113,6 +113,8 @@ public class DimBlend {
             dimblend.experience.compat.tacz.killfeed.TaczKillFeedGlobal.register();
             // 批次 1219：TaCZ 枪声引怪（反射订阅 GunFireEvent 的 SERVER 侧，Sable 感知）
             dimblend.experience.compat.tacz.TaczGunshotMobAttract.register();
+            // 批次 0101：TaCZ 激光瞄准器逗猫棒 + DBL 成就「逗猫棒」
+            dimblend.experience.compat.tacz.TaczLaserCatTeaser.register();
         }
         // Batch 1212：SOL 满饥饿度食物策略（服务端算 + 位图同步 + 3 个使用入口 mixin）
         dimblend.experience.food.SolFoodPolicyNetwork.register();
@@ -231,6 +233,9 @@ public class DimBlend {
             }
             dimblend.experience.compat.simurail.TrainLateralShakeScheduler.register();
             dimblend.experience.compat.simurail.TrainBrakeBroadcast.register();
+            if (ModList.get().isLoaded("sable")) {
+                dimblend.experience.compat.simurail.TrainCoastingGuideTracker.register();
+            }
             net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
                     (net.neoforged.neoforge.event.server.ServerStoppingEvent event) ->
                             dimblend.experience.compat.simurail.ConsistBrakeStrength.clearCache());
@@ -291,6 +296,9 @@ public class DimBlend {
             dimblend.experience.compat.create.KineticPlacementGuard.register();
             dimblend.experience.compat.create.KineticWrenchGuard.register();
             dimblend.experience.compat.create.GaugeHalfShaftHelper.register();
+            if (ModList.get().isLoaded("createfirefightingadd")) {
+                dimblend.experience.compat.firefightingadd.PipelineTurbineFlowTracker.register();
+            }
             if (ModList.get().isLoaded("create_connected")) {
                 dimblend.experience.compat.connected.mobdisplay.MobDisplayCatalystBlocks.register(modEventBus);
                 dimblend.experience.compat.connected.mobdisplay.MobDisplayCatalystInteraction.register();

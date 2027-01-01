@@ -60,8 +60,11 @@ public final class TrainHvacRules {
         FIXED_ALWAYS_ON_REDSTONE
     }
 
-    /** Batch 1231：接入加压管道的烟囱出风口，温暖/凉爽起始等级直接为 V（对应放大值 4）。 */
-    public static final int MIN_VENT_EFFECT_LEVEL = 5;
+    /** Batch 0101：接入加压管道的烟囱出风口，温暖/凉爽起始等级直接为 VIII（对应放大值 7）。 */
+    public static final int MIN_VENT_EFFECT_LEVEL = 8;
+
+    /** 决策页 Q4 开关：是否连直插普通锅炉/冷冻盒的原版烟囱也提升至起始 VIII（默认 false = 仅加压管道出风口）。 */
+    public static volatile boolean APPLY_LEVEL_8_TO_ALL_SMOKESTACKS = false;
 
     /** 决策页 Q4 定稿（2026-12-31）：折中增强（16 格范围 / 4000 格空间 / VIII 级）。 */
     public static volatile VentProfile VENT_PROFILE = VentProfile.MID_TIER;
@@ -137,7 +140,7 @@ public final class TrainHvacRules {
     }
 
     /**
-     * 按冷汗公式折算当前温暖/凉爽药水放大等级：起始等级固定为 {@link #MIN_VENT_EFFECT_LEVEL}（V 级，放大值 4），
+     * 按冷汗公式折算当前温暖/凉爽药水放大等级：起始等级固定为 {@link #MIN_VENT_EFFECT_LEVEL}（VIII 级，放大值 7），
      * 随预热进度线性平滑升至 {@code maxLevel}（例如 VIII 级，放大值 7）。
      */
     public static int effectAmplifier(int warmUpProgressTicks, int warmUpDurationTicks, int maxLevel) {

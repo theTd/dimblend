@@ -19,8 +19,23 @@ import net.minecraft.server.level.ServerPlayer;
 public final class GuideAdvancements {
     public static final String MOD_ID = "dimblend_experience";
     public static final String GUIDE_PREFIX = "guide/";
+    public static final ResourceLocation TRAIN_ROOT = id("guide/train/root");
+    public static final ResourceLocation END_ENDER_BRAKE = id("guide/threats/end_ender_brake");
 
     private GuideAdvancements() {
+    }
+
+    public static boolean isDragonBreathGated(@Nullable ResourceLocation id) {
+        return id != null && GuideAdvancementData.DRAGON_BREATH_GATED_CARDS.contains(id);
+    }
+
+    /** 权威 {@code PlayerAdvancements#award} 门控判据：「威胁-龙息」未达成前严禁授予第 7 行四张列车卡的任意判据。 */
+    public static boolean shouldBlockDirectAward(@Nullable ResourceLocation id, boolean dragonBreathDone) {
+        return !dragonBreathDone && isDragonBreathGated(id);
+    }
+
+    public static boolean isHiddenUntilDone(@Nullable ResourceLocation id) {
+        return id != null && GuideAdvancementData.HIDDEN_UNTIL_DONE_CARDS.contains(id);
     }
 
     public static ResourceLocation id(String path) {
@@ -136,6 +151,9 @@ public final class GuideAdvancements {
         if (player == null || !player.isAlive() || player.isSpectator() || advancementId == null) {
             return false;
         }
+        if (isDragonBreathGated(advancementId) && !isDone(player, END_ENDER_BRAKE)) {
+            return false;
+        }
         AdvancementHolder holder = player.server.getAdvancements().get(advancementId);
         return holder != null && !player.getAdvancements().getOrStartProgress(holder).isDone();
     }
@@ -151,6 +169,9 @@ public final class GuideAdvancements {
     /** 授予一张卡片：把该卡片 JSON 里的所有必需判据全部点亮，然后尝试行组长卡汇总。 */
     public static boolean grant(@Nullable ServerPlayer player, @Nullable ResourceLocation cardId) {
         if (player == null || !player.isAlive() || player.isSpectator() || cardId == null) {
+            return false;
+        }
+        if (isDragonBreathGated(cardId) && !isDone(player, END_ENDER_BRAKE)) {
             return false;
         }
         AdvancementHolder holder = player.server.getAdvancements().get(cardId);
@@ -177,6 +198,9 @@ public final class GuideAdvancements {
                                          @Nullable String criterion) {
         if (player == null || !player.isAlive() || player.isSpectator()
                 || cardId == null || criterion == null) {
+            return false;
+        }
+        if (isDragonBreathGated(cardId) && !isDone(player, END_ENDER_BRAKE)) {
             return false;
         }
         AdvancementHolder holder = player.server.getAdvancements().get(cardId);

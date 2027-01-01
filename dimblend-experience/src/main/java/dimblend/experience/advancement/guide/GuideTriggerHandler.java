@@ -1173,6 +1173,8 @@ public final class GuideTriggerHandler {
         boolean firearm = false;
         boolean portableEngine = false;
         boolean blueIce = false;
+        boolean analogTransmission = false;
+        boolean alternativeThruster = false;
         Set<String> carryAnimalCriteria = new HashSet<>();
         Set<String> powerItemCards = new HashSet<>();
         for (ItemStack stack : player.getInventory().items) {
@@ -1208,6 +1210,8 @@ public final class GuideTriggerHandler {
             if (UnderwaterGunHands.isGunItem(stack)) firearm = true;
             if (ns.equals("simulated") && path.endsWith("_portable_engine")) portableEngine = true;
             if (id.equals("minecraft:blue_ice")) blueIce = true;
+            if (GuideTriggerRules.isAnalogTransmissionItem(id)) analogTransmission = true;
+            if (GuideTriggerRules.isAlternativeThrusterItem(id)) alternativeThruster = true;
         }
         for (ItemStack stack : player.getInventory().offhand) {
             if (stack.isEmpty()) continue;
@@ -1238,6 +1242,8 @@ public final class GuideTriggerHandler {
             if (UnderwaterGunHands.isGunItem(stack)) firearm = true;
             if (ns.equals("simulated") && path.endsWith("_portable_engine")) portableEngine = true;
             if (id.equals("minecraft:blue_ice")) blueIce = true;
+            if (GuideTriggerRules.isAnalogTransmissionItem(id)) analogTransmission = true;
+            if (GuideTriggerRules.isAlternativeThrusterItem(id)) alternativeThruster = true;
         }
         if (nvg) grant(player, "survival", "nvg");
         if (divingHelmet) GuideAdvancements.awardCriterion(player, card("survival", "high_temp_diving"), "helmet");
@@ -1262,6 +1268,9 @@ public final class GuideTriggerHandler {
         if (crystalborn) grantLane(player, lane, "regions", "starlight_crystalborn_catalyst");
         if (firearm) grant(player, "survival", "firearm");
         if (portableEngine) grant(player, "power", "portable_engine");
+        // 列车第 8 排龙息前置卡：GuideAdvancements.grant 内置「威胁-龙息」完成校验，未完成前绝不授予。
+        if (analogTransmission) grant(player, "train", "disconnectable_power");
+        if (alternativeThruster) grant(player, "train", "other_power");
         for (String criterion : GuideTriggerRules.CARRY_ANIMAL_CRITERIA) {
             if (carryAnimalCriteria.contains(criterion)) {
                 GuideAdvancements.awardCriterion(player, card("survival", "carry_animals"), criterion);

@@ -160,6 +160,8 @@
   "create.ponder.rose_quartz_lamp.text_1": "感電石英燈由紅石訊號開啟",
   "createpropulsion.coral_generator.tooltip.summary": "將柴油系燃料轉化為 FE 能量，並從頂部與底部面輸出電力。",
   "createpropulsion.platinum_fluid_tank.tooltip.summary": "像銅流體儲罐一樣儲存流體，但每格容量翻倍。",
+  "enchantment.minecraft.binding_curse.desc": "從盔甲欄移除會承受詛咒",
+  "enchantment.minecraft.vanishing_curse.desc": "隨時可能突然消失",
   "entity.minecraft.hopper_minecart": "轉移漏斗礦車",
   "entity.minecraft.villager.tf_dnv.alchemy_trader": "鍊金術士",
   "entity.minecraft.villager.tf_dnv.butcher_trader": "獵人",

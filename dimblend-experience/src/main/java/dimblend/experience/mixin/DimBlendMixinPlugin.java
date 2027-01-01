@@ -22,6 +22,27 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        // 批次 0101：管道叶轮机真实输液与流体白名单、模拟传动器超速钳制、追逐末影龙击杀钩子
+        if (mixinClassName.endsWith(".compat.create.FluidNetworkPipelineFlowMixin")) {
+            return isLoaded("create") && isLoaded("createfirefightingadd")
+                    && classPresent("com.simibubi.create.content.fluids.FluidNetwork");
+        }
+        if (mixinClassName.endsWith(".compat.firefightingadd.PipelineTurbineFlowGateMixin")) {
+            return isLoaded("createfirefightingadd") && isLoaded("create")
+                    && classPresent("com.mikoalopex.createfirefightingadd.content.kinetics.turbine.PipelineTurbineBlockEntity$TurbineFluidTransportBehaviour");
+        }
+        if (mixinClassName.endsWith(".compat.firefightingadd.PipelineTurbineReconcileMixin")) {
+            return isLoaded("createfirefightingadd") && isLoaded("create")
+                    && classPresent("com.mikoalopex.createfirefightingadd.content.kinetics.turbine.PipelineTurbineBlockEntity");
+        }
+        if (mixinClassName.endsWith(".compat.simulated.AnalogTransmissionSpeedClampMixin")) {
+            return isLoaded("simulated") && isLoaded("create")
+                    && classPresent("dev.simulated_team.simulated.content.blocks.analog_transmission.AnalogTransmissionBlockEntity");
+        }
+        if (mixinClassName.endsWith(".compat.dragonchase.ChaseDirectorDragonKillMixin")) {
+            return isLoaded("dimblend_dragonchase")
+                    && classPresent("dimblend.dragonchase.chase.ChaseAdvancements");
+        }
         // 批次 1231：速度表/应力表无轴侧安山木板封堵、TaCZ 非持枪趴下、水瓶禁摆地面与动态结构
         if (mixinClassName.endsWith(".client.compat.create.GaugeVisualCapMixin")
                 || mixinClassName.endsWith(".client.compat.create.GaugeRendererCapMixin")) {

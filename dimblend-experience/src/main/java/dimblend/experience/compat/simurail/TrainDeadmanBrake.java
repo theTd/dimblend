@@ -9,11 +9,14 @@ import dev.ryanhcode.sable.companion.SableCompanion;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import dimblend.api.NonCrewCarriages;
 import dimblend.experience.Config;
+import dimblend.experience.advancement.GuideAdvancements;
 import dimblend.experience.exploration.RotatingDimension;
 import dimblend.experience.reward.RewardWagonSites;
 import dimblend.experience.mixin.compat.simurail.AutomaticCouplerPartnerAccessor;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.LevelEvent;
@@ -553,6 +556,13 @@ public final class TrainDeadmanBrake {
         // 龙追 latchConsist 在本 tick 之前就把车厢写进了 LATCHED，previous 里同样有，不会双响。
         if (TrainDeadmanMath.newLatchRisingEdge(previous, next, consists)) {
             GlobalTrainSoundSender.playEnderBrake(level);
+        }
+        // Batch 0101：解除一次龙息造成的末影刹车 → 对本维度已完成「威胁-龙息」的玩家全员授予「手边的刹车」。
+        if (TrainDeadmanMath.hasEnderRedstoneRelease(ender, next, consists, signalChanges)) {
+            ResourceLocation handyBrake = GuideAdvancements.id("guide/train/handy_brake");
+            for (ServerPlayer player : level.players()) {
+                GuideAdvancements.grant(player, handyBrake);
+            }
         }
         // A redstone release drops the shared latch, so the service's record drops with it.
         pruneEnderLatches(level.dimension(), next);

@@ -2,17 +2,24 @@ package dimblend.experience.exploration;
 
 import dimblend.experience.Config;
 import dimblend.experience.DimBlend;
+import dimblend.experience.advancement.GuideAdvancements;
+import java.util.List;
+import javax.annotation.Nullable;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.player.Player;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
@@ -47,6 +54,9 @@ public final class DepthCurse {
     private static final int TICK_INTERVAL = 10;
     /** 扣上限瞬间的快捷栏提示（lang 键由 PM 统一加）。 */
     private static final String LOSS_MESSAGE_KEY = "message.dimblend_experience.depth_curse.max_health";
+    /** 指南卡片「远行限制II」（隐藏卡，首杀末影龙后揭示并解锁）。 */
+    public static final ResourceLocation TRAVEL_LIMIT_2_CARD =
+            GuideAdvancements.id("guide/survival/travel_limit_2");
 
     @SubscribeEvent
     public static void onPlayerTick(PlayerTickEvent.Post event) {
@@ -72,34 +82,94 @@ public final class DepthCurse {
         // target==-1（僵持区）同样被 max 接住（current 恒≥0），无需单独分支。
         int held = target == 0 ? 0 : Math.max(target, current);
         boolean curseOn = Config.DEPTH_CURSE.get();
+        boolean skipFirst = shouldSkipFirstPenalty(player);
+        int prevEffective = DepthCurseRules.effectiveCurseTier(current, skipFirst);
+        int nextEffective = DepthCurseRules.effectiveCurseTier(held, skipFirst);
         if (held != current) {
             player.setData(ExplorationAttachments.FAR_CURSE_TIER.get(), held);
             FarCurseTierPayload.sendTo(player, held);
-            if (curseOn && held > current) {
-                // 只在真正扣上限这一支提示：开关关闭、恢复上限（held==0）都不发；
+            if (curseOn && DepthCurseRules.shouldNotifyPenaltyIncrease(prevEffective, nextEffective)) {
+                // 只在真正扣上限这一支提示：开关关闭、被首杀末影龙豁免的第 1 层、恢复上限都不发；
                 // 一次跨多级（传送）本分支也只进一次，所以只发 1 条。
                 player.displayClientMessage(Component.translatable(LOSS_MESSAGE_KEY), true);
                 player.serverLevel().sendParticles(player, ParticleTypes.ANGRY_VILLAGER, false,
                         player.getX(), player.getY() + player.getEyeHeight(), player.getZ(), 8, 0.5D, 0.5D, 0.5D, 0.02D);
             }
-            if (curseOn && held == 0 && current > 0) {
+            if (curseOn && DepthCurseRules.shouldNotifyRecovery(prevEffective, nextEffective)) {
                 player.serverLevel().sendParticles(player, ParticleTypes.HAPPY_VILLAGER, false,
                         player.getX(), player.getY() + player.getEyeHeight(), player.getZ(), 12, 0.5D, 0.5D, 0.5D, 0.05D);
             }
         }
         if (curseOn) {
-            ensureModifier(player, held);
+            ensureModifier(player, nextEffective);
         } else {
             removeModifier(player);
         }
     }
 
-    /** 登录：把持久化层级下发给客户端进度条。 */
+    /** 原版末影龙击杀监听（直接 {@code kill()} / {@code EndDragonFight#setDragonKilled} 与追逐末影龙各走专用钩子汇聚到同一幂等结算入口）。 */
+    @SubscribeEvent
+    public static void onEnderDragonDeath(LivingDeathEvent event) {
+        if (!(event.getEntity() instanceof EnderDragon dragon)
+                || !DepthCurseRules.isVanillaEnderDragonType(dragon.getType())
+                || !(dragon.level() instanceof ServerLevel level)) {
+            return;
+        }
+        List<ServerPlayer> recipients = event.getSource().getEntity() instanceof ServerPlayer killer
+                ? List.of(killer)
+                : level.players();
+        onEnderDragonDefeated(level, recipients);
+    }
+
+    /**
+     * 首次（或再次）击败末影龙的统一结算入口（原版末影龙与追逐末影龙共用）：
+     * 持久化世界首杀标记、授予指南隐藏卡「远行限制II」，并立刻刷新在线玩家的远行血量上限修饰符。
+     */
+    public static void onEnderDragonDefeated(@Nullable ServerLevel level, @Nullable List<ServerPlayer> recipients) {
+        if (level == null || level.getServer() == null) {
+            return;
+        }
+        MinecraftServer server = level.getServer();
+        DragonSlainSavedData.markSlain(server);
+        List<ServerPlayer> targets = DepthCurseRules.SCOPE == DepthCurseRules.FirstKillScope.WORLD_SHARED
+                ? server.getPlayerList().getPlayers()
+                : (recipients != null && !recipients.isEmpty() ? recipients : level.players());
+        for (ServerPlayer player : targets) {
+            player.setData(ExplorationAttachments.ENDER_DRAGON_SLAIN.get(), true);
+            GuideAdvancements.grant(player, TRAVEL_LIMIT_2_CARD);
+            refreshModifierNow(player);
+        }
+    }
+
+    /** 登录：把持久化层级下发给客户端进度条，并在世界共享模式下补发「远行限制II」。 */
     @SubscribeEvent
     public static void onLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            if (DepthCurseRules.SCOPE == DepthCurseRules.FirstKillScope.WORLD_SHARED
+                    && DragonSlainSavedData.isSlain(player.server)) {
+                player.setData(ExplorationAttachments.ENDER_DRAGON_SLAIN.get(), true);
+                GuideAdvancements.grant(player, TRAVEL_LIMIT_2_CARD);
+            }
             syncTier(player);
+            refreshModifierNow(player);
         }
+    }
+
+    private static boolean shouldSkipFirstPenalty(ServerPlayer player) {
+        boolean worldSlain = DragonSlainSavedData.isSlain(player.server);
+        boolean playerSlain = player.getData(ExplorationAttachments.ENDER_DRAGON_SLAIN.get())
+                || GuideAdvancements.isDone(player, TRAVEL_LIMIT_2_CARD);
+        return DepthCurseRules.shouldSkipFirstPenalty(worldSlain, playerSlain, DepthCurseRules.SCOPE);
+    }
+
+    private static void refreshModifierNow(ServerPlayer player) {
+        if (!RotatingDimension.is(player) || !Config.DEPTH_CURSE.get()) {
+            removeModifier(player);
+            return;
+        }
+        int held = player.getData(ExplorationAttachments.FAR_CURSE_TIER.get());
+        int effective = DepthCurseRules.effectiveCurseTier(held, shouldSkipFirstPenalty(player));
+        ensureModifier(player, effective);
     }
 
     /** 重生：新实体附件回到默认 0（层级按新位置重算），先把 0 下发，免得客户端沿用死前层级。 */

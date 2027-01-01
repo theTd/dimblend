@@ -156,11 +156,17 @@ class TrainTubeHvacRulesTest {
         assertEquals(4, partial.totalCapacity());
         assertFalse(partial.isOverCapacity());
 
-        TrainTubeClimateStatus overflow = new TrainTubeClimateStatus(TrainTubeClimateMode.HOT, 4, 6, 4);
-        assertEquals(4, overflow.activeVents());
-        assertEquals(6, overflow.totalVents());
-        assertEquals(4, overflow.totalCapacity());
-        assertTrue(overflow.isOverCapacity());
+        TrainTubeClimateStatus totalOverButActiveOk = new TrainTubeClimateStatus(TrainTubeClimateMode.HOT, 4, 6, 4);
+        assertEquals(4, totalOverButActiveOk.activeVents());
+        assertEquals(6, totalOverButActiveOk.totalVents());
+        assertEquals(4, totalOverButActiveOk.totalCapacity());
+        assertFalse(totalOverButActiveOk.isOverCapacity(), "总数>供应但启动<=供应时不应判超限");
+
+        TrainTubeClimateStatus activeOverflow = new TrainTubeClimateStatus(TrainTubeClimateMode.HOT, 5, 6, 4);
+        assertEquals(5, activeOverflow.activeVents());
+        assertEquals(6, activeOverflow.totalVents());
+        assertEquals(4, activeOverflow.totalCapacity());
+        assertTrue(activeOverflow.isOverCapacity(), "启动>供应时必须判超限");
 
         // totalVents 始终不小于 activeVents
         TrainTubeClimateStatus clamped = new TrainTubeClimateStatus(TrainTubeClimateMode.COLD, 3, 1, 4);
@@ -270,7 +276,7 @@ class TrainTubeHvacRulesTest {
         assertEquals(1, decodedFull.climates().size());
         assertEquals(new TrainTubeClimateStatus(TrainTubeClimateMode.HOT, 2, 5, 4),
                 decodedFull.climates().get(0).status());
-        assertTrue(decodedFull.climates().get(0).status().isOverCapacity());
+        assertFalse(decodedFull.climates().get(0).status().isOverCapacity());
         assertEquals(1, decodedFull.activeVents().size());
         assertEquals(ventPos.above(), decodedFull.activeVents().get(0).airPos());
         assertEquals(new TrainTubeSelection(subA, posA), decodedFull.selection());

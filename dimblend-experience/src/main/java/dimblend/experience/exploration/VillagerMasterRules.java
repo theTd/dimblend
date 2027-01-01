@@ -205,6 +205,9 @@ public final class VillagerMasterRules {
             villager.setVillagerData(villager.getVillagerData().setLevel(MASTER_LEVEL));
         }
         villager.setData(ExplorationAttachments.VILLAGER_PROFESSION.get(), professionId);
+        if (villager.level() instanceof ServerLevel serverLevel) {
+            VillagerWorkstationReuseHelper.tryReleaseWorkstationIfEligible(serverLevel, villager);
+        }
         rebuildTrades(villager, profession, villager.getOffers());
         clampSingleUse(villager.getOffers());
     }

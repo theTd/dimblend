@@ -146,7 +146,7 @@ class GuideTriggerRulesTest {
             assertTrue(Files.isRegularFile(DATA.resolve(card.tab()).resolve(slugOf(card.id()) + ".json")),
                     "missing json for " + card.id());
         }
-        assertEquals(199, seen.size());
+        assertEquals(204, seen.size());
         int regional = 0;
         int threats = 0;
         int survival = 0;
@@ -164,10 +164,10 @@ class GuideTriggerRulesTest {
         }
         assertEquals(65, regional);
         assertEquals(36, threats);
-        assertEquals(46, survival);
-        assertEquals(29, train);
+        assertEquals(47, survival);
+        assertEquals(33, train);
         assertEquals(23, power);
-        assertEquals(199, regional + threats + survival + train + power);
+        assertEquals(204, regional + threats + survival + train + power);
     }
 
     @Test
@@ -612,15 +612,10 @@ class GuideTriggerRulesTest {
 
         String brakeTitle = "advancement.dimblend_experience.guide.threats.end_ender_brake.title";
         String brakeDesc = "advancement.dimblend_experience.guide.threats.end_ender_brake.desc";
-        assertEquals("龙息（过载动力系统）", zhCn.get(brakeTitle).getAsString());
-        String desc = zhCn.get(brakeDesc).getAsString();
-        assertTrue(desc.contains("末影龙"), "granted when the dragon breathes");
-        assertTrue(desc.contains("全员获得"));
-        assertTrue(desc.contains("强制刹停"), "train brakes at full strength");
-        assertTrue(desc.contains("过载"), "powertrain is overloaded");
-        assertTrue(desc.contains("红石信号"), "cleared by a redstone signal change");
-        assertFalse(desc.contains("断开车架动力轴"), "old Excel advice replaced by the real implementation");
-        assertTrue(enUs.get(brakeDesc).getAsString().contains("overloaded"));
+        // Guide (10) 改文案：标题简化为「龙息」，描述改为「？？？ 玩不起了是吧！」
+        assertEquals("龙息", zhCn.get(brakeTitle).getAsString());
+        assertEquals("？？？ 玩不起了是吧！", zhCn.get(brakeDesc).getAsString());
+        assertFalse(enUs.get(brakeDesc).getAsString().isBlank());
 
         // Excel (5) wording changes
         assertEquals("来一杯 区域特调", zhCn.get("advancement.dimblend_experience.guide.survival.regional_cocktail.title").getAsString());

@@ -96,13 +96,14 @@ class Batch1231RulesAndContractsTest {
     }
 
     @Test
-    void pressuredVentStartsAtLevelFiveAndRampsToMaxLevel() {
-        assertEquals(5, TrainHvacRules.MIN_VENT_EFFECT_LEVEL);
-        assertEquals(4, TrainHvacRules.effectAmplifier(0, 1200, 8), "t=0 starts at Level V (amp 4)");
-        assertEquals(5, TrainHvacRules.effectAmplifier(400, 1200, 8));
-        assertEquals(6, TrainHvacRules.effectAmplifier(800, 1200, 8));
-        assertEquals(7, TrainHvacRules.effectAmplifier(1200, 1200, 8), "full warmup reaches Level VIII (amp 7)");
-        assertEquals(4, TrainHvacRules.effectAmplifier(0, 1200, 5));
+    void pressuredVentStartsAtLevelEightAndRampsToMaxLevel() {
+        assertEquals(8, TrainHvacRules.MIN_VENT_EFFECT_LEVEL);
+        assertEquals(7, TrainHvacRules.effectAmplifier(0, 1200, 8), "t=0 starts at Level VIII (amp 7)");
+        assertEquals(7, TrainHvacRules.effectAmplifier(600, 1200, 8));
+        assertEquals(7, TrainHvacRules.effectAmplifier(1200, 1200, 8), "full warmup holds Level VIII (amp 7)");
+        assertEquals(7, TrainHvacRules.effectAmplifier(0, 1200, 10), "hearth grade starts at Level VIII (amp 7)");
+        assertEquals(9, TrainHvacRules.effectAmplifier(1200, 1200, 10), "hearth grade ramps to Level X (amp 9)");
+        assertEquals(4, TrainHvacRules.effectAmplifier(0, 1200, 5), "never exceeds maxLevel");
         assertEquals(2, TrainHvacRules.effectAmplifier(0, 1200, 3), "never exceeds maxLevel");
     }
 

@@ -67,11 +67,11 @@ public final class TrainTubeGoggleLayout {
     }
 
     /**
-     * 气体模式第二行：「启动<正在运作数量>/总数<烟囱总量>/供应<最大可支持的数量>」；
-     * 若烟囱总量超出最大供应上限，以红色高亮提示扩容。
+     * 气体模式第二行：「启动<已开启数量>/总数<烟囱总量>/供应<最大可支持的数量>」；
+     * 仅在已启动数量（含供应不足未出风的）超出最大供应上限时以红色高亮提示扩容。
      */
     public static Component climateVentSupplyLine(int activeVents, int totalVents, int totalCapacity) {
-        ChatFormatting color = TrainTubeHvacRules.isVentOverCapacity(totalVents, totalCapacity)
+        ChatFormatting color = TrainTubeHvacRules.isVentOverCapacity(activeVents, totalCapacity)
                 ? ChatFormatting.RED
                 : ChatFormatting.GRAY;
         return Component.literal(GUTTER)
