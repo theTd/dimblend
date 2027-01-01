@@ -7,16 +7,13 @@ import dimblend.experience.DimBlend;
 import java.util.List;
 import mezz.jei.api.IModPlugin;
 import mezz.jei.api.JeiPlugin;
-import mezz.jei.api.constants.VanillaTypes;
 import mezz.jei.api.recipe.IRecipeManager;
 import mezz.jei.api.registration.IRecipeCategoryRegistration;
 import mezz.jei.api.registration.IRecipeRegistration;
 import mezz.jei.api.runtime.IJeiRuntime;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.level.material.Fluid;
@@ -46,19 +43,17 @@ public final class DimBlendJeiCompatPlugin implements IModPlugin {
     private static final ResourceLocation ID =
             ResourceLocation.fromNamespaceAndPath(DimBlend.MODID, "compat");
 
-    /** 用户拍板取消显示的 3 个 RecipeType UID（2026-12 字节码核实）。 */
+    /** 用户拍板取消显示的 RecipeType UID（2026-12 字节码核实 + Batch 0101b 由柴油机风格隔热材料列表替代冷汗空卡片）。 */
     private static final List<ResourceLocation> HIDDEN_CATEGORIES = List.of(
             ResourceLocation.fromNamespaceAndPath("kaleidoscope_cookery", "flex_pot"),
             ResourceLocation.fromNamespaceAndPath("kaleidoscope_cookery", "flex_stockpot"),
-            ResourceLocation.fromNamespaceAndPath("kaleidoscope_grilling", "secret_threading"));
+            ResourceLocation.fromNamespaceAndPath("kaleidoscope_grilling", "secret_threading"),
+            ResourceLocation.fromNamespaceAndPath("cold_sweat", "sewing"));
 
     @Override
     public ResourceLocation getPluginUid() {
         return ID;
     }
-
-    private static final ResourceLocation SEWING_TABLE_ITEM =
-            ResourceLocation.fromNamespaceAndPath("cold_sweat", "sewing_table");
 
     @Override
     public void registerCategories(IRecipeCategoryRegistration registration) {
@@ -72,16 +67,8 @@ public final class DimBlendJeiCompatPlugin implements IModPlugin {
 
     @Override
     public void registerRecipes(IRecipeRegistration registration) {
-        // Batch 0101：为 Cold Sweat 裁缝台添加 JEI 说明（隔热材料用途与剪刀拆除方式）。
-        if (ModList.get().isLoaded("cold_sweat")) {
-            BuiltInRegistries.ITEM.getOptional(SEWING_TABLE_ITEM).ifPresent(item ->
-                    registration.addIngredientInfo(
-                            new ItemStack(item),
-                            VanillaTypes.ITEM_STACK,
-                            Component.translatable("jei.dimblend_experience.sewing_table.info.1"),
-                            Component.translatable("jei.dimblend_experience.sewing_table.info.2"),
-                            Component.translatable("jei.dimblend_experience.sewing_table.info.3")));
-        }
+        // 裁缝台隔热材料列表已升级为独立柴油机风格分类（ColdSweatSewingJeiPlugin），
+        // 不再在裁缝台上挂纯文本 Information 页。
     }
 
     @Override

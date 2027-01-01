@@ -251,12 +251,15 @@ class Batch0101RulesAndContractsTest {
         assertFalse(CurseDescriptionRules.shouldAppendTooltip(false, false, false,
                 CurseDescriptionRules.DisplayMode.BOOKS_ONLY));
 
-        // Item #12：裁缝台 JEI 三行说明三语齐全
-        for (int i = 1; i <= 3; i++) {
-            String key = "jei.dimblend_experience.sewing_table.info." + i;
-            assertTrue(zhCn.has(key) && !zhCn.get(key).getAsString().isBlank());
-            assertTrue(zhTw.has(key) && !zhTw.get(key).getAsString().isBlank());
-            assertTrue(enUs.has(key) && !enUs.get(key).getAsString().isBlank());
+        // Item #12（Batch 0101b 升级为柴油机风格隔热材料 JEI 列表）：标题/移除/提示三语齐全
+        for (String key : List.of(
+                dimblend.experience.compat.jei.ColdSweatSewingJeiFormatting.TITLE_KEY,
+                dimblend.experience.compat.jei.ColdSweatSewingJeiFormatting.REMOVE_SHORT_KEY,
+                dimblend.experience.compat.jei.ColdSweatSewingJeiFormatting.TOOLTIP_APPLY_KEY,
+                dimblend.experience.compat.jei.ColdSweatSewingJeiFormatting.TOOLTIP_REMOVE_KEY)) {
+            assertTrue(zhCn.has(key) && !zhCn.get(key).getAsString().isBlank(), "missing zh_cn: " + key);
+            assertTrue(zhTw.has(key) && !zhTw.get(key).getAsString().isBlank(), "missing zh_tw: " + key);
+            assertTrue(enUs.has(key) && !enUs.get(key).getAsString().isBlank(), "missing en_us: " + key);
         }
 
         // Item #13：DBL 成就「逗猫棒」文案与米利泰克小型激光指示器图标
