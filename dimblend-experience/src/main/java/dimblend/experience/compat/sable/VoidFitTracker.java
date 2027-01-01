@@ -46,6 +46,11 @@ public final class VoidFitTracker {
         public final LongOpenHashSet targetCells = new LongOpenHashSet();
         /** 各 (x,z) 柱的最高目标格 y（G6 熔毁开启时仅安全柱顶格保留熔岩；随 target 同步重建）。 */
         public final Long2IntOpenHashMap columnTops = new Long2IntOpenHashMap();
+        /**
+         * 仅因 G6 柱顶封口追加、不在体素化本体内的目标格（{@link VoidFitColumnTops#sealCellsFor}）。
+         * 封口格只为挡熔岩而存在，放置时允许写入空气或熔岩，不驱逐水等非熔岩流体。
+         */
+        public final LongOpenHashSet sealOnlyCells = new LongOpenHashSet();
         /** 确认已写入 structure_void 的世界格。 */
         public final LongOpenHashSet materializedCells = new LongOpenHashSet();
         /** 慢速自愈倒计时（按扫描周期计，归零强制 refit）。 */
@@ -144,20 +149,36 @@ public final class VoidFitTracker {
      * 增量替换某载具的目标格集合并维护 chunk 倒排（不动 materialized）。
      */
     public void setTargetCells(UUID id, LongOpenHashSet newTarget) {
-        setTargetCells(id, newTarget, null);
+        setTargetCells(id, newTarget, null, null);
     }
 
     /**
      * 增量替换某载具的目标格集合并维护 chunk 倒排（不动 materialized）。
-     * 倒排按格计引用：共享格只有在没有任何其他载具 target 时才从倒排摘除；
-     * 原本已在目标集内的格直接保留，不再全表重哈希插入。
      *
      * @param precomputedTops 调用方已基于最终 {@code newTarget} 算好的柱顶表；为 {@code null} 时按需现算
      */
     public void setTargetCells(UUID id, LongOpenHashSet newTarget, @Nullable Long2IntOpenHashMap precomputedTops) {
+        setTargetCells(id, newTarget, precomputedTops, null);
+    }
+
+    /**
+     * 增量替换某载具的目标格集合并维护 chunk 倒排（不动 materialized），同步记录
+     * G6 封口专属格集合（{@code newSealOnlyCells} 为 {@code null} 时清空）。
+     * 倒排按格计引用：共享格只有在没有任何其他载具 target 时才从倒排摘除；
+     * 原本已在目标集内的格直接保留，不再全表重哈希插入。
+     *
+     * @param precomputedTops  调用方已基于最终 {@code newTarget} 算好的柱顶表；为 {@code null} 时按需现算
+     * @param newSealOnlyCells 本轮仅因封口追加、不在体素化本体内的格；为 {@code null} 时视为空集
+     */
+    public void setTargetCells(UUID id, LongOpenHashSet newTarget,
+            @Nullable Long2IntOpenHashMap precomputedTops, @Nullable LongSet newSealOnlyCells) {
         VehicleFit fit = vehicles.get(id);
         if (fit == null) {
             return;
+        }
+        fit.sealOnlyCells.clear();
+        if (newSealOnlyCells != null && !newSealOnlyCells.isEmpty()) {
+            fit.sealOnlyCells.addAll(newSealOnlyCells);
         }
         boolean anyRemoved = false;
         for (long cell : fit.targetCells) {
@@ -185,6 +206,41 @@ public final class VoidFitTracker {
         fit.targetCells.addAll(newTarget);
         fit.columnTops.clear();
         fit.columnTops.putAll(precomputedTops != null ? precomputedTops : VoidFitColumnTops.of(newTarget));
+    }
+
+    /**
+     * 该格是否被除 {@code self} 之外的任一载具作为“本体体素化格”（非纯封口格）target。
+     * 多载具重叠时只要有一辆车本体占据此格，就不按纯封口格豁免驱水。
+     */
+    public boolean isRealTargetOfOtherVehicle(UUID self, long cell) {
+        for (Map.Entry<UUID, VehicleFit> entry : vehicles.entrySet()) {
+            if (entry.getKey().equals(self)) {
+                continue;
+            }
+            VehicleFit fit = entry.getValue();
+            if (fit.targetCells.contains(cell) && !fit.sealOnlyCells.contains(cell)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 区块补放路径口径：该格是否对所有 target 它的载具都只是 G6 封口格（没有任何载具将其
+     * 作为本体体素化格）。仅此时跳过驱逐非熔岩流体。
+     */
+    public boolean isSealOnlyForAllVehicles(long cell) {
+        boolean targeted = false;
+        for (VehicleFit fit : vehicles.values()) {
+            if (!fit.targetCells.contains(cell)) {
+                continue;
+            }
+            targeted = true;
+            if (!fit.sealOnlyCells.contains(cell)) {
+                return false;
+            }
+        }
+        return targeted;
     }
 
     private boolean targetedByOtherVehicle(UUID self, long cell) {

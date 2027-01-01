@@ -127,4 +127,44 @@ class VoidFitTrackerTest {
         assertNull(tracker.targetCellsOfChunk(new ChunkPos(-1, -1)));
         assertNull(tracker.materializedCellsOfChunk(new ChunkPos(-1, -1)));
     }
+
+    @Test
+    void sealOnlyOwnershipRespectsMultiVehicleRealTargetAndUpdatesOnSameTargetSet() {
+        VoidFitTracker tracker = VoidFitTracker.of(testDim("seal_only_ownership"));
+        UUID carA = UUID.randomUUID();
+        UUID carB = UUID.randomUUID();
+        long top = cell(10, 64, -4);
+        long below = cell(10, 63, -4);
+        try {
+            tracker.vehicles().put(carA, new VoidFitTracker.VehicleFit());
+            tracker.vehicles().put(carB, new VoidFitTracker.VehicleFit());
+
+            LongOpenHashSet targetA = new LongOpenHashSet();
+            targetA.add(top);
+            targetA.add(below);
+            LongOpenHashSet sealA = new LongOpenHashSet();
+            sealA.add(below);
+            tracker.setTargetCells(carA, targetA, null, sealA);
+
+            assertTrue(tracker.isSealOnlyForAllVehicles(below));
+            assertFalse(tracker.isSealOnlyForAllVehicles(top));
+            assertFalse(tracker.isRealTargetOfOtherVehicle(carA, below));
+
+            // carB 本体真实占据 below：对 carA 而言有他车本体占位，chunk 补放也不应再按纯封口豁免驱水
+            LongOpenHashSet targetB = new LongOpenHashSet();
+            targetB.add(below);
+            tracker.setTargetCells(carB, targetB, null, null);
+            assertTrue(tracker.isRealTargetOfOtherVehicle(carA, below));
+            assertFalse(tracker.isSealOnlyForAllVehicles(below));
+
+            // 即使 targetCells 格集不变，carA 将 below 升级为本体格（sealOnly 清空）也必须实时生效
+            tracker.setTargetCells(carB, new LongOpenHashSet());
+            assertTrue(tracker.isSealOnlyForAllVehicles(below));
+            tracker.setTargetCells(carA, targetA, null, new LongOpenHashSet());
+            assertFalse(tracker.isSealOnlyForAllVehicles(below));
+        } finally {
+            tracker.removeVehicle(carA);
+            tracker.removeVehicle(carB);
+        }
+    }
 }

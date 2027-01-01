@@ -26,10 +26,24 @@ import org.joml.Vector3dc;
  * <p>占据格从 plot 区块直接枚举（跳过全空 section、按 {@code plot.getBoundingBox()} 裁剪），
  * 每格中心经 {@code logicalPose().transformPosition} 投影到世界侧。旋转是任意四元数，
  * 只投中心点会在斜置时漏缝（漏缝=漏水），故按旋转后方块的保守覆盖取格：
- * 半 extent {@code h = |R| · (scale/2)}，覆盖 AABB(w−h, w+h) 触及的所有格
- * （每格最多 8 个世界格，典型 1-2）。</p>
+ * 半 extent {@code h = |R| · (scale/2)}，减去对称内缩余量 {@link #COVER_INSET} 后
+ * 以半开区间 {@code [floor(w - effH), ceil(w + effH) - 1]} 取世界格。</p>
+ *
+ * <p>半开上界 + 对称内缩（2027-01-01 修）：旧版 {@code floor(w - h) .. floor(w + h)}
+ * 在格边界严格对齐时恒多吞正侧 1 格（{@code [0, 1] -> {0, 1}}），且对物理转向架弹簧的
+ * 亚格微沉/横向微偏零容忍——仅偏移 0.01 格就会让负侧多空一整列水、并把压在路基上的
+ * 车厢边缘块向 {@code z-1, y-1} 挖穿旁边水沟。改用半开上界确保正负方向严格镜像对称
+ * （{@code floor(-x) = -ceil(x)}），{@value #COVER_INSET} 格内缩吸收直道微偏，同时对随机三维
+ * 旋转与多尺度下的 1 格厚封闭壳体保持 6 连通水密性（见 {@code VoidFitVoxelizerTest}）。</p>
  */
 public final class VoidFitVoxelizer {
+
+    /**
+     * 每侧对称内缩余量（格）：吸收平直轨道上物理转向架弹簧的亚格沉降与横向微偏
+     * （约 2.4 像素），避免边缘块把相邻水沟多挖一列或向下方水层挖坑，同时对任意三维
+     * 旋转的 1 格厚墙体保持 6 连通水密。
+     */
+    static final double COVER_INSET = 0.15D;
 
     /** 单个 plot 占据格的投影结果：plot 内坐标、方块状态、世界侧中心与保守半 extent。 */
     @FunctionalInterface
@@ -149,16 +163,58 @@ public final class VoidFitVoxelizer {
         return BlockPos.asLong((int) Math.floor(wx), (int) Math.floor(wy), (int) Math.floor(wz));
     }
 
-    /** 把以 (wx,wy,wz) 为中心、半 extent (hx,hy,hz) 的 AABB 触及的所有世界格加入集合。 */
+    /**
+     * 把以 (wx,wy,wz) 为中心、半 extent (hx,hy,hz) 的 AABB 经对称内缩 {@link #COVER_INSET}
+     * 与半开上界裁剪后触及的所有世界格加入集合；退化（如极小缩放）时至少覆盖中心所在格。
+     */
     static void addCoveredCells(LongOpenHashSet out,
             double wx, double wy, double wz,
             double hx, double hy, double hz, int minY, int maxY) {
-        int x0 = (int) Math.floor(wx - hx);
-        int x1 = (int) Math.floor(wx + hx);
-        int y0 = Math.max(minY, (int) Math.floor(wy - hy));
-        int y1 = Math.min(maxY, (int) Math.floor(wy + hy));
-        int z0 = (int) Math.floor(wz - hz);
-        int z1 = (int) Math.floor(wz + hz);
+        double effHx = Math.max(0.0D, hx - COVER_INSET);
+        double effHy = Math.max(0.0D, hy - COVER_INSET);
+        double effHz = Math.max(0.0D, hz - COVER_INSET);
+
+        int x0;
+        int x1;
+        if (effHx <= 0.0D) {
+            x0 = x1 = (int) Math.floor(wx);
+        } else {
+            x0 = (int) Math.floor(wx - effHx);
+            x1 = (int) Math.ceil(wx + effHx) - 1;
+            if (x0 > x1) {
+                x0 = x1 = (int) Math.floor(wx);
+            }
+        }
+
+        int rawY0;
+        int rawY1;
+        if (effHy <= 0.0D) {
+            rawY0 = rawY1 = (int) Math.floor(wy);
+        } else {
+            rawY0 = (int) Math.floor(wy - effHy);
+            rawY1 = (int) Math.ceil(wy + effHy) - 1;
+            if (rawY0 > rawY1) {
+                rawY0 = rawY1 = (int) Math.floor(wy);
+            }
+        }
+        int y0 = Math.max(minY, rawY0);
+        int y1 = Math.min(maxY, rawY1);
+        if (y0 > y1) {
+            return;
+        }
+
+        int z0;
+        int z1;
+        if (effHz <= 0.0D) {
+            z0 = z1 = (int) Math.floor(wz);
+        } else {
+            z0 = (int) Math.floor(wz - effHz);
+            z1 = (int) Math.ceil(wz + effHz) - 1;
+            if (z0 > z1) {
+                z0 = z1 = (int) Math.floor(wz);
+            }
+        }
+
         for (int y = y0; y <= y1; y++) {
             for (int z = z0; z <= z1; z++) {
                 for (int x = x0; x <= x1; x++) {

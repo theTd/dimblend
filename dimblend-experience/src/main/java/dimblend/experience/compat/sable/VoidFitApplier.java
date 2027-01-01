@@ -115,10 +115,14 @@ public final class VoidFitApplier {
             // 熔毁关闭：没有"保留岩浆"，上一轮登记的闸门全部撤销
             LavaFlowGuard.releaseOwner(self);
         }
-        if (lavaMelt) {
+        LongOpenHashSet sealOnlyCells = lavaMelt
+                ? VoidFitColumnTops.sealCellsFor(newTarget, level.getMinBuildHeight())
+                : new LongOpenHashSet();
+        if (!sealOnlyCells.isEmpty()) {
             // G6 封口：体素化只收非空气方块，下方悬空的柱顶（单格柱/间隙/外挑下沿）
-            // 若保留熔岩会从完整船壳漏下去——先补一格目标格（正下方）再算柱顶索引
-            newTarget.addAll(VoidFitColumnTops.sealCellsFor(newTarget, level.getMinBuildHeight()));
+            // 若保留熔岩会从完整船壳漏下去——先补一格目标格（正下方）再算柱顶索引；
+            // 封口专属格单独记账，放置时只写空气/熔岩、绝不驱逐水体（避免外挑下方水沟被挖坑）
+            newTarget.addAll(sealOnlyCells);
         }
         Long2IntOpenHashMap columnTops = VoidFitColumnTops.of(newTarget);
         int placeBudget = PLACE_BUDGET;
@@ -160,7 +164,9 @@ public final class VoidFitApplier {
                 placeComplete = false;
                 break;
             }
-            if (placeVoid(level, tracker, self, cell, NO_LAVA_REST)) {
+            boolean sealOnly = sealOnlyCells.contains(cell)
+                    && !tracker.isRealTargetOfOtherVehicle(self, cell);
+            if (placeVoid(level, tracker, self, cell, NO_LAVA_REST, sealOnly)) {
                 tracker.addMaterialized(self, cell);
                 placeBudget--;
             }
@@ -189,7 +195,7 @@ public final class VoidFitApplier {
                     placeComplete = false;
                     break;
                 }
-                if (placeVoid(level, tracker, self, cell, lavaRests)) {
+                if (placeVoid(level, tracker, self, cell, lavaRests, false)) {
                     tracker.addMaterialized(self, cell);
                     placeBudget--;
                 }
@@ -235,7 +241,7 @@ public final class VoidFitApplier {
 
         // targetCells 只保存纯当前目标（未拆完的历史尾迹已由 tracker.materializedCellsByChunk
         // 独立覆盖保存剥离，绝不再反向并入 newTarget）
-        tracker.setTargetCells(self, newTarget, targetModifiedAfterTops ? null : columnTops);
+        tracker.setTargetCells(self, newTarget, targetModifiedAfterTops ? null : columnTops, sealOnlyCells);
         fit.lastPosition.set(subLevel.logicalPose().position());
         fit.lastOrientation.set(subLevel.logicalPose().orientation());
         // 自愈倒计时只在 verify 轮重置：行驶中载具逐扫描 refit 不得挤掉自愈
@@ -302,7 +308,8 @@ public final class VoidFitApplier {
             if (isColumnTopOfAny(tracker, cell)) {
                 continue; // 留给第二轮
             }
-            if (placeVoid(level, tracker, null, cell, NO_LAVA_REST)) {
+            if (placeVoid(level, tracker, null, cell, NO_LAVA_REST,
+                    tracker.isSealOnlyForAllVehicles(cell))) {
                 budget--;
                 markMaterialized(tracker, cell);
             }
@@ -326,7 +333,7 @@ public final class VoidFitApplier {
                 continue;
             }
             // 多载具取交集：任一 target 该格的载具把它当中层格/悬空柱顶就驱逐
-            if (placeVoid(level, tracker, null, cell, lavaRests)) {
+            if (placeVoid(level, tracker, null, cell, lavaRests, false)) {
                 budget--;
                 markMaterialized(tracker, cell);
             } else if (isLavaAt(level, cell)) {
@@ -437,12 +444,22 @@ public final class VoidFitApplier {
     }
 
     /**
+     * 流体格是否允许被本次拟合写入驱逐：载具本体体素化格驱逐一切纯流体（水/岩浆等）；
+     * 仅因 G6 柱顶封口追加的格（{@code sealOnly=true}）只为挡熔岩存在，只驱逐熔岩、
+     * 绝不驱逐水等非熔岩流体（防止外挑车厢/桥面正下方 1 格的水面被挖空）。
+     */
+    static boolean shouldEvictFluid(boolean sealOnly, boolean isLava) {
+        return !sealOnly || isLava;
+    }
+
+    /**
      * @param lavaRests 本轮保留落点表（键 = 柱顶格，值 = 熔岩静止格）；不保留时传
      *                  {@link #NO_LAVA_REST}
-     * @return 是否写入（写了结构空位 → 调用方计入 materialized；保留熔岩返回 {@code false}）
+     * @param sealOnly  是否为仅因 G6 封口追加的格（不驱逐非熔岩流体）
+     * @return 是否写入（写了结构空位 → 调用方计入 materialized；保留熔岩或跳过返回 {@code false}）
      */
     private static boolean placeVoid(ServerLevel level, VoidFitTracker tracker, UUID self,
-            long cell, Long2LongMap lavaRests) {
+            long cell, Long2LongMap lavaRests, boolean sealOnly) {
         BlockPos pos = BlockPos.of(cell);
         if (level.isOutsideBuildHeight(pos)) {
             return false;
@@ -462,7 +479,12 @@ public final class VoidFitApplier {
             // 真实方块（含含水方块）：本身挡水，不覆盖
             return false;
         }
-        if (pureFluid && current.getFluidState().is(FluidTags.LAVA) && lavaRests.containsKey(cell)) {
+        boolean isLava = pureFluid && current.getFluidState().is(FluidTags.LAVA);
+        if (pureFluid && !shouldEvictFluid(sealOnly, isLava)) {
+            // 纯封口格遇到水或其它非熔岩流体时跳过：保持车体/外挑下方的水面完整
+            return false;
+        }
+        if (isLava && lavaRests.containsKey(cell)) {
             long rest = lavaRests.get(cell);
             if (rest == cell) {
                 return false;
