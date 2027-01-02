@@ -4,6 +4,7 @@ import com.github.ysbbbbbb.kaleidoscopetavern.item.CocktailBlockItem;
 import dimblend.api.RegionLanes;
 import dimblend.api.WorldPositions;
 import dimblend.experience.DimBlend;
+import dimblend.experience.exploration.BackpackTotemProtection;
 import java.util.OptionalInt;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -156,7 +157,9 @@ public final class RegionalCocktailEvents {
 
     private static void onClone(PlayerEvent.Clone event) {
         if (event.getEntity() instanceof ServerPlayer player) {
-            applyDeathPolicy(event.getOriginal(), player, event.isWasDeath());
+            boolean clearOnDeath = event.isWasDeath()
+                    && !BackpackTotemProtection.preservesRegionalCocktail(event.getOriginal());
+            applyDeathPolicy(event.getOriginal(), player, clearOnDeath);
         }
     }
 

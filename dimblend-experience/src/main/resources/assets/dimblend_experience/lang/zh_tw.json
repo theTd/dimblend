@@ -829,5 +829,10 @@
   "advancement.dimblend_experience.guide.train.coasting.title": "空檔滑行",
   "advancement.dimblend_experience.guide.train.coasting.desc": "越重的車 慣性越大",
   "advancement.dimblend_experience.guide.train.other_power.title": "其他動力",
-  "advancement.dimblend_experience.guide.train.other_power.desc": "如果不透過轉向架提供動力?……"
+  "advancement.dimblend_experience.guide.train.other_power.desc": "如果不透過轉向架提供動力?……",
+  "item.dimblend_experience.supplement.charm_of_keeping_1": "死亡時消耗，保留全部經驗（不再保留物品）",
+  "item.dimblend_experience.supplement.charm_of_keeping_2": "死亡時消耗，保留全部經驗和生命值上限（不再保留物品）",
+  "item.dimblend_experience.supplement.charm_of_keeping_3": "獲得時會自動變為 4 個保管符咒 II",
+  "hud.dimblend_experience.diesel_engine_exhaust_blocked": "排氣受阻",
+  "item.dimblend_experience.engine_silencer.tooltip.summary_line2": "但會阻止_非大型柴油機_順利啟動"
 }

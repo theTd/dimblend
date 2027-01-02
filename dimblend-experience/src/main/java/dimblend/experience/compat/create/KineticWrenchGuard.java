@@ -26,6 +26,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
@@ -116,6 +117,11 @@ public final class KineticWrenchGuard {
                 if (bracket != null && bracket.getBracket() != null) {
                     return proceed.get();
                 }
+            }
+            // CDG 柴油机装有升级件（消音器/涡轮增压器）时，非潜行扳手仅卸升级件而不旋转方块，放行
+            if (ModList.get().isLoaded("createdieselgenerators")
+                    && CdgUpgradeWrenchBridge.willRemoveUpgrade(be, context.getClickedFace())) {
+                return proceed.get();
             }
             boolean connectsToSpinning = !selfRotating
                     && KineticWrenchGuardRules.BLOCK_ROTATE_INTO_SPINNING_NETWORK
@@ -279,5 +285,12 @@ public final class KineticWrenchGuard {
             }
         }
         return false;
+    }
+
+    /** 惰性隔离 CDG 依赖：无 {@code createdieselgenerators} 时永不解析该内部类。 */
+    private static final class CdgUpgradeWrenchBridge {
+        private static boolean willRemoveUpgrade(BlockEntity be, Direction clickedFace) {
+            return dimblend.experience.compat.cdg.CdgSilencerExhaustCompat.willRemoveEngineUpgrade(be, clickedFace);
+        }
     }
 }

@@ -141,6 +141,8 @@ public class DimBlend {
 
         // 探索限制板块的数据附件（远行诅咒层级、村民职业记录等）
         ExplorationAttachments.ATTACHMENTS.register(modEventBus);
+        // 暮色森林 3 级保管符咒入手自动拆成 4 枚 2 级（按注册名惰性查表，缺暮色时自动空转）
+        dimblend.experience.exploration.CharmOfKeepingEvents.register();
 
         // 不死图腾堆叠 16：原版物品，无条件生效。MAX_STACK_SIZE 必须在物品原型定型期
         // 写入 ModifyDefaultComponentsEvent（IModBusEvent → MOD bus）；Curios charm 槽的

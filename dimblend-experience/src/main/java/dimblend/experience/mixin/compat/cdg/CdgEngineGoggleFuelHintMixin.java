@@ -8,6 +8,8 @@ import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import dimblend.experience.compat.cdg.CdgAttachments;
 import dimblend.experience.compat.cdg.CdgEngineDamage;
+import dimblend.experience.compat.cdg.CdgEngineState;
+import dimblend.experience.compat.cdg.CdgSilencerExhaustRules;
 import java.util.List;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
@@ -31,9 +33,16 @@ public abstract class CdgEngineGoggleFuelHintMixin {
         if (engine instanceof ModularDieselEngineBlockEntity modular && !modular.isController()) {
             return shown;
         }
+        CdgEngineState state = engine.self().getData(CdgAttachments.ENGINE_STATE);
         // 2026-11-25：活塞损坏优先于"没油"提示——坏机器有油也转不了，提示要指向换活塞
-        if (engine.self().getData(CdgAttachments.ENGINE_STATE).pistonDamaged) {
+        if (state.pistonDamaged) {
             tooltip.add(Component.translatable(CdgEngineDamage.HINT_KEY)
+                    .withStyle(ChatFormatting.RED));
+            return true;
+        }
+        // 2027-01-02：小型/模块化柴油机带消音器停机再启锁定 16 RPM 时显示「排气受阻」
+        if (CdgSilencerExhaustRules.shouldShowExhaustBlockedGoggle(state.pistonDamaged, state.exhaustBlocked)) {
+            tooltip.add(Component.translatable(CdgSilencerExhaustRules.EXHAUST_BLOCKED_HINT_KEY)
                     .withStyle(ChatFormatting.RED));
             return true;
         }

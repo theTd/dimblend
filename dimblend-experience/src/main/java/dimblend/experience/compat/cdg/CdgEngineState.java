@@ -63,6 +63,16 @@ public class CdgEngineState {
      * <b>不序列化</b>：纯运行时噪声，读档后从头随机无任何语义损失（见 {@link CdgDamageAudioMath}）。
      */
     public int extinguishCooldown;
+    /**
+     * 小型 / 模块化柴油机装消音器停机后再启动时锁死在 16 RPM 的「排气受阻」态。
+     * <b>序列化</b>并经 {@code CdgPistonDamagedSyncMixin} 同步至客户端以驱动护目镜红字提示。
+     */
+    public boolean exhaustBlocked;
+    /**
+     * 上一服务端 tick 是否处于正常运转态（用于区分「运转中装消音器」与「停机后带消音器再启动」）。
+     * <b>序列化</b>（老存档缺此键时回退 false 并结合 {@code rampTicks > 0} 迁移兼容）。
+     */
+    public boolean wasRunning;
 
     public boolean clearOverload() {
         boolean changed = overloadLatched || fuseActive || fuseTicksLeft != 0 || overloadTicks != 0;
@@ -87,6 +97,8 @@ public class CdgEngineState {
         overloadTicks = 0;
         rampTicks = 0;
         extinguishCooldown = 0;
+        exhaustBlocked = false;
+        wasRunning = false;
         return changed;
     }
 
@@ -97,7 +109,7 @@ public class CdgEngineState {
      */
     public boolean repairPiston() {
         boolean changed = pistonDamaged || overloadLatched || fuseActive || fuseTicksLeft != 0
-                || overloadTicks != 0 || rampTicks != 0 || boostConsumed;
+                || overloadTicks != 0 || rampTicks != 0 || boostConsumed || exhaustBlocked || wasRunning;
         pistonDamaged = false;
         overloadLatched = false;
         fuseActive = false;
@@ -107,6 +119,8 @@ public class CdgEngineState {
         fluctTicksLeft = 0;
         boostConsumed = false;
         extinguishCooldown = 0;
+        exhaustBlocked = false;
+        wasRunning = false;
         return changed;
     }
 
@@ -120,12 +134,14 @@ public class CdgEngineState {
             Codec.BOOL.fieldOf("fuseActive").forGetter(s -> s.fuseActive),
             Codec.INT.fieldOf("fuseTicksLeft").forGetter(s -> s.fuseTicksLeft),
             Codec.BOOL.optionalFieldOf("boostConsumed", false).forGetter(s -> s.boostConsumed),
-            Codec.BOOL.optionalFieldOf("pistonDamaged", false).forGetter(s -> s.pistonDamaged))
+            Codec.BOOL.optionalFieldOf("pistonDamaged", false).forGetter(s -> s.pistonDamaged),
+            Codec.BOOL.optionalFieldOf("exhaustBlocked", false).forGetter(s -> s.exhaustBlocked),
+            Codec.BOOL.optionalFieldOf("wasRunning", false).forGetter(s -> s.wasRunning))
             .apply(instance, CdgEngineState::new));
 
     public CdgEngineState(int rampTicks, boolean overloadLatched, boolean fuelPresent, int lastFuelAmount,
             float fluctFactor, int fluctTicksLeft, boolean fuseActive, int fuseTicksLeft, boolean boostConsumed,
-            boolean pistonDamaged) {
+            boolean pistonDamaged, boolean exhaustBlocked, boolean wasRunning) {
         this.rampTicks = rampTicks;
         this.overloadLatched = overloadLatched;
         this.fuelPresent = fuelPresent;
@@ -136,6 +152,15 @@ public class CdgEngineState {
         this.fuseTicksLeft = fuseTicksLeft;
         this.boostConsumed = boostConsumed;
         this.pistonDamaged = pistonDamaged;
+        this.exhaustBlocked = exhaustBlocked;
+        this.wasRunning = wasRunning;
+    }
+
+    public CdgEngineState(int rampTicks, boolean overloadLatched, boolean fuelPresent, int lastFuelAmount,
+            float fluctFactor, int fluctTicksLeft, boolean fuseActive, int fuseTicksLeft, boolean boostConsumed,
+            boolean pistonDamaged) {
+        this(rampTicks, overloadLatched, fuelPresent, lastFuelAmount, fluctFactor, fluctTicksLeft,
+                fuseActive, fuseTicksLeft, boostConsumed, pistonDamaged, false, false);
     }
 
     public CdgEngineState(int rampTicks, boolean overloadLatched, boolean fuelPresent, int lastFuelAmount,

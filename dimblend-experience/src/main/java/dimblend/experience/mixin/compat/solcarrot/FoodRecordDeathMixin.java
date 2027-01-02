@@ -13,6 +13,6 @@ public abstract class FoodRecordDeathMixin {
             target = "Lcom/cazsius/solcarrot/SOLCarrotConfig;shouldResetOnDeath()Z"),
             require = 1, allow = 1)
     private static boolean dimblend$keepProtectedRecord(boolean reset, PlayerEvent.Clone event) {
-        return reset && !BackpackTotemProtection.active(event.getOriginal());
+        return reset && !BackpackTotemProtection.preservesMaxHealth(event.getOriginal());
     }
 }

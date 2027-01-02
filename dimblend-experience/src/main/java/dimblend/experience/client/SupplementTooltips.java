@@ -22,6 +22,9 @@ public final class SupplementTooltips {
         else if (id.equals(ResourceLocation.fromNamespaceAndPath("create_connected", "empty_fan_catalyst"))) suffix = "fan_catalyst";
         else if (id.equals(ResourceLocation.fromNamespaceAndPath("yet_another_thirst", "filter_frame"))) suffix = "filter_frame";
         else if (id.equals(ResourceLocation.fromNamespaceAndPath("createpropulsion", "coral_generator"))) suffix = "fuel_cell";
+        else if (id.equals(ResourceLocation.fromNamespaceAndPath("twilightforest", "charm_of_keeping_1"))) suffix = "charm_of_keeping_1";
+        else if (id.equals(ResourceLocation.fromNamespaceAndPath("twilightforest", "charm_of_keeping_2"))) suffix = "charm_of_keeping_2";
+        else if (id.equals(ResourceLocation.fromNamespaceAndPath("twilightforest", "charm_of_keeping_3"))) suffix = "charm_of_keeping_3";
         if (suffix != null) {
             event.getToolTip().add(Component.translatable("item.dimblend_experience.supplement." + suffix)
                     .withStyle(ChatFormatting.GRAY));

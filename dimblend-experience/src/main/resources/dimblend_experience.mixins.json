@@ -510,7 +510,8 @@
 		"CatLaserGoalMixin",
 		"SitWhenOrderedToGoalLaserMixin",
 		"EndDragonFightMixin",
-		"EnderDragonKillMixin"
+		"EnderDragonKillMixin",
+		"compat.twilightforest.TwilightCharmOfKeepingMixin"
 	],
 	"client": [
 		"advancement.client.AdvancementTabDblMixin",
@@ -661,7 +662,8 @@
 		"client.compat.create.GaugeVisualCapMixin",
 		"client.compat.create.GaugeRendererCapMixin",
 		"client.compat.tacz.CrawlKeyMixin",
-		"client.compat.tacz.NonGunLocalCrawlMixin"
+		"client.compat.tacz.NonGunLocalCrawlMixin",
+		"client.compat.cdg.SilencerTooltipMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
