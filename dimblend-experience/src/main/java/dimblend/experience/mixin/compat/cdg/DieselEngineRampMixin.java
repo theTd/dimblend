@@ -19,6 +19,8 @@ import dimblend.experience.compat.cdg.CdgLoadGrace;
 import dimblend.experience.compat.cdg.CdgOverloadFuse;
 import dimblend.experience.compat.cdg.CdgOverloadMath;
 import dimblend.experience.compat.cdg.CdgOverloadProbe;
+import dimblend.experience.compat.cdg.CdgSilencerExhaustCompat;
+import dimblend.experience.compat.cdg.CdgSilencerExhaustRules;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import org.spongepowered.asm.mixin.Mixin;
@@ -115,6 +117,10 @@ public abstract class DieselEngineRampMixin {
         }
         float sign = vanilla > 0.0F ? 1.0F : -1.0F;
         float rated = Math.abs(vanilla);
+        if (state.exhaustBlocked) {
+            cir.setReturnValue(sign * CdgSilencerExhaustRules.clampedBlockedSpeed(rated));
+            return;
+        }
         float stepped = Math.min(
                 dimblend$IGNITION_RPM + dimblend$RAMP_STEP_RPM * (state.rampTicks / dimblend$RAMP_STEP_TICKS),
                 rated);
@@ -149,6 +155,12 @@ public abstract class DieselEngineRampMixin {
             return; // 客户端无 SERVER 配置，不读
         }
         if (!Config.DIESEL_ENGINE_BEHAVIOR.get()) {
+            CdgEngineState disabledState = self.getData(CdgAttachments.ENGINE_STATE);
+            if (disabledState.exhaustBlocked) {
+                disabledState.exhaustBlocked = false;
+                self.setChanged();
+                self.notifyUpdate();
+            }
             return;
         }
         IEngine engine = (IEngine) (Object) this;
@@ -167,6 +179,11 @@ public abstract class DieselEngineRampMixin {
             CdgEngineDamage.tickDamagedAmbience(level, self.getBlockPos(), state, soundAnchor);
             state.rampTicks = 0;
             state.fluctTicksLeft = 0;
+            state.wasRunning = false;
+            if (state.exhaustBlocked) {
+                state.exhaustBlocked = false;
+                self.notifyUpdate();
+            }
             return;
         }
         if (!Config.DIESEL_ENGINE_OVERLOAD.get()) {
@@ -178,6 +195,7 @@ public abstract class DieselEngineRampMixin {
             }
         }
         boolean wasLatched = state.overloadLatched;
+        boolean wasExhaustBlocked = state.exhaustBlocked;
         CdgOverloadProbe.touch(self);
         boolean loadGrace = CdgLoadGrace.active(level);
 
@@ -189,6 +207,11 @@ public abstract class DieselEngineRampMixin {
             // 油箱恒空、本就点不着引信，只有持油的 controller 能进此分支。
             state.fuelPresent = fuel;
             state.lastFuelAmount = fuelAmount;
+            state.wasRunning = false;
+            if (state.exhaustBlocked) {
+                state.exhaustBlocked = false;
+                self.notifyUpdate();
+            }
             if (loadGrace) {
                 return; // 读档宽限：倒计时暂停，宽限过后接着走
             }
@@ -212,6 +235,8 @@ public abstract class DieselEngineRampMixin {
                 state.overloadLatched = false;
                 state.rampTicks = 0;
                 state.fluctTicksLeft = 0;
+                state.wasRunning = false;
+                state.exhaustBlocked = false;
             }
         } else if (state.fuelPresent && !fuel) {
             // B2 燃尽：复位，下次加油为全新点火
@@ -221,6 +246,12 @@ public abstract class DieselEngineRampMixin {
         state.lastFuelAmount = fuelAmount;
         if (!fuel) {
             CdgOverloadFuse.clearConfirmation(level, state);
+            state.wasRunning = false;
+            if (state.exhaustBlocked) {
+                state.exhaustBlocked = false;
+                self.setChanged();
+                self.notifyUpdate();
+            }
             return;
         }
 
@@ -255,7 +286,12 @@ public abstract class DieselEngineRampMixin {
                     + " ramp=" + state.rampTicks + " fluct=" + state.fluctFactor
                     + " overloadTicks=" + state.overloadTicks + " wasLatched=" + wasLatched);
             CdgOverloadFuse.startFuse(level, self.getBlockPos(), state);
-            if (wasLatched != state.overloadLatched) {
+            state.wasRunning = false;
+            if (state.exhaustBlocked) {
+                state.exhaustBlocked = false;
+                self.notifyUpdate();
+            }
+            if (wasLatched != state.overloadLatched || wasExhaustBlocked != state.exhaustBlocked) {
                 self.setChanged();
             }
             return;
@@ -267,34 +303,49 @@ public abstract class DieselEngineRampMixin {
             // running 判定中的 throttle>0 恒真（原"模拟调速归零停转"路径消亡）
             float throttle = engine.getThrottle();
             boolean running = enabled && !overloaded && throttle > 0.0F;
+            boolean hasSilencer = CdgSilencerExhaustCompat.hasSilencer(engine);
+            state.exhaustBlocked = CdgSilencerExhaustRules.nextExhaustBlockedState(
+                    state.exhaustBlocked, state.wasRunning, state.rampTicks, running, hasSilencer);
             if (running) {
-                // B3 到额定窗口：确定性饱和判定——与 getter 的阶梯公式是同一公式，
-                // 翻转点=getter 开始应用波动系数的点；不依赖当前转速（无冻结/无空转/
-                // 无相位漂移，复核员第 2 轮给出的修法）
-                float rawRated = Math.abs(engine.getUpgrade().getSpeed(engine.getFuelSpeed(), engine) * throttle);
-                // 2026-12-28 起 B9 boost 启动（预带动传动杆加速）已移除：起步只走固定阶梯，
-                // 不再读网络转速前推 rampTicks，旧存档里的 boostConsumed 字段被 CODEC 忽略
-                float rampTarget = dimblend$IGNITION_RPM
-                        + dimblend$RAMP_STEP_RPM * (state.rampTicks / dimblend$RAMP_STEP_TICKS);
-                boolean reachedRated = rampTarget >= rawRated;
-                state.rampTicks++;
-                if (reachedRated) {
-                    if (--state.fluctTicksLeft <= 0) {
-                        state.fluctFactor = dimblend$FLUCT_MIN + level.random.nextFloat() * (1.0F - dimblend$FLUCT_MIN);
-                        state.fluctTicksLeft = level.random.nextInt(dimblend$FLUCT_MIN_TICKS, dimblend$FLUCT_MAX_TICKS);
+                state.wasRunning = true;
+                if (CdgSilencerExhaustRules.shouldAdvanceRamp(state.exhaustBlocked)) {
+                    // B3 到额定窗口：确定性饱和判定——与 getter 的阶梯公式是同一公式，
+                    // 翻转点=getter 开始应用波动系数的点；不依赖当前转速（无冻结/无空转/
+                    // 无相位漂移，复核员第 2 轮给出的修法）
+                    float rawRated = Math.abs(engine.getUpgrade().getSpeed(engine.getFuelSpeed(), engine) * throttle);
+                    // 2026-12-28 起 B9 boost 启动（预带动传动杆加速）已移除：起步只走固定阶梯，
+                    // 不再读网络转速前推 rampTicks，旧存档里的 boostConsumed 字段被 CODEC 忽略
+                    float rampTarget = dimblend$IGNITION_RPM
+                            + dimblend$RAMP_STEP_RPM * (state.rampTicks / dimblend$RAMP_STEP_TICKS);
+                    boolean reachedRated = rampTarget >= rawRated;
+                    state.rampTicks++;
+                    if (reachedRated) {
+                        if (--state.fluctTicksLeft <= 0) {
+                            state.fluctFactor = dimblend$FLUCT_MIN + level.random.nextFloat() * (1.0F - dimblend$FLUCT_MIN);
+                            state.fluctTicksLeft = level.random.nextInt(dimblend$FLUCT_MIN_TICKS, dimblend$FLUCT_MAX_TICKS);
+                        }
+                    } else {
+                        state.fluctTicksLeft = 0;
                     }
                 } else {
+                    state.rampTicks = 0;
                     state.fluctTicksLeft = 0;
                 }
             } else {
-                // 停转（无油/无效燃油）复位——与燃尽/重新加油的"全新点火"语义一致（复核裁定）
+                // 停转（无油/无效燃油/红石）复位——与燃尽/重新加油的"全新点火"语义一致（复核裁定）
+                state.wasRunning = false;
                 state.rampTicks = 0;
                 state.fluctTicksLeft = 0;
             }
+        } else {
+            state.wasRunning = false;
+            state.exhaustBlocked = false;
         }
-        // 低-B：闩锁跃迁标脏（NeoForge AttachmentType javadoc 要求，保证崩溃窗口内
-        // 磁盘态不滞后）
-        if (wasLatched != state.overloadLatched) {
+        // 闩锁或排气受阻态跃迁标脏并同步客户端（护目镜提示依赖同步 NBT）
+        if (wasExhaustBlocked != state.exhaustBlocked) {
+            self.setChanged();
+            self.notifyUpdate();
+        } else if (wasLatched != state.overloadLatched) {
             self.setChanged();
         }
     }

@@ -7,6 +7,7 @@ import com.jesz.createdieselgenerators.content.diesel_engine.normal.DieselEngine
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import dimblend.experience.compat.cdg.CdgAttachments;
 import dimblend.experience.compat.cdg.CdgEngineDamage;
+import dimblend.experience.compat.cdg.CdgSilencerExhaustCompat;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import org.spongepowered.asm.mixin.Mixin;
@@ -35,6 +36,7 @@ public abstract class CdgPistonDamagedSyncMixin {
             CallbackInfo ci) {
         if ((Object) this instanceof SmartBlockEntity smart) {
             CdgEngineDamage.writeNbt(smart, tag);
+            CdgSilencerExhaustCompat.writeNbt(smart, tag);
         }
     }
 
@@ -43,6 +45,7 @@ public abstract class CdgPistonDamagedSyncMixin {
             CallbackInfo ci) {
         if ((Object) this instanceof SmartBlockEntity smart) {
             CdgEngineDamage.readNbt(smart, tag);
+            CdgSilencerExhaustCompat.readNbt(smart, tag, clientPacket);
         }
     }
 }

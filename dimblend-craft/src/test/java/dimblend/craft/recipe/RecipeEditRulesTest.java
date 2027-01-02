@@ -236,6 +236,48 @@ class RecipeEditRulesTest {
                         && target.resultId().equals(bridgeItem)));
     }
 
+    @Test
+    void twilightCharmOfKeeping3RecipeIsDeletedDefensively() {
+        RecipeEdit.DeleteByRecipeId rule = deleteRuleByLabel("暮色保管符咒 III 合成");
+        assertNotNull(rule);
+        assertEquals(Set.of(ResourceLocation.parse("twilightforest:charm_of_keeping_3")), rule.recipeIds());
+        assertTrue(rule.defensive());
+    }
+
+    @Test
+    void tonicWaterPotionIngredientIsRewrittenToAwkwardPotion() {
+        ResourceLocation recipeId = ResourceLocation.parse("kaleidoscope_world_liquor:tonic_water");
+        RecipeEdit.FieldModify rule = fieldRuleFor(RecipeEditRules.edits(), recipeId);
+        JsonObject upstream = json("""
+                {
+                  "type": "minecraft:crafting_shapeless",
+                  "ingredients": [
+                    { "item": "minecraft:potion" },
+                    { "item": "minecraft:sugar" },
+                    { "item": "minecraft:vine" }
+                  ],
+                  "result": { "id": "kaleidoscope_world_liquor:tonic_water", "count": 1 }
+                }
+                """).getAsJsonObject();
+        JsonObject edited = applyFieldEdits(upstream, rule.fieldEdits());
+        assertResultUnchanged(upstream, edited);
+        JsonArray ingredients = edited.getAsJsonArray("ingredients");
+        assertEquals(3, ingredients.size());
+        assertEquals(json("""
+                {
+                  "type": "neoforge:components",
+                  "items": "minecraft:potion",
+                  "components": {
+                    "minecraft:potion_contents": {
+                      "potion": "minecraft:awkward"
+                    }
+                  }
+                }
+                """), ingredients.get(0));
+        assertEquals(upstream.getAsJsonArray("ingredients").get(1), ingredients.get(1));
+        assertEquals(upstream.getAsJsonArray("ingredients").get(2), ingredients.get(2));
+    }
+
     /** 超热黄铜配方保持原样：随包数据仍声明超级加热与 x2，且不被任何规则改写。 */
     @Test
     void superheatedBrassRecipeIsStandaloneAndStillSuperheated() throws Exception {

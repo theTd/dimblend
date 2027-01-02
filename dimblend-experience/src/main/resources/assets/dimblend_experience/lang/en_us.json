@@ -1189,5 +1189,10 @@
   "advancement.dimblend_experience.guide.train.coasting.title": "Coasting in Neutral",
   "advancement.dimblend_experience.guide.train.coasting.desc": "Heavier trains carry greater inertia",
   "advancement.dimblend_experience.guide.train.other_power.title": "Alternative Propulsion",
-  "advancement.dimblend_experience.guide.train.other_power.desc": "What if propulsion did not come through bogeys?..."
+  "advancement.dimblend_experience.guide.train.other_power.desc": "What if propulsion did not come through bogeys?...",
+  "item.dimblend_experience.supplement.charm_of_keeping_1": "Consumed on death to keep all experience (no longer keeps items)",
+  "item.dimblend_experience.supplement.charm_of_keeping_2": "Consumed on death to keep all experience and max health (no longer keeps items)",
+  "item.dimblend_experience.supplement.charm_of_keeping_3": "Automatically converts into 4 Charm of Keeping II when obtained",
+  "hud.dimblend_experience.diesel_engine_exhaust_blocked": "Exhaust Blocked",
+  "item.dimblend_experience.engine_silencer.tooltip.summary_line2": "Prevents _non-huge Diesel Engines_ from starting up smoothly."
 }

@@ -981,6 +981,21 @@ public final class RecipeEditRules {
                 .requireItems("createaddition:modular_accumulator", "createpropulsion:platinum_casing")
                 .build());
 
+        // —— 3.29 暮色森林 3 级保管符咒合成移除（2027-01-02 Batch 0102，3 级获得即自动变 4 个 2 级） ——
+        edits.add(new RecipeEdit.DeleteByRecipeId(
+                "暮色保管符咒 III 合成",
+                Set.of(ResourceLocation.parse("twilightforest:charm_of_keeping_3")),
+                true));
+
+        // —— 3.30 森罗名酒：汤力水药水原料改为「粗制的药水」（2027-01-02 Batch 0102 玩家决策拍板） ——
+        // 上游 kaleidoscope_world_liquor:tonic_water 写的是无组件限制的 {"item": "minecraft:potion"}，
+        // JEI 渲染成「不可合成的药水」易误导；改用 NeoForge DataComponentIngredient 限定为粗制的药水。
+        edits.add(modifyFields("汤力水药水改粗制的药水", "kaleidoscope_world_liquor:tonic_water")
+                .setJson("ingredients.0",
+                        "{\"type\": \"neoforge:components\", \"items\": \"minecraft:potion\", "
+                                + "\"components\": {\"minecraft:potion_contents\": {\"potion\": \"minecraft:awkward\"}}}")
+                .build());
+
         return edits.build();
     }
 

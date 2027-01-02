@@ -22,6 +22,14 @@ public class DimBlendMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        // 批次 0102：暮色保管符咒停用原版保物品、柴油机消音器 Shift 概要第二行
+        if (mixinClassName.endsWith(".compat.twilightforest.TwilightCharmOfKeepingMixin")) {
+            return isLoaded("twilightforest") && classPresent("twilightforest.events.CharmEvents");
+        }
+        if (mixinClassName.endsWith(".client.compat.cdg.SilencerTooltipMixin")) {
+            return isLoaded("createdieselgenerators") && isLoaded("create")
+                    && classPresent("com.simibubi.create.foundation.item.ItemDescription");
+        }
         // 批次 0101：管道叶轮机真实输液与流体白名单、模拟传动器超速钳制、追逐末影龙击杀钩子
         if (mixinClassName.endsWith(".compat.create.FluidNetworkPipelineFlowMixin")) {
             return isLoaded("create") && isLoaded("createfirefightingadd")
