@@ -1,6 +1,8 @@
 package dimblend.experience.compat.tacz.client;
 
 import dimblend.experience.compat.tacz.TaczAmmoLoudnessRegistry;
+import dimblend.experience.compat.tacz.TaczAmmoLoudnessRules;
+import dimblend.experience.tuning.TuningSettings;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -9,13 +11,15 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
 
 /**
- * TaCZ 弹药「响度等级」物品描述（批次 1220，客户端仅注册于 {@code ModList.isLoaded("tacz")} 之下）。
+ * TaCZ 弹药「响度等级」物品描述（批次 1220；批次 0102b 接入全局原始响度倍率实时同步，
+ * 客户端仅注册于 {@code ModList.isLoaded("tacz")} 之下）。
  *
  * <p>监听 {@link ItemTooltipEvent}：若物品是 TaCZ 弹药
  * （{@link TaczAmmoLoudnessRegistry#ammoIdOf} 非空）且当前客户端 {@code level.getRecipeManager()}
- * 的配方索引里查得<b>原始响度</b> &gt; 0（未计消音、未封顶），追加一行
- * {@code tooltip.dimblend_experience.ammo_loudness}（如 {@code 响度等级:534}）。
- * 无配方或火药为 0 的弹药（{@code create_armorer:melee_weapon}）不加描述。</p>
+ * 的配方索引里查得原始响度按当前 {@code /dbx tune gunshot_loudness_percent} 倍率缩放后
+ * （未计消音、未封顶）{@code > 0}，追加一行
+ * {@code tooltip.dimblend_experience.ammo_loudness}（如 50% 下 {@code .50BMG} 显示
+ * {@code 响度等级:267}）。无配方、火药为 0 或倍率调为 0% 时不加描述。</p>
  *
  * <p>客户端配方表由原版 {@code ClientPacketListener#handleUpdateRecipes} 全量同步（含
  * {@code tacz:gun_smith_table_crafting}），{@link TaczAmmoLoudnessRegistry} 按 {@code RecipeManager}
@@ -55,6 +59,11 @@ public final class TaczAmmoLoudnessTooltipClient {
         if (rawLoudness <= 0) {
             return;
         }
-        event.getToolTip().add(Component.translatable(TRANSLATION_KEY, rawLoudness));
+        int displayedLoudness = TaczAmmoLoudnessRules.scaledRawLoudness(
+                rawLoudness, TuningSettings.gunshotLoudnessPercent());
+        if (displayedLoudness <= 0) {
+            return;
+        }
+        event.getToolTip().add(Component.translatable(TRANSLATION_KEY, displayedLoudness));
     }
 }

@@ -830,9 +830,12 @@
   "advancement.dimblend_experience.guide.train.coasting.desc": "越重的車 慣性越大",
   "advancement.dimblend_experience.guide.train.other_power.title": "其他動力",
   "advancement.dimblend_experience.guide.train.other_power.desc": "如果不透過轉向架提供動力?……",
-  "item.dimblend_experience.supplement.charm_of_keeping_1": "死亡時消耗，保留全部經驗（不再保留物品）",
-  "item.dimblend_experience.supplement.charm_of_keeping_2": "死亡時消耗，保留全部經驗和生命值上限（不再保留物品）",
+  "item.dimblend_experience.supplement.charm_of_keeping_1": "死亡時消耗，保留全部經驗",
+  "item.dimblend_experience.supplement.charm_of_keeping_2": "死亡時消耗，保留全部經驗和生命值上限",
   "item.dimblend_experience.supplement.charm_of_keeping_3": "獲得時會自動變為 4 個保管符咒 II",
+  "item.dimblend_experience.supplement.engine_piston": "用於製作或維修柴油引擎",
+  "screen.dimblend_experience.tuning.gunshot_loudness_percent": "槍聲原始響度倍率（%）",
+  "screen.dimblend_experience.tuning.gunshot_loudness_percent.description": "TaCZ 彈藥原始響度全域倍率（百分比，整數 0~200%，預設 50%）。先乘在原始響度上向上取整，再於開闊地按消音折半並封頂 128 格，物品欄彈藥響度同步變化；0% 關閉大半徑聚怪與遠距點名（不影響貼臉 2 格激怒與幽匿震動）。需要 TaCZ 在場，即時生效。",
   "hud.dimblend_experience.diesel_engine_exhaust_blocked": "排氣受阻",
   "item.dimblend_experience.engine_silencer.tooltip.summary_line2": "但會阻止_非大型柴油機_順利啟動"
 }

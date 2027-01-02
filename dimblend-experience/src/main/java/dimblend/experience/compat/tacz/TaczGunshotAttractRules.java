@@ -60,6 +60,32 @@ public final class TaczGunshotAttractRules {
      * {@code minY == box.maxY} 会被严格相交判定漏掉；外扩 0.25 格后仍以精确平方距离 {@code <= 4.0} 收口。
      */
     public static final double CLOSE_RANGE_BROAD_PHASE_PADDING = 0.25D;
+    /** 室内屋顶判定向上扫描的最大格数（从射击者眼睛上方一格起算，兼容高走廊/神殿且不误把下界基岩顶当屋顶）。 */
+    public static final int ROOF_SCAN_HEIGHT = 16;
+    /**
+     * 有顶棚维度（如 {@code minecraft:the_nether}，{@code hasCeiling() == true}）顶部基岩渐变层厚度（格）：
+     * 原版 {@code SurfaceRuleData.java:329} 为 {@code VerticalAnchor.belowTop(5)} 到 {@code top()}
+     * （下界 {@code logicalHeight = 128} 时基岩层位于 {@code y = 123..127}），屋顶扫描须严格止步于其下。
+     */
+    public static final int CEILING_BEDROCK_MARGIN = 5;
+
+    /**
+     * 批次 0102b · Q2 结构内且室内时的聚怪隔离口径：
+     * <ul>
+     *   <li>{@link #ISOLATE_SAME_STRUCTURE}（口径 A，默认）：射击者在结构构件内且处于室内时，
+     *       隔离结构外部所有生物，仅允许<b>同一座结构</b>（共享至少一个 {@code StructureStart}）内的生物响应；</li>
+     *   <li>{@link #SUPPRESS_ALL_IN_STRUCTURE_INDOORS}（口径 B，一键切换开关）：射击者在结构构件内且处于室内时，
+     *       大半径吸引、驱散与远距中立点名全部跳过（同结构内也不聚怪），仅保留贴脸 2 格激怒与幽匿震动。</li>
+     * </ul>
+     */
+    public enum StructureIndoorPolicy {
+        ISOLATE_SAME_STRUCTURE,
+        SUPPRESS_ALL_IN_STRUCTURE_INDOORS
+    }
+
+    /** 当前生效的结构内室内隔离口径（默认口径 A；切为口径 B 只需改这一行常量）。 */
+    public static final StructureIndoorPolicy DEFAULT_STRUCTURE_INDOOR_POLICY =
+            StructureIndoorPolicy.ISOLATE_SAME_STRUCTURE;
 
     /** 单只生物的枪声分类（判定顺序：IGNORED → NEUTRAL → HOSTILE → PASSIVE）。 */
     public enum MobKind {
@@ -266,6 +292,77 @@ public final class TaczGunshotAttractRules {
     /** 单类候选怪的处理数量上限：{@code min(candidates, MAX_MOBS_PER_SCAN)}，负数按 0。 */
     public static int capMobCount(int candidates) {
         return Math.max(0, Math.min(candidates, MAX_MOBS_PER_SCAN));
+    }
+
+    /**
+     * 批次 0102b · Q2：在当前隔离口径下，射击者本次开枪是否应直接跳过大半径实体扫描与远距中立点名
+     * （仅口径 B 在「结构构件内 且 室内」时返回 {@code true}；贴脸 2 格激怒与幽匿震动始终不受影响）。
+     */
+    public static boolean shouldSkipLargeAreaScan(StructureIndoorPolicy policy,
+                                                  boolean shooterInStructure, boolean shooterIndoors) {
+        StructureIndoorPolicy effective = policy != null ? policy : DEFAULT_STRUCTURE_INDOOR_POLICY;
+        return effective == StructureIndoorPolicy.SUPPRESS_ALL_IN_STRUCTURE_INDOORS
+                && shooterInStructure && shooterIndoors;
+    }
+
+    /**
+     * 批次 0102b · Q2 + Q3 + Q5：大半径敌对吸引、被动驱散与远距中立点名的结构隔离门控。
+     *
+     * <ul>
+     *   <li>射击者在结构构件内且处于室内：
+     *       口径 A 仅允许同一座结构内的生物（{@code mobInStructure && sharesStructure}）；
+     *       口径 B 全部禁止（{@code false}）。</li>
+     *   <li>射击者在结构外（无论露天还是野外山洞/自建房）：
+     *       禁止拉动任何位于结构构件内的生物（{@code !mobInStructure}）；野外生物正常响应。</li>
+     *   <li>射击者在结构构件内但处于开阔地（如要塞露天桥面、村庄街面、房顶）：
+     *       按开阔地正常响应野外及同结构生物，但不跨墙拉动另一座不同结构的生物
+     *       （{@code !mobInStructure || sharesStructure}）。</li>
+     * </ul>
+     */
+    public static boolean allowsStructureReaction(StructureIndoorPolicy policy,
+                                                  boolean shooterInStructure, boolean shooterIndoors,
+                                                  boolean mobInStructure, boolean sharesStructure) {
+        StructureIndoorPolicy effective = policy != null ? policy : DEFAULT_STRUCTURE_INDOOR_POLICY;
+        if (shooterInStructure && shooterIndoors) {
+            return effective == StructureIndoorPolicy.ISOLATE_SAME_STRUCTURE
+                    && mobInStructure && sharesStructure;
+        }
+        if (!shooterInStructure) {
+            return !mobInStructure;
+        }
+        return !mobInStructure || sharesStructure;
+    }
+
+    /**
+     * 计算室内屋顶扫描的闭区间上界 Y：
+     * 从 {@code startY} 向上至多扫 {@link #ROOF_SCAN_HEIGHT} 格（不超过世界建筑顶），
+     * 在有顶棚维度（{@code hasCeiling == true}，如下界）且 {@code startY < logicalHeight} 时，
+     * 额外夹紧至 {@code logicalHeight - CEILING_BEDROCK_MARGIN - 1}（下界为 122），避免天然基岩天花板被误判成建筑屋顶；
+     * 若玩家已站在顶棚上方（{@code startY >= logicalHeight}），不再向下夹紧，正常判断其上是否有自建屋顶。
+     */
+    public static int roofScanMaxY(int startY, int worldMaxYExclusive, boolean hasCeiling, int logicalHeight) {
+        int maxY = Math.min(worldMaxYExclusive - 1, startY + ROOF_SCAN_HEIGHT - 1);
+        if (hasCeiling && startY < logicalHeight) {
+            maxY = Math.min(maxY, logicalHeight - CEILING_BEDROCK_MARGIN - 1);
+        }
+        return maxY;
+    }
+
+    /**
+     * 单个方块是否算作「室内屋顶」遮挡：
+     * 排除空气、树叶/菌疣树冠、以及 Sable 投影世界列中 {@code SableVoidFit} 留下的 {@code structure_void}；
+     * 要求具有完整顶面或完整底面支撑（覆盖实心块、玻璃、上下半砖、正倒楼梯、水平闭合活板门，
+     * 同时排除水/岩浆、栅栏、铁栏杆、玻璃板、锁链、火把、旗帜、藤蔓等非屋顶装饰块）。
+     */
+    public static boolean isRoofCandidate(boolean air, boolean structureVoid, boolean ignoreStructureVoid,
+                                          boolean foliage, boolean sturdyDown, boolean sturdyUp) {
+        if (air || foliage) {
+            return false;
+        }
+        if (structureVoid && ignoreStructureVoid) {
+            return false;
+        }
+        return sturdyDown || sturdyUp;
     }
 
     private TaczGunshotAttractRules() {

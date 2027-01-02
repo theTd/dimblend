@@ -1063,6 +1063,8 @@
   "screen.dimblend_experience.tuning.fuel_cell_extra_loss.description": "乘在燃料电池（createpropulsion:coral_generator）实时发电公式结果上的额外折损系数，范围 0.2~1.0，步进 0.1，默认 0.8。数值越低发电越少；JEI 与护目镜提示同步显示当前值。",
   "screen.dimblend_experience.tuning.alternator_idle_drain_fe_per_sec": "交流发电机自放电速率（FE/s）",
   "screen.dimblend_experience.tuning.alternator_idle_drain_fe_per_sec.description": "交流发电机停转或过载锁存期间的储电自放电速率，整数 0~10000 FE/s，默认 100（0=不自放电）。可直接输入数字或用 -/+ 微调，实时生效。",
+  "screen.dimblend_experience.tuning.gunshot_loudness_percent": "枪声原始响度倍率（%）",
+  "screen.dimblend_experience.tuning.gunshot_loudness_percent.description": "TaCZ 弹药原始响度全局倍率（百分比，整数 0~200%，默认 50%）。先乘在原始响度上向上取整，再在开阔地按消音折半并封顶 128 格，物品栏弹药响度同步变化；0% 关闭大半径聚怪与远距点名（不影响贴脸 2 格激怒与幽匿震动）。需要 TaCZ 在场，实时生效。",
   "hud.dimblend_experience.fuel_cell.title": "燃料电池",
   "hud.dimblend_experience.fuel_cell.status_active": "正在燃烧燃料",
   "hud.dimblend_experience.fuel_cell.status_idle": "待机",
@@ -1190,9 +1192,10 @@
   "advancement.dimblend_experience.guide.train.coasting.desc": "越重的车 惯性越大",
   "advancement.dimblend_experience.guide.train.other_power.title": "其他动力",
   "advancement.dimblend_experience.guide.train.other_power.desc": "如果不通过转向架提供动力?……",
-  "item.dimblend_experience.supplement.charm_of_keeping_1": "死亡时消耗，保留全部经验（不再保留物品）",
-  "item.dimblend_experience.supplement.charm_of_keeping_2": "死亡时消耗，保留全部经验和生命值上限（不再保留物品）",
+  "item.dimblend_experience.supplement.charm_of_keeping_1": "死亡时消耗，保留全部经验",
+  "item.dimblend_experience.supplement.charm_of_keeping_2": "死亡时消耗，保留全部经验和生命值上限",
   "item.dimblend_experience.supplement.charm_of_keeping_3": "获得时会自动变为 4 个保管符咒 II",
+  "item.dimblend_experience.supplement.engine_piston": "用于制作或维修柴油引擎",
   "hud.dimblend_experience.diesel_engine_exhaust_blocked": "排气受阻",
   "item.dimblend_experience.engine_silencer.tooltip.summary_line2": "但会阻止_非大型柴油机_顺利启动"
 }

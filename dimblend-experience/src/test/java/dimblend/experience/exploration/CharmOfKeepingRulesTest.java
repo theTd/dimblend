@@ -140,7 +140,20 @@ class CharmOfKeepingRulesTest {
             assertTrue(obj.has("item.dimblend_experience.supplement.charm_of_keeping_1"), lang);
             assertTrue(obj.has("item.dimblend_experience.supplement.charm_of_keeping_2"), lang);
             assertTrue(obj.has("item.dimblend_experience.supplement.charm_of_keeping_3"), lang);
+            String desc1 = obj.get("item.dimblend_experience.supplement.charm_of_keeping_1").getAsString();
+            String desc2 = obj.get("item.dimblend_experience.supplement.charm_of_keeping_2").getAsString();
+            assertFalse(desc1.contains("不再保留物品") || desc1.contains("不再保存物品") || desc1.contains("no longer keeps items"),
+                    lang + " charm_of_keeping_1 must omit no-longer-keeps-items suffix: " + desc1);
+            assertFalse(desc2.contains("不再保留物品") || desc2.contains("不再保存物品") || desc2.contains("no longer keeps items"),
+                    lang + " charm_of_keeping_2 must omit no-longer-keeps-items suffix: " + desc2);
         }
+        JsonObject zhCn = JsonParser.parseString(Files.readString(
+                Path.of("src/main/resources/assets/dimblend_experience/lang/zh_cn.json"), StandardCharsets.UTF_8))
+                .getAsJsonObject();
+        assertEquals("死亡时消耗，保留全部经验",
+                zhCn.get("item.dimblend_experience.supplement.charm_of_keeping_1").getAsString());
+        assertEquals("死亡时消耗，保留全部经验和生命值上限",
+                zhCn.get("item.dimblend_experience.supplement.charm_of_keeping_2").getAsString());
         String mixinsJson = Files.readString(
                 Path.of("src/main/resources/dimblend_experience.mixins.json"), StandardCharsets.UTF_8);
         assertTrue(mixinsJson.contains("\"compat.twilightforest.TwilightCharmOfKeepingMixin\""));

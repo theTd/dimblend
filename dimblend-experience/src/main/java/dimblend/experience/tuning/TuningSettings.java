@@ -39,6 +39,7 @@ public final class TuningSettings {
             case KILL_FEED_GLOBAL -> Config.KILL_FEED_GLOBAL_ENABLED.get() ? 1.0D : 0.0D;
             case FUEL_CELL_EXTRA_LOSS -> Config.FUEL_CELL_EXTRA_LOSS.get();
             case ALTERNATOR_IDLE_DRAIN_FE_PER_SEC -> Config.ALTERNATOR_IDLE_DRAIN_FE_PER_SEC.get();
+            case GUNSHOT_LOUDNESS_PERCENT -> Config.GUNSHOT_LOUDNESS_PERCENT.get();
             case BOGIE_ROLL_TORQUE -> available(option) ? SimurailTuningBridge.get() : option.defaultValue();
             case SOILING_MULTIPLIER -> available(option) ? CarwashTuningBridge.get() : option.defaultValue();
             case COUPLER_REDSTONE -> Config.COUPLER_REDSTONE.get() ? 0.0D : 1.0D;
@@ -156,6 +157,7 @@ public final class TuningSettings {
             case KILL_FEED_GLOBAL -> Config.KILL_FEED_GLOBAL_ENABLED.set(enabled);
             case FUEL_CELL_EXTRA_LOSS -> Config.FUEL_CELL_EXTRA_LOSS.set(value);
             case ALTERNATOR_IDLE_DRAIN_FE_PER_SEC -> Config.ALTERNATOR_IDLE_DRAIN_FE_PER_SEC.set((int) Math.round(value));
+            case GUNSHOT_LOUDNESS_PERCENT -> Config.GUNSHOT_LOUDNESS_PERCENT.set((int) Math.round(value));
             case COUPLER_REDSTONE -> Config.COUPLER_REDSTONE.set(!enabled);
             case COUPLER_SURVIVAL -> Config.ALLOW_SURVIVAL_COUPLER_INTERACTION.set(enabled);
             case LIMITED_WATER -> Config.LIMITED_WATER.set(enabled);
@@ -222,6 +224,18 @@ public final class TuningSettings {
      */
     public static boolean isKillFeedGlobalEnabled() {
         return Config.isLoaded() && Config.KILL_FEED_GLOBAL_ENABLED.get();
+    }
+
+    /**
+     * TaCZ 枪声原始响度全局倍率（百分比，整数 0–200，默认 50）双端共用读取入口（批次 0102b）。
+     *
+     * <p>服务端读本端 server config 真值；专用服务器客户端经 {@code TUNING} 快照同步写入内存版
+     * server config，令物品栏弹药「响度等级」tooltip 与服务端实际聚怪口径实时保持一致。</p>
+     */
+    public static int gunshotLoudnessPercent() {
+        return Config.isLoaded()
+                ? Config.GUNSHOT_LOUDNESS_PERCENT.get()
+                : dimblend.experience.compat.tacz.TaczAmmoLoudnessRules.DEFAULT_LOUDNESS_PERCENT;
     }
 
     /** Optional owners' SERVER values are shown in the panel from the snapshot itself. */

@@ -123,6 +123,79 @@ class TaczAmmoLoudnessRulesTest {
     }
 
     @Test
+    void scaledRawLoudnessAtDefaultFiftyPercentMatchesAgreedExamples() {
+        assertEquals(50, TaczAmmoLoudnessRules.DEFAULT_LOUDNESS_PERCENT);
+        assertEquals(0, TaczAmmoLoudnessRules.MIN_LOUDNESS_PERCENT);
+        assertEquals(200, TaczAmmoLoudnessRules.MAX_LOUDNESS_PERCENT);
+
+        // Handoff Q4 verification table at default 50%:
+        assertEquals(22, TaczAmmoLoudnessRules.scaledRawLoudness(43, 50), ".45 at 50% -> ceil(21.5)=22");
+        assertEquals(54, TaczAmmoLoudnessRules.scaledRawLoudness(107, 50), ".308 at 50% -> ceil(53.5)=54");
+        assertEquals(107, TaczAmmoLoudnessRules.scaledRawLoudness(214, 50), "12g at 50% -> exact 107");
+        assertEquals(267, TaczAmmoLoudnessRules.scaledRawLoudness(534, 50), ".50BMG at 50% -> exact 267");
+        assertEquals(1280, TaczAmmoLoudnessRules.scaledRawLoudness(2560, 50), "rpg_rocket at 50% -> exact 1280");
+
+        // Boundary percents & clamping:
+        assertEquals(0, TaczAmmoLoudnessRules.scaledRawLoudness(534, 0), "0% disables loudness");
+        assertEquals(0, TaczAmmoLoudnessRules.scaledRawLoudness(534, -25), "negative clamps to 0%");
+        assertEquals(534, TaczAmmoLoudnessRules.scaledRawLoudness(534, 100), "100% identity");
+        assertEquals(1068, TaczAmmoLoudnessRules.scaledRawLoudness(534, 200), "200% doubles raw loudness");
+        assertEquals(1068, TaczAmmoLoudnessRules.scaledRawLoudness(534, 500), ">200% clamps to 200%");
+        assertEquals(1, TaczAmmoLoudnessRules.scaledRawLoudness(1, 1), "ceil(0.01)=1");
+        assertEquals(1, TaczAmmoLoudnessRules.scaledRawLoudness(100, 1), "exact 1");
+        assertEquals(0, TaczAmmoLoudnessRules.scaledRawLoudness(0, 50));
+        assertEquals(0, TaczAmmoLoudnessRules.scaledRawLoudness(-10, 50));
+        assertEquals(Integer.MAX_VALUE, TaczAmmoLoudnessRules.scaledRawLoudness(Integer.MAX_VALUE, 200),
+                "no int overflow on huge raw loudness");
+    }
+
+    @Test
+    void silencerAppliesOnlyInOpenAirAndScaledOrderAppliesBeforeCap() {
+        // Q2: silencer halves loudness ONLY in open air (openAir == true); indoors it has no effect.
+        assertEquals(11, TaczAmmoLoudnessRules.postSilencer(22, true, true), "open air silenced");
+        assertEquals(22, TaczAmmoLoudnessRules.postSilencer(22, true, false), "indoors silenced -> unchanged");
+        assertEquals(22, TaczAmmoLoudnessRules.postSilencer(22, false, true), "open air unsilenced");
+        assertEquals(22, TaczAmmoLoudnessRules.postSilencer(22, false, false), "indoors unsilenced");
+
+        // Full pipeline at default 50% (raw -> scaled -> open-air silencer -> cap 128):
+        // .45 (43 -> 22): open-air silenced 11, indoors silenced 22.
+        assertEquals(22, TaczAmmoLoudnessRules.effectiveRadius(43, 50, false, true));
+        assertEquals(11, TaczAmmoLoudnessRules.effectiveRadius(43, 50, true, true));
+        assertEquals(22, TaczAmmoLoudnessRules.effectiveRadius(43, 50, true, false));
+
+        // 12g (214 -> 107 <= 128): no longer triggers distant neutral aggro at 50%!
+        assertEquals(107, TaczAmmoLoudnessRules.effectiveRadius(214, 50, false, true));
+        assertEquals(54, TaczAmmoLoudnessRules.effectiveRadius(214, 50, true, true));
+        assertEquals(107, TaczAmmoLoudnessRules.effectiveRadius(214, 50, true, false));
+        assertFalse(TaczAmmoLoudnessRules.triggersNearestNeutralAggro(214, 50, false, true));
+        assertFalse(TaczAmmoLoudnessRules.triggersNearestNeutralAggro(214, 50, false, false));
+
+        // .50BMG (534 -> 267 > 128): still caps at 128 and keeps distant neutral aggro unsilenced,
+        // open-air silencer suppresses distant neutral aggro, indoors silencer does NOT suppress it.
+        assertEquals(128, TaczAmmoLoudnessRules.effectiveRadius(534, 50, false, true));
+        assertEquals(128, TaczAmmoLoudnessRules.effectiveRadius(534, 50, true, true), "ceil(267/2)=134 -> cap 128");
+        assertEquals(128, TaczAmmoLoudnessRules.effectiveRadius(534, 50, true, false));
+        assertTrue(TaczAmmoLoudnessRules.triggersNearestNeutralAggro(534, 50, false, true));
+        assertFalse(TaczAmmoLoudnessRules.triggersNearestNeutralAggro(534, 50, true, true),
+                "open air silencer suppresses distant neutral aggro");
+        assertTrue(TaczAmmoLoudnessRules.triggersNearestNeutralAggro(534, 50, false, false));
+        assertTrue(TaczAmmoLoudnessRules.triggersNearestNeutralAggro(534, 50, true, false),
+                "indoors silencer does NOT suppress distant neutral aggro");
+
+        // 0% multiplier -> zero radius and never triggers distant neutral aggro.
+        assertEquals(0, TaczAmmoLoudnessRules.effectiveRadius(2560, 0, false, true));
+        assertFalse(TaczAmmoLoudnessRules.triggersNearestNeutralAggro(2560, 0, false, true));
+        assertFalse(TaczAmmoLoudnessRules.triggersNearestNeutralAggro(2560, 0, false, false));
+
+        // 200% multiplier pushes .308 (107 -> 214 > 128) across the distant neutral threshold.
+        assertEquals(128, TaczAmmoLoudnessRules.effectiveRadius(107, 200, false, true));
+        assertEquals(107, TaczAmmoLoudnessRules.effectiveRadius(107, 200, true, true));
+        assertTrue(TaczAmmoLoudnessRules.triggersNearestNeutralAggro(107, 200, false, true));
+        assertFalse(TaczAmmoLoudnessRules.triggersNearestNeutralAggro(107, 200, true, true));
+        assertTrue(TaczAmmoLoudnessRules.triggersNearestNeutralAggro(107, 200, true, false));
+    }
+
+    @Test
     void gunpowderTagPathMatchesBothConventionAndEmptyForgeTags() {
         assertTrue(TaczAmmoLoudnessRules.isGunpowderTagPath("gunpowder"), "#forge:gunpowder (empty tag)");
         assertTrue(TaczAmmoLoudnessRules.isGunpowderTagPath("gunpowders"), "#c:gunpowders");
