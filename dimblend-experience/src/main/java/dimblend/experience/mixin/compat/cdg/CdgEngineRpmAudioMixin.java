@@ -22,10 +22,10 @@ import org.spongepowered.asm.mixin.injection.ModifyArg;
  * <p><b>只能放在 {@code "client"} 数组</b>：{@code tickClient()} 带 {@code @OnlyIn(CLIENT)}，
  * 专用服务器上没有这个方法。</p>
  *
- * <p>字节码（CDG 1.3.15，javap -c）：三个 {@code tickClient()} 各有 1 处 {@code enabled()} 与
- * 1 处 {@code EngineSoundInstance.setPitch(F)}。{@code enabled()} 是开音/续播的第一个条件，
- * 它为假时走上游自己的 {@code fadeOut()} 分支，因此停转不需要另写淡出逻辑。
- * 组合式只有 controller 会走到 {@code tickClient()}。</p>
+ * <p>字节码（CDG 1.3.15，javap -c）：三个 {@code tickClient()} 各有 1 处 {@code enabled()}、
+ * 1 处 {@code EngineSoundInstance.setPitch(F)} 与 1 处 {@code EngineSoundInstance.setVolume(F)}。
+ * {@code enabled()} 是开音/续播的第一个条件，它为假时走上游自己的 {@code fadeOut()} 分支，因此停转
+ * 不需要另写淡出逻辑。组合式只有 controller 会走到 {@code tickClient()}。</p>
  *
  * <p>开关口径同 {@code EngineThrottleLockMixin}：配置未加载按开启，关闭时透传上游原值。</p>
  */
@@ -57,6 +57,25 @@ public abstract class CdgEngineRpmAudioMixin {
         return CdgEngineAudioMath.pitch(this.dimblend$actualSpeed(), this.dimblend$ratedSpeed(),
                 engine.getFuelSoundPitch(),
                 engine.getUpgrade().getPitchMultiplier((SmartBlockEntity & IEngine) (Object) this));
+    }
+
+    @ModifyArg(
+            method = "tickClient()V",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lcom/jesz/createdieselgenerators/content/diesel_engine/EngineSoundInstance;setVolume(F)V"),
+            index = 0, require = 1, allow = 1)
+    private float dimblend$volumeForSilencedHugeEngine(float upstreamVolume) {
+        if (!this.dimblend$rpmAudioEnabled()) {
+            return upstreamVolume;
+        }
+        boolean isHuge = (Object) this instanceof HugeDieselEngineBlockEntity;
+        IEngine engine = (IEngine) (Object) this;
+        boolean hasSilencer = EngineUpgrades.SILENCER.equals(engine.getUpgrade());
+        float unsilencedVolume = isHuge
+                ? EngineUpgrades.EMPTY.getVolume((SmartBlockEntity & IEngine) (Object) this) * engine.getThrottle()
+                : upstreamVolume;
+        return CdgEngineAudioMath.volume(isHuge, hasSilencer, unsilencedVolume, upstreamVolume);
     }
 
     @Unique

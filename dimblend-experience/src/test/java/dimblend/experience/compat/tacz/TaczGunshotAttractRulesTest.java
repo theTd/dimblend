@@ -7,6 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dimblend.experience.compat.tacz.TaczGunshotAttractRules.Action;
 import dimblend.experience.compat.tacz.TaczGunshotAttractRules.MobKind;
+import dimblend.experience.compat.tacz.TaczGunshotAttractRules.StructureIndoorPolicy;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
@@ -411,5 +416,157 @@ class TaczGunshotAttractRulesTest {
         assertEquals(16, TaczGunshotAttractRules.capMobCount(16));
         assertEquals(16, TaczGunshotAttractRules.capMobCount(17));
         assertEquals(16, TaczGunshotAttractRules.capMobCount(1000));
+    }
+
+    // ------------------------------------------------------------------
+    // 批次 0102b：结构构件内外隔离 + 室内/开阔地屋顶判定 + 非阻塞契约
+    // ------------------------------------------------------------------
+
+    @Test
+    void structureIsolationPolicyAAllowsSameStructureIndoorsAndBlocksCrossBoundary() {
+        var policyA = StructureIndoorPolicy.ISOLATE_SAME_STRUCTURE;
+        assertEquals(policyA, TaczGunshotAttractRules.DEFAULT_STRUCTURE_INDOOR_POLICY);
+
+        // Policy A never skips the large-area scan outright (it isolates to same-structure mobs).
+        assertFalse(TaczGunshotAttractRules.shouldSkipLargeAreaScan(policyA, true, true));
+        assertFalse(TaczGunshotAttractRules.shouldSkipLargeAreaScan(policyA, true, false));
+        assertFalse(TaczGunshotAttractRules.shouldSkipLargeAreaScan(policyA, false, true));
+        assertFalse(TaczGunshotAttractRules.shouldSkipLargeAreaScan(policyA, false, false));
+        assertFalse(TaczGunshotAttractRules.shouldSkipLargeAreaScan(null, true, true), "null falls back to Policy A");
+
+        // 1. Shooter inside structure + indoors (e.g. Nether Fortress corridor, Stronghold room):
+        //    only mobs sharing the same StructureStart react; outside and other-structure mobs are blocked.
+        assertTrue(TaczGunshotAttractRules.allowsStructureReaction(policyA, true, true, true, true),
+                "in-structure indoors -> same structure mob reacts");
+        assertFalse(TaczGunshotAttractRules.allowsStructureReaction(policyA, true, true, true, false),
+                "in-structure indoors -> different structure mob blocked");
+        assertFalse(TaczGunshotAttractRules.allowsStructureReaction(policyA, true, true, false, false),
+                "in-structure indoors -> outside wild mob blocked");
+        assertFalse(TaczGunshotAttractRules.allowsStructureReaction(policyA, true, true, false, true),
+                "defensive: mobInStructure=false never shares a structure");
+
+        // 2. Shooter outside structure (open air OR wild cave/house):
+        //    wild mobs react; structure mobs are NEVER pulled from outside.
+        for (boolean shooterIndoors : new boolean[] {false, true}) {
+            assertTrue(TaczGunshotAttractRules.allowsStructureReaction(policyA, false, shooterIndoors, false, false),
+                    "outside shooter -> wild mob reacts");
+            assertFalse(TaczGunshotAttractRules.allowsStructureReaction(policyA, false, shooterIndoors, true, false),
+                    "outside shooter -> structure mob blocked");
+            assertFalse(TaczGunshotAttractRules.allowsStructureReaction(policyA, false, shooterIndoors, true, true),
+                    "outside shooter -> structure mob always blocked");
+        }
+
+        // 3. Shooter inside structure + open air (e.g. Nether Fortress open bridge, village street, roof):
+        //    treated as open air for wild mobs & same-structure mobs, still blocks unrelated structures.
+        assertTrue(TaczGunshotAttractRules.allowsStructureReaction(policyA, true, false, false, false),
+                "open-air structure bridge -> outside mob reacts");
+        assertTrue(TaczGunshotAttractRules.allowsStructureReaction(policyA, true, false, true, true),
+                "open-air structure bridge -> same-structure mob reacts");
+        assertFalse(TaczGunshotAttractRules.allowsStructureReaction(policyA, true, false, true, false),
+                "open-air structure bridge -> unrelated other structure mob blocked");
+    }
+
+    @Test
+    void structureIsolationPolicyBSuppressesAllLargeAreaReactionsWhenInsideStructureIndoors() {
+        var policyB = StructureIndoorPolicy.SUPPRESS_ALL_IN_STRUCTURE_INDOORS;
+
+        assertTrue(TaczGunshotAttractRules.shouldSkipLargeAreaScan(policyB, true, true),
+                "Policy B skips scan completely in structure + indoors");
+        assertFalse(TaczGunshotAttractRules.shouldSkipLargeAreaScan(policyB, true, false));
+        assertFalse(TaczGunshotAttractRules.shouldSkipLargeAreaScan(policyB, false, true));
+        assertFalse(TaczGunshotAttractRules.shouldSkipLargeAreaScan(policyB, false, false));
+
+        // Indoors inside a structure blocks even same-structure mobs under Policy B.
+        assertFalse(TaczGunshotAttractRules.allowsStructureReaction(policyB, true, true, true, true));
+        assertFalse(TaczGunshotAttractRules.allowsStructureReaction(policyB, true, true, true, false));
+        assertFalse(TaczGunshotAttractRules.allowsStructureReaction(policyB, true, true, false, false));
+
+        // Outside structure and open-air structure match Policy A.
+        assertTrue(TaczGunshotAttractRules.allowsStructureReaction(policyB, false, false, false, false));
+        assertFalse(TaczGunshotAttractRules.allowsStructureReaction(policyB, false, false, true, false));
+        assertTrue(TaczGunshotAttractRules.allowsStructureReaction(policyB, true, false, false, false));
+        assertTrue(TaczGunshotAttractRules.allowsStructureReaction(policyB, true, false, true, true));
+        assertFalse(TaczGunshotAttractRules.allowsStructureReaction(policyB, true, false, true, false));
+    }
+
+    @Test
+    void roofScanMaxYAvoidsNetherBedrockCeilingWithoutBreakingOverworldOrNetherRoof() {
+        assertEquals(16, TaczGunshotAttractRules.ROOF_SCAN_HEIGHT);
+        assertEquals(5, TaczGunshotAttractRules.CEILING_BEDROCK_MARGIN);
+
+        // Overworld (maxY=320, hasCeiling=false): scans full 16 blocks, capped at 319.
+        assertEquals(81, TaczGunshotAttractRules.roofScanMaxY(66, 320, false, 384));
+        assertEquals(319, TaczGunshotAttractRules.roofScanMaxY(315, 320, false, 384));
+        assertEquals(319, TaczGunshotAttractRules.roofScanMaxY(320, 320, false, 384), "startY > maxY -> empty");
+
+        // Nether (maxY=256, hasCeiling=true, logicalHeight=128): bedrock layer is 123..127 -> max scan y=122.
+        assertEquals(87, TaczGunshotAttractRules.roofScanMaxY(72, 256, true, 128),
+                "Nether fortress bridge y=70: scans 72..87 (open air)");
+        assertEquals(122, TaczGunshotAttractRules.roofScanMaxY(115, 256, true, 128),
+                "High Nether cavern clamped strictly below bedrock ceiling (123..127)");
+        assertEquals(122, TaczGunshotAttractRules.roofScanMaxY(123, 256, true, 128),
+                "Directly beneath bedrock ceiling yields empty range (startY > maxY)");
+        // Player standing ON TOP of the Nether roof (y=128, eye y=129.62 -> startY=130 >= 128):
+        assertEquals(145, TaczGunshotAttractRules.roofScanMaxY(130, 256, true, 128),
+                "Above Nether roof scans normally for player-built roofs");
+    }
+
+    @Test
+    void roofCandidateExcludesAirFoliageIgnoredStructureVoidAndThinDecorations() {
+        assertFalse(TaczGunshotAttractRules.isRoofCandidate(true, false, false, false, true, true), "air");
+        assertFalse(TaczGunshotAttractRules.isRoofCandidate(false, false, false, true, true, true), "leaves/wart canopy");
+        assertFalse(TaczGunshotAttractRules.isRoofCandidate(false, true, true, false, true, true),
+                "Sable world structure_void ignored");
+        assertFalse(TaczGunshotAttractRules.isRoofCandidate(false, false, false, false, false, false),
+                "fluids / fences / iron bars / glass panes / torches / chains");
+        assertTrue(TaczGunshotAttractRules.isRoofCandidate(false, false, false, false, true, true),
+                "full solid block / glass block");
+        assertTrue(TaczGunshotAttractRules.isRoofCandidate(false, false, false, false, true, false),
+                "bottom slab / pitched stair");
+        assertTrue(TaczGunshotAttractRules.isRoofCandidate(false, false, false, false, false, true),
+                "top slab / inverted stair / top trapdoor");
+    }
+
+    @Test
+    void structureLocatorSourceIsStrictlyNonBlockingAndKeepsQ5ReactionsUnconditional() throws IOException {
+        Path locatorPath = Path.of("src/main/java/dimblend/experience/compat/tacz/TaczGunshotStructureLocator.java");
+        String locatorSrc = Files.readString(locatorPath, StandardCharsets.UTF_8);
+        assertTrue(locatorSrc.contains(".getChunkNow("), "must use non-blocking ServerChunkCache#getChunkNow");
+        assertTrue(locatorSrc.contains(".getPieces()"), "Q3 must inspect exact StructurePiece bounding boxes");
+        assertTrue(locatorSrc.contains(".getBoundingBox().isInside("), "Q3 must use StructurePiece#getBoundingBox().isInside");
+        assertFalse(locatorSrc.contains("getAllStructuresAt("), "§8.28 forbids blocking StructureManager#getAllStructuresAt");
+        assertFalse(locatorSrc.contains("hasChunkAt("), "§8.28 forbids Level#hasChunkAt");
+        assertFalse(locatorSrc.contains(".getChunk("), "§8.28 forbids blocking getChunk");
+
+        // K3.2 R1 Defect 1 regression: Sable riders on the server hold world coordinates, not plot coordinates.
+        // Local carriage roof lookup must resolve the vehicle via getTrackingOrVehicleSubLevel (+ intersecting
+        // fallback for mid-jump) and map worldEye -> plot space via transformPositionInverse without an
+        // identity-equality early return, scanning world column with ignoreStructureVoid=true and plot column
+        // without the Nether bedrock ceiling clamp.
+        assertTrue(locatorSrc.contains("getTrackingOrVehicleSubLevel("),
+                "Sable carriage roof check must resolve tracking/vehicle sublevel");
+        assertTrue(locatorSrc.contains("transformPositionInverse("),
+                "Sable carriage roof check must transform world eye into plot space");
+        assertTrue(locatorSrc.contains("getAllIntersecting("),
+                "Sable carriage roof check must cover §8.67 mid-jump / overhanging sublevel roof");
+        assertFalse(locatorSrc.contains("worldEyeBlock.equals("),
+                "Must not early-return on worldEyeBlock.equals(localEyeBlock) and skip Sable carriage roof");
+        assertTrue(locatorSrc.contains("hasRoofAbove(BlockPos.containing(worldEye).above(), true, true)"),
+                "World column scan must ignore structure_void and apply dimension ceiling clamp");
+        assertTrue(locatorSrc.contains("hasRoofAbove(plotEyeBlock.above(), false, false)"),
+                "Sable plot carriage scan must not apply Nether bedrock ceiling clamp to void plot chunks");
+
+        Path attractPath = Path.of("src/main/java/dimblend/experience/compat/tacz/TaczGunshotMobAttract.java");
+        String attractSrc = Files.readString(attractPath, StandardCharsets.UTF_8);
+        int handleIdx = attractSrc.indexOf("private static void handle(");
+        assertTrue(handleIdx > 0, "handle method must exist");
+        int closeRangeIdx = attractSrc.indexOf("angerCloseRangeNeutrals(", handleIdx);
+        int gameEventIdx = attractSrc.indexOf("level.gameEvent(shooter, GameEvent.EXPLODE", handleIdx);
+        int zeroLoudnessIdx = attractSrc.indexOf("scaledRawLoudness(rawLoudness, loudnessPercent) <= 0", handleIdx);
+        int skipScanIdx = attractSrc.indexOf("structureContext.shouldSkipLargeAreaScan()", handleIdx);
+        assertTrue(closeRangeIdx > handleIdx && gameEventIdx > closeRangeIdx,
+                "Q5: 2-block close-range neutral aggro runs before GameEvent.EXPLODE");
+        assertTrue(zeroLoudnessIdx > gameEventIdx && skipScanIdx > zeroLoudnessIdx,
+                "Q5: GameEvent.EXPLODE runs unconditionally before 0% loudness and structure indoor skip");
     }
 }

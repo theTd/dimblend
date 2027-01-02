@@ -7,9 +7,11 @@ import dimblend.experience.compat.sable.SableWorldPosition;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.entity.living.LivingFallEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
@@ -36,6 +38,7 @@ public final class MidAirJumpNetwork {
         MidAirJumpAttachments.ATTACHMENTS.register(modEventBus);
         modEventBus.addListener(MidAirJumpNetwork::onRegisterPayloads);
         NeoForge.EVENT_BUS.addListener(MidAirJumpNetwork::onPlayerTickPre);
+        NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, MidAirJumpNetwork::onLivingFall);
         NeoForge.EVENT_BUS.addListener(MidAirJumpNetwork::onDimensionChange);
         NeoForge.EVENT_BUS.addListener(MidAirJumpNetwork::onPlayerDeath);
     }
@@ -78,10 +81,16 @@ public final class MidAirJumpNetwork {
         if (state.hasPendingHighFallDoubleJump()) {
             if (invalidLandingState) {
                 state.clearPendingHighFallDoubleJump();
-            } else if (onGround && state.consumePendingHighFallDoubleJump()) {
-                DblAdvancements.award(player,
-                        DblAdvancements.LANDING_DOUBLE_JUMP_PRO_MAX,
-                        DblAdvancements.CRITERION_HIGH_FALL_DOUBLE_JUMP);
+            } else if (onGround) {
+                if (FallCushionBlocks.isLandingOnCushion(player)) {
+                    state.clearPendingHighFallDoubleJump();
+                } else if (state.consumePendingHighFallDoubleJump()) {
+                    DblAdvancements.award(player,
+                            DblAdvancements.LANDING_DOUBLE_JUMP_PRO_MAX,
+                            DblAdvancements.CRITERION_HIGH_FALL_DOUBLE_JUMP);
+                }
+            } else if (FallCushionBlocks.isTouchingAirCushion(player)) {
+                state.clearPendingHighFallDoubleJump();
             }
         }
         state.observeHeight(playerY, recharge);
@@ -89,6 +98,18 @@ public final class MidAirJumpNetwork {
                 recharge, onGround, eligibleExceptGround(player, inFluid))) {
             // 宽限期接受：用 request 时保存的下落高度与滞空峰值，而不是当前 tick 的玩家状态。
             acknowledge(player, state, state.acceptedFallDistance());
+        }
+    }
+
+    private static void onLivingFall(LivingFallEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)
+                || !player.hasData(MidAirJumpAttachments.SERVER_STATE.get())) {
+            return;
+        }
+        MidAirJumpServerState state = player.getData(MidAirJumpAttachments.SERVER_STATE.get());
+        if (state.hasPendingHighFallDoubleJump()
+                && FallCushionRules.isFallEventCushioned(event.getDamageMultiplier())) {
+            state.clearPendingHighFallDoubleJump();
         }
     }
 

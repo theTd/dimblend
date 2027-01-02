@@ -43,8 +43,10 @@ public final class TuningNetwork {
      * experience's server config, default 0.8, range 0.2..1.0).
      * v41 appends {@code alternator_idle_drain_fe_per_sec} (the Alternator self-discharge rate in FE/s,
      * integer 0..10000, default 100, owned by experience's server config, gated by {@code createaddition}).
+     * v42 appends {@code gunshot_loudness_percent} (TaCZ gunshot raw loudness global multiplier in %,
+     * integer 0..200, default 50, owned by experience's server config, gated by {@code tacz}).
      */
-    public static final String PROTOCOL_VERSION = "41";
+    public static final String PROTOCOL_VERSION = "42";
 
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {

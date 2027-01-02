@@ -494,20 +494,57 @@ class TuningOptionTest {
     }
 
     @Test
+    void gunshotLoudnessPercentDefaultsToFiftyWholePercentAndMirrorsConfig() {
+        var option = TuningOption.GUNSHOT_LOUDNESS_PERCENT;
+        assertFalse(option.isCheckbox());
+        assertEquals("gunshot_loudness_percent", option.id());
+        assertEquals("tacz", option.modId());
+        assertSame(TuningOption.Section.MAIN, option.section());
+        assertSame(TuningOption.Owner.EXPERIENCE, option.owner());
+        assertEquals(50.0D, option.defaultValue());
+        assertEquals((double) Config.GUNSHOT_LOUDNESS_PERCENT.getDefault(), option.defaultValue());
+        assertEquals(0.0D, option.minimum());
+        assertEquals(200.0D, option.maximum());
+        assertEquals(1.0D, option.step());
+        for (double valid : new double[] {0.0D, 1.0D, 50.0D, 100.0D, 150.0D, 200.0D}) {
+            assertTrue(option.isValid(valid), "valid: " + valid);
+            String formatted = option.format(valid);
+            assertEquals(valid, option.parseInput(formatted), "round-trip input: " + formatted);
+        }
+        for (double invalid : new double[] {
+                -1.0D, 0.5D, 49.99999999D, 50.00000001D, 50.5D, 201.0D,
+                Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY}) {
+            assertFalse(option.isValid(invalid), "invalid double: " + invalid);
+        }
+        for (String invalidText : new String[] {
+                "", " ", "-1", "50.5", "50.0", "201", "abc"}) {
+            assertTrue(Double.isNaN(option.parseInput(invalidText)), "invalid UI text: " + invalidText);
+        }
+        assertEquals("50", option.format(option.defaultValue()));
+        assertEquals("200", option.format(option.maximum()));
+        // Dedicated-server clients MUST receive this option in the snapshot so ammo tooltips sync live.
+        assertTrue(TuningSettings.hasClientRuntimeValue(option));
+        // Before server config load, helper falls back to default 50%.
+        assertEquals(50, TuningSettings.gunshotLoudnessPercent());
+    }
+
+    @Test
     void keepInventoryStaysAheadOfTheBatch1205TailAndMirrorsTheConfigDefault() {
         var option = TuningOption.KEEP_INVENTORY;
         // Appended at the end of its batch on purpose: the snapshot carries one value per ordinal,
         // so inserting an option anywhere else would shift every older option on the wire.
         // Batch 1205's two additions, batch 1218's fishing switch, batch 1219's kill-feed switch,
-        // batch 1228's fuel-cell loss and batch 1231b's alternator drain sit after it.
+        // batch 1228's fuel-cell loss, batch 1231b's alternator drain and batch 0102b's gunshot
+        // loudness percent sit after it.
         int last = TuningOption.values().length - 1;
-        assertSame(TuningOption.ALTERNATOR_IDLE_DRAIN_FE_PER_SEC, TuningOption.values()[last]);
-        assertSame(TuningOption.FUEL_CELL_EXTRA_LOSS, TuningOption.values()[last - 1]);
-        assertSame(TuningOption.KILL_FEED_GLOBAL, TuningOption.values()[last - 2]);
-        assertSame(TuningOption.FISHING_ABUNDANCE, TuningOption.values()[last - 3]);
-        assertSame(TuningOption.SHEAR_PIN_RECIPES, TuningOption.values()[last - 4]);
-        assertSame(TuningOption.DEADMAN_GRACE_SECONDS, TuningOption.values()[last - 5]);
-        assertSame(option, TuningOption.values()[last - 6]);
+        assertSame(TuningOption.GUNSHOT_LOUDNESS_PERCENT, TuningOption.values()[last]);
+        assertSame(TuningOption.ALTERNATOR_IDLE_DRAIN_FE_PER_SEC, TuningOption.values()[last - 1]);
+        assertSame(TuningOption.FUEL_CELL_EXTRA_LOSS, TuningOption.values()[last - 2]);
+        assertSame(TuningOption.KILL_FEED_GLOBAL, TuningOption.values()[last - 3]);
+        assertSame(TuningOption.FISHING_ABUNDANCE, TuningOption.values()[last - 4]);
+        assertSame(TuningOption.SHEAR_PIN_RECIPES, TuningOption.values()[last - 5]);
+        assertSame(TuningOption.DEADMAN_GRACE_SECONDS, TuningOption.values()[last - 6]);
+        assertSame(option, TuningOption.values()[last - 7]);
         assertEquals("keep_inventory", option.id());
         assertTrue(option.isCheckbox());
         assertSame(TuningOption.Section.MAIN, option.section());

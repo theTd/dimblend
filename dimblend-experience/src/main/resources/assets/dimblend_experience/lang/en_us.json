@@ -1063,6 +1063,8 @@
   "screen.dimblend_experience.tuning.fuel_cell_extra_loss.description": "Extra efficiency factor multiplied onto the live Fuel Cell (createpropulsion:coral_generator) output formula, 0.2-1.0, step 0.1, default 0.8. Lower values reduce Fuel Cell FE/s; the JEI category and tooltip reflect the current value.",
   "screen.dimblend_experience.tuning.alternator_idle_drain_fe_per_sec": "Alternator Self-Discharge Rate (FE/s)",
   "screen.dimblend_experience.tuning.alternator_idle_drain_fe_per_sec.description": "Rate at which an Alternator's stored FE drains while idle or overstress-latched, integer 0-10000 FE/s, default 100 (0 = disabled). Type a number directly or use -/+; applies live.",
+  "screen.dimblend_experience.tuning.gunshot_loudness_percent": "Gunshot Raw Loudness Multiplier (%)",
+  "screen.dimblend_experience.tuning.gunshot_loudness_percent.description": "Global percentage multiplier on TaCZ ammo raw loudness, integer 0-200%, default 50%. Applied before open-air silencer halving and the 128-block cap, and synced to ammo item tooltips. 0% disables wide-radius attraction and distant neutral aggro while keeping 2-block aggro and Sculk vibrations. Requires TaCZ; applies live.",
   "hud.dimblend_experience.fuel_cell.title": "Fuel Cell",
   "hud.dimblend_experience.fuel_cell.status_active": "Burning fuel",
   "hud.dimblend_experience.fuel_cell.status_idle": "Idle",
@@ -1190,9 +1192,10 @@
   "advancement.dimblend_experience.guide.train.coasting.desc": "Heavier trains carry greater inertia",
   "advancement.dimblend_experience.guide.train.other_power.title": "Alternative Propulsion",
   "advancement.dimblend_experience.guide.train.other_power.desc": "What if propulsion did not come through bogeys?...",
-  "item.dimblend_experience.supplement.charm_of_keeping_1": "Consumed on death to keep all experience (no longer keeps items)",
-  "item.dimblend_experience.supplement.charm_of_keeping_2": "Consumed on death to keep all experience and max health (no longer keeps items)",
+  "item.dimblend_experience.supplement.charm_of_keeping_1": "Consumed on death to keep all experience",
+  "item.dimblend_experience.supplement.charm_of_keeping_2": "Consumed on death to keep all experience and max health",
   "item.dimblend_experience.supplement.charm_of_keeping_3": "Automatically converts into 4 Charm of Keeping II when obtained",
+  "item.dimblend_experience.supplement.engine_piston": "Used to craft or repair Diesel Engines",
   "hud.dimblend_experience.diesel_engine_exhaust_blocked": "Exhaust Blocked",
   "item.dimblend_experience.engine_silencer.tooltip.summary_line2": "Prevents _non-huge Diesel Engines_ from starting up smoothly."
 }

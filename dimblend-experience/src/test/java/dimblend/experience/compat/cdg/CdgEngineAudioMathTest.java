@@ -4,6 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import dimblend.experience.audit.MixinSourceContractSupport;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class CdgEngineAudioMathTest {
@@ -109,5 +117,53 @@ class CdgEngineAudioMathTest {
         }
         assertEquals(1.0F, CdgEngineAudioMath.speedRatio(64.0F, 0.0F));
         assertEquals(0.0F, CdgEngineAudioMath.speedRatio(Float.NaN, 96.0F));
+    }
+
+    @Test
+    void silencedHugeDieselEngineHalvesVolumeWhileOthersKeepUpstream() {
+        // 大型柴油机 + 消音器：未消音 0.5F * throttle 的一半（0.25F * throttle），不再是上游 0.02F
+        assertEquals(0.25F, CdgEngineAudioMath.volume(true, true, 0.5F, 0.02F), 0.0001F);
+        assertEquals(0.15F, CdgEngineAudioMath.volume(true, true, 0.3F, 0.012F), 0.0001F);
+        assertEquals(0.0F, CdgEngineAudioMath.volume(true, true, 0.0F, 0.0F), 0.0001F);
+        assertEquals(0.0F, CdgEngineAudioMath.volume(true, true, -0.5F, 0.02F), 0.0001F);
+        assertEquals(0.0F, CdgEngineAudioMath.volume(true, true, Float.NaN, 0.02F), 0.0001F);
+
+        // 大型柴油机未装消音器：透传上游音量
+        assertEquals(0.5F, CdgEngineAudioMath.volume(true, false, 0.5F, 0.5F), 0.0001F);
+        assertEquals(0.35F, CdgEngineAudioMath.volume(true, false, 0.35F, 0.35F), 0.0001F);
+
+        // 小型 / 模块化柴油机 + 消音器：保持上游 0.02F 静音口径不变
+        assertEquals(0.02F, CdgEngineAudioMath.volume(false, true, 0.5F, 0.02F), 0.0001F);
+        assertEquals(0.5F, CdgEngineAudioMath.volume(false, false, 0.5F, 0.5F), 0.0001F);
+    }
+
+    @Test
+    void rpmAudioMixinHooksSetVolumeAndEnginePistonTooltipIsRegistered() throws IOException {
+        String mixin = MixinSourceContractSupport.stripComments(
+                MixinSourceContractSupport.readSource(
+                        "src/main/java/dimblend/experience/mixin/compat/cdg/CdgEngineRpmAudioMixin.java"));
+        assertTrue(mixin.contains("EngineSoundInstance;setVolume(F)V"),
+                "CdgEngineRpmAudioMixin must hook EngineSoundInstance#setVolume(F)V");
+        assertTrue(mixin.contains("CdgEngineAudioMath.volume("),
+                "CdgEngineRpmAudioMixin must delegate silenced huge engine volume to CdgEngineAudioMath.volume");
+
+        String tooltips = MixinSourceContractSupport.stripComments(
+                MixinSourceContractSupport.readSource(
+                        "src/main/java/dimblend/experience/client/SupplementTooltips.java"));
+        assertTrue(tooltips.contains("\"createdieselgenerators\", \"engine_piston\""),
+                "SupplementTooltips must register createdieselgenerators:engine_piston");
+        assertTrue(tooltips.contains("suffix = \"engine_piston\""),
+                "SupplementTooltips must map engine_piston to supplement.engine_piston");
+
+        for (String lang : List.of("zh_cn.json", "zh_tw.json", "en_us.json")) {
+            Path p = Path.of("src/main/resources/assets/dimblend_experience/lang", lang);
+            JsonObject obj = JsonParser.parseString(Files.readString(p, StandardCharsets.UTF_8)).getAsJsonObject();
+            assertTrue(obj.has("item.dimblend_experience.supplement.engine_piston"), lang);
+        }
+        JsonObject zhCn = JsonParser.parseString(Files.readString(
+                Path.of("src/main/resources/assets/dimblend_experience/lang/zh_cn.json"), StandardCharsets.UTF_8))
+                .getAsJsonObject();
+        assertEquals("用于制作或维修柴油引擎",
+                zhCn.get("item.dimblend_experience.supplement.engine_piston").getAsString());
     }
 }

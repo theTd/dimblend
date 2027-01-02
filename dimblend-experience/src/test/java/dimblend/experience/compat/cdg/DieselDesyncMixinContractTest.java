@@ -58,6 +58,9 @@ class DieselDesyncMixinContractTest {
             assertEquals(1, count(engine, "tickClient", insn -> insn instanceof MethodInsnNode call
                     && call.owner.equals(ENGINES + "EngineSoundInstance")
                     && call.name.equals("setPitch") && call.desc.equals("(F)V")), engine + " setPitch");
+            assertEquals(1, count(engine, "tickClient", insn -> insn instanceof MethodInsnNode call
+                    && call.owner.equals(ENGINES + "EngineSoundInstance")
+                    && call.name.equals("setVolume") && call.desc.equals("(F)V")), engine + " setVolume");
         }
     }
 

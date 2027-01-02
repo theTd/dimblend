@@ -381,11 +381,11 @@ class AlloyFurnaceMixinContractTest {
     }
 
     @Test
-    void modVersionIsBumpedTo1280WithChangelogLine() throws IOException {
+    void modVersionIsBumpedTo1290WithChangelogLine() throws IOException {
         String properties = MixinSourceContractSupport.readSource("gradle.properties");
         Matcher matcher = VERSION.matcher(properties);
         assertTrue(matcher.find(), "gradle.properties must declare mod_version");
-        assertEquals("1.28.0", matcher.group(1));
+        assertEquals("1.29.0", matcher.group(1));
         assertTrue(properties.contains("1.16.0:"), "gradle.properties should document the 1.16.0 change");
         assertTrue(properties.contains("1.17.0:"), "gradle.properties should document the 1.17.0 change");
         assertTrue(properties.contains("1.17.1:"), "gradle.properties should document the 1.17.1 change");
@@ -401,6 +401,7 @@ class AlloyFurnaceMixinContractTest {
         assertTrue(properties.contains("1.26.1:"), "gradle.properties should document the 1.26.1 change");
         assertTrue(properties.contains("1.27.0:"), "gradle.properties should document the 1.27.0 change");
         assertTrue(properties.contains("1.28.0:"), "gradle.properties should document the 1.28.0 change");
+        assertTrue(properties.contains("1.29.0:"), "gradle.properties should document the 1.29.0 change");
     }
 
     @Test

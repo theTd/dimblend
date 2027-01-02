@@ -2,6 +2,7 @@ package dimblend.experience.compat.tacz;
 
 import dimblend.experience.DimBlend;
 import dimblend.experience.compat.sable.SableWorldPosition;
+import dimblend.experience.tuning.TuningSettings;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -13,6 +14,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
@@ -133,6 +135,7 @@ public final class TaczGunshotMobAttract {
         boolean hasScanned;
         long lastGameEventTick;
         boolean hasFiredGameEvent;
+        long lastActivityTick;
     }
 
     /** 本次枪声里「最近 1 只够格中立生物」的收集器（跨两次坐标系扫描共用）。 */
@@ -264,26 +267,52 @@ public final class TaczGunshotMobAttract {
             }
             int rawLoudness = TaczAmmoLoudnessRegistry.rawLoudnessFor(level.getRecipeManager(), ammoId);
             if (rawLoudness <= 0) {
-                // 无配方或火药为 0 的弹药（如 create_armorer:melee_weapon）：跳过常规大半径吸引/驱散。
+                // 无配方或火药为 0 的弹药（如 create_armorer:melee_weapon）：跳过常规大半径吸引/驱散与幽匿震动。
                 return;
             }
-            boolean silenced = readSilenced(shooter);
-            double radius = TaczAmmoLoudnessRules.effectiveRadius(rawLoudness, silenced);
-            if (radius <= 0.0D) {
-                return;
-            }
-            boolean triggerNeutralAggro = TaczAmmoLoudnessRules.triggersNearestNeutralAggro(rawLoudness, silenced);
 
             long now = level.getGameTime();
             ShooterState state = SHOOTER_STATES.get(shooter.getUUID());
             if (state == null) {
                 state = new ShooterState();
+                state.lastActivityTick = now;
                 SHOOTER_STATES.put(shooter.getUUID(), state);
                 if (SHOOTER_STATES.size() > PRUNE_THRESHOLD) {
                     pruneStaleStates(now);
                 }
             }
+
+            // Q5：幽匿/监守者 GameEvent.EXPLODE 震动按 20 tick 冷却照常触发，不受结构隔离与 0% 响度倍率屏蔽。
+            if (TaczGunshotAttractRules.isGameEventReady(now, state.lastGameEventTick, state.hasFiredGameEvent)) {
+                state.lastGameEventTick = now;
+                state.hasFiredGameEvent = true;
+                state.lastActivityTick = now;
+                level.gameEvent(shooter, GameEvent.EXPLODE, BlockPos.containing(soundWorld));
+            }
+
+            int loudnessPercent = TuningSettings.gunshotLoudnessPercent();
+            if (TaczAmmoLoudnessRules.scaledRawLoudness(rawLoudness, loudnessPercent) <= 0) {
+                // 全局响度倍率为 0%：关闭大半径聚怪与远距点名（贴脸 2 格激怒与幽匿震动已在上方执行）。
+                return;
+            }
             if (!TaczGunshotAttractRules.isScanReady(now, state.lastScanTick, state.hasScanned)) {
+                return;
+            }
+
+            // Q2 + Q3：单次扫描内非阻塞计算射击者的室内/开阔地状态与所属精确结构构件集合。
+            TaczGunshotStructureLocator.ScanContext structureContext = new TaczGunshotStructureLocator.ScanContext(
+                    level, shooter, soundWorld, sable, TaczGunshotAttractRules.DEFAULT_STRUCTURE_INDOOR_POLICY);
+            if (structureContext.shouldSkipLargeAreaScan()) {
+                state.lastScanTick = now;
+                state.hasScanned = true;
+                state.lastActivityTick = now;
+                return;
+            }
+
+            boolean openAir = structureContext.isOpenAir();
+            boolean silenced = readSilenced(shooter);
+            double radius = TaczAmmoLoudnessRules.effectiveRadius(rawLoudness, loudnessPercent, silenced, openAir);
+            if (radius <= 0.0D) {
                 return;
             }
             if (!tryStartScan(now)) {
@@ -291,25 +320,24 @@ public final class TaczGunshotMobAttract {
             }
             state.lastScanTick = now;
             state.hasScanned = true;
+            state.lastActivityTick = now;
 
-            // Rate-limited vibration: lets Wardens / Sculk Sensors "hear" the gunshot as an explosion.
-            if (TaczGunshotAttractRules.isGameEventReady(now, state.lastGameEventTick, state.hasFiredGameEvent)) {
-                state.lastGameEventTick = now;
-                state.hasFiredGameEvent = true;
-                level.gameEvent(shooter, GameEvent.EXPLODE, BlockPos.containing(soundWorld));
-            }
-
+            boolean triggerNeutralAggro = TaczAmmoLoudnessRules.triggersNearestNeutralAggro(
+                    rawLoudness, loudnessPercent, silenced, openAir);
             NeutralTracker neutrals = triggerNeutralAggro ? new NeutralTracker(shooter) : null;
 
             // Scan 1 — world-space mobs around the world-projected sound origin (world coordinates).
             scanArea(level, shooter, soundWorld, radius,
                     mob -> !sable || !TaczGunshotSableBridge.isInSubLevel(mob),
+                    Mob::blockPosition, structureContext,
                     !shooterInSubLevel, soundWorld, neutrals);
 
             // Scan 2 — mobs inside the same Sable sub-level as the shooter (plot coordinates only).
             if (shooterInSubLevel) {
                 scanArea(level, shooter, shooter.position(), radius,
                         mob -> TaczGunshotSableBridge.isInSameSubLevel(shooter, mob),
+                        mob -> BlockPos.containing(SableWorldPosition.project(level, mob.position())),
+                        structureContext,
                         true, shooter.position(), neutrals);
             }
 
@@ -342,7 +370,7 @@ public final class TaczGunshotMobAttract {
         Iterator<Map.Entry<UUID, ShooterState>> iterator = SHOOTER_STATES.entrySet().iterator();
         while (iterator.hasNext()) {
             ShooterState state = iterator.next().getValue();
-            if (!state.hasScanned || nowTick - state.lastScanTick > STALE_TICKS) {
+            if ((!state.hasScanned && !state.hasFiredGameEvent) || nowTick - state.lastActivityTick > STALE_TICKS) {
                 iterator.remove();
             }
         }
@@ -363,7 +391,9 @@ public final class TaczGunshotMobAttract {
      * @param neutrals           仅当本发满足 {@code !silenced && postSilencer > 128} 时非空
      */
     private static void scanArea(ServerLevel level, LivingEntity shooter, Vec3 center, double radius,
-            Predicate<PathfinderMob> spaceFilter, boolean shooterInSameSpace, Vec3 navTarget,
+            Predicate<PathfinderMob> spaceFilter, Function<PathfinderMob, BlockPos> mobWorldPosFn,
+            TaczGunshotStructureLocator.ScanContext structureContext,
+            boolean shooterInSameSpace, Vec3 navTarget,
             @Nullable NeutralTracker neutrals) {
         double radiusSq = radius * radius;
         AABB box = AABB.ofSize(center, radius * 2.0D, radius * 2.0D, radius * 2.0D);
@@ -383,15 +413,23 @@ public final class TaczGunshotMobAttract {
         List<PathfinderMob> passives = new ArrayList<>();
         for (PathfinderMob mob : candidates) {
             TaczGunshotAttractRules.MobKind kind = classifyMob(mob);
+            if (kind == TaczGunshotAttractRules.MobKind.IGNORED) {
+                continue;
+            }
+            if (kind == TaczGunshotAttractRules.MobKind.NEUTRAL
+                    && (neutrals == null || !canAnger(mob, shooter))) {
+                continue;
+            }
+            if (!structureContext.allowsMobReaction(mobWorldPosFn.apply(mob))) {
+                continue;
+            }
             switch (kind) {
                 case HOSTILE -> hostiles.add(mob);
                 case PASSIVE -> passives.add(mob);
                 case NEUTRAL -> {
-                    if (neutrals != null && canAnger(mob, shooter)) {
-                        double distanceSq = mob.position().distanceToSqr(center);
-                        if (TaczGunshotAttractRules.withinNeutralSearchRadius(Math.sqrt(distanceSq))) {
-                            neutrals.offer(mob, distanceSq);
-                        }
+                    double distanceSq = mob.position().distanceToSqr(center);
+                    if (TaczGunshotAttractRules.withinNeutralSearchRadius(Math.sqrt(distanceSq))) {
+                        neutrals.offer(mob, distanceSq);
                     }
                 }
                 case IGNORED -> {

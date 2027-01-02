@@ -21,7 +21,8 @@ class TuningSignBitTest {
         // fishing_abundance at the tail (batch 1218). v39 appends kill_feed_global at the tail (batch 1219).
         // v40 appends fuel_cell_extra_loss at the tail (batch 1228 Item 6).
         // v41 appends alternator_idle_drain_fe_per_sec at the tail (batch 1231b).
-        assertEquals("41", TuningNetwork.PROTOCOL_VERSION);
+        // v42 appends gunshot_loudness_percent at the tail (batch 0102b).
+        assertEquals("42", TuningNetwork.PROTOCOL_VERSION);
         assertNull(TuningOption.byId("brake_sound_speed_threshold"),
                 "the retired brake sound speed threshold must not come back on the wire");
         assertNull(TuningOption.byId("deadman_radius"),
@@ -48,7 +49,9 @@ class TuningSignBitTest {
                 "the batch-1228 fuel-cell extra loss option still fits the availability mask");
         assertTrue(TuningOption.ALTERNATOR_IDLE_DRAIN_FE_PER_SEC.ordinal() < Long.SIZE,
                 "the batch-1231b alternator self-discharge rate option still fits the availability mask");
-        assertEquals(58, TuningOption.values().length, "the availability mask still has room below 64 bits");
+        assertTrue(TuningOption.GUNSHOT_LOUDNESS_PERCENT.ordinal() < Long.SIZE,
+                "the batch-0102b TaCZ gunshot loudness multiplier option still fits the availability mask");
+        assertEquals(59, TuningOption.values().length, "the availability mask still has room below 64 bits");
     }
 
     @Test

@@ -24,6 +24,8 @@ public final class CdgEngineAudioMath {
     public static final float MAX_PITCH = 1.15F;
     /** 实际转速不高于此值视为停转：不播放、不续播。 */
     public static final float SILENT_SPEED = 0.01F;
+    /** 大型柴油机装配消音器时的音量倍率：减半（与潜声触发半径 48 → 24 减半口径一致）。 */
+    public static final float HUGE_SILENCED_VOLUME_MULTIPLIER = 0.5F;
 
     private static final float TONE_LOW = 0.7F;
     private static final float TONE_HIGH = 1.5F;
@@ -56,5 +58,21 @@ public final class CdgEngineAudioMath {
         float gain = MIN_GAIN + (1.0F - MIN_GAIN) * (tone - TONE_LOW) / (TONE_HIGH - TONE_LOW);
         float pitch = MIN_PITCH + (MAX_PITCH - MIN_PITCH) * speedRatio(actualSpeed, ratedSpeed) * gain;
         return Math.min(pitch, MAX_PITCH);
+    }
+
+    /**
+     * 运转音目标音量：大型柴油机装配消音器时按未消音音量的
+     * {@value #HUGE_SILENCED_VOLUME_MULTIPLIER} 倍（减半，而非上游 {@code SilencerUpgrade}
+     * 的 {@code 0.02F} 近乎静音）；小型/模块化柴油机以及未装消音器时透传上游原值。
+     */
+    public static float volume(
+            boolean isHugeEngine, boolean hasSilencer, float unsilencedVolume, float upstreamVolume) {
+        if (!isHugeEngine || !hasSilencer) {
+            return upstreamVolume;
+        }
+        if (!Float.isFinite(unsilencedVolume) || unsilencedVolume <= 0.0F) {
+            return 0.0F;
+        }
+        return unsilencedVolume * HUGE_SILENCED_VOLUME_MULTIPLIER;
     }
 }

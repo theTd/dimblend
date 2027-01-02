@@ -97,7 +97,10 @@ public enum TuningOption {
     // 批次 1231b：交流发电机无输入/过载自放电速率（FE/s，整数 0~10000，默认 100，可手动填写）。只能追加在末尾。
     // 默认值镜像 Config.ALTERNATOR_IDLE_DRAIN_FE_PER_SEC，由 TuningOptionTest 钉死。
     ALTERNATOR_IDLE_DRAIN_FE_PER_SEC("alternator_idle_drain_fe_per_sec", 100.0D, 0.0D, 10000.0D, 0,
-            "createaddition", Section.MAIN);
+            "createaddition", Section.MAIN),
+    // 批次 0102b：TaCZ 枪声原始响度全局倍率（%，整数 0~200，默认 50，可手动填写）。只能追加在末尾。
+    // 默认值镜像 Config.GUNSHOT_LOUDNESS_PERCENT，由 TuningOptionTest 钉死。
+    GUNSHOT_LOUDNESS_PERCENT("gunshot_loudness_percent", 50.0D, 0.0D, 200.0D, 0, "tacz", Section.MAIN);
 
     /** Maximum UTF-8 character length for option identifiers on the tuning wire. */
     public static final int MAX_ID_LENGTH = 64;

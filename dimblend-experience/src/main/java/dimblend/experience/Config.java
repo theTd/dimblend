@@ -516,6 +516,18 @@ public final class Config {
             .comment("燃料电池（createpropulsion:coral_generator）额外效率系数：在实时公式结果上再乘该系数，默认 0.8（范围 0.2~1.0）")
             .defineInRange("fuelCellExtraLoss", 0.8D, 0.2D, 1.0D);
 
+    /**
+     * TaCZ gunshot raw loudness global multiplier in percent (batch 0102b): applied directly onto
+     * recipe-derived raw loudness (exact integer ceil {@code (raw * percent + 99) / 100}) before
+     * open-air silencer halving and the 128-block radius cap. Synced to clients via the tuning
+     * snapshot so ammo item tooltips reflect the live scaled loudness. Range 0..200, default 50.
+     */
+    public static final ModConfigSpec.IntValue GUNSHOT_LOUDNESS_PERCENT = BUILDER
+            .comment("TaCZ 枪声原始响度全局倍率（百分比，整数 0-200，默认 50 = 50%）：先乘在弹药原始响度上向上取整，"
+                    + "再在开阔地按消音折半并封顶 128 格；物品栏弹药「响度等级」实时同步显示缩放后数值；"
+                    + "0 关闭大半径聚怪与远距点名（不影响贴脸 2 格激怒与幽匿震动）。需要 tacz 在场")
+            .defineInRange("gunshotLoudnessPercent", 50, 0, 200);
+
     static final ModConfigSpec SPEC = BUILDER.build();
 
     /**
