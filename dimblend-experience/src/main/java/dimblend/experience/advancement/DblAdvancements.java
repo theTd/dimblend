@@ -10,12 +10,12 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.advancements.AdvancementNode;
 
 /**
- * DBL 专属成就树的静态定义：root、19 个子成就的注册名与服务器侧授予入口。
+ * DBL 专属成就树的静态定义：root、21 个子成就的注册名与服务器侧授予入口。
  *
  * <p>本类只碰数据与 {@link ServerPlayer}，不含任何客户端 UI 依赖。散点格子见
  * {@link DblScatterLayout}，客户端落点见 {@link DblClientScatter}。</p>
  *
- * <p>19 个 JSON 全部位于 {@code data/dimblend_experience/advancement/dbl/}，父节点统一是
+ * <p>21 个子项 JSON（加 root 共 22 份）全部位于 {@code data/dimblend_experience/advancement/dbl/}，父节点统一是
  * {@link #ROOT_ID}。全部子项在 JSON 里都是 {@code challenge} 且 {@code hidden: true}：
  * 未解锁时不显示在标签页里，解锁后才在外圈环带上点亮；环带半径只在客户端散点布局里使用。</p>
  */
@@ -46,8 +46,9 @@ public final class DblAdvancements {
     public static final String CRITERION_QUENCHED_LAVA_SOURCE = "quenched_lava_source";
     public static final String CRITERION_STOOD_ON_SURFACE_BEDROCK = "stood_on_surface_bedrock";
     public static final String CRITERION_LASER_TEASED_CAT = "laser_teased_cat";
+    public static final String CRITERION_HIGH_FALL_DOUBLE_JUMP = "high_fall_double_jump";
 
-    /** 存活子项 20 个：3 项本模组玩法 + 17 项挑战，全部靠代码里的 impossible 判据授予。 */
+    /** 存活子项 21 个：3 项本模组玩法 + 18 项挑战，全部靠代码里的 impossible 判据授予。 */
     public static final ResourceLocation TRAIN_ENDER_CHEST = child("train_ender_chest");
     public static final ResourceLocation THREE_IN_ONE = child("three_in_one");
     public static final ResourceLocation ATLAS_CREATION = child("atlas_creation");
@@ -68,13 +69,15 @@ public final class DblAdvancements {
     public static final ResourceLocation NOT_COOL_MAN = child("not_cool_man");
     public static final ResourceLocation HOW_DID_I_GET_HERE = child("how_did_i_get_here");
     public static final ResourceLocation CAT_TEASER = child("cat_teaser");
+    public static final ResourceLocation LANDING_DOUBLE_JUMP_PRO_MAX = child("landing_double_jump_pro_max");
 
-    /** 20 个子成就（不含 root）。 */
+    /** 21 个子成就（不含 root）。 */
     public static final Set<ResourceLocation> ALL_CHILDREN = setOf(
             TRAIN_ENDER_CHEST, THREE_IN_ONE, ATLAS_CREATION,
             BACK_TO_THE_FUTURE, NOPE_WATER, NOPE_COBBLE, CHOOOOOOOO, BAZOOOOKA, TASTY_AND_FLAMMABLE,
             SHES_GORGEOUS, DRINK_DRIVING, PORTABLE, OVERPRESSURE, BOOM_BOOM_BOOM, MY_EARS,
-            LIGHTSABER_COLLECTION, DONT_TOUCH_MY_CAR, NOT_COOL_MAN, HOW_DID_I_GET_HERE, CAT_TEASER);
+            LIGHTSABER_COLLECTION, DONT_TOUCH_MY_CAR, NOT_COOL_MAN, HOW_DID_I_GET_HERE, CAT_TEASER,
+            LANDING_DOUBLE_JUMP_PRO_MAX);
 
     private DblAdvancements() {
     }

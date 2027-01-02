@@ -46,9 +46,25 @@ public final class MidAirJumpRules {
         return currentJumping && !prevJumping && autoJumpTime <= 0;
     }
 
+    /** 「落地二段跳 pro max」要求的下落起始/滞空最高 Y 坐标下限（含）。 */
+    public static final double HIGH_FALL_DOUBLE_JUMP_MIN_Y = 1000.0D;
+
+    /** 高空二段跳最小实际跌落距离（与「落地喷射」保持一致，防止在 y≥1000 平台原地轻跳触发）。 */
+    public static final float HIGH_FALL_MIN_DROP_DISTANCE = 16.0F;
+
     /** 上报/保存下落高度前的净化：负值、NaN、无穷一律按 0 处理。 */
     public static float sanitizeFallDistance(float fallDistance) {
         return Float.isFinite(fallDistance) && fallDistance > 0.0F ? fallDistance : 0.0F;
+    }
+
+    /**
+     * 是否满足「落地二段跳 pro max」的空中触发条件：本次滞空起始或最高点达到
+     * {@code y >= 1000}，且触发二段跳前实际下落超过 {@link #HIGH_FALL_MIN_DROP_DISTANCE} 格。
+     */
+    public static boolean qualifiesForHighFallDoubleJump(double peakAirY, float fallDistance) {
+        return Double.isFinite(peakAirY)
+                && peakAirY >= HIGH_FALL_DOUBLE_JUMP_MIN_Y
+                && sanitizeFallDistance(fallDistance) > HIGH_FALL_MIN_DROP_DISTANCE;
     }
 
     private MidAirJumpRules() {

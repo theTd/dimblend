@@ -252,4 +252,50 @@ class MagicMapChartingRulesTest {
         Arrays.fill(colors, (byte) 1);
         assertTrue(MagicMapChartingRules.isBannerPixelExplored(colors, CENTER, CENTER, CENTER, CENTER));
     }
+
+    @Test
+    void lagGuardBudgetsStrideAndMaintenanceCadenceAreWellFormed() {
+        assertEquals(128, MagicMapChartingRules.TWILIGHT_PIXEL_BUDGET);
+        assertEquals(4, MagicMapChartingRules.UNLOADED_LANDMARK_PREDICT_BUDGET);
+        assertEquals(4, MagicMapChartingRules.PIXEL_COLUMN_STRIDE);
+        assertEquals(20, MagicMapChartingRules.MAINTENANCE_INTERVAL_TICKS);
+        assertEquals(64, MagicMapChartingRules.TWILIGHT_WALL_NO_STRUCTURE_HALF_WIDTH);
+
+        // Every column in [0, 127] is visited exactly once across 4 consecutive server ticks.
+        int[] hits = new int[MagicMapChartingRules.MAP_PIXELS];
+        for (long tick = 0; tick < MagicMapChartingRules.PIXEL_COLUMN_STRIDE; tick++) {
+            for (int px = 0; px < MagicMapChartingRules.MAP_PIXELS; px++) {
+                if (MagicMapChartingRules.shouldSweepPixelColumn(px, tick)) {
+                    hits[px]++;
+                }
+            }
+        }
+        for (int px = 0; px < MagicMapChartingRules.MAP_PIXELS; px++) {
+            assertEquals(1, hits[px], "px=" + px + " must be swept once per full stride cycle");
+        }
+
+        // Maintenance runs immediately on first tick, waits 20 ticks, and recovers from tick rollback.
+        assertTrue(MagicMapChartingRules.shouldRunMaintenance(null, 0L));
+        assertFalse(MagicMapChartingRules.shouldRunMaintenance(100L, 100L));
+        assertFalse(MagicMapChartingRules.shouldRunMaintenance(100L, 119L));
+        assertTrue(MagicMapChartingRules.shouldRunMaintenance(100L, 120L));
+        assertTrue(MagicMapChartingRules.shouldRunMaintenance(100L, 50L));
+    }
+
+    @Test
+    void packNonTwilightColorNeverWritesUnexploredZeroForSampledChunks() {
+        byte noneLow = MagicMapChartingRules.packNonTwilightColor(MapColor.NONE, MapColor.Brightness.LOW);
+        assertTrue(noneLow != MagicMapChartingRules.UNEXPLORED_PIXEL_COLOR,
+                "sampled MapColor.NONE with LOW brightness must not collapse to UNEXPLORED_PIXEL_COLOR (0)");
+        assertEquals((byte) 1, noneLow);
+        assertEquals((byte) 1, MagicMapChartingRules.packNonTwilightColor(null, MapColor.Brightness.LOW));
+        assertEquals(MapColor.NONE.getPackedId(MapColor.Brightness.NORMAL),
+                MagicMapChartingRules.packNonTwilightColor(MapColor.NONE, MapColor.Brightness.NORMAL));
+        assertEquals(MapColor.NONE.getPackedId(MapColor.Brightness.HIGH),
+                MagicMapChartingRules.packNonTwilightColor(MapColor.NONE, MapColor.Brightness.HIGH));
+        assertEquals(MapColor.GRASS.getPackedId(MapColor.Brightness.LOW),
+                MagicMapChartingRules.packNonTwilightColor(MapColor.GRASS, MapColor.Brightness.LOW));
+        assertEquals(MapColor.WATER.getPackedId(MapColor.Brightness.HIGH),
+                MagicMapChartingRules.packNonTwilightColor(MapColor.WATER, MapColor.Brightness.HIGH));
+    }
 }

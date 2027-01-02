@@ -59,6 +59,11 @@ public final class BandLayout {
         return this.delegates.get(this.delegateIndex(region));
     }
 
+    /** True when {@code region} resolves to a Twilight Forest lane (respecting region overrides). */
+    public boolean isTwilightRegion(int region) {
+        return this.lanes[this.delegateIndex(region)] == Lane.TWILIGHT;
+    }
+
     public static int regionOfBlockX(int blockX, int bandSize) {
         return Math.floorDiv(blockX, bandSize);
     }

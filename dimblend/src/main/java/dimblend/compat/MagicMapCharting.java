@@ -8,9 +8,11 @@ import dimblend.DimBlendRegistries;
 import dimblend.api.SpyglassMapMarks;
 import dimblend.mixin.MapItemSavedDataAccessor;
 import dimblend.worldgen.BandLayout;
+import dimblend.worldgen.RegionBoundaryNoStructureZone;
 import dimblend.worldgen.RegionBoundaryWall;
 import dimblend.worldgen.RotatingChunkGenerator;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -18,7 +20,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.function.IntPredicate;
+import java.util.function.IntUnaryOperator;
 import java.util.function.Predicate;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
@@ -118,6 +122,7 @@ public final class MagicMapCharting {
     private static final int AREA_PIXELS = MagicMapChartingRules.MAP_PIXELS;
     private static final int AREA_PIXEL_COUNT = AREA_PIXELS * AREA_PIXELS;
     private static final int CACHE_AREAS = 16;
+    private static final int UNLOADED_LANDMARK_CACHE_SIZE = 4096;
     /** TF's biome grid step inside one pixel: sample indices step by biomesPerPixel = 4 blocks. */
     private static final int BIOME_SAMPLE_STEP = 4;
     /** Vanilla ceiling-dimension average surface height used by {@code MapItem#update}. */
@@ -130,6 +135,34 @@ public final class MagicMapCharting {
                     return size() > CACHE_AREAS;
                 }
             };
+
+    /**
+     * Bounded LRU cache of unloaded rotating-dimension landmark predictions, keyed by
+     * {@code (dimension, seed, bandSize, delegateIndex, startChunkX, startChunkZ)}. Stores
+     * {@link Optional#empty()} for predicted-none centres so negative predictions are never
+     * recomputed. Loaded chunks always bypass this cache via {@code getChunkNow} first.
+     */
+    private static final Map<UnloadedLandmarkKey, Optional<ResourceKey<Structure>>> UNLOADED_LANDMARK_CACHE =
+            new LinkedHashMap<>(256, 0.75F, true) {
+                @Override
+                protected boolean removeEldestEntry(
+                        Map.Entry<UnloadedLandmarkKey, Optional<ResourceKey<Structure>>> eldest) {
+                    return size() > UNLOADED_LANDMARK_CACHE_SIZE;
+                }
+            };
+
+    /**
+     * Last server tick on which maintenance (spyglass banner sync + stale-landmark pruning)
+     * completed for each live {@link TFMagicMapData}. Weak keys avoid retaining unloaded maps;
+     * identity semantics rely on {@code MapItemSavedData}/{@code TFMagicMapData} inheriting
+     * {@link Object#equals}/{@link Object#hashCode} (switch to weak-identity keys if TF ever
+     * overrides value equality).
+     */
+    private static final Map<TFMagicMapData, Long> LAST_MAINTENANCE_TICK =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    /** Scoped strictly to one {@link #update} call (always cleared in {@code finally}). */
+    private static final ThreadLocal<UpdateContext> CURRENT_UPDATE = new ThreadLocal<>();
 
     private MagicMapCharting() {
     }
@@ -146,57 +179,94 @@ public final class MagicMapCharting {
         if (world == null) {
             return;
         }
-        LandmarkZones landmarkZones = landmarkZones(serverLevel);
-        int centerX = data.centerX;
-        int centerZ = data.centerZ;
-        int blocksPerPixel = MagicMapChartingRules.blocksPerPixel(data.scale);
-        int viewerPx = MagicMapChartingRules.viewerPixel(world.x, centerX, blocksPerPixel);
-        int viewerPz = MagicMapChartingRules.viewerPixel(world.z, centerZ, blocksPerPixel);
-        int radius = MagicMapChartingRules.REVEAL_RADIUS_PIXELS - 1;
-        int minPx = Math.max(0, viewerPx - radius);
-        int maxPx = Math.min(MagicMapChartingRules.MAP_PIXELS - 1, viewerPx + radius);
-        int minPz = Math.max(0, viewerPz - radius);
-        int maxPz = Math.min(MagicMapChartingRules.MAP_PIXELS - 1, viewerPz + radius);
+        long serverTick = serverLevel.getServer() != null
+                ? serverLevel.getServer().getTickCount()
+                : serverLevel.getGameTime();
+        UpdateContext updateContext = new UpdateContext(MagicMapChartingRules.UNLOADED_LANDMARK_PREDICT_BUDGET);
+        CURRENT_UPDATE.set(updateContext);
+        try {
+            LandmarkZones landmarkZones = landmarkZones(serverLevel);
+            int centerX = data.centerX;
+            int centerZ = data.centerZ;
+            int blocksPerPixel = MagicMapChartingRules.blocksPerPixel(data.scale);
+            int viewerPx = MagicMapChartingRules.viewerPixel(world.x, centerX, blocksPerPixel);
+            int viewerPz = MagicMapChartingRules.viewerPixel(world.z, centerZ, blocksPerPixel);
+            int radius = MagicMapChartingRules.REVEAL_RADIUS_PIXELS - 1;
+            int minPx = Math.max(0, viewerPx - radius);
+            int maxPx = Math.min(MagicMapChartingRules.MAP_PIXELS - 1, viewerPx + radius);
+            int minPz = Math.max(0, viewerPz - radius);
+            int maxPz = Math.min(MagicMapChartingRules.MAP_PIXELS - 1, viewerPz + radius);
 
-        int nonTwilightBudget = MagicMapChartingRules.NON_TWILIGHT_PIXEL_BUDGET;
-        // Per-call only: lets adjacent pixels charted in the same tick reuse the previous row's
-        // average surface height for the vanilla height-gradient shading.
-        Map<Long, Double> rowHeightCache = new HashMap<>();
-        AreaColors area = null;
-        for (int px = minPx; px <= maxPx; px++) {
-            int worldX = MagicMapChartingRules.pixelBlockCoordinate(px, centerX, blocksPerPixel);
-            boolean twilightColumn = MagicMapChartingRules.isTwilightMapColumn(level, worldX);
-            if (twilightColumn && area == null) {
-                area = areaFor(level, centerX, centerZ);
-            }
-            for (int pz = minPz; pz <= maxPz; pz++) {
-                if (!MagicMapChartingRules.isRevealed(px, pz, viewerPx, viewerPz)) {
+            int nonTwilightBudget = MagicMapChartingRules.NON_TWILIGHT_PIXEL_BUDGET;
+            int twilightBudget = MagicMapChartingRules.TWILIGHT_PIXEL_BUDGET;
+            // Per-call only: lets adjacent pixels charted in the same tick reuse the previous row's
+            // average surface height for the vanilla height-gradient shading.
+            Map<Long, Double> rowHeightCache = new HashMap<>();
+            AreaColors area = null;
+            BiomeManager nonBlockingBiome = null;
+            boolean rotatingDimension = DimBlendRegistries.ROTATING_LEVEL.equals(serverLevel.dimension());
+            for (int px = minPx; px <= maxPx; px++) {
+                if (!MagicMapChartingRules.shouldSweepPixelColumn(px, serverTick)) {
                     continue;
                 }
-                int index = MagicMapChartingRules.pixelIndex(px, pz);
-                if (!twilightColumn) {
-                    if (nonTwilightBudget <= 0
-                            || data.colors[index] != MagicMapChartingRules.UNEXPLORED_PIXEL_COLOR) {
+                int worldX = MagicMapChartingRules.pixelBlockCoordinate(px, centerX, blocksPerPixel);
+                boolean twilightColumn = MagicMapChartingRules.isTwilightMapColumn(level, worldX);
+                if (twilightColumn && area == null) {
+                    area = areaFor(serverLevel, centerX, centerZ, blocksPerPixel);
+                }
+                for (int pz = minPz; pz <= maxPz; pz++) {
+                    if (!MagicMapChartingRules.isRevealed(px, pz, viewerPx, viewerPz)) {
                         continue;
                     }
-                    byte sampled = sampleNonTwilightPixel(
-                            serverLevel, data, centerX, centerZ, px, pz, blocksPerPixel, rowHeightCache);
-                    if (sampled != MagicMapChartingRules.UNEXPLORED_PIXEL_COLOR) {
-                        data.setColor(px, pz, sampled);
-                        nonTwilightBudget--;
+                    int index = MagicMapChartingRules.pixelIndex(px, pz);
+                    if (!twilightColumn) {
+                        if (nonTwilightBudget <= 0
+                                || data.colors[index] != MagicMapChartingRules.UNEXPLORED_PIXEL_COLOR) {
+                            continue;
+                        }
+                        byte sampled = sampleNonTwilightPixel(
+                                serverLevel, data, centerX, centerZ, px, pz, blocksPerPixel, rowHeightCache);
+                        if (sampled != MagicMapChartingRules.UNEXPLORED_PIXEL_COLOR) {
+                            data.setColor(px, pz, sampled);
+                            nonTwilightBudget--;
+                        }
+                        continue;
                     }
-                    continue;
+                    int cachedColor = readCachedTerrainColor(area, index);
+                    if (cachedColor >= 0) {
+                        byte terrain = (byte) cachedColor;
+                        if (data.colors[index] != terrain) {
+                            data.setColor(px, pz, terrain);
+                        }
+                    } else if (twilightBudget > 0) {
+                        if (rotatingDimension && nonBlockingBiome == null) {
+                            nonBlockingBiome = nonBlockingBiomeManager(serverLevel);
+                        }
+                        byte terrain = terrainColor(
+                                level, nonBlockingBiome, area, centerX, centerZ, px, pz, blocksPerPixel);
+                        twilightBudget--;
+                        if (data.colors[index] != terrain) {
+                            data.setColor(px, pz, terrain);
+                        }
+                    }
+                    addLandmarkIfAny(serverLevel, landmarkZones, data, centerX, centerZ, px, pz, blocksPerPixel);
                 }
-                byte terrain = terrainColor(level, area, centerX, centerZ, px, pz, blocksPerPixel);
-                if (data.colors[index] != terrain) {
-                    data.setColor(px, pz, terrain);
-                }
-                addLandmarkIfAny(serverLevel, landmarkZones, data, centerX, centerZ, px, pz, blocksPerPixel);
             }
-        }
-        syncSpyglassBanners(serverLevel, level, data, centerX, centerZ);
-        if (landmarkZones != null) {
-            pruneBlockedLandmarks(serverLevel, landmarkZones, data);
+            Long lastMaintenance = LAST_MAINTENANCE_TICK.get(data);
+            if (MagicMapChartingRules.shouldRunMaintenance(lastMaintenance, serverTick)) {
+                syncSpyglassBanners(serverLevel, level, data, centerX, centerZ);
+                boolean deferred = false;
+                if (landmarkZones != null) {
+                    int deferredBefore = updateContext.deferredPredictions;
+                    pruneBlockedLandmarks(serverLevel, landmarkZones, data);
+                    deferred = updateContext.deferredPredictions > deferredBefore;
+                }
+                if (!deferred) {
+                    LAST_MAINTENANCE_TICK.put(data, serverTick);
+                }
+            }
+        } finally {
+            CURRENT_UPDATE.remove();
         }
     }
 
@@ -278,7 +348,7 @@ public final class MagicMapCharting {
             brightness = MagicMapChartingRules.terrainBrightness(
                     heightSum, previousRowAvg, px, pz, blocksPerPixel);
         }
-        return dominant.getPackedId(brightness);
+        return MagicMapChartingRules.packNonTwilightColor(dominant, brightness);
     }
 
     /**
@@ -356,6 +426,13 @@ public final class MagicMapCharting {
         int cz0 = worldZ0 >> 4;
         int cx1 = (worldX0 + blocksPerPixel - 1) >> 4;
         int cz1 = (worldZ0 + blocksPerPixel - 1) >> 4;
+        if (cx0 == cx1 && cz0 == cz1) {
+            LevelChunk single = level.getChunkSource().getChunkNow(cx0, cz0);
+            if (single == null || single.isEmpty()) {
+                return null;
+            }
+            return new LoadedChunks(cx0, cz0, 1, single, null);
+        }
         int width = cx1 - cx0 + 1;
         int depth = cz1 - cz0 + 1;
         if (width <= 0 || depth <= 0 || width > 2 || depth > 2) {
@@ -371,7 +448,7 @@ public final class MagicMapCharting {
                 chunks[(cx - cx0) * depth + (cz - cz0)] = chunk;
             }
         }
-        return new LoadedChunks(cx0, cz0, depth, chunks);
+        return new LoadedChunks(cx0, cz0, depth, null, chunks);
     }
 
     private static BlockState correctStateForFluidBlock(Level level, BlockState state, BlockPos pos) {
@@ -385,16 +462,20 @@ public final class MagicMapCharting {
         return ((long) px << 32) | (pz & 0xffffffffL);
     }
 
-    private record LoadedChunks(int originChunkX, int originChunkZ, int depth, LevelChunk[] chunks) {
+    private record LoadedChunks(
+            int originChunkX, int originChunkZ, int depth, @Nullable LevelChunk single, @Nullable LevelChunk[] chunks) {
         LevelChunk chunkAt(int worldX, int worldZ) {
+            if (single != null) {
+                return single;
+            }
             return chunks[((worldX >> 4) - originChunkX) * depth + ((worldZ >> 4) - originChunkZ)];
         }
     }
 
     // ------------------------------------------------------------------ terrain (Twilight only)
 
-    private static AreaColors areaFor(Level level, int centerX, int centerZ) {
-        AreaKey key = new AreaKey(level.dimension(), centerX, centerZ);
+    private static AreaColors areaFor(ServerLevel level, int centerX, int centerZ, int blocksPerPixel) {
+        AreaKey key = new AreaKey(level.dimension(), level.getSeed(), centerX, centerZ, blocksPerPixel);
         synchronized (AREA_CACHE) {
             AreaColors area = AREA_CACHE.get(key);
             if (area == null) {
@@ -405,12 +486,29 @@ public final class MagicMapCharting {
         }
     }
 
+    private static int readCachedTerrainColor(AreaColors area, int index) {
+        synchronized (area) {
+            if (!area.resolved[index]) {
+                return -1;
+            }
+            return area.colors[index] & 0xFF;
+        }
+    }
+
     private static byte terrainColor(
-            Level level, AreaColors area, int centerX, int centerZ, int px, int pz, int blocksPerPixel) {
+            Level level,
+            @Nullable BiomeManager nonBlockingBiome,
+            AreaColors area,
+            int centerX,
+            int centerZ,
+            int px,
+            int pz,
+            int blocksPerPixel) {
         int index = MagicMapChartingRules.pixelIndex(px, pz);
         synchronized (area) {
             if (!area.resolved[index]) {
-                area.colors[index] = sampleTerrainColor(level, centerX, centerZ, px, pz, blocksPerPixel);
+                area.colors[index] = sampleTerrainColor(
+                        level, nonBlockingBiome, centerX, centerZ, px, pz, blocksPerPixel);
                 area.resolved[index] = true;
             }
             return area.colors[index];
@@ -418,12 +516,18 @@ public final class MagicMapCharting {
     }
 
     private static byte sampleTerrainColor(
-            Level level, int centerX, int centerZ, int px, int pz, int blocksPerPixel) {
+            Level level,
+            @Nullable BiomeManager nonBlockingBiome,
+            int centerX,
+            int centerZ,
+            int px,
+            int pz,
+            int blocksPerPixel) {
         int worldX = MagicMapChartingRules.pixelBlockCoordinate(px, centerX, blocksPerPixel);
         int worldZ = MagicMapChartingRules.pixelBlockCoordinate(pz, centerZ, blocksPerPixel);
-        Holder<Biome> biome = biomeAt(level, worldX, worldZ);
-        Holder<Biome> overBiome = biomeAt(level, worldX + BIOME_SAMPLE_STEP, worldZ);
-        Holder<Biome> downBiome = biomeAt(level, worldX, worldZ + BIOME_SAMPLE_STEP);
+        Holder<Biome> biome = biomeAt(level, nonBlockingBiome, worldX, worldZ);
+        Holder<Biome> overBiome = biomeAt(level, nonBlockingBiome, worldX + BIOME_SAMPLE_STEP, worldZ);
+        Holder<Biome> downBiome = biomeAt(level, nonBlockingBiome, worldX, worldZ + BIOME_SAMPLE_STEP);
         if (overBiome != null && overBiome.is(TFBiomes.STREAM)) {
             biome = overBiome;
         } else if (downBiome != null && downBiome.is(TFBiomes.STREAM)) {
@@ -433,30 +537,39 @@ public final class MagicMapCharting {
     }
 
     /** Same sample position as the previous redirect: lifted Y in Twilight columns, Y=0 elsewhere. */
-    private static Holder<Biome> biomeAt(Level level, int worldX, int worldZ) {
+    private static Holder<Biome> biomeAt(
+            Level level, @Nullable BiomeManager nonBlockingBiome, int worldX, int worldZ) {
         int sampleY = TwilightBand.isTwilightColumn(level, worldX) ? TwilightBand.sampleY(level) : 0;
         if (level instanceof ServerLevel serverLevel
                 && DimBlendRegistries.ROTATING_LEVEL.equals(serverLevel.dimension())) {
-            return sampleBiomeNonBlocking(serverLevel, worldX, sampleY, worldZ);
+            BiomeManager manager = nonBlockingBiome != null
+                    ? nonBlockingBiome
+                    : nonBlockingBiomeManager(serverLevel);
+            return sampleBiomeNonBlocking(manager, worldX, sampleY, worldZ);
         }
         return level.getBiome(new BlockPos(worldX, sampleY, worldZ));
     }
 
     /**
-     * Non-blocking biome read for {@code dimblend:rotating}: preserves Minecraft's exact seeded
-     * 8-corner {@link BiomeManager} zoom calculation via {@link BiomeManager#withDifferentSource},
-     * backed by an immediate quart reader that reads directly from already-loaded {@link LevelChunk}s
-     * via {@code getChunkNow} or falls back to {@code getUncachedNoiseBiome} without ever invoking
-     * {@code LevelReader#getBiome} / {@code getChunk(..., BIOMES, false)}.
+     * Builds a non-blocking {@link BiomeManager} for {@code dimblend:rotating}: preserves
+     * Minecraft's exact seeded 8-corner Voronoi zoom via {@link BiomeManager#withDifferentSource},
+     * backed by an immediate quart reader that reads directly from already-loaded
+     * {@link LevelChunk}s via {@code getChunkNow} or falls back to {@code getUncachedNoiseBiome}
+     * without ever invoking {@code LevelReader#getBiome} / {@code getChunk(..., BIOMES, false)}.
+     * Constructed at most once per {@link #update} call instead of per pixel sample.
      */
-    private static Holder<Biome> sampleBiomeNonBlocking(ServerLevel level, int blockX, int blockY, int blockZ) {
-        BiomeManager nonBlocking = level.getBiomeManager().withDifferentSource((qx, qy, qz) -> {
+    private static BiomeManager nonBlockingBiomeManager(ServerLevel level) {
+        return level.getBiomeManager().withDifferentSource((qx, qy, qz) -> {
             LevelChunk chunk = level.getChunkSource().getChunkNow(QuartPos.toSection(qx), QuartPos.toSection(qz));
             if (chunk != null) {
                 return chunk.getNoiseBiome(qx, qy, qz);
             }
             return level.getUncachedNoiseBiome(qx, qy, qz);
         });
+    }
+
+    private static Holder<Biome> sampleBiomeNonBlocking(
+            BiomeManager nonBlocking, int blockX, int blockY, int blockZ) {
         return nonBlocking.getBiome(new BlockPos(blockX, blockY, blockZ));
     }
 
@@ -553,14 +666,87 @@ public final class MagicMapCharting {
         boolean landmarkAcceptsBiome(ResourceKey<Structure> structure, @Nullable ResourceKey<Biome> biome);
     }
 
+    /**
+     * Cache + per-tick budget boundary for unloaded rotating-dimension landmark predictions.
+     * Loaded chunks always bypass this cache via {@link RotatingLandmarkProbe#loadedStart}.
+     */
+    interface UnloadedPredictionCache {
+        /**
+         * Returns a cached prediction ({@link Optional#empty()} for predicted-none), or
+         * {@code null} on a cache miss.
+         */
+        @Nullable
+        Optional<ResourceKey<Structure>> get(int startChunkX, int startChunkZ);
+
+        /**
+         * Claims one unit of the current tick's cold-prediction budget. Returning {@code false}
+         * defers the lookup safely as {@link RotatingLandmarkStatus#UNKNOWN_UNLOADED}.
+         */
+        boolean tryConsumeBudget();
+
+        /** Stores a computed prediction (including {@code null} via {@link Optional#empty()}). */
+        void put(int startChunkX, int startChunkZ, @Nullable ResourceKey<Structure> predicted);
+    }
+
     private static RotatingLandmarkResolution rotatingLandmarkKeyAt(
             ServerLevel level, int worldX, int worldZ, @Nullable LandmarkZones landmarkZones) {
         ChunkGenerator generator = level.getChunkSource().getGenerator();
         if (!(generator instanceof RotatingChunkGenerator rotating)) {
             return RotatingLandmarkResolution.none();
         }
-        return resolveRotatingLandmarkKey(
-                worldX, worldZ, landmarkZones, rotatingLandmarkProbe(level, rotating, worldX));
+        int delegateIndex = rotating.delegateIndexForBlockX(worldX);
+        UpdateContext updateContext = CURRENT_UPDATE.get();
+        RotatingLandmarkProbe probe = updateContext != null
+                ? updateContext.probesByDelegate.computeIfAbsent(
+                        delegateIndex, idx -> rotatingLandmarkProbe(level, rotating, idx))
+                : rotatingLandmarkProbe(level, rotating, delegateIndex);
+        UnloadedPredictionCache predictionCache =
+                productionPredictionCache(level, rotating.bandSize(), delegateIndex, updateContext);
+        return resolveRotatingLandmarkKey(worldX, worldZ, landmarkZones, probe, predictionCache);
+    }
+
+    private static UnloadedPredictionCache productionPredictionCache(
+            ServerLevel level, int bandSize, int delegateIndex, @Nullable UpdateContext updateContext) {
+        ResourceKey<Level> dimension = level.dimension();
+        long seed = level.getSeed();
+        return new UnloadedPredictionCache() {
+            @Override
+            @Nullable
+            public Optional<ResourceKey<Structure>> get(int startChunkX, int startChunkZ) {
+                UnloadedLandmarkKey key =
+                        new UnloadedLandmarkKey(dimension, seed, bandSize, delegateIndex, startChunkX, startChunkZ);
+                synchronized (UNLOADED_LANDMARK_CACHE) {
+                    return UNLOADED_LANDMARK_CACHE.get(key);
+                }
+            }
+
+            @Override
+            public boolean tryConsumeBudget() {
+                if (updateContext == null) {
+                    return true;
+                }
+                if (updateContext.remainingPredictions <= 0) {
+                    updateContext.deferredPredictions++;
+                    return false;
+                }
+                updateContext.remainingPredictions--;
+                return true;
+            }
+
+            @Override
+            public void put(int startChunkX, int startChunkZ, @Nullable ResourceKey<Structure> predicted) {
+                UnloadedLandmarkKey key =
+                        new UnloadedLandmarkKey(dimension, seed, bandSize, delegateIndex, startChunkX, startChunkZ);
+                synchronized (UNLOADED_LANDMARK_CACHE) {
+                    UNLOADED_LANDMARK_CACHE.put(key, Optional.ofNullable(predicted));
+                }
+            }
+        };
+    }
+
+    static RotatingLandmarkResolution resolveRotatingLandmarkKey(
+            int worldX, int worldZ, @Nullable LandmarkZones landmarkZones, RotatingLandmarkProbe probe) {
+        return resolveRotatingLandmarkKey(worldX, worldZ, landmarkZones, probe, null);
     }
 
     /**
@@ -578,7 +764,8 @@ public final class MagicMapCharting {
      *   <li>when unloaded, each Boss/Quest candidate and the variety structure are tested with
      *       that structure's exact generation-stub column / block Y and vanilla
      *       {@code Structure#isValidBiome}'s direct quart biome query (never BiomeManager's
-     *       8-corner zoom);</li>
+     *       8-corner zoom), cached per {@code (dimension, seed, bandSize, delegate, chunk)} with
+     *       a per-tick cold-prediction budget so holding the map never stalls the server;</li>
      *   <li>if that unloaded prediction lies close enough to a no-structure zone that the
      *       predicted structure's conservative AABB could intersect the zone (the same inclusive
      *       trim {@code RotatingChunkGenerator#dropBlockedStarts} applies), the result is
@@ -589,7 +776,11 @@ public final class MagicMapCharting {
      * </ol>
      */
     static RotatingLandmarkResolution resolveRotatingLandmarkKey(
-            int worldX, int worldZ, @Nullable LandmarkZones landmarkZones, RotatingLandmarkProbe probe) {
+            int worldX,
+            int worldZ,
+            @Nullable LandmarkZones landmarkZones,
+            RotatingLandmarkProbe probe,
+            @Nullable UnloadedPredictionCache predictionCache) {
         if (landmarkZones != null && landmarkZones.blocks(worldX, worldZ)) {
             return RotatingLandmarkResolution.none();
         }
@@ -605,13 +796,27 @@ public final class MagicMapCharting {
                     ? RotatingLandmarkResolution.none()
                     : RotatingLandmarkResolution.resolved(loadedKey);
         }
-        ResourceKey<Structure> predicted = predictUnloadedRotatingLandmarkKey(startChunkX, startChunkZ, probe);
+        ResourceKey<Structure> predicted;
+        if (predictionCache != null) {
+            Optional<ResourceKey<Structure>> cached = predictionCache.get(startChunkX, startChunkZ);
+            if (cached != null) {
+                predicted = cached.orElse(null);
+            } else if (!predictionCache.tryConsumeBudget()) {
+                return RotatingLandmarkResolution.unknownUnloaded();
+            } else {
+                predicted = predictUnloadedRotatingLandmarkKey(startChunkX, startChunkZ, probe);
+                predictionCache.put(startChunkX, startChunkZ, predicted);
+            }
+        } else {
+            predicted = predictUnloadedRotatingLandmarkKey(startChunkX, startChunkZ, probe);
+        }
         if (landmarkZones != null
                 && MagicMapChartingRules.withinNoStructureUncertaintyBand(
                         worldX,
                         worldZ,
                         landmarkZones.bandSize(),
                         landmarkZones.wallColumns(),
+                        landmarkZones.wallHalfWidths(),
                         MagicMapChartingRules.rotatingLandmarkConservativeHalfWidth(predicted))) {
             return RotatingLandmarkResolution.unknownUnloaded();
         }
@@ -625,13 +830,18 @@ public final class MagicMapCharting {
      * {@code LandmarkStructure#findGenerationPoint}.filter(Structure::isValidBiome) on the
      * rotating dimension, where {@code findValidGenerationPoint} takes the vanilla branch because
      * the biome source is {@code dimblend.worldgen.YShiftedBiomeSource}, not
-     * {@code TFBiomeProvider}.
+     * {@code TFBiomeProvider}. Memoizes height and direct-quart biome lookups within one call so
+     * candidates sharing the exact same stub coordinates reuse a single noise evaluation.
      */
     @Nullable
     private static ResourceKey<Structure> predictUnloadedRotatingLandmarkKey(
             int startChunkX, int startChunkZ, RotatingLandmarkProbe probe) {
+        Map<Long, Integer> heightMemo = new HashMap<>(4);
+        Map<BlockPos, Optional<ResourceKey<Biome>>> biomeMemo = new HashMap<>(4);
+        MagicMapChartingRules.BlockHeightSampler memoHeights = (blockX, blockZ) -> heightMemo.computeIfAbsent(
+                pixelKey(blockX, blockZ), k -> probe.firstOccupiedHeight(blockX, blockZ));
         for (ResourceKey<Structure> boss : MagicMapChartingRules.rotatingBossStructureKeys()) {
-            ResourceKey<Biome> biome = rotatingStubBiome(boss, startChunkX, startChunkZ, probe);
+            ResourceKey<Biome> biome = rotatingStubBiome(boss, startChunkX, startChunkZ, probe, memoHeights, biomeMemo);
             if (probe.landmarkAcceptsBiome(boss, biome)) {
                 return boss;
             }
@@ -640,20 +850,29 @@ public final class MagicMapCharting {
         if (variety == null) {
             return null;
         }
-        return probe.landmarkAcceptsBiome(variety, rotatingStubBiome(variety, startChunkX, startChunkZ, probe))
+        return probe.landmarkAcceptsBiome(
+                        variety, rotatingStubBiome(variety, startChunkX, startChunkZ, probe, memoHeights, biomeMemo))
                 ? variety
                 : null;
     }
 
     @Nullable
     private static ResourceKey<Biome> rotatingStubBiome(
-            ResourceKey<Structure> structure, int startChunkX, int startChunkZ, RotatingLandmarkProbe probe) {
+            ResourceKey<Structure> structure,
+            int startChunkX,
+            int startChunkZ,
+            RotatingLandmarkProbe probe,
+            MagicMapChartingRules.BlockHeightSampler memoHeights,
+            Map<BlockPos, Optional<ResourceKey<Biome>>> biomeMemo) {
         MagicMapChartingRules.RotatingStubSpec spec = MagicMapChartingRules.rotatingStubSpec(structure);
         int blockX = MagicMapChartingRules.rotatingStubBlockCoordinate(startChunkX, spec);
         int blockZ = MagicMapChartingRules.rotatingStubBlockCoordinate(startChunkZ, spec);
         int blockY = MagicMapChartingRules.rotatingStubBlockY(
-                spec, blockX, blockZ, probe.seaLevel(), probe::firstOccupiedHeight);
-        return probe.directQuartBiome(blockX, blockY, blockZ);
+                spec, blockX, blockZ, probe.seaLevel(), memoHeights);
+        BlockPos key = new BlockPos(blockX, blockY, blockZ);
+        return biomeMemo.computeIfAbsent(
+                        key, pos -> Optional.ofNullable(probe.directQuartBiome(pos.getX(), pos.getY(), pos.getZ())))
+                .orElse(null);
     }
 
     /**
@@ -664,8 +883,7 @@ public final class MagicMapCharting {
      * {@code LandmarkUtil.isConquered}.
      */
     private static RotatingLandmarkProbe rotatingLandmarkProbe(
-            ServerLevel level, RotatingChunkGenerator rotating, int blockX) {
-        int delegateIndex = rotating.delegateIndexForBlockX(blockX);
+            ServerLevel level, RotatingChunkGenerator rotating, int delegateIndex) {
         ChunkGenerator twilight = rotating.delegates().get(delegateIndex);
         // Use the Twilight delegate's own RandomState, exactly like the delegate's structure
         // generation: the YShiftedNoiseChunkGenerator has its own shifted noise router, so the
@@ -1017,9 +1235,14 @@ public final class MagicMapCharting {
      * {@link RotatingChunkGenerator}; {@code null} everywhere else, so the native
      * {@code twilightforest:twilight_forest} dimension is never filtered.
      */
-    record LandmarkZones(int bandSize, IntPredicate wallColumns) {
+    record LandmarkZones(int bandSize, IntPredicate wallColumns, IntUnaryOperator wallHalfWidths) {
+        LandmarkZones(int bandSize, IntPredicate wallColumns) {
+            this(bandSize, wallColumns, region -> MagicMapChartingRules.NO_STRUCTURE_HALF_WIDTH);
+        }
+
         boolean blocks(int worldX, int worldZ) {
-            return MagicMapChartingRules.isBlockedLandmarkOrigin(worldX, worldZ, bandSize, wallColumns);
+            return MagicMapChartingRules.isBlockedLandmarkOrigin(
+                    worldX, worldZ, bandSize, wallColumns, wallHalfWidths);
         }
     }
 
@@ -1031,13 +1254,15 @@ public final class MagicMapCharting {
         }
         int bandSize = rotating.bandSize();
         BandLayout layout = rotating.layoutOrNull();
-        // Same wall predicate as RegionBoundaryNoStructureZone#wallAt: cross-lane seam columns
-        // only (RegionBoundaryWall#ownsBoundaryColumn -> BandSeam#ownsSeamColumn). A missing
-        // layout means no known walls, matching RegionBoundaryNoStructureZone#originInside.
+        // Same wall predicate and per-region half-widths as RegionBoundaryNoStructureZone:
+        // cross-lane seam columns only, with 64 blocks on Twilight sides and 271 blocks elsewhere.
         IntPredicate wallColumns = layout == null
                 ? wallX -> false
                 : wallX -> RegionBoundaryWall.ownsBoundaryColumn(layout, bandSize, wallX);
-        return new LandmarkZones(bandSize, wallColumns);
+        IntUnaryOperator wallHalfWidths = layout == null
+                ? region -> MagicMapChartingRules.NO_STRUCTURE_HALF_WIDTH
+                : region -> RegionBoundaryNoStructureZone.halfWidthForRegion(layout, region);
+        return new LandmarkZones(bandSize, wallColumns, wallHalfWidths);
     }
 
     /**
@@ -1090,6 +1315,7 @@ public final class MagicMapCharting {
                 data.scale,
                 zones.bandSize(),
                 zones.wallColumns(),
+                zones.wallHalfWidths(),
                 expectedIcons);
         boolean changed = MagicMapChartingRules.applyBlockedLandmarkPrune(
                 plan, data.conqueredStructures, data::removeDecoration);
@@ -1185,7 +1411,27 @@ public final class MagicMapCharting {
         }
     }
 
-    private record AreaKey(ResourceKey<Level> dimension, int centerX, int centerZ) {
+    private record AreaKey(
+            ResourceKey<Level> dimension, long seed, int centerX, int centerZ, int blocksPerPixel) {
+    }
+
+    private record UnloadedLandmarkKey(
+            ResourceKey<Level> dimension,
+            long seed,
+            int bandSize,
+            int delegateIndex,
+            int startChunkX,
+            int startChunkZ) {
+    }
+
+    private static final class UpdateContext {
+        int remainingPredictions;
+        int deferredPredictions;
+        final Map<Integer, RotatingLandmarkProbe> probesByDelegate = new HashMap<>(4);
+
+        UpdateContext(int predictionBudget) {
+            this.remainingPredictions = predictionBudget;
+        }
     }
 
     private static final class AreaColors {

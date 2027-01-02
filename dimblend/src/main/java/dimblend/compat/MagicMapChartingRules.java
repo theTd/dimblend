@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.IntPredicate;
+import java.util.function.IntUnaryOperator;
 import javax.annotation.Nullable;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
@@ -76,6 +77,33 @@ public final class MagicMapChartingRules {
      */
     public static final int NON_TWILIGHT_PIXEL_BUDGET = 40;
 
+    /**
+     * Maximum number of cold-cache Twilight terrain pixels sampled per server tick (each uncached
+     * pixel performs three 8-corner Voronoi biome lookups). Cached pixels cost zero budget, while
+     * a cold 512-block reveal circle fills smoothly over ~1.25 seconds instead of freezing one tick.
+     */
+    public static final int TWILIGHT_PIXEL_BUDGET = 128;
+
+    /**
+     * Maximum number of cold-cache unloaded rotating-dimension landmark predictions per server
+     * tick. Each prediction may run worldgen 3D noise heightmaps; cached predictions cost zero
+     * budget, and cache misses beyond this budget are safely deferred to subsequent ticks.
+     */
+    public static final int UNLOADED_LANDMARK_PREDICT_BUDGET = 4;
+
+    /**
+     * Pixel-column sweep stride: each tick scans 1/4 of reveal-circle X columns, completing a
+     * full 512-block sweep every 4 ticks (0.2s) while cutting steady-state loop overhead 4x.
+     */
+    public static final int PIXEL_COLUMN_STRIDE = 4;
+
+    /**
+     * Interval in server ticks between steady-state maintenance passes (spyglass banner sync and
+     * stale-landmark pruning). The first tick for a map runs immediately, and cold-cache prunes
+     * that defer due to prediction budget retry on the following tick until warm.
+     */
+    public static final int MAINTENANCE_INTERVAL_TICKS = 20;
+
     /** Spyglass banners show as soon as the map exists; pixel exploration is not required. */
     public static final boolean REQUIRE_EXPLORED_FOR_BANNERS = false;
 
@@ -83,12 +111,18 @@ public final class MagicMapChartingRules {
     public static final String SPYGLASS_DECORATION_PREFIX = "dimblend_spyglass_";
 
     /**
-     * Inclusive half-width in blocks of the rotating dimension's no-structure zones: the oak-track
-     * rail corridor along Z and every cross-lane partition wall along X (16 chunks * 16 + 15).
-     * Mirrors {@code OakTrackCorridor#noStructureZoneHalfWidth()} and
+     * Inclusive half-width in blocks of the rotating dimension's default no-structure zones:
+     * the oak-track rail corridor along Z and every non-Twilight cross-lane partition wall along
+     * X (16 chunks * 16 + 15). Mirrors {@code OakTrackCorridor#noStructureZoneHalfWidth()} and
      * {@code RegionBoundaryNoStructureZone#halfWidth()}.
      */
     public static final int NO_STRUCTURE_HALF_WIDTH = 16 * 16 + 15;
+
+    /**
+     * Inclusive half-width in blocks on the Twilight Forest side of a cross-lane partition wall.
+     * Mirrors {@code RegionBoundaryNoStructureZone#twilightHalfWidth()}.
+     */
+    public static final int TWILIGHT_WALL_NO_STRUCTURE_HALF_WIDTH = 64;
 
     /** Centre Z of the oak-track rail corridor ({@code OakTrackCorridor#CORRIDOR_Z}). */
     public static final int RAIL_CORRIDOR_Z = 0;
@@ -247,6 +281,40 @@ public final class MagicMapChartingRules {
         return color.getPackedId(MapColor.Brightness.NORMAL);
     }
 
+    /**
+     * Packs a non-Twilight pixel color while guaranteeing a sampled loaded chunk never writes
+     * {@link #UNEXPLORED_PIXEL_COLOR} (0). A loaded all-air/glass/barrier chunk whose dominant
+     * color is {@link MapColor#NONE} with {@link MapColor.Brightness#LOW} would otherwise pack
+     * to 0 and be rescanned forever on every tick; promoting LOW to NORMAL writes packed id 1
+     * (still transparent in {@code MapRenderer}, matching {@code MagicMapCharting#packedMapColor})
+     * so the pixel is marked charted once.
+     */
+    public static byte packNonTwilightColor(@Nullable MapColor dominant, MapColor.Brightness brightness) {
+        if (dominant == null) {
+            return (byte) (MapColor.NONE.id * 4 + MapColor.Brightness.NORMAL.id);
+        }
+        MapColor.Brightness effective = (dominant == MapColor.NONE && brightness == MapColor.Brightness.LOW)
+                ? MapColor.Brightness.NORMAL
+                : brightness;
+        return dominant.getPackedId(effective);
+    }
+
+    /** True when pixel column {@code px} belongs to {@code serverTick}'s staggered sweep slice. */
+    public static boolean shouldSweepPixelColumn(int px, long serverTick) {
+        return Math.floorMod(px, PIXEL_COLUMN_STRIDE) == Math.floorMod(serverTick, PIXEL_COLUMN_STRIDE);
+    }
+
+    /**
+     * True when map maintenance (spyglass banner sync + stale-landmark pruning) is due on
+     * {@code currentTick}: always true on the first update for a map ({@code null}), on a
+     * non-monotonic tick jump, or once {@link #MAINTENANCE_INTERVAL_TICKS} have elapsed.
+     */
+    public static boolean shouldRunMaintenance(@Nullable Long lastMaintenanceTick, long currentTick) {
+        return lastMaintenanceTick == null
+                || currentTick < lastMaintenanceTick
+                || currentTick - lastMaintenanceTick >= MAINTENANCE_INTERVAL_TICKS;
+    }
+
     public static boolean pixelInMap(int px, int pz) {
         return px >= 0 && px < MAP_PIXELS && pz >= 0 && pz < MAP_PIXELS;
     }
@@ -323,19 +391,35 @@ public final class MagicMapChartingRules {
     // ------------------------------------------------------------------ landmark no-structure zones
 
     /**
+     * Pure origin test for the rotating dimension's two no-structure zones, using the uniform
+     * {@link #NO_STRUCTURE_HALF_WIDTH} (271 blocks) for cross-lane walls. See
+     * {@link #isBlockedLandmarkOrigin(int, int, int, IntPredicate, IntUnaryOperator)} for
+     * per-region wall half-widths (64 blocks on the Twilight side, 271 blocks elsewhere).
+     */
+    public static boolean isBlockedLandmarkOrigin(
+            int blockX, int blockZ, int bandSize, IntPredicate isWallColumn) {
+        return isBlockedLandmarkOrigin(blockX, blockZ, bandSize, isWallColumn, null);
+    }
+
+    /**
      * Pure origin test for the rotating dimension's two no-structure zones, the same coverage
      * {@code RotatingChunkGenerator#createStructures} and {@code dropBlockedStarts} enforce:
      * <ul>
      *   <li>Rail corridor: every column with {@code |blockZ - CORRIDOR_Z| <= 271}.
-     *   <li>Cross-lane partition walls: every column with {@code |blockX - wallX| <= 271} where
-     *       {@code isWallColumn} is true for the boundary column {@code wallX}. Same-lane region
-     *       boundaries are not walls and block nothing.
+     *   <li>Cross-lane partition walls: every column in region {@code r = floorDiv(blockX, bandSize)}
+     *       within {@code wallHalfWidthForRegion.applyAsInt(r)} blocks (or 271 when {@code null})
+     *       of a walled boundary column {@code wallX}. Same-lane region boundaries are not walls
+     *       and block nothing.
      * </ul>
      * Zero chunk access, pure arithmetic. Used to hide landmark icons whose centre falls in a
      * zone where the structure behind them cannot generate.
      */
     public static boolean isBlockedLandmarkOrigin(
-            int blockX, int blockZ, int bandSize, IntPredicate isWallColumn) {
+            int blockX,
+            int blockZ,
+            int bandSize,
+            IntPredicate isWallColumn,
+            @Nullable IntUnaryOperator wallHalfWidthForRegion) {
         if (blockZ >= RAIL_CORRIDOR_Z - NO_STRUCTURE_HALF_WIDTH
                 && blockZ <= RAIL_CORRIDOR_Z + NO_STRUCTURE_HALF_WIDTH) {
             return true;
@@ -343,12 +427,21 @@ public final class MagicMapChartingRules {
         if (bandSize <= 0 || isWallColumn == null) {
             return false;
         }
+        int region = Math.floorDiv(blockX, bandSize);
+        int wallHalf = wallHalfWidth(wallHalfWidthForRegion, region);
         int local = Math.floorMod(blockX, bandSize);
-        if (local <= NO_STRUCTURE_HALF_WIDTH && isWallColumn.test(blockX - local)) {
+        if (local <= wallHalf && isWallColumn.test(blockX - local)) {
             return true;
         }
         int distanceToEastWall = bandSize - local;
-        return distanceToEastWall <= NO_STRUCTURE_HALF_WIDTH && isWallColumn.test(blockX + distanceToEastWall);
+        return distanceToEastWall <= wallHalf && isWallColumn.test(blockX + distanceToEastWall);
+    }
+
+    private static int wallHalfWidth(@Nullable IntUnaryOperator wallHalfWidthForRegion, int region) {
+        if (wallHalfWidthForRegion == null) {
+            return NO_STRUCTURE_HALF_WIDTH;
+        }
+        return Math.max(0, wallHalfWidthForRegion.applyAsInt(region));
     }
 
     /**
@@ -422,30 +515,44 @@ public final class MagicMapChartingRules {
     }
 
     /**
-     * True when the conservative structure AABB {@code [blockX-halfWidth, blockX+halfWidth] x
-     * [blockZ-halfWidth, blockZ+halfWidth]} around an unloaded landmark origin could intersect a
-     * no-structure zone: the rail corridor in Z ({@code |z| <= 271}) or any cross-lane wall band
-     * ({@code |x - wallX| <= 271} for wall columns). Reuses the exact inclusive boundaries of
-     * {@code OakTrackCorridor#dropBlockedStarts} / {@code RotatingChunkGenerator
-     * #dropBlockedStarts} so a candidate whose box merely grazes a zone is treated as uncertain.
-     * Wall boundaries are scanned across the whole reachable range so a non-wall same-lane
-     * boundary never hides a further wall within {@code halfWidth}.
+     * Uniform-271 overload of
+     * {@link #withinNoStructureUncertaintyBand(int, int, int, IntPredicate, IntUnaryOperator, int)}.
      */
     public static boolean withinNoStructureUncertaintyBand(
             int blockX, int blockZ, int bandSize, @Nullable IntPredicate isWallColumn, int halfWidth) {
+        return withinNoStructureUncertaintyBand(blockX, blockZ, bandSize, isWallColumn, null, halfWidth);
+    }
+
+    /**
+     * True when the conservative structure AABB {@code [blockX-halfWidth, blockX+halfWidth] x
+     * [blockZ-halfWidth, blockZ+halfWidth]} around an unloaded landmark origin could intersect a
+     * no-structure zone: the rail corridor in Z ({@code |z| <= 271}) or any cross-lane wall band
+     * ({@code [wallX - westHalf, wallX + eastHalf]} for wall columns, where each side uses
+     * {@code wallHalfWidthForRegion} or 271 when {@code null}). Reuses the exact inclusive
+     * boundaries of {@code OakTrackCorridor#dropBlockedStarts} /
+     * {@code RotatingChunkGenerator#dropBlockedStarts} so a candidate whose box merely grazes a
+     * zone is treated as uncertain.
+     */
+    public static boolean withinNoStructureUncertaintyBand(
+            int blockX,
+            int blockZ,
+            int bandSize,
+            @Nullable IntPredicate isWallColumn,
+            @Nullable IntUnaryOperator wallHalfWidthForRegion,
+            int halfWidth) {
         if (halfWidth < 0) {
             return false;
         }
-        long reach = (long) NO_STRUCTURE_HALF_WIDTH + halfWidth;
-        if ((long) blockZ >= (long) RAIL_CORRIDOR_Z - reach
-                && (long) blockZ <= (long) RAIL_CORRIDOR_Z + reach) {
+        long maxReach = (long) NO_STRUCTURE_HALF_WIDTH + halfWidth;
+        if ((long) blockZ >= (long) RAIL_CORRIDOR_Z - maxReach
+                && (long) blockZ <= (long) RAIL_CORRIDOR_Z + maxReach) {
             return true;
         }
         if (bandSize <= 0 || isWallColumn == null) {
             return false;
         }
-        long minWallX = (long) blockX - reach;
-        long maxWallX = (long) blockX + reach;
+        long minWallX = (long) blockX - maxReach;
+        long maxWallX = (long) blockX + maxReach;
         long minK = Math.floorDiv(minWallX, (long) bandSize);
         long maxK = Math.floorDiv(maxWallX, (long) bandSize);
         for (long k = minK; k <= maxK; k++) {
@@ -456,7 +563,15 @@ public final class MagicMapChartingRules {
             if (wallLong < Integer.MIN_VALUE || wallLong > Integer.MAX_VALUE) {
                 continue;
             }
-            if (isWallColumn.test((int) wallLong)) {
+            if (!isWallColumn.test((int) wallLong)) {
+                continue;
+            }
+            int westRegion = k - 1L < Integer.MIN_VALUE ? Integer.MIN_VALUE : (int) (k - 1L);
+            int eastRegion = (int) k;
+            int westHalf = wallHalfWidth(wallHalfWidthForRegion, westRegion);
+            int eastHalf = wallHalfWidth(wallHalfWidthForRegion, eastRegion);
+            if ((long) blockX + halfWidth >= wallLong - westHalf
+                    && (long) blockX - halfWidth <= wallLong + eastHalf) {
                 return true;
             }
         }
@@ -1193,6 +1308,20 @@ public final class MagicMapChartingRules {
             int bandSize,
             IntPredicate isWallColumn,
             @Nullable ExpectedLandmarkIcons expectedIcons) {
+        return planBlockedLandmarkPrune(
+                decorations, conqueredStructures, centerX, centerZ, scale, bandSize, isWallColumn, null, expectedIcons);
+    }
+
+    public static LandmarkPruneResult planBlockedLandmarkPrune(
+            Collection<DecorationSnapshot> decorations,
+            Collection<String> conqueredStructures,
+            int centerX,
+            int centerZ,
+            byte scale,
+            int bandSize,
+            IntPredicate isWallColumn,
+            @Nullable IntUnaryOperator wallHalfWidthForRegion,
+            @Nullable ExpectedLandmarkIcons expectedIcons) {
         List<String> staleDecorations = new ArrayList<>();
         List<String> staleConqueredEntries = new ArrayList<>();
         if (decorations == null) {
@@ -1219,7 +1348,8 @@ public final class MagicMapChartingRules {
             }
             String conqueredEntry = conqueredStructureId(assetId, decoration.pixelX(), decoration.pixelZ());
             liveConqueredEntries.add(conqueredEntry);
-            boolean stale = isBlockedLandmarkOrigin(landmark.blockX(), landmark.blockZ(), bandSize, isWallColumn);
+            boolean stale = isBlockedLandmarkOrigin(
+                    landmark.blockX(), landmark.blockZ(), bandSize, isWallColumn, wallHalfWidthForRegion);
             if (!stale && expectedIcons != null) {
                 stale = expectedIcons.at(landmark.blockX(), landmark.blockZ()).mismatches(assetId);
             }
@@ -1248,7 +1378,8 @@ public final class MagicMapChartingRules {
             }
             int blockX = decorationByteToBlock(pixelOffsets.blockX(), centerX, scale);
             int blockZ = decorationByteToBlock(pixelOffsets.blockZ(), centerZ, scale);
-            boolean stale = isBlockedLandmarkOrigin(blockX, blockZ, bandSize, isWallColumn);
+            boolean stale = isBlockedLandmarkOrigin(
+                    blockX, blockZ, bandSize, isWallColumn, wallHalfWidthForRegion);
             if (!stale && expectedIcons != null) {
                 stale = expectedIcons.at(blockX, blockZ).mismatches(pixelOffsets.assetId());
             }
