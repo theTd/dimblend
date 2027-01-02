@@ -3,6 +3,8 @@ package dimblend.worldgen;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.IntPredicate;
+import java.util.function.IntUnaryOperator;
+import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.WorldGenLevel;
@@ -17,8 +19,10 @@ import net.minecraft.world.level.levelgen.structure.StructureStart;
  * Railway-corridor Z clearance lives in {@link OakTrackCorridor}. Walls are the
  * X analogue: every region boundary whose two sides differ in
  * {@link BandLayout#laneName} (the same predicate as {@link RegionBoundaryWall})
- * gets the corridor's 16-chunk half-width on each side. Same-name continuous
- * bands (surface 0/1, underground 5/6, nether 11/12) have no wall and no zone.
+ * gets the corridor's 16-chunk half-width (271 blocks) on non-Twilight sides and
+ * a tighter 64-block clearance on the Twilight Forest side, where landmarks and
+ * structures are smaller. Same-name continuous bands (surface 0/1, underground
+ * 5/6, nether 11/12) have no wall and no zone.
  *
  * Structure starts are skipped when the origin chunk sits fully inside a zone,
  * then {@link #dropBlockedStarts} drops any remaining start whose AABB still
@@ -29,14 +33,31 @@ public final class RegionBoundaryNoStructureZone {
     private RegionBoundaryNoStructureZone() {
     }
 
-    /** Inclusive half-width in blocks; same 16-chunk band as the corridor. */
+    /** Inclusive half-width in blocks for non-Twilight lanes; same 16-chunk band as the corridor. */
     public static int halfWidth() {
         return OakTrackCorridor.noStructureZoneHalfWidth();
     }
 
+    /** Inclusive half-width in blocks on the Twilight Forest side of a partition wall. */
+    public static int twilightHalfWidth() {
+        return RegionBoundaryNoStructureGeometry.TWILIGHT_HALF_WIDTH;
+    }
+
+    /**
+     * Inclusive partition-wall no-structure half-width for {@code region}:
+     * {@link #twilightHalfWidth()} (64 blocks) inside Twilight Forest lanes, and
+     * {@link #halfWidth()} (271 blocks) for all other lanes or when layout is absent.
+     */
+    public static int halfWidthForRegion(@Nullable BandLayout layout, int region) {
+        if (layout != null && layout.isTwilightRegion(region)) {
+            return twilightHalfWidth();
+        }
+        return halfWidth();
+    }
+
     public static boolean originInside(RotatingChunkGenerator rotating, int blockX) {
         return RegionBoundaryNoStructureGeometry.originInside(
-                blockX, rotating.bandSize(), halfWidth(), wallAt(rotating));
+                blockX, rotating.bandSize(), wallAt(rotating), halfWidths(rotating));
     }
 
     public static boolean originFullyInside(RotatingChunkGenerator rotating, ChunkPos pos) {
@@ -44,8 +65,8 @@ public final class RegionBoundaryNoStructureZone {
                 pos.getMinBlockX(),
                 pos.getMaxBlockX(),
                 rotating.bandSize(),
-                halfWidth(),
-                wallAt(rotating));
+                wallAt(rotating),
+                halfWidths(rotating));
     }
 
     public static boolean intersectsNoStructureZone(RotatingChunkGenerator rotating, StructureStart start) {
@@ -56,8 +77,9 @@ public final class RegionBoundaryNoStructureZone {
                 start.getBoundingBox().minX(),
                 start.getBoundingBox().maxX(),
                 rotating.bandSize(),
-                halfWidth(),
-                wallAt(rotating));
+                Math.max(halfWidth(), twilightHalfWidth()),
+                wallAt(rotating),
+                halfWidths(rotating));
     }
 
     /**
@@ -106,5 +128,10 @@ public final class RegionBoundaryNoStructureZone {
         }
         int bandSize = rotating.bandSize();
         return wallX -> RegionBoundaryWall.ownsBoundaryColumn(layout, bandSize, wallX);
+    }
+
+    private static IntUnaryOperator halfWidths(RotatingChunkGenerator rotating) {
+        BandLayout layout = rotating.layoutOrNull();
+        return region -> halfWidthForRegion(layout, region);
     }
 }

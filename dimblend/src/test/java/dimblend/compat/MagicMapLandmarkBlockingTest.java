@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.IntPredicate;
+import java.util.function.IntUnaryOperator;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
@@ -120,12 +121,19 @@ class MagicMapLandmarkBlockingTest {
         return wallX -> RegionBoundaryWall.ownsBoundaryColumn(layout, BAND, wallX);
     }
 
+    private static IntUnaryOperator wallHalfWidths(BandLayout layout) {
+        return region -> RegionBoundaryNoStructureZone.halfWidthForRegion(layout, region);
+    }
+
     @Test
     void noStructureConstantsMatchWorldgen() {
         assertEquals(271, MagicMapChartingRules.NO_STRUCTURE_HALF_WIDTH);
         assertEquals(OakTrackCorridor.noStructureZoneHalfWidth(), MagicMapChartingRules.NO_STRUCTURE_HALF_WIDTH);
         assertEquals(OakTrackCorridor.CORRIDOR_Z, MagicMapChartingRules.RAIL_CORRIDOR_Z);
         assertEquals(RegionBoundaryNoStructureZone.halfWidth(), MagicMapChartingRules.NO_STRUCTURE_HALF_WIDTH);
+        assertEquals(64, MagicMapChartingRules.TWILIGHT_WALL_NO_STRUCTURE_HALF_WIDTH);
+        assertEquals(RegionBoundaryNoStructureZone.twilightHalfWidth(),
+                MagicMapChartingRules.TWILIGHT_WALL_NO_STRUCTURE_HALF_WIDTH);
     }
 
     @Test
@@ -206,16 +214,140 @@ class MagicMapLandmarkBlockingTest {
         BandLayout layout = rotating.layoutOrNull();
         assertNotNull(layout, "createState without a server should install the BandLayout");
         IntPredicate walls = wallColumns(layout);
+        IntUnaryOperator halfWidths = wallHalfWidths(layout);
+        assertTrue(layout.isTwilightRegion(17), "region 17 must be Twilight");
+        assertTrue(layout.isTwilightRegion(-17), "region -17 must be Twilight");
+        assertFalse(layout.isTwilightRegion(16), "region 16 is Aether");
+        assertFalse(layout.isTwilightRegion(18), "region 18 is Starlight");
         for (int x = 34000; x <= 37800; x++) {
             assertEquals(RegionBoundaryNoStructureZone.originInside(rotating, x),
-                    MagicMapChartingRules.isBlockedLandmarkOrigin(x, 1000, BAND, walls),
+                    MagicMapChartingRules.isBlockedLandmarkOrigin(x, 1000, BAND, walls, halfWidths),
                     "wall disagreement at x=" + x);
         }
         for (int x = -37800; x <= -34000; x++) {
             assertEquals(RegionBoundaryNoStructureZone.originInside(rotating, x),
-                    MagicMapChartingRules.isBlockedLandmarkOrigin(x, 1000, BAND, walls),
+                    MagicMapChartingRules.isBlockedLandmarkOrigin(x, 1000, BAND, walls, halfWidths),
                     "wall disagreement at x=" + x);
         }
+    }
+
+    @Test
+    void region17TwilightSideUses64BlockWallClearanceAndTighterUncertaintyBand() {
+        BandLayout layout = sevenLaneLayout();
+        IntPredicate walls = wallColumns(layout);
+        IntUnaryOperator halfWidths = wallHalfWidths(layout);
+
+        // Region 16 (Aether, west of 34816) keeps 271; Region 17 (Twilight) shrinks to 64 on both walls;
+        // Region 18 (Starlight, east of 36864) keeps 271.
+        for (int x = REGION17_WEST_WALL_X - 400; x <= REGION17_EAST_WALL_X + 400; x++) {
+            boolean expectedBlocked = (x >= REGION17_WEST_WALL_X - 271 && x <= REGION17_WEST_WALL_X + 64)
+                    || (x >= REGION17_EAST_WALL_X - 64 && x <= REGION17_EAST_WALL_X + 271);
+            assertEquals(expectedBlocked,
+                    MagicMapChartingRules.isBlockedLandmarkOrigin(x, 1000, BAND, walls, halfWidths),
+                    "x=" + x);
+        }
+        // Rail corridor Z stays 271 even inside Twilight.
+        assertTrue(MagicMapChartingRules.isBlockedLandmarkOrigin(35740, 271, BAND, walls, halfWidths));
+        assertFalse(MagicMapChartingRules.isBlockedLandmarkOrigin(35740, 272, BAND, walls, halfWidths));
+
+        // Uncertainty band on the Twilight side uses 64 + structureHalfWidth (not 271 + structureHalfWidth).
+        int yetiHalfWidth = MagicMapChartingRules.rotatingLandmarkConservativeHalfWidth(structureKey("yeti_cave"));
+        assertEquals(64, yetiHalfWidth);
+        assertTrue(MagicMapChartingRules.withinNoStructureUncertaintyBand(
+                REGION17_WEST_WALL_X + 64 + yetiHalfWidth, 1000, BAND, walls, halfWidths, yetiHalfWidth));
+        assertFalse(MagicMapChartingRules.withinNoStructureUncertaintyBand(
+                REGION17_WEST_WALL_X + 64 + yetiHalfWidth + 1, 1000, BAND, walls, halfWidths, yetiHalfWidth));
+        assertTrue(MagicMapChartingRules.withinNoStructureUncertaintyBand(
+                REGION17_EAST_WALL_X - 64 - yetiHalfWidth, 1000, BAND, walls, halfWidths, yetiHalfWidth));
+        assertFalse(MagicMapChartingRules.withinNoStructureUncertaintyBand(
+                REGION17_EAST_WALL_X - 64 - yetiHalfWidth - 1, 1000, BAND, walls, halfWidths, yetiHalfWidth));
+
+        // Landmark at x=35088 (272 blocks from west wall) now resolves directly with Twilight 64-block zones!
+        MagicMapCharting.LandmarkZones twilightZones =
+                new MagicMapCharting.LandmarkZones(BAND, walls, halfWidths);
+        FakeRotatingProbe probe = new FakeRotatingProbe();
+        probe.defaultBiome = "twilightforest:snowy_forest";
+        MagicMapCharting.RotatingLandmarkResolution resolved =
+                MagicMapCharting.resolveRotatingLandmarkKey(35088, -528, twilightZones, probe);
+        assertEquals(MagicMapCharting.RotatingLandmarkStatus.RESOLVED, resolved.status());
+        assertEquals(structureKey("yeti_cave"), resolved.structureKey());
+    }
+
+    @Test
+    void unloadedPredictionCacheEliminatesRepeatQueriesHonorsBudgetAndYieldsToLoadedChunk() {
+        BandLayout layout = sevenLaneLayout();
+        MagicMapCharting.LandmarkZones zones =
+                new MagicMapCharting.LandmarkZones(BAND, wallColumns(layout), wallHalfWidths(layout));
+        // Pick a real landmark centre chunk in region 17 well beyond both wall (64+512) and rail (271+512) bands.
+        ChunkPos center = MagicMapChartingRules.landmarkConqueredStructureChunk(35840, 1024);
+        int hydraX = center.x << 4;
+        int hydraZ = center.z << 4;
+        assertTrue(MagicMapChartingRules.isLandmarkCenterChunk(center.x, center.z));
+
+        Map<ChunkPos, Optional<ResourceKey<Structure>>> store = new HashMap<>();
+        AtomicInteger remainingBudget = new AtomicInteger(0);
+        MagicMapCharting.UnloadedPredictionCache cache = new MagicMapCharting.UnloadedPredictionCache() {
+            @Override
+            @Nullable
+            public Optional<ResourceKey<Structure>> get(int startChunkX, int startChunkZ) {
+                return store.get(new ChunkPos(startChunkX, startChunkZ));
+            }
+
+            @Override
+            public boolean tryConsumeBudget() {
+                if (remainingBudget.get() <= 0) {
+                    return false;
+                }
+                remainingBudget.decrementAndGet();
+                return true;
+            }
+
+            @Override
+            public void put(int startChunkX, int startChunkZ, @Nullable ResourceKey<Structure> predicted) {
+                store.put(new ChunkPos(startChunkX, startChunkZ), Optional.ofNullable(predicted));
+            }
+        };
+
+        // 1) Budget == 0 on cache miss -> deferred as UNKNOWN_UNLOADED, zero noise queries, cache not poisoned.
+        FakeRotatingProbe probe = new FakeRotatingProbe();
+        probe.defaultBiome = "twilightforest:forest";
+        probe.variety = null; // forces walking all 10 Boss candidates + null variety
+        MagicMapCharting.RotatingLandmarkResolution deferred =
+                MagicMapCharting.resolveRotatingLandmarkKey(hydraX, hydraZ, zones, probe, cache);
+        assertEquals(MagicMapCharting.RotatingLandmarkStatus.UNKNOWN_UNLOADED, deferred.status());
+        assertTrue(probe.heightQueries.isEmpty(), "budget-deferred miss must not run height queries");
+        assertTrue(probe.quartQueries.isEmpty(), "budget-deferred miss must not run biome queries");
+        assertTrue(store.isEmpty(), "budget-deferred miss must not poison prediction cache");
+
+        // 2) Grant 1 prediction budget: resolves to NONE (and caches negative result!) while intra-call
+        //    memoization collapses duplicate same-coordinate height & biome queries across all 10 Bosses.
+        remainingBudget.set(1);
+        MagicMapCharting.RotatingLandmarkResolution predictedNone =
+                MagicMapCharting.resolveRotatingLandmarkKey(hydraX, hydraZ, zones, probe, cache);
+        assertEquals(MagicMapCharting.RotatingLandmarkStatus.NONE, predictedNone.status());
+        assertEquals(0, remainingBudget.get());
+        assertEquals(1, probe.heightQueries.size(),
+                "quest_grove + dark_tower share one (+7,+7) stub column and must query height only once");
+        assertTrue(probe.quartQueries.size() <= 3,
+                "10 Bosses share at most 3 distinct stub coordinates; got " + probe.quartQueries.size());
+
+        // 3) Repeated unloaded lookup even with budget == 0 hits negative cache with ZERO noise queries.
+        int heightsAfterWarm = probe.heightQueries.size();
+        int biomesAfterWarm = probe.quartQueries.size();
+        MagicMapCharting.RotatingLandmarkResolution cachedNone =
+                MagicMapCharting.resolveRotatingLandmarkKey(hydraX, hydraZ, zones, probe, cache);
+        assertEquals(MagicMapCharting.RotatingLandmarkStatus.NONE, cachedNone.status());
+        assertEquals(heightsAfterWarm, probe.heightQueries.size(), "cache hit must not query height");
+        assertEquals(biomesAfterWarm, probe.quartQueries.size(), "cache hit must not query biome");
+
+        // 4) Once the chunk actually loads, loadedStart overrides the cached negative prediction immediately.
+        probe.loadedStarts.put(center,
+                new MagicMapCharting.LoadedTwilightLandmarkStart(structureKey("hydra_lair")));
+        MagicMapCharting.RotatingLandmarkResolution loadedOverride =
+                MagicMapCharting.resolveRotatingLandmarkKey(hydraX, hydraZ, zones, probe, cache);
+        assertEquals(MagicMapCharting.RotatingLandmarkStatus.RESOLVED, loadedOverride.status());
+        assertEquals(structureKey("hydra_lair"), loadedOverride.structureKey());
+        assertEquals(heightsAfterWarm, probe.heightQueries.size(), "loaded override must not run prediction");
     }
 
     @Test

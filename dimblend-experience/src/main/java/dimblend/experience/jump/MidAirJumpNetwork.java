@@ -1,9 +1,12 @@
 package dimblend.experience.jump;
 
+import dimblend.experience.advancement.DblAdvancements;
 import dimblend.experience.advancement.GuideAdvancements;
 import dimblend.experience.advancement.guide.GuideTriggerRules;
+import dimblend.experience.compat.sable.SableWorldPosition;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
@@ -42,13 +45,19 @@ public final class MidAirJumpNetwork {
                 MidAirJumpNetwork::handleServer);
     }
 
-    /** 落地/入流体/攀爬/乘骑/飞行/鞘翅都重新装满一次空中跳；高空二段跳后存活落地时结算「落地喷射」。 */
+    /**
+     * 落地/入流体/攀爬/乘骑/飞行/鞘翅都重新装满一次空中跳；高空二段跳后存活落地时结算
+     * 「落地喷射」与 DBL 专属成就「落地二段跳 pro max」。
+     */
     private static void onPlayerTickPre(PlayerTickEvent.Pre event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;
         }
+        double playerY = projectedWorldY(player);
         if (!player.hasData(MidAirJumpAttachments.SERVER_STATE.get())) {
-            return;
+            if (!Double.isFinite(playerY) || playerY < MidAirJumpRules.HIGH_FALL_DOUBLE_JUMP_MIN_Y) {
+                return;
+            }
         }
         boolean inFluid = inFluid(player);
         boolean onGround = player.onGround();
@@ -57,16 +66,28 @@ public final class MidAirJumpNetwork {
         boolean recharge = MidAirJumpRules.shouldRecharge(onGround, inFluid,
                 player.onClimbable(), player.isPassenger(), player.getAbilities().flying, player.isFallFlying());
         MidAirJumpServerState state = player.getData(MidAirJumpAttachments.SERVER_STATE.get());
+        boolean invalidLandingState = !player.isAlive() || player.isDeadOrDying()
+                || player.isSpectator() || nonGroundReset;
         if (state.hasPendingFallJet()) {
-            if (!player.isAlive() || player.isDeadOrDying() || player.isSpectator() || nonGroundReset) {
+            if (invalidLandingState) {
                 state.clearPendingFallJet();
             } else if (onGround && state.consumePendingFallJet()) {
                 GuideAdvancements.grant(player, GuideAdvancements.id(FALL_JET_CARD));
             }
         }
+        if (state.hasPendingHighFallDoubleJump()) {
+            if (invalidLandingState) {
+                state.clearPendingHighFallDoubleJump();
+            } else if (onGround && state.consumePendingHighFallDoubleJump()) {
+                DblAdvancements.award(player,
+                        DblAdvancements.LANDING_DOUBLE_JUMP_PRO_MAX,
+                        DblAdvancements.CRITERION_HIGH_FALL_DOUBLE_JUMP);
+            }
+        }
+        state.observeHeight(playerY, recharge);
         if (state.tick(player.server.getTickCount(),
                 recharge, onGround, eligibleExceptGround(player, inFluid))) {
-            // 宽限期接受：用 request 时保存的下落高度，而不是当前 tick 的玩家状态。
+            // 宽限期接受：用 request 时保存的下落高度与滞空峰值，而不是当前 tick 的玩家状态。
             acknowledge(player, state, state.acceptedFallDistance());
         }
     }
@@ -80,8 +101,23 @@ public final class MidAirJumpNetwork {
     private static void onPlayerDeath(LivingDeathEvent event) {
         if (event.getEntity() instanceof ServerPlayer player
                 && player.hasData(MidAirJumpAttachments.SERVER_STATE.get())) {
-            player.getData(MidAirJumpAttachments.SERVER_STATE.get()).clearPendingFallJet();
+            MidAirJumpServerState state = player.getData(MidAirJumpAttachments.SERVER_STATE.get());
+            state.clearPendingLandingRewards();
+            state.resetHeightTracking();
         }
+    }
+
+    /**
+     * 玩家真实世界 Y 坐标：经 {@link SableWorldPosition#project} 投出 Sable 子层级，避免在
+     * 世界 y≥1000 的载具甲板上拿到低值局部坐标或在高局部坐标 plot 误触发。
+     */
+    static double projectedWorldY(ServerPlayer player) {
+        Vec3 raw = player.position();
+        Vec3 projected = SableWorldPosition.project(player.level(), raw);
+        if (projected != null && Double.isFinite(projected.y)) {
+            return projected.y;
+        }
+        return raw.y;
     }
 
     private static boolean inFluid(ServerPlayer player) {
@@ -101,11 +137,18 @@ public final class MidAirJumpNetwork {
         grantJumpCards(player, state, fallDistance);
     }
 
-    /** 服务端确认接受一次二段跳：总是授予「二段跳」；重置前下落超过 16 格时登记待存活落地授予「落地喷射」。 */
+    /**
+     * 服务端确认接受一次二段跳：总是授予「二段跳」；重置前下落超过 16 格时登记待存活落地授予
+     * 「落地喷射」；若本次滞空自 {@code y >= 1000} 下落超过 16 格，额外登记待存活落地授予
+     * DBL 专属成就「落地二段跳 pro max」。
+     */
     private static void grantJumpCards(ServerPlayer player, MidAirJumpServerState state, float fallDistance) {
         GuideAdvancements.grant(player, GuideAdvancements.id(DOUBLE_JUMP_CARD));
         if (GuideTriggerRules.qualifiesForLandingBoost(fallDistance)) {
             state.armFallJet();
+        }
+        if (MidAirJumpRules.qualifiesForHighFallDoubleJump(state.acceptedPeakAirY(), fallDistance)) {
+            state.armHighFallDoubleJump();
         }
     }
 
@@ -120,7 +163,8 @@ public final class MidAirJumpNetwork {
             }
             MidAirJumpServerState state = player.getData(MidAirJumpAttachments.SERVER_STATE.get());
             if (state.request(player.server.getTickCount(),
-                    player.onGround(), eligibleExceptGround(player, inFluid(player)), payload.fallDistance())) {
+                    player.onGround(), eligibleExceptGround(player, inFluid(player)),
+                    payload.fallDistance(), projectedWorldY(player))) {
                 acknowledge(player, state, payload.fallDistance());
             }
         });

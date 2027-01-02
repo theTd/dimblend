@@ -1,14 +1,17 @@
 package dimblend.worldgen;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.function.IntPredicate;
+import java.util.function.IntUnaryOperator;
 import org.junit.jupiter.api.Test;
 
 class RegionBoundaryNoStructureZoneTest {
     private static final int BAND = BandIndex.DEFAULT_BAND_SIZE;
     private static final int HALF = RegionBoundaryNoStructureGeometry.HALF_WIDTH;
+    private static final int TWILIGHT_HALF = RegionBoundaryNoStructureGeometry.TWILIGHT_HALF_WIDTH;
 
     /**
      * Production-shaped walls for the fixed script: region 1/2 (surface |
@@ -83,6 +86,80 @@ class RegionBoundaryNoStructureZoneTest {
         assertFalse(aabb(2048 - 40, 2048 + 40), "surface 0/1 has no wall");
         assertFalse(aabb(5 * BAND - 40, 5 * BAND + 40), "underground 5/6 has no wall");
         assertTrue(aabb(4096 - 40, 4096 + 40), "surface/underground wall still catches");
+    }
+
+    @Test
+    void twilightSideUses64BlockClearanceWhileAdjacentLanesKeep271() {
+        assertEquals(64, TWILIGHT_HALF);
+        assertEquals(64, RegionBoundaryNoStructureZone.twilightHalfWidth());
+        int westWall = 17 * BAND;
+        int eastWall = 18 * BAND;
+        int negWestWall = -17 * BAND;
+        int negEastWall = -16 * BAND;
+        IntPredicate walls = wallX ->
+                wallX == westWall || wallX == eastWall || wallX == negWestWall || wallX == negEastWall;
+        IntUnaryOperator halfWidths = region -> (region == 17 || region == -17) ? TWILIGHT_HALF : HALF;
+
+        // Region 16 (non-Twilight) keeps 271 blocks west of 34816; Region 17 (Twilight) uses 64 blocks.
+        assertTrue(RegionBoundaryNoStructureGeometry.originInside(westWall - HALF, BAND, walls, halfWidths));
+        assertFalse(RegionBoundaryNoStructureGeometry.originInside(westWall - HALF - 1, BAND, walls, halfWidths));
+        assertTrue(RegionBoundaryNoStructureGeometry.originInside(westWall, BAND, walls, halfWidths));
+        assertTrue(RegionBoundaryNoStructureGeometry.originInside(westWall + TWILIGHT_HALF, BAND, walls, halfWidths));
+        assertFalse(RegionBoundaryNoStructureGeometry.originInside(
+                westWall + TWILIGHT_HALF + 1, BAND, walls, halfWidths));
+
+        // East edge of Region 17 uses 64 blocks; Region 18 (non-Twilight) keeps 271 blocks.
+        assertFalse(RegionBoundaryNoStructureGeometry.originInside(
+                eastWall - TWILIGHT_HALF - 1, BAND, walls, halfWidths));
+        assertTrue(RegionBoundaryNoStructureGeometry.originInside(eastWall - TWILIGHT_HALF, BAND, walls, halfWidths));
+        assertTrue(RegionBoundaryNoStructureGeometry.originInside(eastWall, BAND, walls, halfWidths));
+        assertTrue(RegionBoundaryNoStructureGeometry.originInside(eastWall + HALF, BAND, walls, halfWidths));
+        assertFalse(RegionBoundaryNoStructureGeometry.originInside(eastWall + HALF + 1, BAND, walls, halfWidths));
+
+        // Mirrored negative region -17 ([-34816, -32769]).
+        assertTrue(RegionBoundaryNoStructureGeometry.originInside(negWestWall - HALF, BAND, walls, halfWidths));
+        assertFalse(RegionBoundaryNoStructureGeometry.originInside(negWestWall - HALF - 1, BAND, walls, halfWidths));
+        assertTrue(RegionBoundaryNoStructureGeometry.originInside(
+                negWestWall + TWILIGHT_HALF, BAND, walls, halfWidths));
+        assertFalse(RegionBoundaryNoStructureGeometry.originInside(
+                negWestWall + TWILIGHT_HALF + 1, BAND, walls, halfWidths));
+        assertFalse(RegionBoundaryNoStructureGeometry.originInside(
+                negEastWall - TWILIGHT_HALF - 1, BAND, walls, halfWidths));
+        assertTrue(RegionBoundaryNoStructureGeometry.originInside(
+                negEastWall - TWILIGHT_HALF, BAND, walls, halfWidths));
+        assertTrue(RegionBoundaryNoStructureGeometry.originInside(negEastWall + HALF, BAND, walls, halfWidths));
+        assertFalse(RegionBoundaryNoStructureGeometry.originInside(negEastWall + HALF + 1, BAND, walls, halfWidths));
+
+        // originFullyInside at chunk granularity on Twilight side.
+        int twilightChunkInside = (westWall + 48); // [34864..34879], all <= 34880
+        assertTrue(RegionBoundaryNoStructureGeometry.originFullyInside(
+                twilightChunkInside, twilightChunkInside + 15, BAND, walls, halfWidths));
+        int twilightChunkStraddling = (westWall + 64); // [34880..34895], 34880 inside, 34895 outside
+        assertFalse(RegionBoundaryNoStructureGeometry.originFullyInside(
+                twilightChunkStraddling, twilightChunkStraddling + 15, BAND, walls, halfWidths));
+        int twilightEastEdgeChunk = eastWall - 64; // [36800..36815], all >= 36800
+        assertTrue(RegionBoundaryNoStructureGeometry.originFullyInside(
+                twilightEastEdgeChunk, twilightEastEdgeChunk + 15, BAND, walls, halfWidths));
+        assertFalse(RegionBoundaryNoStructureGeometry.originFullyInside(
+                twilightEastEdgeChunk - 16, twilightEastEdgeChunk - 1, BAND, walls, halfWidths));
+
+        // AABB intersection uses asymmetric [wall - westHalf, wall + eastHalf].
+        assertTrue(RegionBoundaryNoStructureGeometry.aabbIntersects(
+                westWall + TWILIGHT_HALF, westWall + TWILIGHT_HALF + 40, BAND, HALF, walls, halfWidths));
+        assertFalse(RegionBoundaryNoStructureGeometry.aabbIntersects(
+                westWall + TWILIGHT_HALF + 1, westWall + TWILIGHT_HALF + 40, BAND, HALF, walls, halfWidths));
+        assertTrue(RegionBoundaryNoStructureGeometry.aabbIntersects(
+                westWall - HALF - 40, westWall - HALF, BAND, HALF, walls, halfWidths));
+        assertFalse(RegionBoundaryNoStructureGeometry.aabbIntersects(
+                westWall - HALF - 40, westWall - HALF - 1, BAND, HALF, walls, halfWidths));
+        assertTrue(RegionBoundaryNoStructureGeometry.aabbIntersects(
+                eastWall - TWILIGHT_HALF - 40, eastWall - TWILIGHT_HALF, BAND, HALF, walls, halfWidths));
+        assertFalse(RegionBoundaryNoStructureGeometry.aabbIntersects(
+                eastWall - TWILIGHT_HALF - 40, eastWall - TWILIGHT_HALF - 1, BAND, HALF, walls, halfWidths));
+        assertTrue(RegionBoundaryNoStructureGeometry.aabbIntersects(
+                eastWall + HALF, eastWall + HALF + 40, BAND, HALF, walls, halfWidths));
+        assertFalse(RegionBoundaryNoStructureGeometry.aabbIntersects(
+                eastWall + HALF + 1, eastWall + HALF + 40, BAND, HALF, walls, halfWidths));
     }
 
     private static boolean inside(int blockX) {

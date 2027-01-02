@@ -36,9 +36,9 @@ class DblAdvancementDataAndScatterTest {
     private static final String RESOURCE_DIR = "data/dimblend_experience/advancement/dbl";
     private static final String LANG_ZH = "assets/dimblend_experience/lang/zh_cn.json";
     private static final String LANG_EN = "assets/dimblend_experience/lang/en_us.json";
-    private static final int EXPECTED_CHILD_COUNT = 20;
-    /** 21 份 JSON（root + 20 子项）× 2（title + desc）。 */
-    private static final int EXPECTED_LANG_KEYS = 42;
+    private static final int EXPECTED_CHILD_COUNT = 21;
+    /** 22 份 JSON（root + 21 子项）× 2（title + desc）。 */
+    private static final int EXPECTED_LANG_KEYS = 44;
     private static final int SEED_SAMPLES = 200;
     private static final List<String> REMOVED_SLUGS = List.of(
             "push_logistics_1", "push_logistics_2", "train_and_fluids", "can_i",
@@ -62,7 +62,7 @@ class DblAdvancementDataAndScatterTest {
                     .sorted()
                     .toList();
         }
-        assertEquals(21, files.size(), "DBL 成就树必须恰好 21 份 JSON（1 root + 20 子项）");
+        assertEquals(22, files.size(), "DBL 成就树必须恰好 22 份 JSON（1 root + 21 子项）");
 
         Set<String> actual = new TreeSet<>();
         for (Path file : files) {
@@ -443,7 +443,9 @@ class DblAdvancementDataAndScatterTest {
                 Map.entry("advancement.dimblend_experience.dbl.how_did_i_get_here.title", "我怎么到这儿的？"),
                 Map.entry("advancement.dimblend_experience.dbl.how_did_i_get_here.desc", "我怎么回去？"),
                 Map.entry("advancement.dimblend_experience.dbl.cat_teaser.title", "逗猫棒"),
-                Map.entry("advancement.dimblend_experience.dbl.cat_teaser.desc", "可爱捏")
+                Map.entry("advancement.dimblend_experience.dbl.cat_teaser.desc", "可爱捏"),
+                Map.entry("advancement.dimblend_experience.dbl.landing_double_jump_pro_max.title", "落地二段跳 pro max"),
+                Map.entry("advancement.dimblend_experience.dbl.landing_double_jump_pro_max.desc", "上八辈子都是侦察兵")
         );
     }
 }
